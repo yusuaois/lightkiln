@@ -1,10 +1,14 @@
-// 污点修复的打分分给几个 worker 之后，与 6da6d55 的实现逐位相同：选到的偏移、粗搜的前 5 名（位置、分数的原始位、
-// 先后），与用几个 worker、各份交来的先后无关。
+// Spot heal scoring split among workers is bit-identical to the reference: the chosen offset and
+// the top 5 of the coarse search (position, raw bits of the score, order) do not depend on the
+// number of workers or on the order in which their parts arrive.
 //
-// 参照是 6da6d55 的 `searchSpotHealOffset` 原样（`test/helpers/spot_heal_search_6da6d55.dart`）。笔画随机：半径 1–40、
-// 点一下 / 折线 / 多点的长笔、贴边和角、缩小的 frame（frame 的像素比 C 粗）；图：像照片的合成图、处处相等的平坦图
-// （所有候选同分，前 5 名完全由扫描的先后定）、半平坦的图，本机有 `docs/plan/E4PIX_EXAMPLE` 里那张照片时再加照片上
-// 的几块（不进仓库；没有时那一组跳过）
+// The reference is the single-threaded `searchSpotHealOffset`, kept in
+// `test/helpers/spot_heal_search_6da6d55.dart`. Strokes are random: radius 1–40, clicks, polylines
+// and long strokes with many points, at edges and corners, and with reduced frames, whose pixels
+// are coarser than C. Images: synthetic photo-like ones, a flat one (all candidates tie, so the top
+// 5 depend only on the scan order) and a half flat one. Blocks of a real photo (`_photoPath`) are
+// added when it exists on this machine. It is not in the repository, and that group is skipped
+// without it.
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
@@ -23,7 +27,7 @@ import '../helpers/spot_heal_search_6da6d55.dart';
 
 const _photoPath = 'docs/plan/E4PIX_EXAMPLE/EXAMPLE/PANA7231_edited.png';
 
-/// 一张图（搜索 frame 的像素）和它覆盖的 C 范围
+/// An image (the pixels of the search frame) and the C range it covers.
 class _Img {
   final String name;
   final Uint8List rgba;
@@ -31,7 +35,8 @@ class _Img {
   _Img(this.name, this.rgba, this.w, this.h);
 }
 
-/// 一个用例：图、frame（[scale] = frame 像素 / C 像素）、笔画、给不给 [window]
+/// One case: image, frame ([scale] = frame pixels / C pixels), stroke, and whether [window] is
+/// passed.
 class _Case {
   final String name;
   final _Img img;
@@ -59,22 +64,22 @@ Future<Uint8List> _bytesOf(ui.Image img) async {
   return bd!.buffer.asUint8List();
 }
 
-/// [img] 上随机的 [n] 笔
+/// [n] random strokes on [img].
 List<_Case> _randomCases(_Img img, int n, int seed) {
   final rnd = math.Random(seed);
   final out = <_Case>[];
   const radii = [1.0, 2.5, 4.0, 6.0, 8.0, 12.0, 20.0, 40.0];
   for (var i = 0; i < n; i++) {
-    // 一半是全尺寸的 frame，一半是缩小一倍的（C 的范围是像素的两倍）
+    // Half are full-size frames, half are reduced to 1/2, with a C range of twice the pixels.
     final scale = rnd.nextBool() ? 1.0 : 0.5;
     final cw = img.w / scale, ch = img.h / scale;
     final frame = RasterFrame.covering(cw, ch, img.w, img.h);
     final r = radii[rnd.nextInt(radii.length)];
-    final kind = rnd.nextInt(3); // 0 点一下，1 折线，2 多点的长笔
+    final kind = rnd.nextInt(3); // 0 click, 1 polyline, 2 long stroke with many points
     final edge = rnd.nextDouble() < 0.35;
     double coord(double extent) {
       if (!edge) return extent * (0.15 + 0.7 * rnd.nextDouble());
-      // 贴边：离边不到一个半径（也有正好在边上的）
+      // Near the edge: less than one radius away, sometimes exactly on it.
       final d = rnd.nextDouble() * r;
       return rnd.nextBool() ? d : extent - d;
     }
@@ -102,7 +107,7 @@ List<_Case> _randomCases(_Img img, int n, int seed) {
   return out;
 }
 
-/// 参照（6da6d55）：偏移和粗搜的前 5 名
+/// Reference: the offset and the top 5 of the coarse search.
 (Vec2?, List<SpotCandidate>) _reference(_Case c, Uint8List rgba, TileRect? win) {
   var top = <SpotCandidate>[];
   final offset = searchSpotHealOffsetAt6da6d55(
@@ -146,7 +151,8 @@ void main() {
       images.add(_Img(name, await _bytesOf(img), img.width, img.height));
       img.dispose();
     }
-    // 处处相等：所有合格的候选同分（0），前 5 名和细化的结果完全由扫描的先后定
+    // Equal everywhere: all valid candidates tie at 0, so the top 5 and the refined result depend
+    // only on the scan order.
     final flat = Uint8List(700 * 500 * 4);
     for (var i = 0; i < flat.length; i += 4) {
       flat
@@ -156,7 +162,8 @@ void main() {
         ..[i + 3] = 255;
     }
     images.add(_Img('平坦', flat, 700, 500));
-    // 半平坦：左半边平坦、右半边像照片（同分的候选和有纹理的候选混在一起）
+    // Half flat: the left half is flat, the right half photo-like, so ties are mixed with textured
+    // candidates.
     final half = Uint8List.fromList(images.first.rgba);
     for (var y = 0; y < 800; y++) {
       for (var x = 0; x < 550; x++) {
@@ -177,7 +184,7 @@ void main() {
     }
   });
 
-  /// [c] 的像素、给打分的那一块（不给 window 时整幅）
+  /// The pixels of [c] and the block passed to the scoring, or the whole image without a window.
   (Uint8List, TileRect?) input(_Case c) {
     if (!c.cropped) return (c.img.rgba, null);
     final win = spotHealSearchWindow(c.frame, c.stroke)!;
@@ -187,7 +194,7 @@ void main() {
   test('① 1、2、3、4、7 份粗搜（就地算；按行交错、随机分）≡ 6da6d55：偏移、粗搜前 5 名逐位相同，与各份交来的先后无关', () {
     final cases = [
       for (final (i, img) in images.indexed) ..._randomCases(img, img.name == '平坦' ? 10 : 16, 100 + i),
-      // 固定的几笔：很小、很大、贴角、长笔
+      // A few fixed strokes: tiny, huge, in a corner, long.
       _Case('点一下，半径 1', images[0], RasterFrame.covering(1100, 800, 1100, 800), strokeOf('p1', const [Vec2(500, 400)], radius: 1), true),
       _Case('半径 40，贴左上角', images[0], RasterFrame.covering(1100, 800, 1100, 800), strokeOf('p2', const [Vec2(3, 2), Vec2(40, 30)], radius: 40), true),
       _Case('平坦，贴右下角', images[2], RasterFrame.covering(700, 500, 700, 500), strokeOf('p3', const [Vec2(699, 499)], radius: 6), false),
@@ -203,7 +210,8 @@ void main() {
         final order = [for (var p = 0; p < parts; p++) p]..shuffle(rnd);
         final got = spotHealScore(rgba: rgba, frame: c.frame, stroke: c.stroke, window: win, parts: parts, mergeOrder: order);
         _expectSame('${c.name}；$parts 份按行交错（合并的先后 $order）', ref, got);
-        // 行随机分给各份（各份按先后算自己分到的行）：isolate 里动态发活时分到的就是这样一种
+        // Rows are assigned to parts at random, and each part computes its rows in order. Handing
+        // out rows dynamically to isolates gives such an assignment.
         final seed = rnd.nextInt(1 << 30);
         final rand = spotHealScore(rgba: rgba, frame: c.frame, stroke: c.stroke, window: win, parts: parts, assignSeed: seed);
         _expectSame('${c.name}；$parts 份、行随机分（种子 $seed）', ref, rand);
@@ -217,7 +225,7 @@ void main() {
 
   test('② 照片上的几块（本机有那张照片时）', () {
     final img = photo!;
-    // 照片上取 6 块（每块当作一个 frame），每块随机 4 笔
+    // 6 blocks of the photo, each as a frame of its own, with 4 random strokes each.
     final rnd = math.Random(3);
     final cases = <_Case>[];
     for (var b = 0; b < 6; b++) {
@@ -254,7 +262,8 @@ void main() {
   }, timeout: const Timeout(Duration(minutes: 2)));
 
   test('⑤ 细节图按行带分开算（积分图只在带里）≡ 整幅算，逐位', () {
-    // 像照片的图，和一张全是 255 / 随机的噪声图（积分图里的值最大）
+    // A photo-like image, and a noise image of 255 and random values, which has the largest values
+    // in the integral images.
     final rnd = math.Random(4);
     final noise = Uint8List.fromList([for (var i = 0; i < 300 * 257 * 4; i++) i % 4 == 3 ? 255 : (i % 7 == 0 ? 255 : rnd.nextInt(256))]);
     final photoLike = images.first;

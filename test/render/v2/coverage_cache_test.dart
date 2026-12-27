@@ -1,20 +1,25 @@
-// 画笔覆盖率在渲染缓存里的存取（阶段 6 子步骤 g：按区域存、按内容查；取代 5c 的 CoverageCache）：
-// ① 光栅化器从前 k 笔的结果接着画（base），与从头画逐字节相同；
-// ② 整图渲染（预览）只补画需要的笔画：没变 0 笔（最终结果直接命中），末尾加一笔 1 笔，撤销到没有渲染过的
-//    状态时从锚点补画（< 16 笔），改了一笔只重画它够得到的矩形，改了很多笔从头画；
-// ③ 按 tile 渲染：缓存的区域包住要的区域时只补画新的一笔；平移之后跨着新旧两块区域画一笔，只补画
-//    两块之间没有盖住的条带和新的一笔，不把相交的笔画全部重画；
-// ⑤ 缓存转了几轮（改了很多次滑块，每次放进新的最终结果）之后，正在画的那个组件的覆盖率还在，再画一笔仍然
-//    只补画一笔；没有在画的组件的覆盖率先被淘汰（它的蒙版还在，用不上覆盖率）；
-// ⑥ 几个局部调整各有画笔组件：它们在同一层、同一个矩形上的覆盖率互不挤占（版本数的上限、「被包住的小块去掉」
-//    都按组件算），给哪一个画一笔都只补画一笔——整图和按 tile 都是；
-// ⑦ 在缓存的同一块上补画一笔之后存回去的那一块：键和像素与从头画的相同；
-// ⑧ 恢复历史画面：快照里有与当前文档里正在画的组件同 id、笔画数不同的组件，渲染时正在画的还是当前的那个，快照
-//    子图里那个组件的覆盖率记在带快照 id 的那一份下；
-// ⑨ 缓存里既有整幅的旧版本、又有一块比它新的小块：从哪一块接着画的笔画少就用哪一块；
-// ⑩ 拖着改画好的一笔：只重画它够得到的矩形，拖起来之后每次只画它和它后面碰得到的几笔；
-// 每一步的结果都与不带缓存的执行器逐字节相同。
-// 设备上（Impeller）同样的判据在 test/device/render_v2_device_suite.dart 的 cache 组
+// Brush coverage in the render cache: stored by region, looked up by content. Every step matches an
+// executor without a cache byte for byte. The cache group of
+// test/device/render_v2_device_suite.dart applies the same criteria on devices.
+// - The rasterizer continues from the result of the first k strokes (base) and matches painting
+//   from scratch.
+// - Whole-image renders paint only the strokes they need: 0 when nothing changed, 1 for an appended
+//   stroke, fewer than 16 from an anchor after an undo to a state never rendered. A changed stroke
+//   redraws only the rectangle it reaches, many changed strokes start from scratch.
+// - Tile renders add only the new stroke when a cached region contains the wanted one. For a stroke
+//   across an old and a new region after a pan, they paint only the uncovered strip and the new
+//   stroke.
+// - When the cache has turned over several times, the coverage of the component being painted is
+//   still there. That of other components is evicted first, since their masks are cached.
+// - Brush components of several local adjustments do not displace each other's coverage on the same
+//   rectangle: the version limit and the removal of contained regions apply per component.
+// - A region stored after adding a stroke has the same key and pixels as one painted from scratch.
+// - History restore: a snapshot component with the same id but another stroke count does not take
+//   the place of the one being painted. Its coverage is recorded under the snapshot id.
+// - With an old whole-layer version and a newer small region in the cache, the render continues
+//   from whichever needs fewer strokes.
+// - While an earlier stroke is dragged, every update after the first paints only that stroke and
+//   the later ones that touch it.
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
@@ -44,7 +49,7 @@ Future<Uint8List> _pixels(ui.Image image) async {
   return bd!.buffer.asUint8List();
 }
 
-/// 固定种子的随机笔画：随机游走，软硬、流量、不透明度、擦除都有
+/// Random strokes from a fixed seed: random walks with varying hardness, flow, opacity and erasing.
 List<Stroke> randomStrokes(int n, {int seed = 7, String prefix = 's', double step = 30}) {
   final rnd = math.Random(seed);
   return [
@@ -114,7 +119,8 @@ void main() {
     addTearDown(ex.cache!.clear);
     final all = randomStrokes(45);
 
-    /// 带缓存渲染一次，与不带缓存的比；返回这一次往覆盖率画布上画了几笔
+    /// Renders with the cache, compares with an executor without one, and returns the number of
+    /// strokes painted onto coverage canvases.
     Future<int> step(List<Stroke> strokes, {int lod = 0}) async {
       final before = ex.debugStrokesDrawn;
       final a = await ex.render(req(docWith(strokes), lod: lod));
@@ -140,20 +146,21 @@ void main() {
     expect(await step(all.sublist(0, 24)), 24, reason: '差得多、留着的版本都更长：从头画（途中存锚点 16）');
     expect(await step(all.sublist(0, 27)), 3, reason: '重做几笔：从 24 笔接着画');
 
-    // 改了中间一笔：只重画它够得到的矩形里的
+    // One changed stroke in the middle: redraws only the strokes in the rectangle it reaches.
     final edited = [...all.sublist(0, 27)]..[10] = all[10].copyWith(hardness: 0.1);
     expect(await step(edited), 5);
-    // 换了很多笔，前面几笔也换了：没有可用的
+    // Many changed strokes, early ones among them: nothing can be reused.
     final early = [for (var i = 0; i < 27; i++) i.isEven ? all[i].copyWith(radius: 5) : all[i]];
     expect(await step(early), 27);
-    // 内容相同、对象不同的笔画（重新读进来的文档）：按指纹认得出来，不用画
+    // Equal strokes in other objects, as in a document read again, are recognized by fingerprint
+    // and not painted.
     final reloaded = [for (final s in early) s.copyWith()];
     expect(identical(reloaded.first, early.first), isFalse);
     expect(await step(reloaded), 0);
-    // 另一个 LOD（规范层不同）：不用别的层的覆盖率
+    // Another LOD has another canonical layer, whose coverage is not shared.
     expect(await step(all.sublist(0, 30), lod: 1), 30);
 
-    // 同一个矩形的版本数有上限
+    // The number of versions per rectangle is limited.
     expect(
       ex.cache!.countOf(CacheKind.coverage),
       lessThanOrEqualTo(2 * (TileCache.coverageRecent + TileCache.coverageAnchors)),
@@ -167,7 +174,8 @@ void main() {
       TileLayer.debugTileEdge = null;
       TileLayer.debugSingleTileMaxEdge = null;
     });
-    // 拉直：warp 的输入区域不是整齐的格子，相邻 tile 的区域互相重叠、合起来的外包也不规整
+    // With straighten the input regions of the warp are not aligned to a grid: those of neighboring
+    // tiles overlap and their bounding box is irregular.
     const geometry = DocumentGeometry(orient: OrientGeometry(straighten: 2));
     final strokes = randomStrokes(60, seed: 11, step: 18);
     final doc = docWith(strokes, geometry: geometry);
@@ -210,7 +218,8 @@ void main() {
     final pan = await step('平移', doc, fresh);
     expect(pan, greaterThan(0));
 
-    // 落在 V0 的一个 tile 正中的短笔画：只有这个 tile 重画；它的区域在第一次那一块里 → 只补画这一笔
+    // A short stroke in the middle of a tile of V0: only this tile is drawn again. Its region lies
+    // in the first cached region, so only the stroke is added.
     final r0 = layer.rectOf(v0.first);
     final c0 = doc.chain.toCanonical(Vec2((r0.left + r0.right) / 2, (r0.top + r0.bottom) / 2))!;
     final short = strokeOf('short', [c0, Vec2(c0.x + 3, c0.y + 2)], radius: 5);
@@ -223,14 +232,14 @@ void main() {
     expect(touched, contains(v0.first));
     expect(await step('短笔画', withShort, v0), 1, reason: '缓存的区域包住这个 tile 的区域：只补画新的一笔');
 
-    // 横穿 V1（两个旧 tile + 两个新 tile）的一笔：V1 的区域不在任何一块缓存的区域里，由两块拼起来、
-    // 补画中间没盖住的条带，再画这一笔
+    // A stroke across V1 (two old tiles + two new ones): no cached region contains that of V1, so
+    // it is assembled from two, the uncovered strip in between is painted, then the stroke.
     final r1 = layer.rectOf(v1.first), r2 = layer.rectOf(v1.last);
     final a = doc.chain.toCanonical(Vec2(r1.left + 10.0, (r1.top + r2.bottom) / 2))!;
     final b = doc.chain.toCanonical(Vec2(r2.right - 10.0, (r1.top + r2.bottom) / 2))!;
     final cross = strokeOf('cross', [a, Vec2((a.x + b.x) / 2, (a.y + b.y) / 2 + 4), b], radius: 6);
     final withCross = docWith([...strokes, cross], geometry: geometry);
-    // 对照：不带缓存时 V1 这一块要画多少笔
+    // For comparison: the strokes V1 needs without a cache.
     final plain = DocRenderExecutor(shaders);
     await tiles(plain, withCross, v1);
     final scratch = plain.debugStrokesDrawn;
@@ -240,9 +249,9 @@ void main() {
     // ignore: avoid_print
     print('跨新旧区域的一笔：画了 $drawn 笔（从头画 $scratch 笔；冷 $cold，平移 $pan）');
 
-    // 撤销这一笔：tile 都渲染过，直接命中
+    // Undo the stroke: all tiles were rendered before and hit.
     expect(await step('撤销', doc, v1), 0);
-    // 再画同样的一笔：结果还在
+    // Paint the same stroke again: the results are still there.
     expect(await step('重做', withCross, v1), 0);
   }, timeout: const Timeout(Duration(minutes: 10)));
 
@@ -252,9 +261,9 @@ void main() {
     addTearDown(ex.cache!.clear);
     for (final (doc, drawn) in [
       (docWith(strokes.sublist(0, 19)), 19),
-      (docWith(strokes), 1), // 画一笔
-      (docWith(strokes.sublist(0, 19)), 0), // 撤销：这个状态渲染过
-      (docWith(strokes.sublist(0, 17)), 1), // 再撤销两步（没渲染过）：从锚点 16 补画
+      (docWith(strokes), 1), // one stroke
+      (docWith(strokes.sublist(0, 19)), 0), // undo to a state that was rendered
+      (docWith(strokes.sublist(0, 17)), 1), // two more undos to a state never rendered: continues from anchor 16
     ]) {
       final before = ex.debugStrokesDrawn;
       final a = await ex.render(req(doc));
@@ -288,7 +297,8 @@ void main() {
       before.locals.single.components.single as BrushComponent,
     );
 
-    /// 缓存里这个组件画了新的那一笔的各块：矩形 → (键, 像素, 这一块里的笔画)
+    /// The cached regions of this component that contain the new stroke: rectangle → (key, pixels,
+    /// strokes in the region).
     Future<Map<TileRect, (int, Uint8List, List<Stroke>)>> regions(TileCache cache) async {
       final out = <TileRect, (int, Uint8List, List<Stroke>)>{};
       for (final e in cache.coverageRegions(frameKey, lineage)) {
@@ -300,7 +310,7 @@ void main() {
       return out;
     }
 
-    // 带缓存：先备 24 笔的，再在同一块上补画第 25 笔
+    // With the cache: prepare 24 strokes, then add stroke 25 on the same region.
     final warm = DocRenderExecutor(shaders, cache: TileCache());
     addTearDown(warm.cache!.clear);
     await warm.prewarmCoverage(req(before), ids, local);
@@ -310,7 +320,7 @@ void main() {
     final got = await regions(warm.cache!);
     expect(got, hasLength(1), reason: '补画之后存回去的是同一块');
 
-    // 对照：另一份缓存直接备 25 笔的（从头画）
+    // For comparison: another cache prepares 25 strokes from scratch.
     final cold = DocRenderExecutor(shaders, cache: TileCache());
     addTearDown(cold.cache!.clear);
     await cold.prewarmCoverage(req(after), ids, local);
@@ -319,7 +329,7 @@ void main() {
     for (final e in got.entries) {
       expect(e.value.$1, want[e.key]!.$1, reason: '键相同');
       expect(e.value.$2, want[e.key]!.$2, reason: '像素相同');
-      // 也 ≡ 光栅化器在这一块上从头画这一块里的笔画
+      // It also matches rasterizing the strokes of this region from scratch.
       expect(e.value.$3.length, greaterThan(3), reason: '这一块里要有好几笔');
       final scratch = await raster.rasterize(frame, e.value.$3, region: e.key.toRect());
       expect(e.value.$2, await _pixels(scratch), reason: '≡ 从头光栅化');
@@ -327,8 +337,11 @@ void main() {
     }
   });
 
-  /// 缓存里先有整幅画了 [old] 的一版，再有左上角 [edge] 见方的一块多画了 [inTile]；然后整幅画到 [after] 为止。
-  /// 返回最后这一次画了几笔，结果与不带缓存的执行器比
+  /// Caches a whole-layer version with [old], then a square of side [edge] at the top left that
+  /// also has [inTile], then paints the whole layer up to [after].
+  ///
+  /// Returns the number of strokes painted by the last render, after comparing it with an executor
+  /// without a cache.
   Future<int> wholeAfterTile(int edge, List<Stroke> old, List<Stroke> inTile, Stroke after) async {
     TileLayer.debugTileEdge = edge;
     TileLayer.debugSingleTileMaxEdge = edge;
@@ -361,7 +374,8 @@ void main() {
 
   Stroke dot(String id, double x, double y) => strokeOf(id, [Vec2(x, y), Vec2(x + 20, y + 16)], radius: 6);
 
-  // 小块盖住要的一小半：剩下的太大；一大半：拼得起来，但剩下的条带里笔画多
+  // The small region covers less than half of the wanted one, so the rest is too large; or more
+  // than half, so assembling works but the strips contain many strokes.
   for (final edge in const [64, 256]) {
     test('⑨ 整幅的旧版本 + 比它新的一块（tile 边长 $edge）：从整幅的接着画，不被小块挡住', () async {
       expect(await wholeAfterTile(edge, randomStrokes(40), [dot('a', 20, 20)], dot('b', 300, 200)), 2);
@@ -408,7 +422,8 @@ void main() {
           return out;
         }
 
-        /// 那一笔是 [k] 倍大时渲染一次，与冷渲染比；返回画了几笔
+        /// Renders once with that stroke [k] times as large and compares with a cold render.
+        /// Returns the number of strokes painted.
         Future<int> step(double k, {bool transient = true}) async {
           final d = docWith([...strokes]..[at] = sized(k));
           final r = DocRenderRequest(document: d, purpose: DocPurpose.viewport, source: source, outputLod: 0, transient: transient);
@@ -419,16 +434,18 @@ void main() {
           return drawn;
         }
 
-        // 从 [from] 起，有几笔碰得到这一笔最大时够得到的矩形（只会多算）。它可以跨着两批
+        // Upper bound for the strokes from [from] on that touch the rectangle this stroke reaches
+        // at its largest. It can lie in both batches.
         final most = sized(1.5).bounds!.inflate(8);
         int near(int from) => (tiled ? 2 : 1) * strokes.skip(from).where((s) => s.bounds!.overlaps(most)).length;
 
         await step(1, transient: false);
         expect(near(0), greaterThan(12), reason: '碰得到它的笔画要够多，下面的比较才有意义');
-        // 拖起来的第一次：它前面的在那一带另存一块（比矩形大一圈），再画它和后面的
+        // First update of the drag: stores the strokes before it on a slightly larger rectangle,
+        // then paints it and the later ones.
         expect(await step(1.1), lessThan(2 * near(0)));
         for (final k in [1.2, 1.35, 1.5, 1.45]) {
-          // 变大到另存的那一块盖不住时，那一块要往外补
+          // When it outgrows the stored region, that region has to grow too.
           expect(await step(k), lessThanOrEqualTo(near(at) + 1), reason: '$k 倍');
         }
         expect(await step(1.45, transient: false), 0, reason: '松手：最后这个状态画过');
@@ -438,8 +455,8 @@ void main() {
   }
 
   test('⑤ 缓存转了几轮之后：正在画的组件的覆盖率还在（再画一笔只补画一笔），没在画的先淘汰', () async {
-    // 整层的一张图 384×256×4 = 0.375 MB；预算放得下 10 张。改一次滑块放进一张新的最终结果，`warp` 的结果和
-    // 蒙版命中、覆盖率不会被取用
+    // One whole-layer image is 384×256×4 = 0.375 MB and the budget holds 10. Every slider change
+    // stores a new final result; warp results and masks hit, and coverage is not fetched.
     const one = kW * kH * 4;
     final sa = randomStrokes(20, seed: 31, prefix: 'a'), sb = randomStrokes(20, seed: 32, prefix: 'b');
     final cache = TileCache(budgetBytes: 10 * one, availableMemory: () => null);
@@ -464,17 +481,19 @@ void main() {
       return n;
     }
 
-    // 打开：两个组件各 18 笔；给 a 画一笔（a 成为正在画的组件）
+    // Open the document with 18 strokes in each component, then paint a stroke into a, which
+    // becomes the painted component.
     expect(await drawn(two(sa.sublist(0, 18), sb.sublist(0, 18), 0)), 36);
     expect(await drawn(two(sa.sublist(0, 19), sb.sublist(0, 18), 0)), 1);
-    // 改很多次滑块：缓存转了几轮
+    // Change the slider many times, so that the cache turns over several times.
     for (var i = 1; i <= 24; i++) {
       expect(await drawn(two(sa.sublist(0, 19), sb.sublist(0, 18), i * 0.05)), 0, reason: '第 $i 次改滑块：蒙版命中');
     }
     expect(cache.evictions, greaterThan(12), reason: '缓存确实转了几轮');
-    // 再给 a 画一笔：只补画这一笔
+    // Paint another stroke into a: only this one is painted.
     expect(await drawn(two(sa, sb.sublist(0, 18), 1.2)), 1, reason: '正在画的组件的覆盖率还在');
-    // 给 b 画一笔：它的覆盖率早被淘汰了，这一次从头画（19 笔）；之后 b 是正在画的，再画一笔只补一笔
+    // Paint a stroke into b: its coverage was evicted, so this paints all 19 strokes. b is the
+    // painted component afterwards, and the next stroke paints only one.
     expect(await drawn(two(sa, sb.sublist(0, 19), 1.2)), 19, reason: '没在画的组件的覆盖率先淘汰');
     expect(await drawn(two(sa, sb, 1.2)), 1);
   }, timeout: const Timeout(Duration(minutes: 5)));
@@ -497,7 +516,7 @@ void main() {
     );
     final base = [for (final s in sets) s.sublist(0, 19)];
 
-    // 整图
+    // Whole image.
     final ex = DocRenderExecutor(shaders, cache: TileCache());
     addTearDown(ex.cache!.clear);
     (await ex.render(req(doc(base)))).dispose();
@@ -512,7 +531,7 @@ void main() {
       b.dispose();
     }
 
-    // 按 tile：整层的 tile 一起要（各个组件的区域是同一块）
+    // Tiles: request all tiles of the layer, so that the components share the same region.
     final tx = DocRenderExecutor(shaders, cache: TileCache());
     addTearDown(tx.cache!.clear);
     final layer = DocRenderExecutor.outputLayer(doc(base), DocPurpose.viewport, 0);
@@ -538,7 +557,7 @@ void main() {
       for (final id in ids) {
         expect(a[id], b[id], reason: '按 tile $i：$id');
       }
-      // 只有这一笔碰到的 tile 重画；它们合起来的区域不一定在第一次那一块里（那时是整层），所以是 1 笔
+      // Only the tiles this stroke touches are drawn again.
       expect(drawn, 1, reason: '按 tile：给第 $i 个局部调整画一笔');
     }
   }, timeout: const Timeout(Duration(minutes: 10)));
@@ -559,7 +578,9 @@ void main() {
       develop: const DevelopParams(exposure: -0.7),
       locals: [localOf('l_a', [BrushComponent(id: comp, strokes: theirs)], const {'saturation': 50})],
     );
-    // 当前文档：画笔指着的 l_a（组件 c_a）；恢复历史画面盖住大半幅，快照里的 l_a 也有一个 c_a（笔画数不同）
+    // The current document has l_a with component c_a, which the brush points at. A history restore
+    // covers most of the image, and its snapshot also has an l_a with a c_a of another stroke
+    // count.
     EditDocument doc(int n) => EditDocument(
       source: sourceOf(kW, kH),
       locals: [
@@ -603,7 +624,8 @@ void main() {
     final layer = DocRenderExecutor.outputLayer(doc(12), DocPurpose.viewport, 0);
     final ids = layer.tiles.toList();
     expect(ids.length, greaterThan(1));
-    // 画笔指着 l_a：选中时备好它的覆盖率，它成为正在画的组件
+    // The brush points at l_a: selecting it prepares its coverage and makes it the painted
+    // component.
     await ex.prewarmCoverage(req(doc(12)), ids, const NodeId('l_a'));
     expect(priorities(current), everyElement(CachePriority.pinned));
     Future<Map<TileId, Uint8List>> byTile(DocRenderExecutor e, int n) async {
@@ -625,18 +647,21 @@ void main() {
       }
     }
 
-    // 按 tile 渲染带恢复历史画面的文档（快照子图里的 c_a 是 5 笔）
+    // Render the document with history restore by tiles; c_a in the snapshot sub-graph has 5
+    // strokes.
     final first = await byTile(ex, 12);
     expectPainting('按 tile 渲染之后');
     await expectCold(first, 12);
-    // 当前的 c_a 加一笔、整层渲染：正在画的仍是它
+    // Add a stroke to the current c_a and render the whole layer: it is still the painted
+    // component.
     final whole = await ex.render(req(doc(13)));
     expectPainting('整层渲染之后');
     final cold = await DocRenderExecutor(shaders).render(req(doc(13)));
     expect(listEquals(await _pixels(whole.image), await _pixels(cold.image)), isTrue, reason: '整层 ≡ 冷渲染');
     whole.dispose();
     cold.dispose();
-    // 再按 tile 加一笔：当前的 c_a 只补画这一笔（快照的画面已经在缓存里）
+    // Add another stroke and render tiles: only this stroke is painted, since the picture of the
+    // snapshot is cached.
     final drawn = ex.debugStrokesDrawn;
     final more = await byTile(ex, 14);
     expect(ex.debugStrokesDrawn - drawn, 1, reason: '正在画的组件的覆盖率还在');

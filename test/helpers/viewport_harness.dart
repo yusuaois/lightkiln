@@ -1,5 +1,5 @@
-// 预览区调度（ViewportRenderNotifier，阶段 6 子步骤 h）的测试夹具：在 ProviderContainer 里驱动真的调度、
-// 真的执行器和 shader，只替换源图和文档两个入口。
+// Harness for the viewport scheduling tests (ViewportRenderNotifier): drives the real scheduler,
+// executor and shaders in a ProviderContainer and replaces only the source image and the document.
 
 import 'dart:typed_data';
 import 'dart:ui' as ui;
@@ -42,11 +42,14 @@ class _HasFull extends Notifier<bool> {
   void set(bool v) => state = v;
 }
 
-/// 这张图能不能渲染全尺寸（RAW：像素挂上了没有；`hiResSourceProvider` 据此给不给图）
+/// Whether the image can be rendered at full size (for a RAW, whether its pixels are attached).
+/// `hiResSourceProvider` provides an image only then.
 final _hasFullProvider = NotifierProvider<_HasFull, bool>(_HasFull.new);
 
-/// 这段时间里建了、还没有释放的图句柄（`ui.Image` 的每个句柄，clone 也算）。[traces]：记下每个句柄是在哪里建的
-/// （查泄漏时开，慢）
+/// Image handles created and not yet disposed while this listens. Every `ui.Image` handle counts,
+/// clones too.
+///
+/// `traces` records where each handle was created, which is slow; use it to find leaks.
 class LiveImages {
   final _live = Map<ui.Image, StackTrace?>.identity();
   final _prevCreate = ui.Image.onCreate, _prevDispose = ui.Image.onDispose;
@@ -62,16 +65,20 @@ class LiveImages {
 
   int get count => _live.length;
 
-  /// 等到没有活着的句柄，最多 [ms] 毫秒。按帧限量的标记各拿着一张 1×1 的图去读回，读回是不等的：后面的标记
-  /// 先读完时前面的也算完成了（`GpuPacer.debugOutstanding` 归零），可它们自己的读回、那张小图的释放还要晚一点。
-  /// 真机上常见，主机上几乎碰不到。真的泄漏等多久都不会归零
+  /// Waits up to [ms] milliseconds until no handle is alive.
+  ///
+  /// Every marker of the pacer reads back a 1×1 image without being awaited. When a later marker
+  /// completes first, the earlier ones count as done (`GpuPacer.debugOutstanding` is 0) although
+  /// their own readback and the release of the small image come a little later. A real leak never
+  /// reaches zero.
   Future<void> settle({int ms = 2000}) async {
     for (var i = 0; i < ms ~/ 5 && _live.isNotEmpty; i++) {
       await Future<void>.delayed(const Duration(milliseconds: 5));
     }
   }
 
-  /// 没有释放的句柄各是在哪里建的（[traces] 开着时）：每个句柄取调用栈里属于 app / 测试的前几帧，相同的合并计数
+  /// Lists where the live handles were created (with `traces`): the first frames of each stack that
+  /// belong to the app or the test, with equal ones counted together.
   String describe({int frames = 7}) {
     final groups = <String, int>{};
     for (final e in _live.entries) {
@@ -91,11 +98,13 @@ class LiveImages {
   }
 }
 
-/// 出一帧：调度里「帧之后再释放」的图在这里真的释放。测试里没有真的帧，手动走一遍。
+/// Runs one frame, which releases the images the scheduler keeps until after the frame. Tests have
+/// no real frames.
 ///
-/// 真机上（`LiveTestWidgetsFlutterBinding`）也是手动走：普通的 `test()` 里那个 binding 的 `framesEnabled` 是 false
-/// （`scheduleFrame()` 什么都不做），`endOfFrame` 永远等不到——第一次在手机上跑这些用例时，每一个都卡在收尾的这里
-/// 直到超时。它默认的帧策略还会跳过不在 `pump` 期间的帧（帧后的回调不执行），所以这一帧临时换成 `fullyLive`
+/// On a device (`LiveTestWidgetsFlutterBinding`) it is needed too: inside an ordinary `test()` the
+/// binding's `framesEnabled` is false, so `scheduleFrame()` does nothing and `endOfFrame` never
+/// completes. The default frame policy also skips frames outside `pump`, including their post-frame
+/// callbacks, so this frame temporarily uses `fullyLive`.
 Future<void> pumpFrame() async {
   final b = SchedulerBinding.instance;
   if (b is LiveTestWidgetsFlutterBinding) {
@@ -114,11 +123,12 @@ Future<void> pumpFrame() async {
   await Future<void>.delayed(Duration.zero);
 }
 
-/// [once]（一次渲染）不到 [minMs] 毫秒时，用 [DocRenderExecutor.debugStepDelay] 把之后的渲染拖长（每个检查点多等
-/// 一下，逐次加倍），直到它不少于 [minMs]；返回最后量到的时间。调用方在收尾时把钩子清掉。
+/// Slows down later renders with [DocRenderExecutor.debugStepDelay] when [once] (one render) takes
+/// less than [minMs] milliseconds, doubling the delay per checkpoint until it takes at least that
+/// long. Returns the last measured time. The caller clears the hook at the end.
 ///
-/// 「上一笔还没渲染完就来下一笔」这类用例靠渲染持续的时间把修改落在渲染中途：主机的软件光栅化要几百毫秒，
-/// 手机 50–120 ms，Windows 的 GPU 上只有二三十毫秒——间隔取它的几分之一时已经小于定时器的精度
+/// Tests that make an edit while a render is running rely on its duration. On a GPU a render can be
+/// so short that a fraction of it is below the timer resolution.
 Future<int> slowRendersTo(int minMs, Future<void> Function() once) async {
   Future<int> time() async {
     final sw = Stopwatch()..start();
@@ -139,17 +149,23 @@ Future<Uint8List> pixelsOf(ui.Image image) async {
   return bd!.buffer.asUint8List();
 }
 
-/// 一个预览区：源图、显示尺寸、预览边长固定，文档、缩放、平移由测试给
+/// A viewport with a fixed source image, display size and preview edge. The test supplies document,
+/// zoom and pan.
 class ViewportHarness {
   final ProviderContainer container;
 
-  /// 画面按 BoxFit.contain 缩放后的显示尺寸（逻辑像素）；视口同样大
+  /// Display size of the picture after BoxFit.contain, in logical pixels. The viewport has the same
+  /// size.
   final Size display;
 
   ViewportHarness._(this.container, this.display);
 
-  /// [image] 是全尺寸的标准图（也是 tile 的源图）。[idleEdge] / [draggingEdge]：预览边长；[matchScreen]：基层
-  /// 要不要按屏幕补。[attach] = 主预览在画面上（画基层）。[overrides]：另外要换掉的 provider（排在夹具自己的后面）
+  /// Creates a viewport.
+  ///
+  /// [image] is a full-size standard image and also the source of the tiles. [idleEdge] and
+  /// [draggingEdge] are the preview edges, [matchScreen] tells whether the base is raised to the
+  /// screen resolution, and [attach] whether the main preview is shown, so that the base is drawn.
+  /// [overrides] are additional provider overrides, applied after the harness's own.
   static Future<ViewportHarness> create({
     required ui.Image image,
     required Size display,
@@ -191,18 +207,21 @@ class ViewportHarness {
   void setDoc(EditDocument d) => container.read(_docProvider.notifier).set(d);
   void setImage(ui.Image i) => container.read(_imageProvider.notifier).set(i);
 
-  /// 全尺寸的像素到了没有（像 RAW 那样：[image] 是金字塔的一层，像素由测试挂到它上面，`SourcePixels.attach`）。
-  /// 建的时候给 `fullSource: false`，挂上像素之后叫这个
+  /// Sets whether the full-size pixels have arrived, as for a RAW: [image] is a pyramid level and
+  /// the test attaches the pixels to it with `SourcePixels.attach`. Create the harness with
+  /// `fullSource: false` and call this after attaching them.
   void setFullSource(bool v) => container.read(_hasFullProvider.notifier).set(v);
   void setDragging(bool v) => container.read(isUserDraggingSliderProvider.notifier).set(v);
 
-  /// 缩放到 [zoom]，画面上 [center]（相对整幅，0..1）那一点在视口正中
+  /// Zooms to [zoom] with the point [center] of the picture (0..1 of the whole) in the middle of
+  /// the viewport.
   void view(double zoom, [Offset center = const Offset(0.5, 0.5)]) {
     container.read(viewportTransformProvider.notifier).set(_matrix(zoom, center));
     container.read(zoomScaleProvider.notifier).set(zoom);
   }
 
-  /// InteractiveViewer 的 child → viewport 变换：先缩放再平移，让 center 落在视口中心
+  /// The child → viewport transform of InteractiveViewer: scale, then translate so that center is
+  /// in the middle.
   Matrix4 _matrix(double zoom, Offset center) {
     final cx = center.dx * display.width, cy = center.dy * display.height;
     return Matrix4.identity()
@@ -210,7 +229,7 @@ class ViewportHarness {
       ..scaleByDouble(zoom, zoom, 1, 1);
   }
 
-  /// 文档 [d] 在缩放 [zoom] 下显示用的输出 LOD（不考虑基层）
+  /// Output LOD used to display [d] at [zoom], regardless of the base.
   int displayLod(EditDocument d, double zoom) {
     final out = d.chain.outputSize;
     return ViewTransform(
@@ -219,10 +238,11 @@ class ViewportHarness {
     ).displayLod(zoom: zoom, dpr: dpr);
   }
 
-  /// 这一刻视口里看得见的 tile（层 [lod]）
+  /// Tiles of level [lod] visible in the viewport now.
   List<TileId> visible(EditDocument d, int lod) => _visible(d, lod, container.read(viewportTransformProvider));
 
-  /// 缩放到 [zoom]、[center] 在视口正中时看得见的 tile（层 [lod]）；不动视口
+  /// Tiles of level [lod] that would be visible at [zoom] with [center] in the middle. Does not
+  /// move the viewport.
   List<TileId> visibleAt(EditDocument d, int lod, double zoom, [Offset center = const Offset(0.5, 0.5)]) =>
       _visible(d, lod, _matrix(zoom, center));
 
@@ -237,8 +257,11 @@ class ViewportHarness {
     );
   }
 
-  /// 全部静止：调度没有在画、没有在等的工作，调度器里没有任务，执行器没有没结束的渲染，而且这样持续了
-  /// [stableMs]。超时就失败。[stroking]：一笔正在涂抹中（它从落笔到晋升完一直登记在调度器里：那一个任务不算）
+  /// Waits until everything is at rest for [stableMs]: the viewport renders nothing and has no work
+  /// waiting, the scheduler has no task and the executor no unfinished render. Fails on a timeout.
+  ///
+  /// Pass [stroking] while a stroke is being painted: the stroke's own task, registered in the
+  /// scheduler from pointer down until its promotion is done, is then not counted.
   Future<void> quiet({int stableMs = 200, int timeoutMs = 120000, String what = '', bool stroking = false}) async {
     final sw = Stopwatch()..start();
     var since = -1;
@@ -261,7 +284,8 @@ class ViewportHarness {
           '调度器：${scheduler.debugDescribe}）',
         );
       }
-      // 迟迟静止不下来：每 5 秒说一次卡在哪（真机上用例级的超时先到，看不到上面那条失败信息）
+      // Report every 5 seconds what it is waiting for: on a device the test's own timeout comes
+      // first and hides the message above.
       if (sw.elapsedMilliseconds >= nextReport) {
         nextReport += 5000;
         debugPrint(
@@ -273,7 +297,7 @@ class ViewportHarness {
     }
   }
 
-  /// 不带缓存的冷渲染：整图
+  /// Cold render of the whole image, without the cache.
   Future<Uint8List> coldWhole(EditDocument d, int lod, {bool transient = false}) async {
     final r = await DocRenderExecutor(shaders).render(
       DocRenderRequest(
@@ -291,8 +315,11 @@ class ViewportHarness {
     }
   }
 
-  /// 不带缓存的冷渲染：局部调整 [local] 的蒙版（蒙版提示的那一张），输出 LOD [lod]。[transient]：按拖动中的请求
-  /// （整图的蒙版提示拖动中这样画；带降噪、明亮度范围时像素不同）
+  /// Cold render of the mask of [local] (the image behind the mask hint) at output LOD [lod],
+  /// without the cache.
+  ///
+  /// [transient] renders it like the whole-image mask hint during a drag. Pixels then differ with
+  /// denoise or a luminance range.
   Future<Uint8List> coldMask(EditDocument d, NodeId local, int lod, {bool transient = false}) async {
     final r = await DocRenderExecutor(shaders).render(
       DocRenderRequest(
@@ -311,7 +338,7 @@ class ViewportHarness {
     }
   }
 
-  /// 不带缓存的冷渲染：局部调整 [local] 的蒙版的若干 tile（输出 LOD [lod]）
+  /// Cold render of mask tiles of [local] at output LOD [lod], without the cache.
   Future<Map<TileId, Uint8List>> coldMaskTiles(EditDocument d, NodeId local, int lod, Iterable<TileId> ids) async {
     final images = <TileId, ui.Image>{};
     await DocRenderExecutor(shaders).renderTiles(
@@ -333,10 +360,15 @@ class ViewportHarness {
     return out;
   }
 
-  /// 画面上的蒙版提示（7d：视口出的）是不是 [d] 里局部调整 [local] 的蒙版，逐位与冷渲染比较：要 tile、画面上显示的又是
-  /// 蒙版 tile 时，比视口里各个 tile 现在显示的那一张（涂抹中的盖住原来的）；否则比整图那一张（`maskBaseLodFor`，涂抹中的
-  /// 代替它）——适应窗口时，和放大着而蒙版提示只按整图显示时（7d 第二个会话：拖动中改到了蒙版、这一笔蒙版那一侧的会话按
-  /// 整图），后一种还核对这时没有蒙版 tile 在显示。[via]：要求是哪一种（`'tiles'` / `'whole'`；不给时按画面上的）
+  /// Expects the mask hint on screen to equal the cold render of the mask of [local] in [d], bit
+  /// for bit.
+  ///
+  /// When the view wants tiles and mask tiles are shown, this compares what each visible tile shows
+  /// now, where the image of a live stroke covers the tile. Otherwise it compares the whole mask
+  /// image at `maskBaseLodFor`, which a live stroke's image replaces, and checks that no mask tile
+  /// is shown. The latter applies to the fit view, and to a zoomed-in view while the mask hint is
+  /// shown only as a whole image. [via] requires one of the two (`'tiles'` / `'whole'`); without
+  /// it, the screen decides.
   Future<void> expectMaskShows(EditDocument d, NodeId local, String where, {String? via}) async {
     final st = state;
     expect(st.maskLocal, local, reason: '$where：显示的不是 ${local.value} 的蒙版提示');
@@ -363,7 +395,8 @@ class ViewportHarness {
     }
   }
 
-  /// 不带缓存的冷渲染：若干 tile。[transient]：按拖滑块途中的请求（带降噪时像素不同）
+  /// Cold render of tiles, without the cache. [transient] renders them like a slider drag, which
+  /// changes the pixels when the document denoises.
   Future<Map<TileId, Uint8List>> coldTiles(
     EditDocument d,
     int lod,
@@ -390,7 +423,8 @@ class ViewportHarness {
     return out;
   }
 
-  /// 画面（基层 + 可见的 tile）是不是当前文档的内容，逐位与冷渲染比较。要先 [quiet]。[where] 写进失败信息
+  /// Expects the screen (base and visible tiles) to equal the cold render of the current document,
+  /// bit for bit. Call [quiet] first. [where] goes into the failure message.
   Future<void> expectShowsCurrent(String where) async {
     final d = doc!;
     final st = state;
@@ -406,8 +440,9 @@ class ViewportHarness {
     if (!_same(base, coldBase)) fail('$where：基层（LOD $baseLod）与冷渲染不同');
     final zoom = container.read(zoomScaleProvider);
     final lod = displayLod(d, zoom);
-    if (lod >= baseLod) return; // 基层够用：tile 可以还留着（宽限期），不看
-    // 全尺寸还渲染不了（RAW 的像素没有到，`fullSource: false`）：放大了也只有基层
+    if (lod >= baseLod) return; // The base is fine enough. Tiles may linger for the grace period; ignore them.
+    // Without full-size pixels (a RAW whose pixels have not arrived, `fullSource: false`) there is
+    // only the base, also when zoomed in.
     if (container.read(hiResSourceProvider) == null) {
       expect(st.tiles, isEmpty, reason: '$where：全尺寸的像素还没有到，不该有 tile');
       return;
@@ -422,7 +457,7 @@ class ViewportHarness {
     }
   }
 
-  /// 走帧，直到实时会话把交上去的点都算进画面（阶段 7b：会话每帧开始时算一次）
+  /// Runs frames until the live session has drawn every point handed to it.
   Future<void> liveFrame({int timeoutMs = 60000}) async {
     final sw = Stopwatch()..start();
     do {
@@ -431,8 +466,11 @@ class ViewportHarness {
     } while (!notifier.debugLiveSettled);
   }
 
-  /// 涂抹中的画面是不是 [d]（落笔前的文档放进这一笔到目前为止的那一段）的内容，逐位与冷渲染比较：要 tile 时是视口里
-  /// 各个 tile 现在显示的那一张（实时的盖住原来的），否则是基层（实时的那一张代替它）
+  /// Expects the screen while painting to equal the cold render of [d], the document before the
+  /// stroke plus the part of the stroke so far, bit for bit.
+  ///
+  /// Compares what each visible tile shows now (the live image covers the old one) when the view
+  /// wants tiles, otherwise the base (replaced by the live image).
   Future<void> expectLiveShows(EditDocument d, String where) async {
     final st = state;
     final baseLod = notifier.baseLodFor(d, dragging: false);
@@ -452,7 +490,7 @@ class ViewportHarness {
     }
   }
 
-  /// 两份像素逐位相同
+  /// Whether two pixel buffers are bit-identical.
   static bool samePixels(Uint8List a, Uint8List b) => _same(a, b);
 
   static bool _same(Uint8List a, Uint8List b) {
@@ -465,8 +503,9 @@ class ViewportHarness {
 
   bool _gone = false;
 
-  /// 收场：卸下基层、释放 container（调度、缓存跟着释放），把「帧之后再释放」的图放掉，等节流器的标记收完。
-  /// 可以重复调用
+  /// Detaches the base, disposes the container (and with it the scheduler and the cache), releases
+  /// the images kept until after the frame and waits for the pacer's markers. May be called more
+  /// than once.
   Future<void> dispose() async {
     if (_gone) return;
     _gone = true;

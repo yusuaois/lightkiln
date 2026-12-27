@@ -1,4 +1,5 @@
-// 真的开发页上做到一半来了新照片、换了照片：画着的一笔留在这一张上，裁剪不会写到别的照片上
+// A new photo or a change of the photo in the middle of work on the real develop screen. The stroke
+// being painted stays on this photo, and the crop is not written to another one.
 import 'dart:async';
 import 'dart:io';
 
@@ -28,7 +29,7 @@ class _Viewport extends FakeViewport {
 }
 
 void main() {
-  /// 相机来了一张：等它进列表，不等它切过去
+  /// The camera sends a photo. Waits until it is in the list, not until it is shown.
   Future<String> arrive(DevelopHarness h) async {
     final path = p.join(p.dirname(h.a), 'new.jpg');
     final shots = h.c.read(shotsNotifierProvider.notifier);

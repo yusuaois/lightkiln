@@ -1,62 +1,38 @@
-// M2：迁移视觉对比（§3.2.9 ④、§3.2.6 5b 验收）
+// Visual comparison of migrated documents. The v1 fixtures (test/fixtures/sidecar_v1/) are migrated
+// to v2 documents, rendered with DocRenderExecutor (viewport, output LOD 0) and compared with
+// golden images of the v1 renderer. That renderer is gone, so the values that the checks need from
+// variant renders (differences, coverage, centroids, strength) are stored in
+// test/fixtures/sidecar_v1/m2_reference/ (m2_reference.dart).
 //
-// 28 个 v1 fixtures（test/fixtures/sidecar_v1/）迁移成 v2 文档，用新管线（DocRenderExecutor，viewport，
-// 输出 LOD 0）渲染，对比 S8 用旧渲染器生成的黄金样本。旧渲染器已删除（§3.5.17）：v1 一侧除了黄金样本，
-// 判据要用的量（v1 的变体渲染里量出来的差值、覆盖率、质心、强度）在删除前用旧渲染器一次算好，存在
-// test/fixtures/sidecar_v1/m2_reference/（m2_reference.dart），算法与以前逐项相同。判据按内容分类：
+// Checks by content:
+// - Global and geometry: mean ΔE00 ≤ 0.5 outside the edited areas (pixels changed by the items
+//   below, dilated by 3 px).
+// - Local brush, gradients, SAM raster: replace the effect with exposure +3, take the difference Δ
+//   from the render without it and divide by the Δ of full coverage to get the coverage c. Pixels
+//   with a small Δ or clipped highlights do not count. IoU of {c > 0.5} ≥ 0.98. A fixed threshold
+//   on Δ would not work: for soft strokes with low opacity it falls on a flat part of the profile,
+//   where ±1 moves the edge by several pixels.
+// - Clone, heal, spot heal: with random noise as the source and every stroke rendered alone, the
+//   centroids of the changed pixels differ by at most 1 px. Strokes cut by the crop frame are
+//   measured without it.
+// - Dodge / burn / sponge (migrated to local adjustments): IoU of the areas ≥ 0.9, and the peak
+//   perceptual strength (|ΔL*| / |ΔC*|) at the calibration point is not above v1.
 //
-// - 全局与几何：编辑区域（下面几类改动过的像素，膨胀 3 px）之外 ΔE00 均值 ≤ 0.5。
-// - 局部画笔、渐变、SAM 栅格：把 v1 的局部调整换成 exposure +3，与去掉它们的结果做差得到 Δ，
-//   再除以「同一个局部调整全覆盖时的 Δ」还原出覆盖率 c（Δ 太小、高光被钳住的像素不参与），
-//   {c > 0.5} 的 IoU ≥ 0.98。直接对 Δ 取固定阈值是病态的：低不透明度的软笔画在亮处的 Δ 只有几十，
-//   阈值落在剖面平坦的地方，±1 的差就让边界移动好几个像素。
-// - 仿制、修复、污点修复：「dab 质心」按笔画的落点（足迹）比，与内容无关：源图换成随机噪声纹理，
-//   每一笔单独渲染（v1 一笔 = createdAt 相同的连续 marks），比较改动过的像素的质心，误差 ≤ 1 px。
-//   被裁剪框切掉的笔画在去掉裁剪框的几何里量（露出的细片的质心是病态的）。
-// - 减淡 / 加深 / 海绵（迁移成局部调整，D4 封顶）：「预期变化」。作用区域 = 笔刷足迹：v1 的每一组
-//   （同一种模式 / 范围 / 强度）与重叠最多的 v2 预设局部调整配对，比覆盖率 {c > 0.5} 的 IoU ≥ 0.9
-//   （v1 的覆盖率在平坦源图上由线性的效果还原，v2 读只含画笔组件的 maskView，见用例里的说明）；
-//   强度在迁移换算的标定点上（减淡 / 加深：sRGB 0.5 中灰；海绵：饱和度 0.5）按感知量（|ΔL*| / |ΔC*|）的
-//   峰值不超过 v1。
+// Differences that are expected:
+// - Defects of the v1 renderer that v2 must not show: colored patches from heal (95th percentile of
+//   the Lab (a*, b*) distance to the colors around ≤ 15) and radial streaks from spot heal (at most
+//   4 dark minima on a circle). The golden images themselves fail both checks (last test).
+// - Auto Mask: v2 has only the color gate, so the rim differs. IoU ≥ 0.85, recall ≥ 0.95.
+// - Grain: with a crop the noise field is on global output coordinates, so compare colors without
+//   grain, and the grain strength as a ratio in [0.9, 1.35].
+// - Corrected develop formulas (HSL weights, tone curve) change the global color. For fixtures that
+//   use them (_auditChanges, from the document parameters) the color difference is only reported,
+//   and the IoU limit is 0.96, because the base of the measurement changes too.
+// - Lens vignetting is corrected in linear light. Both sides are compared without it
+//   (removeEncodedVignette), so the geometry fixtures keep the global check.
 //
-// 预期不同（S8 记下的旧渲染器缺陷，新管线不复现，§3.5.10「对 5a」第 2 条）：
-// - G1 修复画笔的红 / 青伪色：修复区域里每个改动过的像素，在 Lab 的 (a*, b*) 平面上离「周围一圈
-//   出现过的颜色」的距离，95% 分位 ≤ 15（§3.5.16）。原判据 ≤ 12 是按 5b 的「颜色只来自目标周围」
-//   定的；现在修复按 PS 式把源的纹理（含颜色）带过来，本来就会出现周围没有的颜色，只是色度偏差
-//   限幅到 k = 0.03（heal.frag）。旧渲染器的整块伪色 35.2 仍然远超这个判据（见最后一个用例）；
-// - G2 污点修复的放射状条纹：单击的污点，在半径 0.6r 的圆上数暗的局部极小（比中位数暗 8 以上），
-//   不超过 4 个（网格交叉处最多 4 条线穿过）；
-// - pixel_history_no_snapshot：v1 与 v2 都不生效（快照缺失），按全局判据比较。
-// 两个判据对黄金样本本身都不成立（最后一个用例），说明它们确实能发现这两种缺陷。
-//
-// 另外两项行为变化也按预期不同处理：
-// - autoMask：v1 按颜色收边之后再做导向滤波，v2 只有颜色门，边上那一圈不同：IoU ≥ 0.85，而且 v1 的覆盖区域
-//   绝大部分在 v2 里（召回 ≥ 0.95）；
-// - 颗粒：不裁剪时两边的噪声在同一组 L0 坐标上生成，按全局判据比较（算法相同）；裁剪后噪声场挪到
-//   输出 L0 全局坐标上（§3.1.6），逐像素不可比：关掉颗粒后按全局判据比较，颗粒强度（高通标准差）
-//   比值在 [0.9, 1.35]（旧管线的裁剪 pass 用三次卷积，把颗粒柔化了约 20%，新管线没有这一步）。
-//   前两项要逐像素比 v1 的整张变体渲染，没法用数值表达：这两张图作为例外存在 m2_reference/
-//   （global_grain_uncropped_v1.png、global_grain_no_grain_v1.png，§3.5.18）。
-//
-// shader 审计（阶段 6 之前）修掉的调色错误会改变用到这些参数的 fixture 的颜色。按决定不加处理版本
-// （docs/plan/03-architecture.md 的决策记录）：这类 fixture 的全局色差判据改为「预期变化」（只记录，
-// 不判），修饰足迹、减淡 / 海绵作用区域等位置、范围、几何类判据不变。局部覆盖图 IoU 例外，放宽到
-// ≥ 0.96（其余 fixture 仍是 0.98）：上面的量法靠「两边底图相同」把 Δ 还原成覆盖率，全局影调一变，
-// 底图和 Δ 的分母都跟着变，IoU 会掉一点（everything：0.975）；0.96 仍能抓到明显的错位。哪些 fixture 受影响
-// 由文档参数推出（_auditChanges），不按「谁失败了」来列：
-// - E1：HSL 的三项调整按饱和度加权（灰色、低饱和像素不再被 HSL 改动）；
-// - E2 / E3 / Q3 / Q4：全局对比度、高光、阴影、白色、黑色合成一条单调影调曲线（黑色同时改为 Lightroom
-//   方向，v1 迁移时取反）。局部调整的影调五项也换成同一条曲线，但只作用在局部调整的覆盖区域里，
-//   那里本来就不比全局色差（编辑区域）。
-// 锐化、降噪的改写（Q7 / Q8，阶段 6 子步骤 e：分离的高斯、只锐化亮度、晕边限制；颜色在低分辨率上求、明度核按 L0）
-// 也改变观感，但只改高频：全局色差照常判（≤ 0.5），报告里注明（_detailChanges）。global_detail 0.083 → 0.268。
-// 镜头暗角（E4：补偿从 sRGB 编码值挪到线性光里）不算「预期变化」：旧的暗角是编码值上的乘法，与
-// 之后编码值上的重采样可以交换，黄金样本乘回暗角多项式就是旧渲染器关掉暗角的结果
-// （removeEncodedVignette）；新管线同样关掉暗角渲染一次，两边照常比全局色差。这样几何类 fixture
-// （geom_lens_barrel_keystone 等）仍然由全局判据守住几何；暗角本身由 vignette_linear_test.dart 守。
-//
-// 设置环境变量 E4PIX_M2_ONLY=<名字,名字> 时只跑这几个 fixture；E4PIX_M2_OUT=<目录> 时把每个 fixture 的
-// 「黄金样本 | 新管线 | 差异 ×4」写成 PNG，供人工查看。
+// E4PIX_M2_ONLY=<name,name> runs only these fixtures. E4PIX_M2_OUT=<directory> writes a PNG "golden
+// | new | difference ×4" for each fixture.
 
 import 'dart:io';
 import 'dart:math' as math;
@@ -84,10 +60,12 @@ import '../../helpers/render_helpers.dart';
 import '../../helpers/sidecar_v2_helpers.dart';
 import '../../helpers/vignette_reference.dart';
 
-/// G1 伪色判据（95% 分位，Lab (a*, b*) 距离）。12 → 15：§3.5.16，PS 式修复本来就会带入源的颜色
+/// Limit for colored patches from heal: 95th percentile of the Lab (a*, b*) distance. Heal
+/// transfers color from the source, so some distance is normal.
 const double _g1Limit = 15;
 
-/// shader 审计修掉的、会改变 [doc] 全局颜色的错误（见文件头）；非空时全局色差只记录不判
+/// Corrected develop formulas that change the global color of [doc] (see the file header). Unless
+/// empty, the global color difference is reported and not checked.
 List<String> _auditChanges(EditDocument doc) {
   final d = doc.develop;
   return [
@@ -97,7 +75,8 @@ List<String> _auditChanges(EditDocument doc) {
   ];
 }
 
-/// 锐化 / 降噪的改写（Q7 / Q8）：观感会变但只改高频，全局色差照常判，报告里注明
+/// Changes of sharpen and denoise that affect only high frequencies: the global color difference is
+/// still checked, and the report mentions them.
 List<String> _detailChanges(EditDocument doc) {
   final d = doc.develop;
   return [
@@ -106,7 +85,8 @@ List<String> _detailChanges(EditDocument doc) {
   ];
 }
 
-/// 窗口 [rect]（x0, y0, x1, y1）里的掩码铺回 [w]×[h] 的全图（窗口外为 false）
+/// Puts a mask inside the window [rect] (x0, y0, x1, y1) back into the full image of [w]×[h], false
+/// outside the window.
 List<bool> _uncrop(List<bool> m, List<double> rect, int w, int h) {
   final x0 = rect[0].toInt(), y0 = rect[1].toInt(), x1 = rect[2].toInt(), y1 = rect[3].toInt();
   final out = List<bool>.filled(w * h, false);
@@ -143,8 +123,8 @@ void main() {
   });
 
   Future<Rgba8> renderV2(EditDocument doc, {ui.Image? src}) async {
-    // v1 迁移来的污点修复没有源点，渲染里是跳过的（阶段 7c 起渲染不再现搜）：先搜出来（界面上由 SpotHealResolver
-    // 做、写回文档；导出自己先解析），画的是解析之后的文档
+    // Spot heals migrated from v1 have no source yet and would be skipped. Search them first, as
+    // SpotHealResolver does in the UI and export does itself, and draw the resolved document.
     final resolved = await DocRenderExecutor(shaders).resolvePendingSpotHeals(
       doc,
       CanonicalSource(src ?? source, kFixtureSource),
@@ -163,7 +143,8 @@ void main() {
     return out;
   }
 
-  // E4PIX_M2_ONLY=<名字,名字>：只跑这几个 fixture（Windows 上 flutter.bat 经 cmd 转发，--name 的正则不能用 |）
+  // E4PIX_M2_ONLY=<name,name> runs only these fixtures. On Windows flutter.bat goes through cmd,
+  // where a --name regex cannot use |.
   final only = Platform.environment['E4PIX_M2_ONLY']?.split(',').toSet();
   for (final name in v1FixtureNames()) {
     if (only != null && !only.contains(name)) continue;
@@ -185,21 +166,22 @@ void main() {
       List<bool>? edited;
       void addEdited(List<bool> m) => edited = edited == null ? m : union(edited!, m);
 
-      // ── 局部画笔、渐变、SAM：还原覆盖率后 {c > 0.5} 的 IoU ──
+      // ---- Local brush, gradients, SAM: IoU of {c > 0.5} after recovering the coverage ----
       final v1Locals = m2V1Locals(v1);
       final v2Locals = [
         for (final l in doc.locals)
           if (!l.isPlaceholder && l.presetId == null) l,
       ];
       if (v1Locals.isNotEmpty) {
-        // 只看局部调整：两边都去掉像素画笔（修复、减淡等的算法本来就不同，会改变 Δ 的分母）。
-        // v1：局部调整换成 +3 EV 与去掉局部调整的差值 d1（参考数据）
+        // Only local adjustments: remove the pixel brushes on both sides, since heal, dodge and
+        // others use different algorithms and would change the denominator of Δ. For v1, the
+        // difference d1 between +3 EV and no local adjustments comes from the reference data.
         final plus3v2 = ParamsEffect(LocalParamValues(const {'exposure': 3.0}));
         final docBare = doc.copyWith(retouch: RetouchStack.empty, locals: v2Locals);
         final d1 = ref.u8('local.d1');
         final a2 = await renderV2(docBare.copyWith(locals: [for (final l in v2Locals) l.copyWith(effect: plus3v2)]));
         final b2 = await renderV2(docBare.copyWith(locals: const []));
-        // 全覆盖：一个半径很大的硬笔画
+        // Full coverage: a hard stroke with a very large radius.
         final full = await renderV2(
           docBare.copyWith(
             locals: [
@@ -224,7 +206,9 @@ void main() {
           ),
         );
         final d2 = maxDelta(a2, b2), df = maxDelta(full, b2);
-        // 还原覆盖率要求两边的底图相同：重采样不同的细线、纹理（底图差 > 6，参考数据）不参与
+        // Recovering the coverage needs the same base on both sides, so thin lines and textures
+        // that are resampled differently (base differs by more than 6, from the reference data) do
+        // not count.
         final baseMismatch = ref.mask('local.baseMismatch');
         final valid = [for (var i = 0; i < df.length; i++) df[i] >= 24 && !baseMismatch[i]];
         final m1 = [for (var i = 0; i < d1.length; i++) valid[i] && d1[i] > 0.5 * df[i]];
@@ -236,7 +220,8 @@ void main() {
           check(r, greaterThanOrEqualTo(0.95), reason: '$name：召回 $r');
         }
         final u = iou(m1, m2, w, h, valid: valid);
-        // 自动蒙版、全局颜色属于「预期变化」的 fixture 放宽（见文件头）
+        // Looser for Auto Mask and for fixtures whose global color is expected to change (see the
+        // file header).
         final limit = autoMask ? 0.85 : (_auditChanges(doc).isEmpty ? 0.98 : 0.96);
         report.add('局部覆盖图 IoU ${u.toStringAsFixed(4)}（阈值 $limit）');
         check(u, greaterThanOrEqualTo(limit), reason: '$name：局部覆盖图 IoU $u < $limit');
@@ -245,11 +230,12 @@ void main() {
         check(ref.has('local'), isFalse, reason: '$name：参考数据里有局部调整，fixture 里没有（参考数据过期）');
       }
 
-      // ── 仿制、修复、污点修复：噪声源图上的逐笔足迹质心；G1 ──
+      // ---- Clone, heal, spot heal: footprint centroid of every stroke on a noise source, and colored patches ----
       final hasRetouch = m2RetouchIds.any((id) => (v1.brushMarks[id] ?? const []).isNotEmpty);
       if (hasRetouch) {
-        // 逐笔（顺序规则见 m2V1RetouchStrokes）：每一笔单独渲染（其余像素画笔、减淡等局部调整都
-        // 去掉），在噪声源图上取足迹。v1 的足迹质心、仿制 / 修复的足迹覆盖率来自参考数据
+        // Renders every stroke alone, without other pixel brushes and local adjustments, and takes
+        // its footprint on the noise source. See m2V1RetouchStrokes for the order. The v1 centroids
+        // and the coverage of clone / heal footprints come from the reference data.
         final v1Strokes = m2V1RetouchStrokes(v1);
         final v2Strokes = m2V2RetouchStrokes(doc);
         check(
@@ -268,9 +254,9 @@ void main() {
         for (var i = 0; i < math.min(v1Strokes.length, v2Strokes.length); i++) {
           final (id, _) = v1Strokes[i];
           final (layer, s) = v2Strokes[i];
-          if (id == 'history_brush') continue; // 快照缺失，两边都不生效
+          if (id == 'history_brush') continue; // The snapshot is missing, so neither side has an effect.
           final sel = m2StrokeView(views, s.stroke);
-          if (sel.outside) continue; // 落在输出画面外的笔画
+          if (sel.outside) continue; // Stroke outside the output.
           final view = sel.view;
           if (view == null) {
             clipped++;
@@ -313,10 +299,13 @@ void main() {
                 '${s.toolId} n=${c1.n}/${c2.n}，v1 (${c1.x.toStringAsFixed(1)}, ${c1.y.toStringAsFixed(1)}) / v2 (${c2.x.toStringAsFixed(1)}, ${c2.y.toStringAsFixed(1)})';
           }
 
-          // 宽度（§3.5.13 第 5 条）：仿制 / 修复的足迹覆盖率 {c > 0.5} 的 IoU 和面积比。两边都按仿制
-          // 渲染：修复的颜色来源不同，但每个像素被改动的权重（v1 逐 mark 累积的 1 − ∏(1 − gᵢ)、v2 光栅化的
-          // 覆盖率）与仿制相同。噪声源图上 c = ⟨A − T, S − T⟩ / |S − T|²：T 不画这一笔，A 按仿制画这一笔，
-          // S 是同一笔半径 ×2、硬边时的结果（足迹里每个像素都换成了源）；|S − T| 太小的像素不参与
+          // Width: IoU and area ratio of the clone / heal footprints {c > 0.5}. Both sides are
+          // rendered as clone. Heal takes its color elsewhere, but the weight of each changed pixel
+          // (1 − ∏(1 − gᵢ) accumulated per mark in v1, rasterized coverage in v2) is the same. On
+          // the noise source c = ⟨A − T, S − T⟩ / |S − T|², where T is without the stroke, A has
+          // the stroke as clone, and S has the same stroke with twice the radius and a hard edge,
+          // so every pixel of the footprint shows the source. Pixels with a small |S − T| do not
+          // count.
           if (id == 'spot_removal' || id == 'healing') {
             Future<Rgba8> v2Clone(Stroke st) => renderV2(
               v2Doc.copyWith(
@@ -375,7 +364,7 @@ void main() {
           check(maxArea, lessThanOrEqualTo(1.1), reason: '$name：仿制 / 修复足迹面积比 $maxArea');
         }
 
-        // G1：在真实内容上看修复区域的颜色
+        // Colored patches: look at the colors of healed areas on real content.
         final r2 = await renderV2(doc.copyWith(retouch: RetouchStack.empty));
         final changed = threshold(maxDelta(mine, r2), 6);
         var worstFc = 0.0;
@@ -385,24 +374,27 @@ void main() {
         }
         if (worstFc > 0) report.add('修复区域的颜色离周围最远（95% 分位）${worstFc.toStringAsFixed(1)}');
         check(worstFc, lessThanOrEqualTo(_g1Limit), reason: '$name：G1 伪色 $worstFc');
-        // 黄金样本去掉修饰前后的差值（参考数据）
+        // Difference between the golden image with and without retouch (reference data).
         final dr1 = ref.u8('retouch.goldenVsNoRetouch');
         addEdited(dilate(union(threshold(dr1, 2), threshold(maxDelta(mine, r2), 2)), w, h, 3));
       }
 
-      // ── 减淡 / 加深 / 海绵：预期变化 ──
+      // ---- Dodge / burn / sponge: expected changes ----
       final hasEffect = m2EffectIds.any((id) => (v1.brushMarks[id] ?? const []).isNotEmpty);
       if (hasEffect) {
-        // 作用区域 = 笔刷足迹，只由落点、半径、硬度决定，与强度、内容无关，直接比覆盖率：
-        // - v1：蒙版只用 target / radius / hardness 光栅化（旧管线的 dodge_burn / sponge 图层），强度只进
-        //   shader，且效果对蒙版线性（减淡 / 加深 s = 蒙版 × exposure × 范围 × 0.7，screen / multiply；
-        //   海绵 ΔS = flow × 蒙版）。量足迹时把一组的强度换成固定值（exposure 1、中间调；flow 0.5），
-        //   在不会钳位的平坦源图上渲染，覆盖率 = 差值 ÷ 同参数全覆盖时的差值（参考数据：{c > 0.5}）；
-        // - v2：预设局部调整只留画笔组件，读 maskView 的覆盖率。
-        // 显影参数一律中性（只留几何），免得色调曲线把线性关系弄弯。v1 的一组 = 同一种 (模式, 范围,
-        // 强度) 的 marks（迁移把它们合成一个局部调整），与重叠最多的 v2 预设局部调整配对，比
-        // {c > 0.5} 的 IoU。以前按效果差值的相对阈值比，量到的是两边强度传递函数的差别（v1 对蒙版
-        // 线性，v2 是按 D4 封顶的曝光 EV），不是位置
+        // The area is the footprint of the brush. It depends only on positions, radius and
+        // hardness, not on strength or content, so compare the coverage directly.
+        // - v1: the mask uses only target / radius / hardness, and the strength goes into the
+        //   shader, whose effect is linear in the mask. The footprint is measured with a fixed
+        //   strength on a flat source that does not clip: coverage = difference ÷ difference at
+        //   full coverage (reference data: {c > 0.5}).
+        // - v2: keep only the brush component of the preset local adjustment and read the coverage
+        //   from maskView.
+        //
+        // Develop is neutral on both sides (only geometry stays), so that no tone curve bends the
+        // linear relation. A v1 group has marks with the same mode, range and strength, which the
+        // migration merges into one local adjustment. It is paired with the v2 local adjustment
+        // that overlaps it most, and the IoU of {c > 0.5} is compared.
         final geom2 = EditDocument(source: doc.source, geometry: doc.geometry);
         final groups = m2EffectGroups(v1);
         final refGroups = ref.at('effects.groups')! as List;
@@ -457,10 +449,15 @@ void main() {
             File('$dbg/${name}_g${perGroup.length}.png').writeAsBytesSync(img.encodePng(o));
           }
         }
-        // 强度（D4 封顶后不超过 v1）：在迁移换算的标定点上比（§3.5.11 决定 2）——减淡 / 加深在 sRGB 0.5
-        // 的中灰上、海绵在 HSL 饱和度 0.5 的平坦图上，按文档原来的参数渲染（多笔重叠处 v1 逐笔累积、
-        // v2 封顶），比作用区域里的平均差值和峰值（99% 分位）。v1 的逐像素感知变化来自参考数据。真实
-        // 内容上只记录不判：中灰等效的 EV 在亮部比 v1 的 screen / multiply 强、在暗部弱，平均值随内容变
+        // Strength, which must not exceed v1. Compared at the calibration points of the migration:
+        // middle gray (sRGB 0.5) for dodge / burn and flat color with HSL saturation 0.5 for
+        // sponge, with the original parameters of the document. Where strokes overlap, v1
+        // accumulates and v2 is capped. The mean and the peak (99th percentile) in the area are
+        // compared, with the perceptual change of v1 from the reference data.
+        //
+        // On real content it is only reported: the EV that matches at middle gray is stronger than
+        // the screen / multiply of v1 in highlights and weaker in shadows, so the mean depends on
+        // the content.
         final strength = <String>[];
         for (final id in m2EffectIds) {
           if ((v1.brushMarks[id] ?? const []).isEmpty) continue;
@@ -491,7 +488,7 @@ void main() {
           );
           check(peak2, lessThanOrEqualTo(peak1 + 1), reason: '$name：$id 峰值强度 $peak2 超过 v1 的 $peak1');
         }
-        // 真实内容（只记录）
+        // Real content (report only).
         final noPreset = doc.copyWith(
           locals: [
             for (final l in doc.locals)
@@ -511,10 +508,11 @@ void main() {
         addEdited(dilate(union(threshold(dd1, 2), threshold(dd2, 2)), w, h, 3));
       }
 
-      // ── 全局与几何 ──
+      // ---- Global and geometry ----
       if (v1.grain.amount > 0) {
-        // 不裁剪时两边在同一组 L0 坐标上生成噪声，算法相同，逐像素可比。v1 一侧是旧渲染器删除前存下的
-        // 整图变体渲染（m2_reference 不存图片的例外，§3.5.18）
+        // Without a crop both sides generate the noise on the same L0 coordinates with the same
+        // algorithm, so pixels can be compared. The v1 side is a whole image stored in
+        // m2_reference.
         final uncropped1 = loadM2ReferenceImage(name, 'uncropped');
         final uncropped2 = await renderV2(
           doc.copyWith(
@@ -523,8 +521,8 @@ void main() {
         );
         expect((uncropped2.w, uncropped2.h), (uncropped1.w, uncropped1.h), reason: '不裁剪时的输出尺寸');
         final (_, deUncropped) = deltaEOutside(uncropped1, uncropped2, null);
-        // 裁剪后：噪声场挪到输出坐标上（图样不同）；旧管线的裁剪 pass 用 FilterQuality.high（三次卷积）
-        // 又把颗粒柔化了一次，新管线没有这一步，所以颗粒更清楚，只比统计量
+        // With a crop the noise field is on output coordinates, so the pattern differs. The v1 crop
+        // pass also softened the grain with FilterQuality.high (cubic). Only compare statistics.
         final ratio = highPassStd(mine) / highPassStd(golden);
         final off1 = loadM2ReferenceImage(name, 'no_grain');
         final off2 = await renderV2(
@@ -545,7 +543,8 @@ void main() {
         }
         check(ratio, inInclusiveRange(0.9, 1.35), reason: '$name：颗粒强度比 $ratio');
       } else {
-        // 暗角（E4）：两边都去掉暗角再比；黄金样本里还原不出来的（钳过的）像素不比
+        // Vignetting: compare both sides without it. Clipped pixels, which cannot be recovered from
+        // the golden image, do not count.
         var reference = golden, compared = mine;
         var compareMask = edited;
         var vignette = '';
@@ -577,7 +576,7 @@ void main() {
       expect(failures, isEmpty, reason: failures.join('\n'));
 
       if (outDir != null) {
-        // 黄金样本 | 新管线 | 差异 ×4
+        // Golden image | new pipeline | difference ×4.
         final o = img.Image(width: w * 3, height: h);
         for (var y = 0; y < h; y++) {
           for (var x = 0; x < w; x++) {
@@ -595,7 +594,8 @@ void main() {
   }
 
   test('G1 / G2 的判据能发现旧渲染器的缺陷（黄金样本本身不满足）；新管线满足 G2', () async {
-    // G1：pixel_healing 的黄金样本；改动过的像素 = 黄金样本去掉全部画笔前后差 > 6（参考数据）
+    // Colored patches: golden image of pixel_healing. Changed pixels are those where the golden
+    // image differs by more than 6 from the one without any brushes (reference data).
     final doc = migrateFixtureModel('pixel_healing').document;
     final golden = loadGolden('pixel_healing');
     final changed = threshold(M2Reference.load('pixel_healing').u8('goldenVsNoMarks'), 6);
@@ -607,7 +607,7 @@ void main() {
     print('G1 黄金样本：$g1');
     expect(g1, greaterThan(_g1Limit), reason: '黄金样本应当有 G1 伪色');
 
-    // G2：pixel_spot_heal（条纹出现在 V 形笔画穿过网格线的地方）
+    // Streaks: pixel_spot_heal, where V-shaped strokes cross grid lines.
     final sdoc = migrateFixtureModel('pixel_spot_heal').document;
     final sGolden = loadGolden('pixel_spot_heal');
     final sMine = await renderV2(sdoc);

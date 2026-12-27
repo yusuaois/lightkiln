@@ -1,4 +1,5 @@
-// 镜头库的更新：压缩包里的名字、坏掉的一项。不联网，回答是假的
+// Updating the lens database: names in the archive and a damaged entry. Offline, with fake
+// responses.
 
 import 'dart:convert';
 import 'dart:io';

@@ -1,12 +1,16 @@
-// 统一光栅化器（§3.1.7）与一笔之内的累积规则（§3.5.11 第 1 条）
-//
-// ① flow = 1：直线笔画的横截面等于笔尖衰减曲线，与点的疏密、LOD 无关；
-// ② flow < 1：同一笔里重复涂抹逐渐加深，加深程度与点的疏密无关，且不超过 flow = 1 的结果；
-// 另外：与 Dart 的数值积分参考一致（多块、端帽、单击）；paint / erase / opacity 的合成。
-// ③ 阶段 6 子步骤 b：不用高级混合和 saveLayer。一笔一次 draw（最多 8 块），更长的笔画分成几次
-//    笔画按空间分成区域、每个区域一次 draw，分不开的小区域用 8 位的中间图接力：每次 draw 几块
-//    （区域怎么分）、中途要不要先把画布栅格化，结果都逐字节相同。
-// ④ 涂抹中的一笔接着折好的图画（`StrokeFold`）：与从第一块画起逐字节相同，中间 pass 不随这一笔变长而涨。
+// Stroke rasterizer and accumulation within a stroke:
+// - flow = 1: the cross section of a straight stroke is the falloff of the tip, whatever the point
+//   density and the LOD.
+// - flow < 1: painting over the same place within a stroke gets darker, independent of the point
+//   density and never beyond the result of flow = 1.
+// - Matches a numerical integral in Dart (several blocks, end caps, taps); compositing of paint /
+//   erase / opacity.
+// - No advanced blend modes or saveLayer. Up to 8 blocks are one draw. Longer strokes are split
+//   into regions with one draw each, and small regions that cannot be split relay through an 8-bit
+//   intermediate. The number of blocks per draw and rasterizing the canvas midway do not change a
+//   byte.
+// - A stroke being painted continues on the folded image (`StrokeFold`): same bytes as drawing from
+//   the first block, and the number of intermediate passes does not grow with the stroke.
 
 import 'dart:async';
 import 'dart:math' as math;
@@ -45,12 +49,12 @@ Stroke stroke(
   points: StrokePoints.fromVecs(pts),
 );
 
-/// [a] → [b] 之间均匀 [n] 个点（含两端）
+/// [n] evenly spaced points from [a] to [b], both included.
 List<Vec2> line(Vec2 a, Vec2 b, int n) => [
   for (var i = 0; i < n; i++) a + (b - a) * (i / (n - 1)),
 ];
 
-/// 覆盖率（alpha）0..1
+/// Coverage (alpha) in 0..1.
 Future<Float64List> coverage(StrokeRasterizer r, RasterFrame f, List<Stroke> s) async {
   final img = await r.rasterize(f, s);
   final bd = await img.toByteData(format: ui.ImageByteFormat.rawRgba);
@@ -59,8 +63,8 @@ Future<Float64List> coverage(StrokeRasterizer r, RasterFrame f, List<Stroke> s) 
   return Float64List.fromList([for (var i = 3; i < px.length; i += 4) px[i] / 255]);
 }
 
-/// 笔尖曲线（与 dab_coverage.frag 的 tipEdges / tipF 相同；[aa] 是 C 像素）。r·(1 + h) ≥ aa 时就是笔尖的值，
-/// 更细的见 [reference]
+/// Tip profile, the same as tipEdges / tipF in dab_coverage.frag, with [aa] in C pixels. For r·(1 +
+/// h) ≥ aa it is the value of the tip; for thinner ones see [reference].
 double tip(double d, double r, double h, double aa) {
   final w = (1 - h) * r;
   final e = math.max(0.0, aa - w) / 2;
@@ -78,8 +82,11 @@ double distToSeg(Vec2 p, Vec2 a, Vec2 b) {
   return (p - (a + ab * t)).length;
 }
 
-/// Dart 参考：c = min(fMax, 1 − (1 − flow)^F)，F 用细分求和逼近弧长积分。细线（r·(1 + h) < aa）在 r* = aa / (1 + h)
-/// 上算、再乘 k = r·(1 + h) / aa（半径不变的一笔，fMax 和块之间的插值都是这样）
+/// Dart reference: c = min(fMax, 1 − (1 − flow)^F), with F as a finely divided sum that
+/// approximates the arc length integral.
+///
+/// Thin lines (r·(1 + h) < aa) are computed at r* = aa / (1 + h) and multiplied by k = r·(1 + h) /
+/// aa. For a constant radius this also holds for fMax and for the interpolation between blocks.
 double reference(Stroke s, Vec2 p, double aa) {
   final h = s.hardness, area = s.radius * (1 + h);
   if (area < aa) return area / aa * _referenceAt(s, aa / (1 + h), p, aa);
@@ -119,9 +126,9 @@ void main() {
     raster = StrokeRasterizer(shaders);
   });
 
-  // 200×100 的 C 区域，L0
+  // A C area of 200×100 at L0.
   const f0 = RasterFrame(ui.Rect.fromLTWH(0, 0, 200, 100), 200, 100);
-  // 同一区域，LOD 1 / LOD 2
+  // The same area at LOD 1 / LOD 2.
   const f1 = RasterFrame(ui.Rect.fromLTWH(0, 0, 200, 100), 100, 50);
   const f2 = RasterFrame(ui.Rect.fromLTWH(0, 0, 200, 100), 50, 25);
 
@@ -160,7 +167,8 @@ void main() {
         for (var j = 0; j < frame.height; j++) {
           for (var i = frame.width * 3 ~/ 10; i < frame.width * 7 ~/ 10; i++) {
             final p = frame.centerOf(i, j);
-            // 软边宽 10 C 像素 ≥ 抗锯齿宽度（1 LOD 像素 = 2^k C 像素），曲线不变
+            // The soft edge of 10 C pixels is wider than the antialiasing (1 LOD pixel = 2^k C
+            // pixels), so the profile stays.
             final want = tip((p.y - 50).abs(), 20, 0.5, 0);
             maxErr = math.max(maxErr, (c[j * frame.width + i] - want).abs());
           }
@@ -195,7 +203,7 @@ void main() {
     });
 
     test('与 Dart 的弧长积分参考一致（多块、端帽）', () async {
-      // 一条 100 个点的曲线：4 块
+      // A curve with 100 points: 4 blocks.
       final pts = [
         for (var i = 0; i < 100; i++)
           Vec2(30 + i * 1.4, 50 + 22 * math.sin(i / 99 * math.pi * 2)),
@@ -270,7 +278,7 @@ void main() {
       expect(c[5 * 200 + 60], closeTo(0, 1 / 255));
       final halfOnly = await coverage(raster, f0, [half]);
       expect(halfOnly[30 * 200 + 100], closeTo(0.5, 1 / 255), reason: 'opacity 0.5 是上限');
-      // 先 half 再 paint：srcOver 后 = 1
+      // half and then paint: srcOver gives 1.
       expect(c[50 * 200 + 100], closeTo(1, 1 / 255));
     });
   });
@@ -282,7 +290,7 @@ void main() {
       debugUseSyncRaster = null;
     });
 
-    /// 确定的随机游走：[n] 个点，步长 [step]，碰到 [w]×[h] 的边反弹
+    /// Deterministic random walk: [n] points with step [step], bouncing off the edges of [w]×[h].
     List<Vec2> walk(int seed, int n, double step, double w, double h) {
       final r = math.Random(seed);
       var x = r.nextDouble() * w, y = r.nextDouble() * h, th = r.nextDouble() * 6.28;
@@ -308,7 +316,8 @@ void main() {
       return Uint8List.fromList([for (var i = 3; i < px.length; i += 4) px[i]]);
     }
 
-    // 一幅 400×300 的画布；另一幅只盖住规范空间的一部分、原点不在 0（修饰笔画的子 frame）
+    // A canvas of 400×300, and one that covers only a part of canonical space with an origin other
+    // than 0, like the sub-frame of a retouch stroke.
     const whole = RasterFrame(ui.Rect.fromLTWH(0, 0, 400, 300), 400, 300);
     const part = RasterFrame(ui.Rect.fromLTWH(37, 21, 240, 180), 240, 180);
     final sets = <String, List<Stroke>>{
@@ -335,7 +344,7 @@ void main() {
       test('${e.key}：每次 draw 几块、中途栅格化都不改变结果', () async {
         for (final frame in [whole, part]) {
           final byApi = <Uint8List>[];
-          // 两种栅化 API 各自比较（真实设备上一个后端只用一种）
+          // Compare each rasterization API separately; a real backend uses only one.
           for (final sync in [true, false]) {
             debugUseSyncRaster = sync;
             final want = await alphaBytes(frame, e.value);
@@ -354,8 +363,9 @@ void main() {
             }
           }
           debugUseSyncRaster = null;
-          // 两种 API 之间：flutter_tester 里 toImage 和 toImageSync 对恰好落在取整边界上的混合结果
-          // （不透明度 0.5 的笔画：0.5 · k / 255 · 255 = k / 2）取整方向不同，差 1 级
+          // Between the APIs: in flutter_tester, toImage and toImageSync round blend results on a
+          // rounding boundary in different directions (with opacity 0.5, 0.5 · k / 255 · 255 = k /
+          // 2), a difference of 1 level.
           var maxDiff = 0;
           for (var i = 0; i < byApi[0].length; i++) {
             maxDiff = math.max(maxDiff, (byApi[0][i] - byApi[1][i]).abs());
@@ -371,14 +381,16 @@ void main() {
         return (raster.debugLastDraws, raster.debugLastIntermediatePasses);
       }
 
-      // 8 块以内：一次 draw，不分
+      // Up to 8 blocks: one draw, no split.
       expect(await run(walk(21, 8 * 31 + 1, 3, 400, 300)), (1, 0));
-      // 一条不回头的长笔画（40 块，沿对角线）：分成几个区域，没有中间 pass
+      // A long stroke that does not return (40 blocks along the diagonal): several regions, no
+      // intermediate passes.
       final long = [for (var i = 0; i < 40 * 31 + 1; i++) Vec2(10 + i * 0.3, 10 + i * 0.22)];
       final (draws, passes) = await run(long, radius: 6);
       expect(draws, inInclusiveRange(2, 40));
       expect(passes, 0);
-      // 在一小块地方来回涂 20 块：分不开，一个区域里接力（20 块 = 2 个中间 pass + 1 次 draw）
+      // 20 blocks scribbled in a small area: cannot be split and relays in one region (20 blocks =
+      // 2 intermediate passes + 1 draw).
       final blob = [
         for (var i = 0; i < 20 * 31 + 1; i++)
           Vec2(200 + 10 * math.cos(i * 0.7), 150 + 10 * math.sin(i * 1.1)),
@@ -403,10 +415,10 @@ void main() {
         final bounds = rects.reduce((a, b) => a.expandToInclude(b));
         final regions = StrokeRasterizer.planRegions(bounds, rects, 8);
         for (final (i, a) in regions.indexed) {
-          // 带的块正好是与它相交的那些，顺序不变
+          // Its blocks are exactly those that intersect it, in the same order.
           expect(a.chunks, [for (var k = 0; k < rects.length; k++) if (rects[k].overlaps(a.rect)) k]);
           expect(a.chunks, isNotEmpty);
-          // 超过 8 块的区域（要接力）不大于接力的上限
+          // Regions with more than 8 blocks (which relay) stay within the size limit for relays.
           if (a.chunks.length > 8) {
             expect(math.max(a.rect.width, a.rect.height), lessThanOrEqualTo(kStrokeMaxChainRegion));
           }
@@ -414,12 +426,13 @@ void main() {
             expect(a.rect.overlaps(b.rect), isFalse, reason: '第 $round 轮：${a.rect} 与 ${b.rect} 重叠');
           }
         }
-        // 中间 pass 不比「整个外包接力」多（外包不超过接力的上限时）
+        // No more intermediate passes than relaying over the whole bounds, when those are within
+        // the limit for relays.
         if (math.max(bounds.width, bounds.height) <= kStrokeMaxChainRegion) {
           final passes = regions.fold(0, (n, a) => n + (a.chunks.length - 1) ~/ 8);
           expect(passes, lessThanOrEqualTo((rects.length - 1) ~/ 8), reason: '第 $round 轮');
         }
-        // 每个块的面积都被区域盖住
+        // The area of every block is covered by regions.
         for (final (k, r) in rects.indexed) {
           var covered = 0.0;
           for (final a in regions) {
@@ -432,7 +445,8 @@ void main() {
     });
 
     test('多次 draw 的笔画与 Dart 的弧长积分参考一致', () async {
-      // 14 块：分成几个区域，各带不同的块。每块量化一次，误差比 4 块的略大
+      // 14 blocks in several regions with different blocks. Each block quantizes once, so the error
+      // is slightly larger than with 4 blocks.
       final s = stroke(
         [for (var i = 0; i < 420; i++) Vec2(20 + i * 0.85, 150 + 90 * math.sin(i / 419 * math.pi * 6))],
         flow: 0.3,
@@ -462,12 +476,13 @@ void main() {
       debugUseSyncRaster = null;
     });
 
-    // 画布跨着格子线（1024），来回涂的一块骑在四格的交点上
+    // The canvas crosses the cell lines (1024), and the scribbled area lies on the corner shared by
+    // four cells.
     const frame = RasterFrame(ui.Rect.fromLTWH(0, 0, 1300, 1200), 1300, 1200);
     const canvas = ui.Rect.fromLTWH(0, 0, 1300, 1200);
     const box = ui.Rect.fromLTWH(930, 960, 190, 130);
 
-    /// 在 [b] 里来回涂的一笔；[pressure01] 按点的序号给压力
+    /// A stroke scribbled inside [b]; [pressure01] gives the pressure by point index.
     Stroke scrub(
       int seed,
       int n, {
@@ -518,7 +533,7 @@ void main() {
       ),
     );
 
-    // 已提交的一笔垫在下面：擦除的那几种才看得出来
+    // A committed stroke below, which makes the erase strokes visible.
     final under = stroke(
       [const Vec2(900, 940), const Vec2(1150, 1000), const Vec2(900, 1060), const Vec2(1150, 1110)],
       radius: 60,
@@ -533,7 +548,8 @@ void main() {
       return bd!.buffer.asUint8List();
     }
 
-    // 颜色门：24 px 一格、颜色相近的色块；参照色是点落在的那一格的颜色
+    // Color gate: patches of 24 px with similar colors; the reference color is that of the patch
+    // under the point.
     int tone(int cell, int channel) => 96 + (cell * 37 + channel * 53 + (cell * cell) % 29) % 72;
     int cellOf(double x, double y) =>
         (x ~/ 24).clamp(0, 1299 ~/ 24) + 61 * (y ~/ 24).clamp(0, 1199 ~/ 24);
@@ -565,7 +581,8 @@ void main() {
       ]),
     );
 
-    /// 在 [region] 里画 [s]：带 [fold] 的 ≡ 不带的，逐字节。返回带着画时用了几个中间 pass、画了几次
+    /// Draws [s] in [region] and checks that using [fold] gives the same bytes as not using it.
+    /// Returns the intermediate passes and draws used with it.
     Future<({int mid, int draws})> same(
       StrokeFold fold,
       Stroke s,
@@ -631,7 +648,8 @@ void main() {
               final d = tracker.advance(s)!.intersect(canvas);
               passes += (await same(fold, s, d, '$name，前 $have 个点', gated: gated)).mid;
               if (r.nextInt(5) == 0) {
-                // 同一个前缀换一块地方画（视口里另一个目标），也可以是一笔没有碰到的地方
+                // Draw the same prefix elsewhere, as for another target in the viewport; the stroke
+                // may not touch it at all.
                 final at = ui.Rect.fromLTWH(
                   880 + r.nextInt(150).toDouble(), 900 + r.nextInt(120).toDouble(), //
                   40 + r.nextInt(180).toDouble(), 40 + r.nextInt(140).toDouble(),
@@ -671,7 +689,7 @@ void main() {
       }
       fold.clear();
       await at(others.values.last, '全部丢掉之后');
-      // 伸到留的范围外面的区域：当没有给
+      // A region that reaches outside the kept range counts as not given.
       final small = StrokeFold(frame, box);
       addTearDown(small.dispose);
       await same(small, a, box.inflate(30), '范围包不住');
@@ -682,7 +700,7 @@ void main() {
       StrokeRasterizer.debugChunksPerDraw = 1;
       final fold = StrokeFold(frame, canvas);
       addTearDown(fold.dispose);
-      // 一路往右、不回头：末点上只有它自己那一块
+      // To the right all the way: only the last block touches the end point.
       final s = Stroke(
         id: const NodeId('s_live'),
         mode: StrokeMode.paint,

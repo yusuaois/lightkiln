@@ -1,9 +1,12 @@
-// 局部调整进图的规则（DocGraphBuilder._placeLocals）：
-// - 不起作用的组件不进图（不透明度为 0；没有笔画的画笔做相加 / 相减）。mask_compose.frag 从 0 开始
-//   按顺序折叠，这些组件的那一步是恒等，去掉后组合结果相同；只剩它们又不反相时整项跳过。
-// - 蒙版显示（maskView）要看的局部调整：效果是中性的、数量为 0、关着时蒙版节点也进图（新建后还没调
-//   参数就能看到红色提示），LocalApply 只在生效时进图。
-// 纯 Dart：只看清单，不执行
+// Rules for local adjustments in the graph (DocGraphBuilder._placeLocals), in pure Dart: only the
+// manifest is checked, nothing runs.
+// - Components without effect stay out of the graph: opacity 0, or a brush without strokes that
+//   adds or subtracts. mask_compose.frag folds in order starting from 0 and their step is the
+//   identity, so the mask is the same without them. If nothing else is left and the mask is not
+//   inverted, the whole local adjustment is skipped.
+// - For the local adjustment shown by the mask view, the mask nodes enter the graph even when its
+//   effect is neutral, its amount is 0 or it is off, so a new one shows its red overlay before any
+//   parameter changes. LocalApply enters only when it is active.
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:e4pix/core/document/document.dart';

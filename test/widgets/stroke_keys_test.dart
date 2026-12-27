@@ -1,4 +1,5 @@
-// 改画过的笔画时的按键：Delete、Backspace 删掉选中的一笔，Esc 和安卓的返回键收起。真的开发页、真的焦点
+// Keys while a painted stroke is being changed: Delete and Backspace remove the selected stroke,
+// and Esc and the back button on Android close it. Uses the real develop screen and the real focus.
 import 'dart:convert';
 
 import 'package:easy_localization/easy_localization.dart' hide TextDirection;
@@ -45,7 +46,8 @@ LocalAdjustment _local() => LocalAdjustment(
 void main() {
   setUp(() => loadTranslations('zh-CN'));
 
-  /// 开发页开在局部调整页，选中 [selected] 那一笔。[bound]：Delete 绑给哪个动作
+  /// Opens the develop screen on the local adjustments page and selects the stroke [selected].
+  /// [bound] is the action that Delete is bound to.
   Future<DevelopHarness> open(
     WidgetTester tester, {
     NodeId? selected = _s2,
@@ -77,7 +79,8 @@ void main() {
   ];
   ShotFlag flag(DevelopHarness h) => h.c.read(activeShotProvider)!.flag;
 
-  /// 按一下 [k]（[repeats]：按住不放又来的次数）；每一个事件有没有处理
+  /// Presses [k] once, with [repeats] repeated key downs while it is held. Returns for each event
+  /// whether it was handled.
   Future<List<bool>> press(DevelopHarness h, LogicalKeyboardKey k, {int repeats = 0}) async {
     final handled = [await h.tester.sendKeyDownEvent(k)];
     for (var i = 0; i < repeats; i++) {

@@ -1,7 +1,11 @@
-// 预设的缩略图：和套上去的结果一样带着曲线（LUT 的不带），也带着照片自己留着的曝光、白平衡；一批一张接一张画，
-// 换了照片旧的一批不再往下画；照片的调色在松手之后变了才重画
+// Preset thumbnails look like the applied preset. They include its curves (those of LUTs do not)
+// and the exposure and white balance that the photo keeps. A batch is drawn one after another, and
+// after a photo change the rest of the old batch is dropped. When the adjustments of the photo have
+// changed, they are redrawn after the release.
 //
-// 走真实的路径：ThumbnailRenderer 用真的 shader 画。`DocRenderExecutor.debugStepDelay` 把每一张拉长，数同时在画的有几张
+// Follows the real path: ThumbnailRenderer draws with the real shaders.
+// `DocRenderExecutor.debugStepDelay` makes each one take longer, and the number drawn at the same
+// time is counted.
 
 import 'dart:async';
 import 'dart:math' as math;
@@ -31,7 +35,7 @@ import 'helpers/render_helpers.dart';
 import 'helpers/viewport_harness.dart';
 import 'helpers/wide_samples.dart';
 
-/// 开着的照片，由测试换
+/// The open photo, replaced by the test.
 class _Photo extends ImageNotifier {
   _Photo(this.first);
   final DecodedImageState first;
@@ -42,7 +46,8 @@ class _Photo extends ImageNotifier {
   void show(DecodedImageState next) => state = AsyncData(next);
 }
 
-/// 开着的照片（[path]）的文档，由测试换。[dragging]：手还按着
+/// Document of the open photo ([path]), replaced by the test. [dragging]: the pointer is still
+/// down.
 class _Doc extends DocumentNotifier {
   @override
   DocumentState build() => const DocumentState();
@@ -54,7 +59,7 @@ class _Doc extends DocumentNotifier {
   );
 }
 
-/// 只记下预设页要了哪些
+/// Only records what the preset page asked for.
 class _Asked extends ThumbnailRenderer {
   final asked = <String, AdjustmentParams Function(AdjustmentParams)>{};
 
@@ -95,7 +100,7 @@ Future<DecodedImageState> _photo(String path, int gray) async {
   return _decoded(path, image);
 }
 
-/// 什么修正都没写的预设，和写了曝光、白平衡（都是 0）的预设
+/// A preset without any corrections, and one that sets exposure and white balance (all 0).
 const _plain = Preset(id: 'plain', name: 'plain', params: AdjustmentParams.neutral);
 const _fixed = Preset(
   id: 'fixed',
@@ -104,7 +109,7 @@ const _fixed = Preset(
   corrections: {PhotoCorrection.exposure, PhotoCorrection.whiteBalance},
 );
 
-/// 只有一条曲线的预设：黑抬到 40
+/// A preset with only a curve that lifts black to 40.
 final _lifted = AdjustmentParams.neutral.copyWith(
   curves: const RgbCurves(master: ToneCurve([Offset2(0, 40 / 255), Offset2(1, 1)])),
 );
@@ -117,7 +122,7 @@ void main() {
   late _Doc document;
   late ThumbnailRenderer renderer;
 
-  /// 画出来（换上新的一张）的缩略图，按先后
+  /// The thumbnails drawn (replaced by a new one), in order.
   late List<String> drawn;
 
   setUpAll(() async => shaders = await loadShaderRegistry());
@@ -128,7 +133,8 @@ void main() {
     photo = _Photo(first);
     document = _Doc();
     drawn = [];
-    // 不 dispose 容器：ThumbnailRenderer 的 onDispose 里读 state，Riverpod 在调试模式下不允许
+    // The container is not disposed: ThumbnailRenderer reads state in onDispose, which Riverpod
+    // forbids in debug mode.
     c = ProviderContainer(
       overrides: [
         imageNotifierProvider.overrideWith(() => photo),
@@ -151,11 +157,11 @@ void main() {
 
   void ask(Preset preset) => renderer.request(preset.id, preset.applyTo);
 
-  /// 缩略图左上角的 R、G、B
+  /// R, G and B of the top left corner of the thumbnail.
   Future<List<int>> pixel(Preset preset) async =>
       (await readback(thumbs()['preset:${preset.id}']!)).px.sublist(0, 3);
 
-  /// 等到该画的早就画出来了
+  /// Waits until everything due would long have been drawn.
   Future<void> quiet() => Future<void>.delayed(const Duration(milliseconds: 400));
 
   Future<void> until(bool Function() done) async {
@@ -210,7 +216,7 @@ void main() {
 
     photo.show(await _photo('b.jpg', 200));
     await pumpFrame();
-    // 正在画的那一张做完，后面的不画
+    // The one being drawn finishes, the later ones are not drawn.
     await until(() => drawing == 0);
     await Future<void>.delayed(const Duration(milliseconds: 100));
     final settled = steps;
@@ -328,7 +334,8 @@ void main() {
     await until(() => c.read(thumbnailRendererProvider).rendering.isEmpty && drawn.length >= 20);
     await quiet();
     expect(most, 1);
-    // 改之前画好的那几张各多画一次，正在画的那一张最多再算一次
+    // Those drawn before the change are drawn once more, and the one in progress is computed at
+    // most once more.
     expect(drawn.length, inInclusiveRange(20 + early, 21 + early));
     for (final preset in presets) {
       expect((await pixel(preset))[1], greaterThan(flat + 30), reason: '${preset.id} 带着改过的曝光');
@@ -405,7 +412,8 @@ void main() {
     );
     await tester.pump();
     expect(renderer.asked.keys, ['plain', 'fixed']);
-    // 要的是「套到照片上」：没写曝光的留着照片的，写了的用预设的
+    // Requests the preset as applied to the photo: unset exposure comes from the photo, set
+    // exposure from the preset.
     final brighter = AdjustmentParams.neutral.copyWith(exposure: 2);
     expect(renderer.asked['plain']!(brighter).exposure, 2);
     expect(renderer.asked['fixed']!(brighter).exposure, 0);
@@ -423,7 +431,7 @@ void main() {
     await tester.pump();
     expect(renderer.asked.keys, ['plain', 'fixed']);
 
-    // 调色没变（裁剪之类）：不再要
+    // Adjustments unchanged (only cropping and the like): not requested again.
     renderer.asked.clear();
     document.show(AdjustmentParams.neutral.copyWith(exposure: 0.8, srEnabled: true));
     await tester.pump();

@@ -1,8 +1,10 @@
-// 导入照片（ShotsNotifier.addFiles、onNewShot）：缩略图回来不动这期间的编辑，同一个路径只有一条，
-// 不会选中还没进列表的照片，缩略图按宽 512 解码
+// Importing photos (ShotsNotifier.addFiles, onNewShot): a thumbnail that arrives does not touch
+// edits made meanwhile, a path is listed once, a photo that is not in the list yet is never
+// selected, and thumbnails are decoded at a width of 512.
 //
-// 照片是假字节（要看缩略图释放的用真的 PNG）：源图网格由 SourceProbe 的钩子给，缩略图由
-// TetheredShot.debugThumbnailGate 拦住，读编辑文件靠拦住 SourceProbe（有编辑文件的才探测）
+// Photos have fake content, or real PNG data where the disposal of thumbnails matters. A
+// SourceProbe hook gives the grid. TetheredShot.debugThumbnailGate holds back thumbnails, and
+// holding back SourceProbe delays reading an edit file, since only photos with one are probed.
 
 import 'dart:async';
 import 'dart:convert';
@@ -62,7 +64,7 @@ void main() {
       return path;
     }
 
-    /// 上次会话写下的编辑文件
+    /// An edit file from an earlier session.
     void putSidecar(String path, {double exposure = 1.0, int rating = 3}) =>
         File(SidecarService.sidecarPath(path)).writeAsStringSync(
           jsonEncode({
@@ -96,7 +98,7 @@ void main() {
     double? docExposure() => c.read(documentProvider).doc?.develop.exposure;
     Future<void> settle() => c.read(sidecarSyncProvider.notifier).settle();
 
-    /// 拦住 [path] 的缩略图：解完之后停在 [held]，直到 [release]
+    /// Holds back the thumbnail of [path]: once decoded it stays in [held] until [release].
     ({Completer<ui.Image?> held, Completer<void> release}) holdThumbnail(String path) {
       final gate = (held: Completer<ui.Image?>(), release: Completer<void>());
       final before = TetheredShot.debugThumbnailGate;
@@ -108,7 +110,7 @@ void main() {
       return gate;
     }
 
-    /// 拦住读编辑文件（有编辑文件的照片）
+    /// Holds back reading edit files, for photos that have one.
     Completer<void> holdReading() {
       final release = Completer<void>();
       SourceProbe.debugOverride = (_) async {

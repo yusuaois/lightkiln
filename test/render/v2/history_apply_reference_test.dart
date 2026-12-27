@@ -1,18 +1,28 @@
-// `history_apply.frag`（恢复历史画面的 pass）对 Dart 里独立算出的参照（设备套件的 mask 组）：蒙版的折叠（与
-// local_apply.frag 逐字相同的一段：画笔 / 栅格的覆盖率、线性 / 径向渐变、明亮度范围、颜色范围；加 / 减 / 交、不透明度、数量、
-// 反相）、mix(in, snap, c)、量化到 8 位。参照在测试里按 mask_compose.frag 文件头写的定义逐句用 double 算，不是两次
-// 渲染互比：2304FPN6DC 的 GPU 编译器会把一种合法的循环算错、不报错，同一台设备上两次渲染错得一样时比不出来。
+// `history_apply.frag` (the pass of history restore) against an independent Dart reference (mask
+// group of the device suite): the mask fold, whose code is identical to the one in local_apply.frag
+// (brush / raster coverage, linear / radial gradient, luminance range, color range; add / subtract
+// / intersect, opacity, amount, invert), mix(in, snap, c) and quantization to 8 bits. The reference
+// follows the definition in the header of mask_compose.frag with double. Comparing two renders
+// would not do, as some mobile GPU compilers silently miscompile a kind of valid loop in the same
+// way both times.
 //
-// 判据。这个 pass 以 quantize8Near 结束，写出的是恰好的 8 位值，不受 GPU 把浮点转成 8 位时取整的影响：
-// - 抖动关着：输出离取整之前的参照 v·255（v = mix(in, snap, c)）不超过 0.5 + [_floatSlack] 级（变化不到 1/8 级时输出
-//   输入，也在这个界限之内）；
-// - 抖动开着：不超过 0.5 + [_ditherAmp] + [_floatSlack] 级（抖动的幅度见 lib/render/dither.dart）；
-// - 蒙版为 0 的像素逐位等于输入，为 1 的像素逐位等于快照（抖动开着、关着都一样）；
-// - 只折叠前面几个组件的参照与真参照差得开（否则这一条量不出循环少跑几次）。
-// 每条打印一行 `HISTREF|{json}`。组件多到要分组折叠（maskFoldGroups）时，前几组的中间结果由 mask_compose.frag 画，
-// 这里不测。
-//   主机：fvm flutter test test/render/v2/history_apply_reference_test.dart
-//   设备：flutter run test/device/render_v2_device_suite.dart -d <android 设备> --dart-define=SUITE=mask
+// The pass ends with quantize8Near and writes exact 8-bit values, so the GPU's conversion to 8 bits
+// does not matter. Limits:
+// - Dither off: at most 0.5 + [_floatSlack] levels from the unrounded reference v·255, v = mix(in,
+//   snap, c). A change below 1/8 level outputs the input, which is also within this limit.
+// - Dither on: at most 0.5 + [_ditherAmp] + [_floatSlack] levels (see lib/render/dither.dart for
+//   the amplitude).
+// - Pixels with mask 0 equal the input bit for bit and pixels with mask 1 equal the snapshot, with
+//   and without dither.
+// - References that fold only the first few components are clearly different, so a loop with too
+//   few iterations is detected.
+//
+// Each test prints a line `HISTREF|{json}`. When there are so many components that they are folded
+// in groups (maskFoldGroups), mask_compose.frag draws the results of the first groups; that is not
+// tested here.
+//   Host: fvm flutter test test/render/v2/history_apply_reference_test.dart
+//   Device: flutter run test/device/render_v2_device_suite.dart -d <android device>
+//   --dart-define=SUITE=mask
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
@@ -33,13 +43,14 @@ import 'package:e4pix/render/tiles/tile_id.dart';
 import '../../helpers/range_mask_reference.dart';
 import '../../helpers/render_helpers.dart';
 
-/// 浮点运算的余量（级）：shader 里蒙版和 mix 用 float32 算，参照用 double
+/// Margin for floating-point arithmetic, in levels: the shader computes mask and mix with float32,
+/// the reference with double.
 const double _floatSlack = 0.02;
 
-/// 抖动的幅度（级）：±(0.5 − 1/64)
+/// Amplitude of the dither in levels: ±(0.5 − 1/64).
 const double _ditherAmp = 0.5 - 1 / 64;
 
-/// 画布尺寸（边长是奇数：纹素中心不落在 2 的幂上）
+/// Canvas size, with odd sides so that texel centers do not fall on powers of 2.
 const int _w = 67, _h = 45;
 
 Future<ui.Image> _toImage(Uint8List rgba) {
@@ -53,7 +64,7 @@ Future<Uint8List> _bytes(ui.Image image) async {
   return bd!.buffer.asUint8List();
 }
 
-/// 不透明的随机颜色
+/// Opaque random colors.
 Uint8List _randomRgb(int seed) {
   final r = math.Random(seed);
   final px = Uint8List(_w * _h * 4);
@@ -66,7 +77,7 @@ Uint8List _randomRgb(int seed) {
   return px;
 }
 
-/// 覆盖率：大约 [zeros] 的像素是 0、[ones] 的像素是 255，其余随机
+/// Coverage: about [zeros] of the pixels are 0, [ones] are 255 and the rest is random.
 Uint8List _coverage(int seed, {double zeros = 0.25, double ones = 0.25}) {
   final r = math.Random(seed);
   return Uint8List.fromList([
@@ -79,7 +90,8 @@ Uint8List _coverage(int seed, {double zeros = 0.25, double ones = 0.25}) {
   ]);
 }
 
-/// 一个组件：带纹理的（[coverage]，每个像素一个字节）、解析的（[MaskFoldItem] 的 source、a、b），或颜色范围（[color]）
+/// A component: textured ([coverage], one byte per pixel), analytic (source, a and b of
+/// [MaskFoldItem]) or a color range ([color]).
 final class _Comp {
   final MaskOp op;
   final double opacity;
@@ -106,7 +118,8 @@ final class _Comp {
       a = (0, 0, 0, 0),
       b = (0, 0, 0, 0);
 
-  /// 折叠之前的 x（mask_compose.frag 的 linearMask / radialMask / rangeMask；带纹理的读 .a）。[px]、[py]：L0 输出位置
+  /// Value x before the fold (linearMask / radialMask / rangeMask in mask_compose.frag; textured
+  /// components read .a). [px] and [py] are the L0 output position.
   double x(int i, int j, double px, double py, Uint8List developed) {
     if (coverage case final cov?) return cov[j * _w + i] / 255;
     if (color case final c?) {
@@ -139,7 +152,8 @@ final class _Comp {
   }
 }
 
-/// 一次绘制的设置：组件、数量、反相、LOD（2^[k]）、矩形在输出层里的原点
+/// Settings of one draw: components, amount, invert, LOD (2^[k]) and the origin of the rectangle in
+/// the output layer.
 final class _Setup {
   final List<_Comp> comps;
   final double amount;
@@ -147,8 +161,9 @@ final class _Setup {
   final int k, ox, oy;
   const _Setup(this.comps, {this.amount = 1, this.invert = false, this.k = 0, this.ox = 0, this.oy = 0});
 
-  /// 像素 (i, j) 的蒙版：mask_compose.frag 文件头的定义（c 从 0 开始逐个组件 c ← op(c, o·x)，再反相、乘数量）。
-  /// [count]：只折叠前面几个组件
+  /// Mask at pixel (i, j) as defined in the header of mask_compose.frag: starting from c = 0, c ←
+  /// op(c, o·x) for each component, then invert and multiply by the amount. With [count], folds
+  /// only that many components.
   double fold(int i, int j, Uint8List developed, {int? count}) {
     final s = (1 << k).toDouble();
     final px = (i + 0.5) * s + ox * s, py = (j + 0.5) * s + oy * s;
@@ -237,7 +252,8 @@ void main() {
     }
   }
 
-  /// 逐像素对参照；返回统计。[alts]：只折叠前面几个组件的参照，各自与真参照差得开的像素数
+  /// Compares every pixel with the reference and returns statistics, including for each count in
+  /// [alts] the number of pixels where folding only that many components clearly differs.
   Future<Map<String, Object>> check(String name, _Setup s, {required bool dither, List<int> alts = const []}) async {
     final got = await render(s, dither: dither);
     final bound = 0.5 + (dither ? _ditherAmp : 0) + _floatSlack;
@@ -288,7 +304,8 @@ void main() {
     return stats;
   }
 
-  // 一个画笔组件（相加，不透明度 1）：蒙版就是覆盖率，0 → 输入，255 → 快照；反相时反过来
+  // One brush component (add, opacity 1): the mask is the coverage, 0 → input, 255 → snapshot, and
+  // the reverse when inverted.
   final brushOnly = _Setup([_Comp.texture(_coverage(101))]);
   for (final invert in [false, true]) {
     for (final dither in [false, true]) {
@@ -302,7 +319,8 @@ void main() {
     }
   }
 
-  // 六个组件（三个带纹理）：加 / 减 / 交、不透明度，线性、径向渐变，明亮度范围；数量、反相
+  // Six components, three of them textured: add / subtract / intersect, opacity, linear and radial
+  // gradient, luminance range; amount and invert.
   final mixed = [
     _Comp.texture(_coverage(201), opacity: 0.9),
     const _Comp.analytic(MaskOp.subtract, 0.7, MaskFoldItem.kLinear, (5, 5, 60, 40)),
@@ -324,7 +342,7 @@ void main() {
     }
   }
 
-  // 明亮度范围的三种预设（只有它一个组件）
+  // The three presets of the luminance range, as the only component.
   for (final preset in const [0.0, 1.0, 2.0]) {
     test('明亮度范围：预设 ${preset.toInt()}', () async {
       final s = _Setup([_Comp.analytic(MaskOp.add, 1, MaskFoldItem.kRange, (preset, 0, 0, 0))]);
@@ -332,7 +350,8 @@ void main() {
     });
   }
 
-  // 颜色范围（读调色之后的图）：颜色取自那张图上的几个像素；只有它一个，和别的组件叠在一起
+  // Color range, which reads the image after develop, with colors taken from a few pixels of it:
+  // alone and folded with other components.
   ColorRangeComponent colorRange(ColorMetric metric, {MaskOp op = MaskOp.add, double opacity = 1}) {
     List<double> at(int i) => [for (var c = 0; c < 3; c++) (developed[i * 4 + c] / 255 * 1e4).round() / 1e4];
     return ColorRangeComponent(
@@ -368,7 +387,8 @@ void main() {
     });
   }
 
-  // LOD 1、矩形不在原点（一个 tile）：解析蒙版的位置 = 像素中心·2 + 原点·2
+  // LOD 1 and a rectangle away from the origin (a tile): position for analytic masks = pixel
+  // center·2 + origin·2.
   for (final dither in [false, true]) {
     test('LOD 1、矩形原点 (64, 32)：渐变按 L0 位置求值（抖动${dither ? '开' : '关'}）', () async {
       final s = _Setup(

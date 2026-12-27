@@ -1,4 +1,6 @@
-// 局部调整页：新加一项之后面板滚到它那一行；它到蒙版组件本来就看得见时不动，点已有的一项、撤销重做也不动
+// Local adjustments page. After an item is added, the panel scrolls to its row. It does not move
+// when everything from the row to the mask components is visible already, nor on a tap on an
+// existing item, an undo or a redo.
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -25,7 +27,7 @@ void main() {
   });
   tearDown(() => c.dispose());
 
-  /// 已经有 [count] 项画笔的照片，面板高 [height]
+  /// A photo with [count] brush adjustments and a panel [height] high.
   Future<void> open(WidgetTester tester, {int count = 4, double height = 300, bool still = false}) async {
     c
         .read(documentProvider.notifier)

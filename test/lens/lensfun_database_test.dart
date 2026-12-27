@@ -1,4 +1,5 @@
-// 「自动」整条走一遍（真的镜头库），和读库：只读一遍、作废、坏的文件、空文件夹
+// Automatic lens correction from end to end with the real database, and reading the database: once
+// only, invalidation, damaged files, an empty folder.
 
 import 'dart:async';
 import 'dart:io';
@@ -39,7 +40,8 @@ void main() {
       height: height,
     );
 
-    // 按 Lensfun 的算法另算的。对的是子模块 assets/lensfun 的 698a39ee：它升级之后这些数要重新出
+    // Computed separately with Lensfun's algorithm for commit 698a39ee of the submodule
+    // assets/lensfun. Compute them again after an update.
     test('十组照片算出来的参数', () {
       void check(
         LensAutoCorrection? got,

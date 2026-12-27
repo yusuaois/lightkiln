@@ -1,4 +1,5 @@
-// 旗标是不认识的值（以后的版本加的）：编辑照样读得出，那个值原样写回去，用户自己设了旗标才换掉
+// A flag with an unknown value, added by a later version: the edits are still read, the value is
+// written back verbatim, and only a flag set by the user replaces it.
 import 'dart:convert';
 import 'dart:io';
 

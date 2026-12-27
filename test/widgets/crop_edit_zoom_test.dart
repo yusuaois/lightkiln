@@ -1,4 +1,5 @@
-// 裁剪编辑时画面固定在适应窗口：裁剪框不跟着缩放，照片也不能缩放
+// While the crop is edited, the picture stays at fit: neither the crop frame nor the photo can be
+// zoomed.
 import 'dart:math' as math;
 
 import 'package:e4pix/core/document/document.dart';
@@ -11,7 +12,7 @@ import '../helpers/develop_harness.dart';
 
 void main() {
   testWidgets('裁剪编辑：在照片外面的黑边上滚滚轮、双指捏合，还是适应窗口', (tester) async {
-    // 竖的照片：左右有黑边
+    // A portrait photo has black bars on the left and right.
     final h = await DevelopHarness.pump(tester, source: const SourceInfo(3000, 4500));
     h.c.read(cropEditModeProvider.notifier).set(true);
     await h.settle();

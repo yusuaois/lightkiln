@@ -1,4 +1,5 @@
-// 许可页：原生库、模型、镜头库、胶片预设的许可都在；assets/licenses/ 里没有漏登记的
+// License page: the licenses of the native libraries, models, lens library and film presets are all
+// there, and nothing in assets/licenses/ is left unregistered.
 import 'dart:convert';
 import 'dart:io';
 
@@ -10,7 +11,7 @@ import 'package:path/path.dart' as p;
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  /// 组件 → 它的许可，各份连在一起
+  /// Component → its licenses joined together.
   Future<Map<String, String>> registered() async {
     LicenseRegistry.reset();
     addTearDown(LicenseRegistry.reset);

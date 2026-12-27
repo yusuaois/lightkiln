@@ -1,8 +1,11 @@
-// 蒙版提示的实时会话（7d）：目标按 tile；这一笔新建的局部调整（预设画笔的第一笔）也有会话——截断点按「放进探测笔画
-// 之后的文档」定，落笔前的内容是「放进这一笔、但这一笔是空的」那一份文档（`DocRenderExecutor._liveBaseRequest`）。
+// Live sessions for the mask hint with tile targets. A stroke that creates a new local adjustment
+// (the first stroke of a preset brush) has a session too: the cut comes from the document that
+// includes the probe stroke, and the content before the stroke from the document with an empty
+// stroke (`DocRenderExecutor._liveBaseRequest`).
 //
-// 每一次 update 交出来的各个 tile ≡「文档 + 这一笔的前缀」的 maskView 冷渲染（逐位）；晋升之后，提交后的文档按 tile
-// 渲染蒙版提示一个节点都不执行。
+// After every update the tiles match the cold maskView render of the document with that prefix of
+// the stroke, bit for bit. After promotion, rendering the mask hint of the committed document in
+// tiles runs no node.
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
@@ -57,7 +60,8 @@ void main() {
     TileLayer.debugSingleTileMaxEdge = null;
   });
 
-  // 落笔前的文档：已经有一个局部调整（别的），没有这一笔要新建的那一个
+  // Document before the stroke: it has another local adjustment, but not the one this stroke
+  // creates.
   final base = EditDocument(
     source: src,
     locals: [
@@ -96,7 +100,8 @@ void main() {
       final layer = DocRenderExecutor.outputLayer(base, DocPurpose.maskView, 0);
       final ids = layer.tiles.toList();
       expect(ids.length, greaterThan(6));
-      // 落笔前这个局部调整不存在：画面上没有它的蒙版提示，目标都没有图（会话自己整块画第一帧）
+      // The local adjustment does not exist before the stroke, so there is no mask hint on screen
+      // and no target has an image. The session draws the whole first frame itself.
       final session = await ex.beginLive(
         DocRenderRequest(document: base, purpose: DocPurpose.maskView, maskLocal: created, source: source, outputLod: 0),
         apply: p.apply,

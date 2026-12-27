@@ -1,35 +1,49 @@
-// 导出的耗时和内存：真实的 RAW 走 app 的导出入口（Exporter.exportDocument：全尺寸 AHD 解码 → 渲染 →
-// [水印] → 编码 → 写文件），记各阶段耗时、进程 RSS 的峰值，Android 上另记 MemAvailable 的最小值。
-// 只用导出的公开入口和进度回调，所以同一份文件可以放进基线的 worktree 里跑（阶段 6 子步骤 f 的对比就是这样做的）。
+// Time and memory of exports. Real RAW files go through the export entry of the app
+// (`Exporter.exportDocument`: full-size AHD decode → render → [watermark] → encode → write).
+// Records the time of each stage and the peak RSS of the process, on Android also the lowest
+// MemAvailable. It uses only the public export entry and its progress callback, so the same file
+// runs in the worktree of a baseline.
 //
-//   fvm flutter run --profile -d <设备> -t tool/perf/export_perf_main.dart \
+//   fvm flutter run --profile -d <device> -t tool/perf/export_perf_main.dart \
 //     --dart-define=EXPORT_SOURCES=<RAW>[;<RAW>…] [--dart-define=EXPORT_DOCS=neutral,ds,n100]
 //     [--dart-define=EXPORT_FORMATS=jpeg,png] [--dart-define=EXPORT_WATERMARK=true]
-//     [--dart-define=EXPORT_REPEAT=1] [--dart-define=EXPORT_OUT=<结果文件>]
-//     [--dart-define=EXPORT_CONFIG=<json 文件>]
+//     [--dart-define=EXPORT_REPEAT=1] [--dart-define=EXPORT_OUT=<result file>]
+//     [--dart-define=EXPORT_CONFIG=<json file>]
 //
-// EXPORT_CONFIG：启动时读这个文件（存在的话），里面的 sources / docs / formats / watermark / repeat 代替上面的
-// 参数。手机上换一组配置不用重新构建：`flutter build apk --profile -t tool/perf/export_perf_main.dart
-// --dart-define=EXPORT_CONFIG=/sdcard/Download/<…>.json` 构建一次，之后改文件、`am start`、看 logcat 里的 `EXP|` 行；
-// 测量期间主机不用跑 flutter 工具。
+// EXPORT_CONFIG: when this file exists at startup, its sources / docs / formats / watermark /
+// repeat replace the parameters above, so another configuration needs no new build. On a phone,
+// build once with `flutter build apk --profile -t tool/perf/export_perf_main.dart
+// --dart-define=EXPORT_CONFIG=/sdcard/Download/<…>.json`, then change the file, run `am start` and
+// read the `EXP|` lines in logcat, without a flutter tool running on the host.
 //
-// 文档（除了 sr，几何都是恒等）：
-//   neutral  空文档；
-//   ds       降噪 50 / 50 + 锐化 60 / 1.2；
-//   sr       超分 2 倍，裁到中间四分之一的面积（整幅太慢）；renderMs 里含超分；
-//   n<N>     tool/perf/synthetic_doc.dart 的合成文档：N 条局部画笔笔画（3 个局部调整）+ 100 笔仿制；
-//   n<N>@A   n<N> 的快照 A / B / C（synthetic_doc.dart 的 syntheticSnapshot，第 0 次）的快照子文档的代理（snapshotSubDocument）。
-//   n<N>r<P>@A  n<N> 里真放一个恢复历史画面，引用快照 A / B / C 的第 0 次（synthetic_doc.dart 的 withHistoryRestore）：
-//            P = 100 蒙版盖满整幅，否则是画面正中一个面积占 P % 的圆。结果里另记每个请求准备子执行状态的时间（subPrep）。
-// EXPORT_WATERMARK=true：每项再带默认的水印 / 边框（模糊背景）导出一次。EXPORT_WM_ASPECT=9_16：水印的画布比例用 9:16
-// （横图配竖长的画布，画布的高超过图宽的 1.78 倍：45MP 以上时超过 16384，用来验证输出超过最大纹理边长）。
-// PNG 的结果里另记输出的宽高（outW / outH，读文件头）。每次导出之后等 2 秒再记一次 RSS（rssAfterMB）：一次比一次高就是有没还的。
-// 每项先跑一次（冷），再跑 EXPORT_REPEAT 次。阶段的起点取自进度回调里阶段名第一次出现的时刻，渲染的终点是清单
-// 回调（编码之前）。输出每行 `EXP|<json>`；全部结束后进程退出。
+// Documents, all with identity geometry except sr:
+//   neutral     empty document
+//   ds          denoise 50 / 50 + sharpen 60 / 1.2
+//   sr          super resolution 2×, cropped to the middle quarter of the area; renderMs includes
+//               it
+//   n<N>        synthetic document of synthetic_doc.dart: N local brush strokes (3 local
+//               adjustments) + 100 clone strokes
+//   n<N>@A      a stand-in for the child document of snapshot A / B / C of n<N>
+//               (`syntheticSnapshot`, index 0, with `snapshotSubDocument`)
+//   n<N>r<P>@A  n<N> with a real history restore of snapshot A / B / C, index 0
+//               (`withHistoryRestore`): P = 100 covers the whole image, otherwise a circle in the
+//               center with P % of the area; also records the time each request takes to prepare
+//               child executions (subPrep)
 //
-// Android：跑之前先开主机侧看门狗（tool/perf/android_watchdog.ps1）。这里另有一道保护：MemAvailable 低于
-// [_startMb] 时不开始下一项，导出中低于 [_abortMb] 时取消这一项并记为 aborted（阶段之间、渲染的节点之间才能
-// 停下来，所以不能代替看门狗）。
+// EXPORT_WATERMARK=true exports each item once more with the default watermark / border (blurred
+// background). EXPORT_WM_ASPECT=9_16 sets the canvas aspect ratio of the watermark to 9:16, where a
+// large landscape photo exceeds the maximum texture edge. PNG results also have the output size
+// (outW / outH, from the file header). RSS is recorded again 2 seconds after each export
+// (rssAfterMB); a steady rise means that something is not released.
+//
+// Each item runs once cold and then EXPORT_REPEAT times. A stage starts when its name first appears
+// in the progress callback, and rendering ends at the manifest callback, before encoding. Each
+// result is a line `EXP|<json>`, and the process exits at the end.
+//
+// On Android, start the watchdog on the host first (tool/perf/android_watchdog.ps1). As a second
+// protection, an item does not start while MemAvailable is below [_startMb], and it is cancelled
+// and recorded as aborted when MemAvailable falls below [_abortMb]. This cannot replace the
+// watchdog, because an export only stops between stages and render nodes.
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -62,7 +76,8 @@ var _repeat = const int.fromEnvironment('EXPORT_REPEAT', defaultValue: 1);
 const _outFile = String.fromEnvironment('EXPORT_OUT');
 const _config = String.fromEnvironment('EXPORT_CONFIG');
 
-/// 运行时的配置文件（见文件头）代替编译时的参数
+/// Reads the configuration file (see the top of the file), which replaces the compile-time
+/// parameters.
 void _readConfig() {
   if (_config.isEmpty) return;
   final file = File(_config);
@@ -92,7 +107,7 @@ int? _memAvailMb() {
   return m == null ? null : int.parse(m.group(1)!) >> 10;
 }
 
-/// PNG 文件头里的宽高（IHDR：第 16–24 字节）
+/// Width and height from the PNG header (bytes 16–24, IHDR).
 Map<String, int> _pngSize(File file) {
   final raf = file.openSync();
   try {
@@ -103,7 +118,9 @@ Map<String, int> _pngSize(File file) {
   }
 }
 
-/// 等内存回到 [_startMb] 以上（上一项释放的纹理要过几帧才真正回收），最多等 20 秒
+/// Waits at most 20 seconds for memory to rise above [_startMb].
+///
+/// Textures released by the previous item take a few frames to be reclaimed.
 Future<int?> _waitForMemory() async {
   int? m;
   for (var i = 0; i < 40; i++) {
@@ -123,7 +140,8 @@ Future<void> probe() async {
   if (shaders.failures.isNotEmpty) throw StateError('shader 加载失败：${shaders.failures}');
   final outDir = Directory.systemTemp.createTempSync('e4pix_export_perf_');
   final libraw = SourceProbe.librawVersion();
-  // 每个带恢复历史画面的请求准备子执行状态的时间：同步的、全部的微秒，读没读快照的画面
+  // Time each request with a history restore takes to prepare child executions: synchronous and
+  // total microseconds, and whether it reads the snapshot picture.
   final subPrep = <List<Object>>[];
   final traced = installExecTrace(subRuns: (sync, total, subs, used) => subPrep.add([sync, total, used ? 1 : 0]));
 
@@ -199,7 +217,7 @@ Future<void> probe() async {
               }
               maxRss = math.max(maxRss, ProcessInfo.currentRss);
             });
-            // 阶段名 → 第一次出现的时刻（毫秒）
+            // Stage name → time of its first appearance, in milliseconds.
             final stages = <String, int>{};
             final wallStart = DateTime.now().millisecondsSinceEpoch;
             final sp0 = subPrep.length;
@@ -274,7 +292,7 @@ Future<void> probe() async {
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
   runApp(const Directionality(textDirection: TextDirection.ltr, child: Center(child: Text('export perf'))));
-  // 第一帧之后再碰 GPU（与 app 相同）
+  // Touch the GPU only after the first frame, as the app does.
   WidgetsBinding.instance.addPostFrameCallback((_) async {
     try {
       await probe();

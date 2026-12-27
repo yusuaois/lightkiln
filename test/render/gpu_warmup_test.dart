@@ -1,5 +1,6 @@
-// 着色器预热（render/gpu_warmup.dart）：打开第一张照片之后把各种节点的着色器先编译好。
-// 一份一份自己往下走，不靠有没有新的帧；有人在操作时等着。
+// Shader warmup (render/gpu_warmup.dart): after the first photo is shown, the shaders of all node
+// types are compiled. The tasks run one after another without needing new frames, and wait while
+// the user is busy.
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
@@ -28,7 +29,7 @@ void main() {
   setUp(debugResetWarmup);
   tearDown(debugResetWarmup);
 
-  /// 测试里没有新的帧，每一份都得自己接着做
+  /// There are no new frames in this test, so every task has to start the next one itself.
   Future<List<String>> run(
     List<String> names, {
     ui.Image? sample,
@@ -67,7 +68,7 @@ void main() {
   test('有人在操作时等着，空下来接着做剩下的', () async {
     var idle = true;
     final done = <String>[];
-    // 做完第一份时用户动手了
+    // The user becomes busy when the first task is done.
     final all = run(
       ['a', 'b', 'c'],
       idle: () => idle,
@@ -106,7 +107,7 @@ void main() {
     final h = await ViewportHarness.create(image: image, display: const Size(100, 75), idleEdge: 130, draggingEdge: 70);
     addTearDown(h.dispose);
     h.setDoc(sampleDocs(200, 150)['locals']!);
-    // 图出来了，用户还在拖滑块：不做
+    // The picture is there but the user is still dragging a slider: do nothing.
     h.setDragging(true);
     for (var i = 0; i < 500 && h.state.base == null; i++) {
       await Future<void>.delayed(const Duration(milliseconds: 20));

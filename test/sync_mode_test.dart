@@ -1,6 +1,8 @@
-// 联机拍摄的同步模式：改一张，没单独调过的照片都跟着变，也都存盘；自己单独调过的不变
+// Sync mode while tethering: after a change to one photo, all photos that were not adjusted on
+// their own follow it and are saved, and those that were stay as they are.
 //
-// 真实的照片列表、文档、sidecar 读写；联机会话、「解码完成」和尺寸的探测由测试给
+// The photo list, documents and sidecar files are real. The test provides the tether session, the
+// end of decoding and the size probe.
 
 import 'dart:async';
 import 'dart:convert';
@@ -30,7 +32,7 @@ class _FakeSession extends TetherSessionNotifier {
   void disconnect() => state = null;
 }
 
-/// 还没解码完的照片
+/// Photos that are not decoded yet.
 class _Decoding extends Notifier<Set<String>> {
   @override
   Set<String> build() => const {};
@@ -46,7 +48,7 @@ void main() {
   late Directory dir;
   late ProviderContainer c;
 
-  /// 文件名 → 尺寸，没有写的都是 [_grid]
+  /// File name → size. Photos not listed have [_grid].
   late Map<String, SourceInfo> grids;
   SourceInfo gridOf(String path) => grids[p.basename(path)] ?? _grid;
 
@@ -83,13 +85,13 @@ void main() {
     docs().apply((d) => d.copyWith(develop: d.develop.copyWith(exposure: exposure)));
   }
 
-  /// 等着的保存全部写完
+  /// Lets all pending saves finish.
   Future<void> settle() => c.read(sidecarSyncProvider.notifier).settle();
 
   File sidecarOf(String path) => File(SidecarService.sidecarPath(path));
   String photo(String name) => (File(p.join(dir.path, name))..writeAsBytesSync([0, 1, 2, 3])).path;
 
-  /// 别的时候存过的编辑
+  /// Edits saved at an earlier time.
   void putSidecar(String path, double exposure) => sidecarOf(path).writeAsStringSync(
     jsonEncode({
       'version': 1,
@@ -138,7 +140,7 @@ void main() {
     putSidecar(own, 1.0);
     await shots().addFiles([a, b, own]);
     edit(own, 0.2);
-    await pumpEventQueue(); // 第一次改时别的照片要先探测尺寸
+    await pumpEventQueue(); // at the first change the sizes of the other photos are probed first
     expect([inMemory(a), inMemory(b)], [0.2, 0.2]);
     edit(a, 0.9);
     await settle();
@@ -155,7 +157,7 @@ void main() {
       final [a, b, d] = [photo('a.jpg'), photo('b.jpg'), photo('d.jpg')];
       await shots().addFiles([a, b, d]);
       edit(a, 0.5);
-      await pumpEventQueue(); // 第一次改时别的照片要先探测尺寸
+      await pumpEventQueue(); // at the first change the sizes of the other photos are probed first
       off();
       edit(b, 0.3);
       expect([inMemory(a), inMemory(d)], [0.5, 0.5]);
@@ -181,7 +183,8 @@ void main() {
     syncMode(true);
     final before = {for (final path in [own, tuned]) path: sidecarOf(path).readAsBytesSync()};
 
-    // 编辑文件的位置上是文件夹：这一张存不上，要等重试
+    // A folder is in the place of the edit file, so this photo cannot be saved and waits for a
+    // retry.
     final blocked = Directory(SidecarService.sidecarPath(stuck))..createSync();
     edit(a, 0.5);
     await pumpEventQueue();
@@ -234,14 +237,14 @@ void main() {
 
   test('对不上的、源图尺寸不符的不跟着变', () async {
     final [a, b, other] = [photo('a.jpg'), photo('b.jpg'), photo('other.jpg')];
-    // 只打过星，记的尺寸不是这张图的
+    // Only rated, with a recorded size that is not the one of this photo.
     final mismatched = SidecarV2(document: EditDocument.original(const SourceInfo(300, 200)), rating: 3);
     sidecarOf(other).writeAsStringSync(jsonEncode(SidecarV2Codec.encodeEmbedded(mismatched)));
     await shots().addFiles([a, b, other]);
     edit(a, 0.5);
     await pumpEventQueue();
     await settle();
-    putSidecar(b, 1.0); // 别的程序改了它的编辑文件
+    putSidecar(b, 1.0); // another program changed its edit file
     final before = {for (final path in [b, other]) path: sidecarOf(path).readAsBytesSync()};
     edit(a, 0.6);
     await settle();
@@ -377,10 +380,12 @@ void main() {
   group('「RAW 优先」：同名的 JPG 先到，RAW 后到', () {
     late String own, a, jpg, raw;
 
-    /// 每次列表变了之后，当前照片在不在里面（界面上不在时会改选第一张）
+    /// After every change of the list, whether the current photo is in it. When it is not, the UI
+    /// chooses the first one.
     late List<bool> activeListed;
 
-    /// 列表第一张是单独调过的；停在跟着变的 a 上，它是 0.5
+    /// The first photo in the list was adjusted on its own. The current one is the follower a, at
+    /// 0.5.
     setUp(() async {
       [own, a, jpg, raw] = [photo('own.jpg'), photo('a.jpg'), photo('x.jpg'), photo('x.arw')];
       putSidecar(own, 1.0);
@@ -636,7 +641,7 @@ void main() {
 
     int historyLength() => c.read(documentProvider).history.length;
 
-    /// a 调成 0.5，b 跟着变
+    /// Sets a to 0.5, and b follows.
     Future<(String, String)> group() async {
       final [a, b] = [photo('a.jpg'), photo('b.jpg')];
       await shots().addFiles([a, b]);
@@ -646,7 +651,7 @@ void main() {
       return (a, b);
     }
 
-    /// 导入 [path]，先停在另一张上：它在列表里还没有编辑
+    /// Imports [path] while another photo is current: in the list it has no edits yet.
     Future<void> import(String path) async {
       final other = photo('other.jpg');
       putSidecar(other, 2.0);
@@ -654,7 +659,7 @@ void main() {
       expect(SidecarV2.isDefaultDocument(shots().shotByPath(path)!.document), isTrue);
     }
 
-    /// 在 x 上改对比度再撤销：曝光一直都在
+    /// Changes the contrast of x and undoes it: the exposure stays all the time.
     Future<void> tweakAndUndo(List<String> all) async {
       expect(shown(), (0.5, 0.0));
       expect([historyLength(), c.read(documentProvider).canUndo], [1, false]);
@@ -873,7 +878,8 @@ void main() {
   });
 
   group('改自己单独调过的一张', () {
-    /// 内存和磁盘都是 [want]（路径 → 曝光，null 是没有编辑、没有编辑文件）
+    /// Memory and disk both equal [want] (path → exposure, where null means no edits and no edit
+    /// file).
     Future<void> expectAll(Map<String, double?> want) async {
       await pumpEventQueue();
       await settle();
@@ -883,7 +889,7 @@ void main() {
       expect({for (final path in want.keys) path: onDisk(path)}, want);
     }
 
-    /// 关着同步模式把 x 调成 0.9；打开之后把 a 调成 0.5，b 跟着变
+    /// With sync mode off sets x to 0.9. After turning it on sets a to 0.5, and b follows.
     Future<(String, String, String)> tuned() async {
       final [x, a, b] = [photo('x.jpg'), photo('a.jpg'), photo('b.jpg')];
       syncMode(false);
@@ -895,7 +901,7 @@ void main() {
       return (x, a, b);
     }
 
-    /// 导入 [path]，没有打开过它
+    /// Imports [path] without opening it.
     Future<void> importUnopened(String path) async {
       final other = photo('other.jpg');
       putSidecar(other, 2.0);

@@ -1,17 +1,25 @@
-// 导出逐块渲染（阶段 6 子步骤 f）。设备上也跑（设备套件的 export 组）：
+// Block-by-block export. Also runs on devices (export group of the device suite):
 //   flutter run test/render/export/export_blocks_test.dart -d windows
-//   flutter run test/device/render_v2_device_suite.dart -d <android 设备> --dart-define=SUITE=export
+//   flutter run test/device/render_v2_device_suite.dart -d <android device>
+//   --dart-define=SUITE=export
 //
-// ① 逐块 ≡ 整图（逐位）：`Exporter.renderPixels`（输出层分块、每块一批、读回拷进 CPU 缓冲）对
-//    `DocRenderExecutor.render`（整层一次渲染，测试里保留的整图入口）。块怎么分结果都一样。
-// ② 导出 ≡ 预览（同一 LOD，逐位）：对整图预览（render，viewport）和超清预览的 tile（renderTiles）。
-// ③ 分批不重复计算：每笔修饰只算一次补丁、每笔修复只算一次膜；画笔覆盖率每个组件每批最多光栅化一次。只有一块时
-//    也只上传它要读的那一片。
-// ④ 取消、失败：抛出对应的异常，CPU 缓冲和这次导出建的图都已释放；不写出文件。
-// ⑤ 输出超过最大纹理边长：整图渲染失败（TextureTooLarge），逐块导出成功、结果与不设上限时相同。
-// ⑥ 走真实的 `Exporter.exportDocument`：PNG 解码出来与整图渲染逐位相同；JPEG 与原来的编码方式逐字节相同。
+// - Blocks match the whole image bit for bit: `Exporter.renderPixels` (output layer split into
+//   blocks, one batch per block, read back into a CPU buffer) against `DocRenderExecutor.render`,
+//   however the layer is split.
+// - Export matches the preview at the same LOD bit for bit: the whole-image preview (render,
+//   viewport) and the hi-res tiles (renderTiles).
+// - Batches do not repeat work: each retouch stroke computes its patch once and each heal stroke
+//   its membranes once, and brush coverage is rasterized at most once per component and batch. A
+//   single block uploads only the region it reads.
+// - Cancellation and failures throw the matching exception, release the CPU buffer and all images
+//   of the export, and write no file.
+// - When the output exceeds the maximum texture size, the whole-image render fails
+//   (TextureTooLarge) and the export succeeds with the same result as without the limit.
+// - Through the real `Exporter.exportDocument`, the decoded PNG matches the whole-image render bit
+//   for bit, and the JPEG matches the reference encoding byte for byte.
 //
-// 测试里把块调小（钩子 Exporter.debugBlockEdge），768×512 的图也分成十几块。
+// The tests use small blocks (Exporter.debugBlockEdge), so a 768×512 image is split into more than
+// ten.
 
 import 'dart:io';
 import 'dart:math' as math;
@@ -49,7 +57,8 @@ Future<Uint8List> _bytes(ui.Image image) async {
   return bd!.buffer.asUint8List();
 }
 
-/// 两份同样大的 RGBA：不同的像素数、最大差、第一处
+/// Compares two RGBA buffers of the same size: number of differing pixels, largest difference,
+/// first position.
 String? _diff(Uint8List a, Uint8List b, int width) {
   if (a.length != b.length) return '长度不同：${a.length} / ${b.length}';
   var n = 0, max = 0;
@@ -67,12 +76,13 @@ String? _diff(Uint8List a, Uint8List b, int width) {
   return n == 0 ? null : '$n 个像素不同，最大差 $max 级；第一处 $first';
 }
 
-/// 这段时间里建了、还没有释放的图（`ui.Image` 的每个句柄，clone 也算）
+/// Images created and not yet disposed while this listens. Every `ui.Image` handle counts, clones
+/// too.
 class _LiveImages {
   final _live = Set<ui.Image>.identity();
   final _prevCreate = ui.Image.onCreate, _prevDispose = ui.Image.onDispose;
 
-  /// 这段时间里建过多少个句柄（确认回调确实在计数）
+  /// Number of handles created so far, to confirm that the callback counts.
   int created = 0;
 
   _LiveImages() {
@@ -85,12 +95,14 @@ class _LiveImages {
 
   int get count => _live.length;
 
-  /// 还活着的句柄各是多大的图（按帧限量的标记读回的那一张是 1×1）
+  /// Sizes of the live handles. The one a pacer marker reads back is 1×1.
   String describe() => [for (final i in _live) '${i.width}×${i.height}'].join('、');
 
-  /// 等到没有活着的句柄，最多 [ms] 毫秒。按帧限量的标记各拿着一张 1×1 的图去读回，读回是不等的：渲染返回（取消、
-  /// 出错的那几条路尤其）时最后一两个标记的读回可能还没回来，真机上碰得到（手机上撞到过一次）。真的泄漏等多久都
-  /// 不会归零
+  /// Waits up to [ms] milliseconds until no handle is alive.
+  ///
+  /// Every marker of the pacer reads back a 1×1 image without being awaited, so the last one or two
+  /// may still be pending when a render returns, especially after a cancellation or an error. A
+  /// real leak never reaches zero.
   Future<void> settle({int ms = 2000}) async {
     for (var i = 0; i < ms ~/ 5 && _live.isNotEmpty; i++) {
       await Future<void>.delayed(const Duration(milliseconds: 5));
@@ -118,7 +130,8 @@ void main() {
     shaders = await loadShaderRegistry();
     image = await photoLikeSource(_w, _h, sensorNoise: 4);
     source = CanonicalSource(image, sourceOf(_w, _h));
-    // 样例文档里带 refine 的那一份按打开的边缘感知来测（产品里关着）
+    // Test the sample document that uses refine with edge-aware refinement on. The app keeps it
+    // off.
     DocGraphBuilder.debugEdgeRefine = true;
   });
 
@@ -134,7 +147,7 @@ void main() {
     DocGraphBuilder.debugEdgeRefine = false;
   });
 
-  /// 整层一次渲染（整图入口）
+  /// Renders the whole layer at once.
   Future<(Uint8List, int, int)> whole(EditDocument doc, DocPurpose purpose, {int? lod, int? debugLod}) async {
     final r = await DocRenderExecutor(shaders).render(
       DocRenderRequest(document: doc, purpose: purpose, source: source, outputLod: lod, debugOutputLod: debugLod),
@@ -146,7 +159,7 @@ void main() {
     }
   }
 
-  /// 逐块导出渲染，返回像素的一份拷贝（缓冲已释放）
+  /// Renders block by block and returns a copy of the pixels. The buffer is already released.
   Future<(Uint8List, int, int)> blocks(EditDocument doc, {int? debugLod}) async {
     final r = await Exporter.renderPixels(shaders: shaders, document: doc, source: source, debugOutputLod: debugLod);
     try {
@@ -277,13 +290,14 @@ void main() {
       expect(many.debugPatchesComputed, one.debugPatchesComputed);
       expect(many.debugMembranesComputed, one.debugMembranesComputed);
       expect(many.debugPatchHits, greaterThan(0));
-      // 不是跨次缓存的执行器：请求结束后补丁、膜都放掉了，再来一次要重算
+      // This executor has no cache that outlives a request: patches and membranes are released at
+      // its end, and the next request computes them again.
       await many.renderRegions(req, [layer.blocks(200)], (_, _) async {});
       expect(many.debugPatchesComputed, 2 * one.debugPatchesComputed);
     });
 
     test('画笔覆盖率：每个画笔组件每批最多光栅化一次，不经过跨次缓存', () async {
-      final doc = docs['locals']!; // 1 个画笔组件、3 笔
+      final doc = docs['locals']!; // 1 brush component, 3 strokes
       final layer = DocRenderExecutor.outputLayer(doc, DocPurpose.export, 0);
       final req = DocRenderRequest(document: doc, purpose: DocPurpose.export, source: source);
       final ex = DocRenderExecutor(shaders);
@@ -297,7 +311,7 @@ void main() {
       expect(perBlockDraws, lessThanOrEqualTo(3 * n));
       expect(ex.cache, isNull, reason: '导出的执行器没有跨次缓存：覆盖率不留');
 
-      // 一行的块放在一批里：这一行合用一块覆盖率
+      // Put the blocks of a row into one batch: the row shares one coverage region.
       final rows = <int, List<TileRect>>{};
       for (final b in layer.blocks(200)) {
         rows.putIfAbsent(b.top, () => []).add(b);
@@ -338,7 +352,8 @@ void main() {
   group('④ 取消、失败时释放所有中间资源', () {
     test('渲染到一半取消：ExportCancelledException，缓冲和图都已释放', () async {
       final doc = docs['everything']!;
-      // 先完整跑一次：进程里只建一次的东西（占位图等）不算在后面的计数里
+      // Run once to the end first, so that what a process creates only once (placeholder images and
+      // the like) does not count below.
       (await Exporter.renderPixels(shaders: shaders, document: doc, source: source)).pixels.dispose();
       final buffers = ExportPixels.debugLiveCount;
       final live = _LiveImages();
@@ -376,7 +391,7 @@ void main() {
               shaders: shaders,
               document: doc,
               source: source,
-              // 第 2 块画完之后，任何渲染目标都超过「最大纹理边长」
+              // After the second block every render target exceeds the maximum texture size.
               onBlock: (d, _) {
                 if (d == 2) GpuLimits.debugMaxTextureSize = 4;
               },
@@ -416,7 +431,8 @@ void main() {
         final doc = docs[name]!;
         Exporter.debugBlockEdge = 4096;
         final (ref, rw, rh) = await blocks(doc);
-        // 上限 400：768×512 的输出层放不进一张纹理；块的边长按上限的一半取
+        // With a limit of 400 the 768×512 output layer does not fit in one texture. The block edge
+        // is half the limit.
         Exporter.debugBlockEdge = null;
         GpuLimits.debugMaxTextureSize = 400;
         await expectLater(whole(doc, DocPurpose.export), throwsA(isA<TextureTooLarge>()), reason: name);
@@ -434,10 +450,10 @@ void main() {
       Exporter.debugBlockEdge = null;
       GpuLimits.debugMaxTextureSize = 600;
       (await Exporter.renderPixels(shaders: shaders, document: doc, source: source)).pixels.dispose();
-      expect(Exporter.debugLastBlocks, 3 * 2); // 边长 300：768×512 → 3×2
+      expect(Exporter.debugLastBlocks, 3 * 2); // edge 300: 768×512 → 3×2
       GpuLimits.debugMaxTextureSize = 16384;
       (await Exporter.renderPixels(shaders: shaders, document: doc, source: source)).pixels.dispose();
-      expect(Exporter.debugLastBlocks, 1); // 边长 2048
+      expect(Exporter.debugLastBlocks, 1); // edge 2048
     });
   });
 
@@ -462,7 +478,7 @@ void main() {
 
     tearDownAll(() => tmp.deleteSync(recursive: true));
 
-    /// 与导出同样解码出来的源图上的整图渲染
+    /// Whole-image render on a source decoded the same way as for the export.
     Future<(Uint8List, int, int)> reference() async {
       final (src, _) = await ImageLoader.decodeFull(input);
       try {
@@ -544,7 +560,7 @@ void main() {
           'cancelled',
           ExportFormat.png,
           isCancelled: () => cancel,
-          // 渲染阶段的进度走到一半时取消
+          // Cancel when the progress of the rendering stage is halfway.
           onProgress: (v, _) {
             if (v > 0.6 && v < 0.8) cancel = true;
           },
@@ -579,7 +595,8 @@ void main() {
       Exporter.debugBlockEdge = 4096;
       final (ref, rw, rh) = await reference();
       Exporter.debugBlockEdge = null;
-      // 源图解出来之后才调小：照片自己比上限大时，解码就把它缩小了
+      // Lower the limit only after the source has been decoded: decoding would shrink a photo that
+      // exceeds it.
       Future<File> limited(ExportFormat format) async {
         final file = await export(
           'small_limit',
@@ -607,8 +624,8 @@ void main() {
   });
 
   test('渲染之后没有残留的 pass 计数异常：逐块的 pass 数 = 块数 × 每块的 pass 数', () async {
-    // sharpen：每块 warp + 模糊 + 锐化 = 3 个 pass（调色的参数全是中性的，这个 pass 不跑：
-    // DocDevelopNode.isNeutral，阶段 6 子步骤 i）；另存不算 pass
+    // sharpen: warp + blur + sharpen = 3 passes per block. The develop pass does not run because
+    // its parameters are neutral (DocDevelopNode.isNeutral), and storing the block is not a pass.
     final doc = docs['sharpen']!;
     Exporter.debugBlockEdge = 200;
     final before = debugPassCount;

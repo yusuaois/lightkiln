@@ -1,23 +1,17 @@
-// 渲染缓存的失效行为（§3.1.9 的表，阶段 6 子步骤 g）：改了什么只重算什么。
+// Invalidation of the render cache: a change computes only what it affects.
 //
-// 判据：
-// - 计数：按「执行了哪些节点 / 画了几个 tile / 算了几块补丁 / 往覆盖率上画了几笔」数（DocRenderExecutor 的
-//   debugNodeRuns 等），不靠计时。阶段 6 子步骤 i 起只数真正跑了 pass 的节点：局部调整的蒙版不单独画
-//   （组件在 local_apply 里当场折叠），所以「蒙版重算了没有」看的是带纹理的组件有没有重新 warp（coverageWarp）；
-//   maskCompose 只在蒙版显示时有；蒙版在一个 tile 上处处为 0 的局部调整在那里不执行，localApply 的次数因此
-//   是一个范围；
-// - 逐位：每一步带缓存的结果都与不带缓存的执行器相同；改了之后受影响的地方 ≠ 改之前，没受影响的地方 = 改之前。
+// - Counts: nodes that ran, tiles drawn, patches computed and strokes drawn on the coverage
+//   (debugNodeRuns and others of DocRenderExecutor), not time. Only nodes that ran a pass count.
+//   The mask of a local adjustment is folded in local_apply, so coverageWarp tells whether its
+//   textured components were warped again, and maskCompose exists only for the mask view. A local
+//   adjustment does not run on tiles where its mask is 0, so the count of localApply is a range.
+// - Bit for bit: every step with the cache equals an executor without one. Affected areas differ
+//   from before, others do not.
 //
-// 场景：
-//   ① 画 / 擦 / 撤销一笔局部画笔：只有这一笔碰到的 tile 重画，warp 和别的局部调整的蒙版不重算
-//   ② 拖全局滑块：修饰层、warp、不依赖调色的蒙版都不重算
-//   ③ 加一笔修饰：只有碰到的 tile 重画，只算这一笔的补丁；画笔 / 渐变蒙版不重算
-//   ④ 改几何（翻转）：规范空间的修饰层不重算；整图渲染直接取用整层的修饰结果
-//   ⑤ 降 LOD 再回来：细的那一层的条目还在
-//   ⑥ 删掉一个局部调整：别的局部调整的蒙版照用
-//   ⑦ 蒙版显示：拖这一项的手柄只重算它自己的蒙版节点（取代 5c 的 beforeMask 检查点）
-//   ⑧ 换源图、改降噪：不用旧的条目；源图的规范层照用
-// 设备上（Impeller）在 test/device/render_v2_device_suite.dart 的 cache 组
+// Cases: add / erase / undo a local brush stroke, drag a global slider, add a retouch stroke,
+// change the geometry, go to a coarser LOD and back, delete a local adjustment, drag a handle in
+// the mask view, and change the source or denoise. Also in the cache group of
+// test/device/render_v2_device_suite.dart (Impeller).
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
@@ -49,8 +43,9 @@ void main() {
   late ShaderRegistry shaders;
   late ui.Image image;
   late CanonicalSource source;
-  // 修饰（仿制、修复、污点修复、历史画笔）、降噪以外的调色、镜头 + 透视 + 旋转 + 拉直 + 裁剪、
-  // 三个局部调整（画笔；线性 + 径向渐变；栅格 + 明亮度范围）
+  // Retouch (clone, heal, spot heal, history brush), develop without denoise, lens + perspective +
+  // rotation + straighten + crop, and three local adjustments (brush; linear + radial gradient;
+  // raster + luminance range).
   final base = sampleDocs(kW, kH)['everything']!;
 
   setUpAll(() async {
@@ -87,7 +82,8 @@ void main() {
     return out;
   }
 
-  /// 带缓存渲染 [d] 的全部 tile，与不带缓存的执行器逐位比较；返回这一次各种节点执行的次数和结果
+  /// Renders all tiles of [d] with the cache and compares them bit for bit with an executor without
+  /// one. Returns the results and how often each node kind ran.
   Future<({Map<DocNodeKind, int> runs, Map<TileId, Uint8List> tiles, int patches, int strokes})> step(
     DocRenderExecutor ex,
     String what,
@@ -121,7 +117,7 @@ void main() {
       if (!listEquals(a[id], b[id])) id,
   };
 
-  /// 输出层的 tile [t] 正中在规范空间里的位置
+  /// Position in canonical space of the center of output tile [t].
   Vec2 centerOf(EditDocument d, TileId t, {double dx = 0, double dy = 0}) {
     final r = DocRenderExecutor.outputLayer(d, DocPurpose.viewport, 0).rectOf(t);
     return d.chain.toCanonical(Vec2((r.left + r.right) / 2 + dx, (r.top + r.bottom) / 2 + dy))!;
@@ -145,15 +141,17 @@ void main() {
     expect(cold.runs[DocNodeKind.geometryWarp], n);
     expect(cold.runs[DocNodeKind.develop], n);
     expect(cold.runs[DocNodeKind.maskCompose], 0, reason: '出效果时蒙版不单独画');
-    // 栅格组件每个 tile warp 一次；画笔组件只在有笔画碰到的 tile 上
+    // The raster component is warped once per tile, the brush component only on tiles that a stroke
+    // touches.
     expect(cold.runs[DocNodeKind.coverageWarp], inInclusiveRange(n + 1, 2 * n - 1));
-    // 带栅格 + 明亮度范围的那个每个 tile 都跑；画笔、渐变的两个在处处为 0 的 tile 上不跑
+    // The local adjustment with raster + luminance range runs on every tile, those with a brush and
+    // gradients not on tiles where the mask is 0.
     expect(cold.runs[DocNodeKind.localApply], inInclusiveRange(n + 2, 3 * n - 1));
 
     final again = await step(ex, '再来一次', base);
     expect(again.runs.values.every((v) => v == 0), isTrue, reason: '同一份文档：tile 都在缓存里，${again.runs}');
 
-    // 角上那个 tile 正中的一小笔
+    // A small stroke in the center of the corner tile.
     final target = layer.tiles.first;
     final c = centerOf(base, target);
     final stroke = strokeOf('s_new', [c, Vec2(c.x + 4, c.y + 3)], radius: 6);
@@ -177,12 +175,13 @@ void main() {
     expect(diff, isNotEmpty, reason: '新的一笔应当看得出来');
     expect(touched.containsAll(diff), isTrue, reason: '键没变的 tile 像素也没变');
 
-    // 撤销：回到渲染过的状态
+    // Undo: back to a state that was rendered.
     final undone = await step(ex, '撤销', base);
     expect(undone.runs.values.every((v) => v == 0), isTrue);
     expect(changed(cold.tiles, undone.tiles), isEmpty);
 
-    // 擦掉原有的中间一笔（没有渲染过的状态）：只有它碰到的 tile 重画
+    // Erase a stroke in the middle, a state that was not rendered: only the tiles it touches are
+    // drawn.
     final l = base.locals.firstWhere((l) => l.components.any((c) => c is BrushComponent));
     final comp = l.components.whereType<BrushComponent>().first;
     final erased = base.updateLocal(
@@ -203,7 +202,7 @@ void main() {
     final ex = cached();
     final layer = DocRenderExecutor.outputLayer(base, DocPurpose.viewport, 0);
     final n = layer.tiles.length;
-    // 角上那个 tile 正中的一小笔，夹在原有的笔画中间
+    // A small stroke in the center of the corner tile, between the existing strokes.
     final target = layer.tiles.first;
     final c = centerOf(base, target);
     final small = strokeOf('s_mid', [c, Vec2(c.x + 4, c.y + 3)], radius: 6);
@@ -241,7 +240,7 @@ void main() {
     await edit('改大', small.copyWith(radius: 12));
     await edit('改小', small.copyWith(radius: 3));
     await edit('改硬度', small.copyWith(hardness: 0.1));
-    // 去掉它：和没有这一笔的文档同一批键
+    // Remove it: the same keys as a document without the stroke.
     final gone = before.updateLocal(
       l.id,
       (l) => l.updateComponent(comp.id, (c) => (c as BrushComponent).removeStroke(small.id)),
@@ -265,17 +264,18 @@ void main() {
     expect(g.runs[DocNodeKind.retouchSegment], 0);
     expect(g.patches, 0);
     expect(g.strokes, 0, reason: '画笔覆盖率不重画');
-    // 覆盖率都不重新 warp：带明亮度范围的那个也一样（6i 起它在 local_apply 里直接读调色之后的图，
-    // 以前它的蒙版每拖一步要重新组合）
+    // No coverage is warped again, and the luminance range needs nothing either, as local_apply
+    // reads the image after develop directly.
     expect(g.runs[DocNodeKind.coverageWarp], 0);
     expect(g.runs[DocNodeKind.maskCompose], 0);
     expect(changed(cold.tiles, g.tiles).length, n, reason: '每个 tile 都变了');
 
-    // 改回来：全部命中
+    // Change back: all hits.
     final back = await step(ex, '改回来', base);
     expect(back.runs.values.every((v) => v == 0), isTrue);
 
-    // 改锐化（原来没有）：只多出锐化；tile 要外扩 halo，是另一批矩形，前面的节点要在新的矩形上算
+    // Add sharpen: only sharpen is new, but tiles need a halo, so the nodes before it run on other
+    // rectangles.
     final sharp = base.copyWith(develop: base.develop.copyWith(sharpenAmount: 50, sharpenRadius: 1.0));
     final s = await step(ex, '加锐化', sharp);
     expect(s.runs[DocNodeKind.sharpen], n);
@@ -338,7 +338,7 @@ void main() {
     expect(f.patches, 0, reason: '规范空间的修饰层不变');
     expect(f.strokes, lessThan(cold.strokes == 0 ? 1 << 30 : cold.strokes * 2));
 
-    // 整图渲染（预览）：整层的修饰结果是一个检查点
+    // Whole-image render (preview): the retouched whole layer is a checkpoint.
     Future<void> whole(EditDocument d, {required int hits}) async {
       final r0 = ex.debugRunsOf(DocNodeKind.retouchSegment);
       final h0 = ex.cache!.hitsOf(CacheKind.retouched);
@@ -357,9 +357,9 @@ void main() {
 
     await whole(base, hits: 0);
     await whole(flipped, hits: 1);
-    // 改调色：warp 之后的图命中，连规范层都不用取
+    // Change develop: the image after warp is a hit, so the canonical layer is not even taken.
     await whole(flipped.copyWith(develop: flipped.develop.copyWith(exposure: 1.1)), hits: 0);
-    // 改修饰笔画：整层的修饰结果用不上
+    // Change the retouch strokes: the retouched whole layer cannot be used.
     final first = base.retouchStrokes.first;
     await whole(base.removeRetouchStrokesWhere((s) => identical(s, first)), hits: 0);
   }, timeout: const Timeout(Duration(minutes: 10)));
@@ -456,11 +456,11 @@ void main() {
         expect(runs[DocNodeKind.coverageWarp], 0);
       }
 
-      // 去掉这一项的明亮度范围组件：连调色都不用
+      // Without the luminance range component even develop is not needed.
       final runs = await expectSameAsFresh(ex, withTarget(base, range: false));
       expect(runs[DocNodeKind.develop], 0);
       expect(runs[DocNodeKind.maskCompose], 1);
-      // 拖回看过的位置：直接命中
+      // Drag back to a position already seen: a hit.
       final back = await expectSameAsFresh(ex, withTarget(base, end: const Vec2(420, 290)));
       expect(back.values.every((v) => v == 0), isTrue);
     }, timeout: const Timeout(Duration(minutes: 10)));
@@ -487,10 +487,12 @@ void main() {
       final other = await photoLikeSource(kW, kH, seed: 9);
       addTearDown(other.dispose);
       final otherSrc = CanonicalSource(other, sourceOf(kW, kH));
-      // 只有画笔的局部调整：蒙版是几何的，与源图的像素无关——换了源图（网格相同）仍然命中，结果也确实相同
+      // A local adjustment with only a brush has a geometric mask that does not depend on the
+      // source pixels. A new source with the same grid still hits, and the result is the same.
       final r3 = await expectSameAsFresh(ex, graded, lod: 2, local: first.id, src: otherSrc);
       expect(r3.values.every((v) => v == 0), isTrue, reason: '$r3');
-      // 带明亮度范围的那一项读调色之后的图：换了源图什么都用不上
+      // The one with a luminance range reads the image after develop, so nothing can be used with a
+      // new source.
       final r4 = await expectSameAsFresh(ex, graded, lod: 2, src: otherSrc);
       expect(r4[DocNodeKind.geometryWarp], 1, reason: '源图变了');
       expect(r4[DocNodeKind.develop], 1);
@@ -522,19 +524,20 @@ void main() {
     expect(changed(cold.tiles, o.tiles), isNotEmpty);
     final o2 = await step(ex, '换源图之后再来一次', base, lod: 1, src: otherSrc);
     expect(o2.runs.values.every((v) => v == 0), isTrue);
-    // 回到原来的源图：它的条目还在（没有清空的话）
+    // Back to the first source: its entries are still there, as nothing was cleared.
     final back = await step(ex, '回到原来的源图', base, lod: 1);
     expect(back.runs.values.every((v) => v == 0), isTrue);
     ex.cache!.clear();
     final cleared = await step(ex, '清空之后', base, lod: 1);
     expect(cleared.runs[DocNodeKind.geometryWarp], n);
   }, timeout: const Timeout(Duration(minutes: 10)));
-  // 恢复历史画面：快照的画面按区域存在缓存里，键按内容
+  // History restore: the snapshot picture is cached by region, with keys by content.
   group('恢复历史画面', () {
     const snapId = NodeId('h_s'), spotId = NodeId('s_inv_spot'), local = NodeId('l_h');
 
-    /// 当前文档只有调色和一个恢复历史画面（画笔盖住左半边的一部分）；快照有自己的调色、一个参数局部调整和一笔
-    /// 还没有源点的污点修复
+    /// A current document with only develop settings and a history restore whose brush covers a
+    /// part of the left half. The snapshot has its own develop settings, a parametric local
+    /// adjustment and a spot heal without a source.
     EditDocument doc() {
       final src = sourceOf(kW, kH);
       final spot = RetouchStroke(
@@ -595,7 +598,9 @@ void main() {
     }, timeout: const Timeout(Duration(minutes: 10)));
 
     test('当前文档里改了快照里也有的那一笔：恢复出来的还是快照里的样子', () async {
-      // 当前文档和快照有同一个局部调整、同一笔；恢复历史画面盖满整幅、不透明、硬边：画面处处是快照的
+      // The current document and the snapshot have the same local adjustment and stroke. The
+      // history restore covers the whole image, opaque and with a hard edge, so the picture is that
+      // of the snapshot everywhere.
       final src = sourceOf(kW, kH);
       final shared = strokeOf('s_shared', const [Vec2(150, 200), Vec2(350, 260)], radius: 40);
       LocalAdjustment tone(Stroke s) =>

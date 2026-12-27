@@ -1,15 +1,20 @@
-// M2 的 v1 参考数据（§3.5.17）：旧渲染器删除之前，用它把 M2 各判据在 v1 一侧需要的量一次算好，
-// 存在 test/fixtures/sidecar_v1/m2_reference/<fixture>.json，M2 只读这些数据，不再渲染 v1。
+// The v1 reference data of the visual migration test, computed once with the old renderer and
+// stored in test/fixtures/sidecar_v1/m2_reference/<fixture>.json. The test reads it and does not
+// render v1.
 //
-// 只存判据要用的量，不存参考图片（例外：global_grain 的两张整图变体渲染，不裁剪 / 关掉颗粒，
-// <fixture>_<变体>_v1.png，见 m2_helpers.dart 的 loadM2ReferenceImage，§3.5.18）：
-// - 数值：修饰笔画的足迹质心与点数、量的窗口；减淡 / 海绵每组的全覆盖差值；
-// - 位图（每像素 1 位，打包后 zlib 压缩）：覆盖率 {c > 0.5}、仿制 / 修复足迹、两边底图不一致的像素；
-// - 逐像素数组（zlib 压缩，绝大部分是 0）：局部调整 +3 EV 的差值、去掉画笔前后的差值、减淡 / 海绵
-//   在标定点上的感知变化（|ΔL*| 或 |ΔC*| × 100）。
+// Only the quantities the criteria need are stored, not reference images. The exceptions are the
+// two whole-image variants of global_grain, uncropped and without grain
+// (<fixture>_<variant>_v1.png, see loadM2ReferenceImage in m2_helpers.dart).
+// - Numbers: footprint centroid, pixel count and window of each retouch stroke; full-coverage
+//   difference of each dodge or sponge group.
+// - Bitmaps (1 bit per pixel, packed, zlib): coverage {c > 0.5}, clone and heal footprints, pixels
+//   where the bases of the two sides disagree.
+// - Per-pixel arrays (zlib, mostly 0): difference made by local adjustments at +3 EV, difference
+//   with and without the brushes, perceptual change of dodge and sponge at the calibration point
+//   (|ΔL*| or |ΔC*| × 100).
 //
-// 数组都是全分辨率（黄金样本的输出尺寸），不降采样：判据（IoU 0.98、质心 1 px）对 1 px 敏感，
-// 压缩后总量仍在几 MB 以内。
+// Arrays have the full output resolution of the golden samples, because the criteria (IoU 0.98,
+// centroid 1 px) are sensitive to 1 px.
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -21,7 +26,7 @@ const kM2ReferenceVersion = 1;
 
 File m2ReferenceFile(String name) => File('$kM2ReferenceDir/$name.json');
 
-/// 一个 fixture 的参考数据（只读）
+/// Reference data of one fixture, read only.
 class M2Reference {
   final Map<String, dynamic> json;
   M2Reference(this.json);
@@ -41,7 +46,7 @@ class M2Reference {
   int get w => json['w'] as int;
   int get h => json['h'] as int;
 
-  /// 路径 a.b.c（不存在时为 null）
+  /// Value at the path a.b.c, or null when it does not exist.
   Object? at(String path) {
     Object? cur = json;
     for (final k in path.split('.')) {
@@ -84,7 +89,7 @@ class M2Reference {
   }
 }
 
-/// 参考数据的编码（记录器用）
+/// Encoding of the reference data, for the recorder.
 abstract final class M2Blob {
   static Map<String, dynamic> _enc(String kind, int n, List<int> bytes) => {
     'kind': kind,
@@ -106,7 +111,8 @@ abstract final class M2Blob {
   }
 }
 
-/// [values] 里落在 [region] 的数（× 0.01）的平均值和 99% 分位（与 M2 的 perceptualStats 同一个算法）
+/// Mean and 99th percentile of the [values] (× 0.01) inside [region], with the same algorithm as
+/// perceptualStats.
 (double, double) m2StatsOf(Uint16List values, List<bool> region) {
   final v = <double>[
     for (var i = 0; i < region.length; i++)

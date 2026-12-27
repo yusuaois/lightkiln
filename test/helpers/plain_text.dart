@@ -1,4 +1,5 @@
-// 让测试里的字和真的一样宽：西文用 Roboto，汉字和全角标点用方块字体（宽 1 em，行高同 Noto Sans SC）
+// Makes text in tests as wide as in the app: Roboto for Latin, and a font of square boxes for
+// Chinese characters and full-width punctuation (1 em wide, line height of Noto Sans SC).
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -9,10 +10,10 @@ import 'package:e4pix/core/theme/app_theme.dart';
 
 import 'roboto.dart';
 
-// 方块字体里没有的字落到测试字体上，也是 1 em 宽
+// Glyphs missing from the box font fall back to the test font, which is 1 em wide too.
 const _fallback = ['CjkBox', 'FlutterTest'];
 
-/// 装字体。没有 Roboto 时返回 false，测试跳过
+/// Loads the fonts. Returns false when Roboto is missing; the test is then skipped.
 Future<bool> loadPlainFonts(WidgetTester tester) async {
   if (!await loadRoboto(tester)) return false;
   await tester.runAsync(() {
@@ -22,7 +23,7 @@ Future<bool> loadPlainFonts(WidgetTester tester) async {
   return true;
 }
 
-/// 应用的主题，字体换成 [loadPlainFonts] 装的
+/// The app theme with the fonts loaded by [loadPlainFonts].
 ThemeData plainFontTheme() {
   final t = appTheme(customColorScheme(0xFF888888));
   TextTheme all(TextTheme s) => s.apply(fontFamily: 'Roboto', fontFamilyFallback: _fallback);
@@ -43,7 +44,7 @@ ThemeData plainFontTheme() {
   );
 }
 
-/// 给没有写字体的文字补上：放在 MaterialApp 的 builder 里
+/// Sets the fonts for text that names none. Use it in the builder of MaterialApp.
 Widget plainFontText(Widget child) => DefaultTextStyle.merge(
   style: const TextStyle(fontFamily: 'Roboto', fontFamilyFallback: _fallback),
   child: child,

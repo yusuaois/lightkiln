@@ -1,14 +1,15 @@
-// sidecar 加载状态（03-architecture §3.5.9 记下的丢数据路径）
+// Load states of the sidecar, and the ways in which user data could be lost: a sidecar must never
+// be deleted, overwritten with neutral parameters plus one change, or rewritten when the photo
+// changes.
 //
-// 用真实文件和真实调用路径：导入（ShotsNotifier.addFiles）、切图
-// （selectShotProvider）、编辑（DocumentNotifier.apply）、改星级
-// （ShotsNotifier.updateRating）、打开「自动保存编辑」（sidecarEnabledProvider）、
-// 重新读取（SidecarSyncNotifier.reload）。每个用例在修复前都会失败：sidecar 被删除，
-// 或被「中性参数 + 这次改动」覆盖，或切图时被改写。
+// Real files and the real call path: import (ShotsNotifier.addFiles), change photos
+// (selectShotProvider), edit (DocumentNotifier.apply), change the rating
+// (ShotsNotifier.updateRating), turn on "Auto-save edits" (sidecarEnabledProvider), read again
+// (SidecarSyncNotifier.reload).
 //
-// 5c 起读写 v2：磁盘上放的是 v1 文件（上次会话写下的），读取时在内存里迁移、第一次写入前备份成
-// `.v1.bak`。照片是假字节：源图网格由 SourceProbe 的测试钩子给，「当前图解码完成」由覆盖
-// activeSourceInfoProvider 模拟
+// The files on disk are v1, as left by an earlier session. Reading migrates them in memory, and the
+// first write backs them up as `.v1.bak`. The photos are fake bytes: a test hook of SourceProbe
+// provides the source grid, and overriding activeSourceInfoProvider simulates the end of decoding.
 
 import 'dart:async';
 import 'dart:convert';
@@ -30,7 +31,7 @@ import 'helpers/sidecar_helpers.dart';
 
 const _grid = SourceInfo(600, 400);
 
-/// 当前图「解码完成」：网格就是 [_grid]
+/// The current photo counts as decoded, with the grid [_grid].
 ProviderContainer _container() => ProviderContainer(
   overrides: [
     activeSourceInfoProvider.overrideWith(
@@ -72,7 +73,7 @@ void main() {
 
   File sidecarOf(String path) => File(SidecarService.sidecarPath(path));
 
-  /// 别的程序 / 上次会话写下的 sidecar
+  /// A sidecar written by another program or an earlier session.
   List<int> putSidecar(String path, {double exposure = 1.0, int rating = 3}) {
     sidecarOf(path).writeAsStringSync(
       jsonEncode({
@@ -90,7 +91,7 @@ void main() {
 
   int diskVersion(String path) => onDisk(path)['version'] as int;
 
-  /// v2 文件里的曝光（develop 稀疏编码：中性值可能不写）
+  /// Exposure in the v2 file (develop is encoded sparsely, so a neutral value may be left out).
   double diskExposure(String path) =>
       ((onDisk(path)['document'] as Map)['develop'] as Map)['exposure'] as double? ??
       0;
@@ -115,7 +116,7 @@ void main() {
       c.read(sidecarEnabledProvider.notifier).set(on);
   Future<void> settle() async {
     await sync().settle();
-    // 提示走 broadcast stream，下一个微任务才送到
+    // Notices go through a broadcast stream and arrive in the next microtask.
     await Future<void>.delayed(Duration.zero);
   }
 
@@ -135,7 +136,7 @@ void main() {
     expect(shotExposure(b), 1.0);
     expect(shots().shotByPath(b)!.rating, 3);
 
-    edit(0.5); // 当前图是 a
+    edit(0.5); // The current photo is a.
     select(b);
     await settle();
     expect(sidecarOf(b).readAsBytesSync(), original);
@@ -143,9 +144,10 @@ void main() {
   });
 
   test('「自动保存编辑」关着时重启：第一次导入也不读 sidecar（S8 B5）', () async {
-    // 重启：偏好里存的是「关」，新容器里还没有人读过这个开关（设置页没打开过）。
-    // 开关先给默认值「开」、偏好是异步读回来的；以前导入在这之前就判断了开关，
-    // 同一批的第一个文件读了 sidecar，其余的没读
+    // After a restart the preferences say "off", and nothing in the new container has read the
+    // switch yet (the settings page was never opened). The switch starts with its default "on"
+    // while the preferences are read asynchronously. An import that checked it too early would read
+    // the sidecar of the first file in the batch but not the others.
     SharedPreferences.setMockInitialValues({'sidecar_enabled': false});
     c.dispose();
     c = _container();
@@ -161,7 +163,7 @@ void main() {
     }
     expect(c.read(sidecarEnabledProvider), isFalse);
 
-    edit(0.5); // 当前图是 a
+    edit(0.5); // The current photo is a.
     await settle();
     expect(sidecarOf(a).readAsBytesSync(), onDiskA, reason: '关着时不写');
   });
@@ -349,7 +351,8 @@ void main() {
     late Directory card, away;
     late String a, b;
 
-    /// 关着自动保存导入 a、b，只改 a；然后文件夹连不上，打开自动保存
+    /// Imports a and b with auto-save off and changes only a. Then the folder becomes unreachable
+    /// and auto-save is turned on.
     Future<void> openWhileAway() async {
       await setAutoSave(false);
       await import([a, b]);
@@ -441,7 +444,7 @@ void main() {
     await import([a]);
     select(a);
     edit(0.5);
-    // 正在补读的时候重置：等着写的是「没有编辑」
+    // Reset while missing sidecars are being read: what waits to be written is "no edits".
     SourceProbe.debugClear();
     final reading = Completer<void>(), hold = Completer<void>();
     SourceProbe.debugOverride = (_) async {
@@ -464,7 +467,7 @@ void main() {
     putSidecar(b);
     await setAutoSave(false);
     await import([a, b]);
-    // 补读过 a，停在 b 上；然后又重新读取 a，也停住
+    // The missing sidecar of a was read, and reading b hangs. Then a is read again and hangs too.
     final readingB = Completer<void>(), holdA = Completer<void>(), holdB = Completer<void>();
     SourceProbe.debugOverride = (path) async {
       if (path == b) {

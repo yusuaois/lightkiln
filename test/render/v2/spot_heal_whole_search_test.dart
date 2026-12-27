@@ -1,14 +1,19 @@
-// 污点修复的搜索：读的那一块覆盖整个 frame 时（适应窗口时常见）走整层那条路（每段一个整层 pass，再裁出那一块），
-// 不一个单元一个补丁。读回的像素必须与按区域那条路逐字节相同（按区域渲染 ≡ 整层渲染），选到的源点因此不变。
+// Spot heal search: when the area it reads covers the whole frame, as often in fit view, it renders
+// whole layers (one pass per segment) and cuts out the area, instead of one patch per unit. The
+// pixels must match the path by region byte for byte, so the chosen source is the same.
 //
-// ① 一批文档，两条路（`DocRenderExecutor.debugSpotWholeLayer` = false / true）各用一个新的缓存搜一次，再在同一个
-//    缓存上各搜一次（第二次整层那条路命中整层的修饰结果，按区域那条路命中补丁）：读回的字节、选到的偏移都相同；
-//    文档：下面 0 / 1 / 100 笔修饰；层不透明度 < 1（这一笔所在的层、它下面的层）；两个修饰层；带膜的修复单元；
-//    历史画笔（快照带降噪）；降噪开 / 关；frame 正好是金字塔的一层（降噪从全尺寸缩小，§ 降噪的做法 1）；源图是一整张
-//    图、或者像 RAW 那样全尺寸的像素 + 缩小的一层；
-// ② 自动选路：那一块覆盖整个 frame 时走整层（搜索的记录里 `wholeLayer`），只盖住一部分时按区域；
-// ③ 整层那条路与「这一笔下面的文档整层渲染、不带缓存」（原来那条路，spot_heal_region_search_test ②）逐字节相同；
-// ④ 搜索用的源图层（不是金字塔一层的 frame）照普通条目存：两个 frame 搜过之后两层都在；同一 frame 再搜照常命中。
+// - For various documents, both paths (`DocRenderExecutor.debugSpotWholeLayer` = false / true)
+//   search once with a new cache and once more with the same cache, with equal bytes and offsets.
+//   The documents cover 0 / 1 / 100 strokes below, layer opacity < 1, two retouch layers, heal
+//   units with membranes, a history brush whose snapshot has denoise, denoise on / off, a frame
+//   that is a pyramid level, and both kinds of source.
+// - Choice of the path: whole layer when the area covers the frame (`wholeLayer` in the search
+//   record), by region when it covers only a part.
+// - The whole-layer path matches a whole-layer render of the document below the stroke without a
+//   cache.
+// - The source level of the search (a frame that is not a pyramid level) is stored as a normal
+//   entry: after searches with two frames both are there, and another search with the same frame
+//   hits.
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
@@ -50,10 +55,11 @@ RetouchStroke _rs(String id, String tool, List<Vec2> pts, double radius, ToolDat
 RetouchStroke _clone(String id, List<Vec2> pts, double r, Vec2 o) => _rs(id, 'clone', pts, r, OffsetToolData(o));
 RetouchStroke _heal(String id, List<Vec2> pts, double r, Vec2 o) => _rs(id, 'heal', pts, r, OffsetToolData(o), hardness: 0.6);
 
-/// 这一笔污点修复：点一下（半径 [r]）或一条短折线
+/// The spot heal: a tap (radius [r]) or a short polyline.
 RetouchStroke _spot(List<Vec2> pts, double r) => _rs('spot', 'spotHeal', pts, r, SpotHealData.pending, hardness: 0.6);
 
-/// [n] 笔随机的仿制（固定种子）：长短不一、源在附近或很远，散在整张图上，挤在中间的多一些
+/// [n] random clone strokes (fixed seed) of various lengths with near and distant sources, all over
+/// the image and denser in the middle.
 List<RetouchItem> _manyClones(int n, int seed) {
   final rnd = math.Random(seed);
   return [
@@ -88,10 +94,11 @@ EditDocument _doc({
 RetouchLayer _layer(String id, List<RetouchItem> strokes, {double opacity = 1}) =>
     RetouchLayer(id: NodeId(id), strokes: strokes, opacity: opacity);
 
-/// 点一下、半径 60（frame 640×480，那一块覆盖整个 frame）
+/// A tap with radius 60 (frame 640×480, the area covers the whole frame).
 final _dot = _spot(const [Vec2(800, 600)], 60);
 
-/// 一条长折线、半径 16（frame 800×600：正好是金字塔的第 1 层），那一块覆盖整个 frame
+/// A long polyline with radius 16 (frame 800×600, exactly level 1 of the pyramid); the area covers
+/// the whole frame.
 final _long = _spot(const [Vec2(560, 520), Vec2(700, 560), Vec2(860, 540), Vec2(1040, 600)], 16);
 
 void main() {
@@ -117,7 +124,8 @@ void main() {
     DocRenderExecutor.debugSpotWholeLayer = null;
   });
 
-  /// 用 [path]（true = 整层，false = 按区域）在 [ex] 上搜一次：读回的字节、那一块、偏移
+  /// Searches once on [ex] with the given [path] (true = whole layer, false = by region) and
+  /// returns the bytes read back, the area and the offset.
   Future<({Uint8List rgba, TileRect window, Vec2? offset, bool whole})> search(
     DocRenderExecutor ex,
     EditDocument doc,
@@ -147,7 +155,7 @@ void main() {
     return d;
   }
 
-  // (名字, 文档, 这一笔)
+  // (name, document, stroke)
   final otherHeal = _heal('h1', const [Vec2(760, 640), Vec2(860, 620)], 20, const Vec2(-160, 70));
   final snapRetouch = RetouchStack(
     layers: [
@@ -230,7 +238,7 @@ void main() {
           final frame = DocRenderExecutor.spotSearchFrame(doc.source, spot.stroke);
           final win = spotHealSearchWindow(frame, spot.stroke)!;
           expect(win, TileRect(0, 0, frame.width, frame.height), reason: '这一批用例的那一块都覆盖整个 frame');
-          // 一半的用例在 isolate 里打分，一半就地算
+          // Half of the cases score in an isolate and half in place.
           DocRenderExecutor.spotScoreInIsolate = raw;
           addTearDown(() => DocRenderExecutor.spotScoreInIsolate = true);
 
@@ -246,7 +254,7 @@ void main() {
           expect(whole.offset, region.offset, reason: '选到的源点不同');
           expect(region.offset, isNotNull);
 
-          // 同一个缓存再搜一次（整层的修饰结果 / 补丁都在缓存里）
+          // Search again with the same cache, which has the retouched whole layer or the patches.
           final region2 = await search(exR, doc, source, path: false);
           final whole2 = await search(exW, doc, source, path: true);
           expect(diffBytes(region2.rgba, region.rgba), 0, reason: '按区域、带缓存');
@@ -266,12 +274,13 @@ void main() {
     addTearDown(() => DocRenderExecutor.spotScoreInIsolate = true);
     bool lastWhole() => DocRenderExecutor.debugSpotSearches.last['wholeLayer']! as bool;
 
-    // 那一块覆盖整个 frame、下面 10 笔都要现算：整层
+    // The area covers the whole frame and all 10 strokes below have to be computed: whole layer.
     final full = _doc(layers: [_layer('r1', [..._manyClones(10, 11), _dot])]);
     final a = await search(DocRenderExecutor(shaders, cache: TileCache(budgetBytes: 512 << 20)), full, source);
     expect(a.whole, isTrue);
 
-    // 半径 6：frame 是全尺寸，那一块只是笔画周围（不到 frame 的四分之一）：按区域
+    // Radius 6: the frame is full size and the area is only the surroundings of the stroke (less
+    // than a quarter of the frame): by region.
     final small = _spot(const [Vec2(800, 600)], 6);
     final part = _doc(layers: [_layer('r1', [..._manyClones(10, 11), small])]);
     final frame = DocRenderExecutor.spotSearchFrame(part.source, small.stroke);
@@ -285,14 +294,16 @@ void main() {
     final viaWhole = await search(DocRenderExecutor(shaders, cache: TileCache(budgetBytes: 512 << 20)), part, source, path: true);
     expect(diffBytes(viaWhole.rgba, got!), 0);
     expect(viaWhole.offset, o);
-    // 同一个缓存里先按整层搜过（整层修饰结果进了缓存）：之后按规则也走整层，直接取
+    // After a whole-layer search on the same cache the retouched whole layer is there, so the rule
+    // chooses it too and takes it from the cache.
     await search(ex, part, source, path: true);
     DocRenderExecutor.debugSpotInput = (px, _, _) => got = px;
     expect(await ex.searchSpotHeal(part, small.id, source), o);
     expect(lastWhole(), isTrue, reason: '这一 frame 的整层修饰结果在缓存里');
     expect(diffBytes(viaWhole.rgba, got!), 0);
 
-    // 那一块占 frame 的四分之一以上，但下面的笔都在对角的另一头（按区域一个都不用算）：按区域
+    // The area is more than a quarter of the frame, but the strokes below are all at the opposite
+    // corner, so nothing has to be computed by region: by region.
     final corner = _spot(const [Vec2(80, 80)], 40);
     final far = [
       for (var i = 0; i < 20; i++)
@@ -313,12 +324,13 @@ void main() {
   test('④ 搜索用的源图层（不是金字塔一层的 frame）照普通条目存；同一 frame 的下一次照常命中', () async {
     DocRenderExecutor.spotScoreInIsolate = false;
     addTearDown(() => DocRenderExecutor.spotScoreInIsolate = true);
-    // 半径 12：frame 1067×800；半径 20：640×480——都不是 1600×1200 的金字塔的某一层（800×600、400×300……）
+    // Radius 12 gives a frame of 1067×800 and radius 20 one of 640×480. Neither is a pyramid level
+    // of 1600×1200 (800×600, 400×300, …).
     final a = _spot(const [Vec2(780, 600), Vec2(840, 630)], 12);
     final b = _rs('spot_b', 'spotHeal', const [Vec2(500, 400)], 20, SpotHealData.pending, hardness: 0.6);
     EditDocument docOf(RetouchStroke s) => _doc(layers: [_layer('r1', [..._manyClones(6, 14), s])]);
     final levels = {for (var m = 0, w = _w, h = _h; m < 12; m++, w = (w + 1) ~/ 2, h = (h + 1) ~/ 2) (w, h)};
-    // 宽图一个像素占两个纹素
+    // A pixel of a wide-range image takes two texels.
     int widthOf(int texels) => kWideGain == null ? texels : texels ~/ 2;
     List<String> searchLevels(TileCache c) => [
       for (final e in c.sizesOf(CacheKind.sourceLevel))
@@ -332,10 +344,10 @@ void main() {
     expect(searchLevels(cache), ['1067x800']);
     got.add(await ex.searchSpotHeal(docOf(b), b.id, source));
     expect(searchLevels(cache)..sort(), ['1067x800', '640x480']);
-    // 同一个 frame 再搜一次：命中
+    // Search again with the same frame: a hit.
     got.add(await ex.searchSpotHeal(docOf(b), b.id, source));
     expect(DocRenderExecutor.debugSpotSearches.last['levelCachedBefore'], isTrue);
-    // 回到第一个 frame：也命中，选到同一个源点
+    // Back to the first frame: also a hit, with the same source.
     got.add(await ex.searchSpotHeal(docOf(a), a.id, source));
     expect(DocRenderExecutor.debugSpotSearches.last['levelCachedBefore'], isTrue);
     cache.clear();

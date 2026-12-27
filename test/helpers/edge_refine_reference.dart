@@ -1,14 +1,16 @@
-// 边缘感知（`edge_refine_*.frag`）在 Dart 里的参照，和测试用的合成输入。
+// Dart reference for edge-aware refinement (`edge_refine_*.frag`) and synthetic inputs for its
+// tests.
 //
-// 每一步各有一个与 shader 逐句对应的函数（按 double 算）：系数的码、码的整数平均、应用；另有一个不量化 a、b 的
-// 端到端参照（[EdgeRefineRef.float64]），量打包带来的误差。
+// Each step has a function that follows the shader statement by statement, in double: the codes of
+// the coefficients, their integer mean, the application. [EdgeRefineRef.float64] is an end-to-end
+// reference that does not quantize a and b, to measure the error of the packing.
 import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:e4pix/render/graph/v2/edge_refine.dart';
 import 'package:e4pix/render/tiles/tile_id.dart';
 
-/// 粗网格的一块（[rect]，格）上 a、b 的码
+/// Codes of a and b on [rect], a block of the coarse grid in cells.
 final class RefineCodes {
   final TileRect rect;
   final Int32List a, b;
@@ -17,7 +19,7 @@ final class RefineCodes {
   int get width => rect.width;
   int index(int x, int y) => (y - rect.top) * width + (x - rect.left);
 
-  /// 从 shader 输出的 RGBA（R、G = 高 8 位，B = 两个低 4 位）解出来
+  /// Unpacks the shader's RGBA output (R, G = high 8 bits, B = both low nibbles).
   factory RefineCodes.unpack(TileRect rect, Uint8List rgba) {
     final n = rect.area;
     final a = Int32List(n), b = Int32List(n);
@@ -29,7 +31,8 @@ final class RefineCodes {
   }
 }
 
-/// 参照：规范层 [width]×[height] 的导向图（RGBA，整层）和覆盖率（RGBA 预乘白色，在层的像素网格上占 [covRect]）
+/// Reference on the guide of a [width]×[height] canonical layer (RGBA, whole layer) and a coverage
+/// (RGBA, premultiplied white) that occupies [covRect] on the layer's pixel grid.
 final class EdgeRefineRef {
   final Uint8List guide;
   final int width, height;
@@ -60,7 +63,7 @@ final class EdgeRefineRef {
 
   double covAt(int x, int y) => cov[((y - covRect.top) * covRect.width + (x - covRect.left)) * 4 + 3] / 255;
 
-  /// 格 (jx, jy) 的 (a, b)，不量化
+  /// (a, b) of cell (jx, jy), not quantized.
   (double, double) coeffAt(int jx, int jy) {
     var n = 0, sI = 0.0, sP = 0.0, sII = 0.0, sIP = 0.0;
     for (var y = math.max(0, f * (jy - r)); y < math.min(height, f * (jy + r + 1)); y++) {
@@ -80,7 +83,7 @@ final class EdgeRefineRef {
     return (a, mP - a * mI);
   }
 
-  /// 系数的码（`edge_refine_coeff.frag`），粗网格的 [cells] 那一块
+  /// Codes of the coefficients (`edge_refine_coeff.frag`) on the block [cells] of the coarse grid.
   RefineCodes coeffCodes(TileRect cells) {
     final out = RefineCodes(cells, Int32List(cells.area), Int32List(cells.area));
     for (var y = cells.top; y < cells.bottom; y++) {
@@ -93,7 +96,8 @@ final class EdgeRefineRef {
     return out;
   }
 
-  /// 码的整数平均（`edge_refine_mean.frag`）：[cells] 那一块，读 [coeff]（要包住窗口在层里的部分）
+  /// Integer mean of the codes (`edge_refine_mean.frag`) on [cells]. [coeff] must contain the part
+  /// of the window that lies inside the layer.
   RefineCodes meanCodes(TileRect cells, RefineCodes coeff) {
     final out = RefineCodes(cells, Int32List(cells.area), Int32List(cells.area));
     for (var y = cells.top; y < cells.bottom; y++) {
@@ -113,7 +117,8 @@ final class EdgeRefineRef {
     return out;
   }
 
-  /// 应用（`edge_refine_apply.frag`）取整之前的值（0..255），[out] 上逐像素；读 [mean]
+  /// Values of the application (`edge_refine_apply.frag`) before rounding, 0..255, for every pixel
+  /// of [out]. Reads [mean].
   Float64List apply(TileRect out, RefineCodes mean) {
     final res = Float64List(out.area);
     final aStep = params.aStep, bStep = params.bStep;
@@ -143,7 +148,8 @@ final class EdgeRefineRef {
     return res;
   }
 
-  /// 端到端的 float64 参照（a、b 不量化、平均不取整），整层，0..255
+  /// End-to-end float64 reference over the whole layer, 0..255: a and b are not quantized and the
+  /// mean is not rounded.
   Float64List float64() {
     final a = Float64List(gw * gh), b = Float64List(gw * gh);
     for (var y = 0; y < gh; y++) {
@@ -187,9 +193,9 @@ final class EdgeRefineRef {
   }
 }
 
-// ── 合成的输入 ──
+// ---- Synthetic inputs ----
 
-/// 像照片的导向图：平滑的明暗 + 几条硬边 + 一点噪声
+/// Photo-like guide: smooth shading, a few hard edges and some noise.
 Uint8List refinePhotoLike(int w, int h, int seed, {int noise = 3}) {
   final r = math.Random(seed);
   final out = Uint8List(w * h * 4);
@@ -209,7 +215,8 @@ Uint8List refinePhotoLike(int w, int h, int seed, {int noise = 3}) {
   return out;
 }
 
-/// 覆盖率（预乘白色）：几个软边的圆 (cx, cy, 半径, 硬度)，坐标是层的像素 × [scale]；图在层的像素网格上占 [rect]
+/// Coverage (premultiplied white) of soft disks (cx, cy, radius, hardness), in layer pixels ×
+/// [scale]. The image occupies [rect] on the layer's pixel grid.
 Uint8List refineSoftDisks(TileRect rect, List<(double, double, double, double)> disks, {double scale = 1}) {
   final w = rect.width, h = rect.height;
   final out = Uint8List(w * h * 4);
@@ -232,7 +239,8 @@ Uint8List refineSoftDisks(TileRect rect, List<(double, double, double, double)> 
   return out;
 }
 
-/// 2×2 平均（四舍五入；奇数边的最后一列 / 行只平均层里有的）
+/// 2×2 average, rounded half up. With an odd side the last column or row averages only the pixels
+/// inside the layer.
 Uint8List refineHalve(Uint8List rgba, int w, int h) {
   final w2 = (w + 1) ~/ 2, h2 = (h + 1) ~/ 2;
   final out = Uint8List(w2 * h2 * 4);

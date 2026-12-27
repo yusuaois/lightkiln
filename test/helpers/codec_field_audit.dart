@@ -1,10 +1,14 @@
-// architecture test 用：逐个字段检查「编解码器写出的每个字段，要么参与内容指纹，要么在
-// renderIrrelevant 里」（§3.1.4「id 与版本号」）。
+// Checks the codec field by field: every field it writes must either be part of the content
+// fingerprint or be listed in renderIrrelevant.
 //
-// 做法：把一份用到每种对象、每个字段的文档编码，遍历编码树里的每一个叶子，按类型做一次改动，
-// 解码改过的 JSON。改动必须被解码器原样接受（重新编码后那个位置是改过的值、没有产生占位），
-// 否则换下一个候选；所有候选都不被接受就算失败（说明这个字段没法验证，要补候选）。
-// 接受之后：键在它所在对象种类的 renderIrrelevant 里 → 文档指纹不变；否则 → 文档指纹变化。
+// A document that uses every object kind and every field is encoded. Each leaf of the encoded tree
+// is changed once, by type, and the modified JSON is decoded. The decoder must accept the change as
+// is (re-encoding gives the changed value at that place, without a placeholder); otherwise the next
+// candidate is tried. A field for which no candidate is accepted fails, because it cannot be
+// verified: add a candidate.
+//
+// After an accepted change the document fingerprint must stay the same when the key is in
+// renderIrrelevant for its object kind, and must change otherwise.
 
 import 'dart:convert';
 import 'dart:typed_data';
@@ -15,12 +19,14 @@ import 'package:e4pix/persistence/codec_v2/codec_v2.dart';
 
 import 'document_samples.dart';
 
-/// 结构性的键：决定用哪个解码器（类型、版本、点格式），不是数据本身。它们同样参与指纹
-/// （没有列在 renderIrrelevant 里，审计会核对这一点），但单独改它们只会让对象变成占位，
-/// 没法做「被原样接受」的改动。`pts` 的 `f` / `n` / `z` / `b64` 作为一个整体改（换一组点）
+/// Structural keys: they select the decoder (type, version, point format) and are not data.
+///
+/// They are part of the fingerprint too, and the audit checks that they are not listed in
+/// renderIrrelevant. Changing one alone only turns the object into a placeholder, so they are not
+/// mutated. `f`, `n`, `z` and `b64` of `pts` are changed together, as another set of points.
 const structuralKeys = {'type', 'v', 'tool', 'toolV', 'f', 'n', 'z', 'b64'};
 
-/// 枚举类字段的合法取值（改成另一个合法值）
+/// Legal values of the enum fields; a mutation picks another one.
 const _enumValues = <String, List<String>>{
   'op': ['add', 'subtract', 'intersect'],
   'mode': ['paint', 'erase'],
@@ -30,18 +36,21 @@ const _enumValues = <String, List<String>>{
 };
 
 final class FieldAuditResult {
-  /// (对象种类, 键) → 改动后文档指纹是否变化
+  /// (object kind, key) → whether the change altered the document fingerprint.
   final Map<(FpKind, String), bool> changed = {};
 
-  /// 找不到被接受的改动的字段（路径）
+  /// Paths of the fields for which no change was accepted.
   final List<String> unverifiable = [];
 
-  /// 违反规则的字段：(路径, 说明)
+  /// Fields that break the rule, each with its path and an explanation.
   final List<String> violations = [];
 }
 
-/// 审计用的文档：快照里的笔画和当前文档不共享（共享时改一笔的 id 会让快照的引用失效，
-/// 那是引用去重的语义，不是这里要验证的）
+/// Document for the audit.
+///
+/// Strokes in the snapshot are not shared with the current document. If they were, changing a
+/// stroke's id would invalidate the reference from the snapshot, which is a matter of reference
+/// deduplication and not what is checked here.
 EditDocument auditDocument() {
   final d = sampleDocument();
   final snap1 = HistorySnapshot(
@@ -56,7 +65,8 @@ EditDocument auditDocument() {
       ]),
     ],
   );
-  // 压力映射的全部字段（流量的下限、gamma 曲线）：当前文档的画笔组件里再放一笔用到它们的
+  // All fields of the pressure mapping (flow minimum, gamma curve): add a stroke that uses them to
+  // the brush component of the current document.
   final l0 = d.locals[0];
   final brush = l0.components[1] as BrushComponent;
   final pressed = sampleStroke('s_press', x0: 420, y0: 260).copyWith(
@@ -80,8 +90,11 @@ EditDocument auditDocument() {
   );
 }
 
-/// [onAccepted]：每个被解码器原样接受的改动调用一次——字段的路径、所在对象的种类、键名、改动后的文档
-/// （渲染缓存的键的字段审计用：`test/render/v2/tile_key_test.dart`）
+/// Runs the audit.
+///
+/// [onAccepted] is called once for each change the decoder accepts as is, with the path of the
+/// field, the kind of the object that holds it, the key and the changed document. The field audit
+/// of the render cache keys uses it (`test/render/v2/tile_key_test.dart`).
 FieldAuditResult auditCodecFields({
   void Function(List<Object> path, FpKind kind, String key, EditDocument mutated)? onAccepted,
 }) {
@@ -91,7 +104,7 @@ FieldAuditResult auditCodecFields({
   final baseJson = jsonDecode(jsonEncode(base)) as Map<String, dynamic>;
   final basePixels = AssetStore.loadEmbedded(baseJson['assets']);
 
-  // 换栅格时用的另一份资产（同尺寸 / 不同尺寸）
+  // Other assets to swap in for a raster: same size and different size.
   final raster = doc.locals[0].components[0] as RasterComponent;
   final altSame = sampleAsset(w: raster.frame.width, h: raster.frame.height, seed: 9);
   final altSize = sampleAsset(w: raster.frame.width + 3, h: raster.frame.height + 1, seed: 5);
@@ -100,7 +113,7 @@ FieldAuditResult auditCodecFields({
     altSame.id: altSame.pixels,
     altSize.id: altSize.pixels,
   };
-  // 换一组点用的 pts（另一笔、不同的点）
+  // Other `pts` to swap in: a different stroke with different points.
   final altPts = (DocumentEncoder.write().document(
     EditDocument(
       source: doc.source,
@@ -119,7 +132,7 @@ FieldAuditResult auditCodecFields({
   final baseFp = doc.fp;
   final result = FieldAuditResult();
 
-  /// 解码改过的整份 JSON；被原样接受时返回文档
+  /// Decodes the modified JSON. Returns the document when the change was accepted as is.
   EditDocument? accept(Map<String, dynamic> mutated, List<Object> path, Object? want) {
     final unknowns = <String>[];
     final SidecarV2 f;
@@ -179,16 +192,18 @@ FieldAuditResult auditCodecFields({
   return result;
 }
 
-/// 进入 [key] 这个子节点之后的对象种类（列表元素的种类在 [_itemKind] 里定）：
-/// `snapshots` 映射的值是快照，其余的值类型子对象沿用所在对象的种类
+/// Object kind below the child [key]. Kinds of list elements are decided in [_itemKind].
+///
+/// The values of a `snapshots` map are snapshots. Other value-type children keep the kind of the
+/// object they belong to.
 FpKind _kindOf(List<Object> path, String key, FpKind kind) =>
     path.isNotEmpty && path.last == 'snapshots' ? FpKind.snapshot : kind;
 
-/// 路径上最后一个对象键（列表里的数用它所在的字段名）
+/// Last object key on the path. A number in a list uses the name of the field that holds the list.
 String _lastKey(List<Object> path) =>
     path.lastWhere((k) => k is String, orElse: () => '') as String;
 
-/// 列表 / 映射里的元素是哪种对象
+/// Object kind of the elements of a list or map.
 FpKind _itemKind(List<Object> path, FpKind kind) {
   final key = path.last;
   return switch (key) {
@@ -224,7 +239,7 @@ Map<String, dynamic> _withValue(Map<String, dynamic> root, List<Object> path, Ob
   return copy;
 }
 
-/// 候选改动：(要写进去的值, 一起改的其他位置)
+/// A candidate change: (value to write, other places to change along with it).
 typedef _Candidate = (Object?, Map<List<Object>, Object?>);
 
 List<_Candidate> _candidates(
@@ -241,7 +256,8 @@ List<_Candidate> _candidates(
     case bool b:
       out.add((!b, const {}));
     case int i:
-      // 栅格的 w / h 必须与资产一致：连同资产一起换成另一张尺寸不同的
+      // w and h of a raster must match its asset, so swap in an asset of another size along with
+      // them.
       if (parentKey == 'frame' && (key == 'w' || key == 'h')) {
         final frame = [...parentPath];
         out.add((
@@ -310,7 +326,7 @@ void _check(
   result.unverifiable.add('${path.join('.')}（${kind.name}.$k）');
 }
 
-/// 编码树里实际出现过的 (对象种类, 键)
+/// The (object kind, key) pairs that occur in the encoded tree.
 Set<(FpKind, String)> renderIrrelevantEntries() => {
   for (final e in renderIrrelevant.entries)
     for (final k in e.value) (e.key, k),

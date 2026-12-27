@@ -1,10 +1,13 @@
-// 应用预设：只改 .xmp 预设能表达的全局参数，其余编辑原样保留；预设没写的曝光、白平衡、锐化、降噪也保留；
-// 「原图」重置全部调色参数，只保留几何、局部调整、修饰笔画和超分设置
+// Applying a preset changes only the global parameters that a .xmp preset can express and keeps all
+// other edits. Exposure, white balance, sharpening and noise reduction are kept too when the preset
+// does not set them. "Original" resets all develop parameters and keeps only geometry, local
+// adjustments, retouch strokes and super-resolution settings.
 //
-// 走真实调用路径：PresetNotifier.build 把内置 .xmp 释放到临时「文档目录」再解析，
-// apply() 经 DocumentNotifier.applyV1Global 写入当前文档（5c 起 app 的状态是文档 v2：
-// 这份 v1 文档按读 sidecar 时的迁移规则换成 v2 后载入，结果按它的 v1 全局视图比较，
-// 局部调整、修饰层、读不懂的数据另外核对没有变）。
+// Follows the real path: PresetNotifier.build releases the bundled .xmp files to a temporary
+// documents folder and parses them, and apply() writes to the current document through
+// DocumentNotifier.applyV1Global. A v1 document is loaded with the migration used for sidecars and
+// the result is compared in its v1 global view. Local adjustments, retouch layers and unknown data
+// are checked separately.
 
 import 'dart:convert';
 import 'dart:io';
@@ -35,8 +38,8 @@ import 'package:e4pix/persistence/tolerant_json.dart';
 import 'package:e4pix/services/image/source_probe.dart';
 import 'package:e4pix/state/providers.dart';
 
-/// .xmp 预设能表达的全局参数（XmpImport.parse 映射的字段）。
-/// curves 只含 master / red / green / blue，grain 只含 amount，下面单独比较
+/// Global parameters a .xmp preset can express (the fields mapped by XmpImport.parse). curves holds
+/// only master, red, green and blue, and grain only amount; they are compared below.
 const _presetKeys = {
   'exposure',
   'temperature',
@@ -57,7 +60,8 @@ const _presetKeys = {
   'grain',
 };
 
-/// 对一张照片的修正：.xmp 里的字段 → 参数的键。一组里一个都没写，整组保留照片现在的
+/// Corrections that belong to a photo: field in the .xmp → parameter key. A group of which the
+/// preset sets nothing keeps the values of the photo.
 const _corrections = [
   {'Exposure2012': 'exposure'},
   {'Temperature': 'temperature', 'Tint': 'tint'},
@@ -65,13 +69,13 @@ const _corrections = [
   {'LuminanceSmoothing': 'denoiseLuma', 'ColorNoiseReduction': 'denoiseColor'},
 ];
 
-/// 套用 [xmp]（不是 e4pix 存的）时保留照片现在的那些键
+/// Keys that keep the photo's values when [xmp], not saved by e4pix, is applied.
 Set<String> _keptBy(String xmp) => {
   for (final group in _corrections)
     if (!group.keys.any((field) => xmp.contains('crs:$field='))) ...group.values,
 };
 
-/// 自定义预设：每类映射字段都有（基础、HSL、曲线、颗粒）
+/// A custom preset with every kind of mapped field (basic, HSL, curves, grain).
 const _fullPresetXmp = '''
 <x:xmpmeta xmlns:x="adobe:ns:meta/">
   <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
@@ -93,7 +97,7 @@ const _fullPresetXmp = '''
 </x:xmpmeta>
 ''';
 
-/// 一份有各种编辑的文档
+/// A document with all kinds of edits.
 final _doc = AdjustmentParams(
   exposure: 1.5,
   temperature: 4200,
@@ -144,7 +148,7 @@ final _doc = AdjustmentParams(
   ),
   perspective: const PerspectiveParams(topLeftX: 0.05, topRightX: 0.95),
   srEnabled: true,
-  srScale: 4, // 只为和默认值不同，检验「原图」保留它
+  srScale: 4, // Differs from the default only to check that "Original" keeps it.
   brushMarks: {
     'spot_removal': [
       SpotMark(
@@ -163,21 +167,21 @@ final _doc = AdjustmentParams(
 
 const _grid = SourceInfo(600, 400);
 
-/// [_doc] 换成 v2（与读 v1 sidecar 时同一套迁移）
+/// [_doc] as v2, through the migration used for v1 sidecars.
 EditDocument _docV2([AdjustmentParams? p]) => V1ToV2.toModel(
   {'version': 1, 'params': (p ?? _doc).toJson()},
   _grid,
   const {},
 ).document;
 
-/// 文档 v1 视图里的全局字段（局部调整、画笔 marks 另外比较）
+/// Global fields of the v1 view. Local adjustments and brush marks are compared separately.
 const _localKeys = {'locals', 'brushMarks'};
 
-/// 记下每一次切图。`ActiveFilePathNotifier.set` 是异步的：它先把目标图的 LUT 预加载进缓存再切，`addFiles`
-/// 故意不等它（fire-and-forget）。预加载要列 LUT 库，`LutLibrary` 这时会在「应用支持目录」下建 `luts` 目录——
-/// 测试里那就是临时目录。测试不等它的话，它在用例结束之后才建：正好落在 tearDown 删临时目录的过程中，删除就
-/// 报「目录不是空的」（Windows 上 errno 145，机器忙时更容易撞上）；落在删完之后，就把临时目录又建了回来
-/// （%TEMP% 里留下一个只有 `luts` 的目录）。所以 tearDown 先等这些切图做完再删
+/// Records every photo change. `ActiveFilePathNotifier.set` is asynchronous (it loads the LUT into
+/// the cache before switching) and `addFiles` does not wait for it. Listing the LUT library creates
+/// a `luts` folder in the application support folder, which is the temp folder here. Without
+/// waiting, that could happen while tearDown deletes the folder, so that the deletion fails, or
+/// after it, so that the folder comes back. tearDown therefore waits for these changes first.
 class _TrackedActivePath extends ActiveFilePathNotifier {
   final pending = <Future<void>>[];
 
@@ -193,8 +197,8 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   const pathProvider = MethodChannel('plugins.flutter.io/path_provider');
   late Directory docs;
-  // 不 dispose：TetherSessionNotifier 的 onDispose 在 await 之后读 state，
-  // 容器销毁时会抛异常（app 里根 ProviderScope 不销毁，所以不会触发）
+  // Not disposed: TetherSessionNotifier reads its state after an await in onDispose, which throws
+  // when the container is destroyed. In the app the root ProviderScope is never destroyed.
   late ProviderContainer container;
   late _TrackedActivePath activePath;
 
@@ -202,7 +206,7 @@ void main() {
     docs = await Directory.systemTemp.createTemp('e4pix_preset_test_');
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(pathProvider, (_) async => docs.path);
-    // 自动保存关掉：这里只看预设怎么改文档，不写 sidecar
+    // Auto-save is off: only the change of the document matters here, no sidecar is written.
     SharedPreferences.setMockInitialValues({'sidecar_enabled': false});
     PackageInfo.setMockInitialValues(
       appName: 'e4pix',
@@ -222,8 +226,9 @@ void main() {
   });
 
   tearDown(() async {
-    // 产品里没有人等的切图（连同它的 LUT 预加载）做完之后再删目录，见 _TrackedActivePath。
-    // 不靠重试：删不掉说明还有人在往里写，那是要查的
+    // Delete the folder only after the photo changes that nobody waits for are done, with their LUT
+    // loading (see _TrackedActivePath). Do not retry: a failed deletion means something is still
+    // writing there, which has to be found.
     await Future.wait(activePath.pending);
     SourceProbe.debugOverride = null;
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
@@ -232,7 +237,8 @@ void main() {
     expect(docs.existsSync(), isFalse);
   });
 
-  /// 打开一张图（假字节；「解码完成」由覆盖 activeSourceInfoProvider 模拟），载入 [doc]
+  /// Opens a photo with fake content and loads [doc]. Overriding activeSourceInfoProvider simulates
+  /// the end of decoding.
   Future<void> open(EditDocument doc) async {
     final photo = path_pkg.join(docs.path, 'photo.jpg');
     if (!File(photo).existsSync()) File(photo).writeAsBytesSync([0, 1, 2, 3]);
@@ -243,7 +249,8 @@ void main() {
 
   late EditDocument before;
 
-  /// 打开文档、应用预设，返回结果（文档和它的 v1 全局视图）和预设本身解析出的参数
+  /// Opens a document and applies a preset. Returns the result as a document and as its v1 global
+  /// view, and the parameters parsed from the preset itself.
   Future<(AdjustmentParams, AdjustmentParams, EditDocument)> applyPreset(
     String id, {
     AdjustmentParams? on,
@@ -257,7 +264,7 @@ void main() {
     return (after.v1Global, preset.params, after);
   }
 
-  /// 局部调整、修饰层（v1 的画笔 marks）、读不懂的数据都没有变
+  /// Checks that local adjustments, retouch layers (v1 brush marks) and unknown data are unchanged.
   void expectNonGlobalKept(EditDocument after) {
     expect(identical(after.locals, before.locals), isTrue);
     expect(after.retouch, before.retouch);
@@ -266,7 +273,7 @@ void main() {
     expect(after.extras.isEmpty, isFalse, reason: '读不懂的画笔 marks 在 extras 里');
   }
 
-  /// 预设之外的字段里，和文档不一样的字段名
+  /// Names of the fields outside the preset that differ from the document.
   List<String> changedNonPresetFields(AdjustmentParams after) {
     final a = after.toJson(), d = _doc.toJson();
     return [
@@ -287,7 +294,7 @@ void main() {
       'crop',
       'lensCorrection',
       'perspective',
-      'srEnabled', // 超分决定导出尺寸，不属于调色
+      'srEnabled', // Super-resolution decides the export size and is not part of develop.
       'srScale',
     };
     final a = after.toJson(),
@@ -300,7 +307,7 @@ void main() {
           k,
     ], isEmpty);
     expectNonGlobalKept(doc);
-    // 文档里这些参数确实不是中性值，上面的比较不是空比较
+    // These parameters are not neutral in the document, so the comparison above is not empty.
     expect([
       for (final k in n.keys)
         if (jsonEncode(d[k]) == jsonEncode(n[k])) k,
@@ -342,7 +349,7 @@ void main() {
   }
 
   group('预设没写的修正：', () {
-    /// 调好了曝光、白平衡、锐化、降噪的照片
+    /// A photo with exposure, white balance, sharpening and noise reduction adjusted.
     final corrected = AdjustmentParams.neutral.copyWith(
       exposure: 1,
       temperature: 6500,
@@ -459,7 +466,7 @@ void main() {
         .read(presetNotifierProvider.notifier)
         .saveCurrentAs('Saved Curves');
 
-    // 新容器从预设目录重新读 .xmp
+    // A new container reads the .xmp files from the preset folder again.
     final reloaded = (await ProviderContainer().read(
       presetNotifierProvider.future,
     )).firstWhere((p) => p.id == 'Saved Curves').params.curves;
@@ -476,7 +483,8 @@ void main() {
         expect(loaded.points[i].y, closeTo(saved.points[i].y, tol));
       }
     }
-    // .xmp 预设不含亮度曲线（Adobe 没有对应字段），应用时保留当前的
+    // A .xmp preset has no luminance curve, since Adobe has no such field. Applying it keeps the
+    // current one.
     expect(reloaded.luminance.isIdentity, isTrue);
   });
 
@@ -489,10 +497,12 @@ void main() {
     expect(after.hsl.sats[HslBand.blue.index], -40);
     expect(after.grain.amount, 35);
     expect(after.curves.master.points.first.y, closeTo(20 / 255, 1e-9));
-    // 预设没写的映射字段回到中性值，不和文档原来的值叠加
+    // Mapped fields that the preset does not set become neutral and are not added to the document's
+    // values.
     expect(after.highlights, 0);
     expect(after.hsl.sats[0], 0);
-    // 白平衡写了色温，没写的色调也是中性值；锐化一个都没写，保留照片现在的
+    // Of the white balance only the temperature is set, so the tint is neutral too. Nothing of
+    // sharpening is set, so the photo's values stay.
     expect(after.tint, 0);
     expect(after.sharpenAmount, _doc.sharpenAmount);
 

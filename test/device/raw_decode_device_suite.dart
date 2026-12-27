@@ -1,14 +1,18 @@
-// RAW 解码错误的设备检查：真实文件走编译好的原生库（LibRaw）。主机的 `flutter test` 里没有原生库，所以放在
-// 这里，用 flutter run 跑；文件名故意不以 _test.dart 结尾。
+// RAW decoding errors on real files, through the built native library. `flutter test` on the host
+// has no native library, so run this file with flutter run. Its name does not end in _test.dart on
+// purpose.
 //
 //   fvm flutter run test/device/raw_decode_device_suite.dart -d windows \
-//     --dart-define=RAW_UNSUPPORTED=<GoPro 的 VC-5 DNG>[;<…>] --dart-define=RAW_SUPPORTED=<能解的 RAW>[;<…>]
+//     --dart-define=RAW_UNSUPPORTED=<GoPro VC-5 DNG>[;<…>] --dart-define=RAW_SUPPORTED=<decodable
+//     RAW>[;<…>]
 //
-// 样张不入库；手机上先把文件推到 /sdcard/Download/ 下。不给路径时对应的用例跳过。
+// The sample files are not in the repository. On a phone, push them to /sdcard/Download/ first.
+// Tests without a path are skipped.
 //
-// 查的是：解码器不支持的压缩格式报 RawUnsupportedCompressionException、带格式的名字，
-// 而不是笼统的「Unsupported file format or not RAW file」；这类文件的缩略图和元数据照常读得出；能解的文件
-// 不受影响。LibRaw 升级后支持了某一种时，第一组会失败：把样张移到 RAW_SUPPORTED 里。
+// A compression the decoder does not support must be reported as RawUnsupportedCompressionException
+// with the name of the format. Thumbnail and metadata of such a file stay readable, and decodable
+// files are unaffected. When a LibRaw update adds support for a format, the first group fails: move
+// that sample to RAW_SUPPORTED.
 
 import 'package:flutter_test/flutter_test.dart';
 
@@ -47,7 +51,8 @@ void main() {
           final e = error! as RawUnsupportedCompressionException;
           expect(e.compression, isNotEmpty);
           expect(e.compression, isNot('unknown'), reason: '已知的格式应当有名字');
-          // 给用户看的说明带文件名（没有加载翻译时 tr 返回键：这里只看键和参数）
+          // The message for the user contains the file name. Translations are not loaded, so tr
+          // returns the key and only the key and arguments are checked.
           final message = userErrorMessage(e, path: path);
           expect(message.key, kRawUnsupportedCompressionKey);
           expect(message.args, [_name(path), e.compression]);
@@ -57,7 +62,7 @@ void main() {
         final meta = await RawBridge.readMetadata(path);
         expect(meta.cameraModel, isNotEmpty);
         expect(meta.s0Width, greaterThan(0));
-        // 内嵌缩略图一般是 JPEG：原生侧只给数据，不给宽高
+        // Embedded thumbnails are usually JPEG. The native side returns the data without a size.
         final thumb = await RawBridge.extractThumbnail(path);
         expect(thumb.pixels.lengthInBytes, greaterThan(1000));
         // ignore: avoid_print

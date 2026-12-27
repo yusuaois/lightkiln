@@ -1,12 +1,15 @@
-// 按帧限量（阶段 6 子步骤 h，GpuPacer）：限制积在 GPU 队列里还没做完的渲染工作。
+// Pacing by frame (GpuPacer): limits the render work queued on the GPU. It changes only when work
+// is submitted, never the pixels.
+// - Rasterizer: with a tiny backlog limit one coverage canvas is rasterized many times midway
+//   (drawing continues on the result), and large canvases are drawn in cells and joined. Both match
+//   drawing it at once bit for bit.
+// - Whole-image and tile renders are bit-identical with pacing on (tiny limit) and off.
+// - Accounting: one mark per piece of work. With the backlog over the limit, a submission waits for
+//   the oldest mark. Before the result is handed over, everything is finished.
+// - No image handles leak and no marks are left.
 //
-// 它只改变「什么时候提交」，不能改变像素：
-// ① 光栅化器：积压上限很小时一张覆盖率画布中途要栅格化很多次（在结果上接着画），大画布按格子分开画再拼，
-//    结果都与一次画完逐位相同；
-// ② 整图渲染、按 tile 渲染：开着（上限很小）与关着逐位相同；
-// ③ 记账：攒够一段做一个标记；积压超过上限时提交之前要等最早的标记；交出去之前等全部做完；
-// ④ 没有泄漏的图句柄、没有悬着的标记。
-// 主机（Skia）上平时是关着的，这里强制打开；真机（Impeller）上默认开着，设备套件的 raster 组跑同一份。
+// On the host (Skia) pacing is off, so the tests force it on. On devices (Impeller) it is on by
+// default, and the raster group of the device suite runs the same tests.
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
@@ -34,7 +37,7 @@ Future<Uint8List> _pixels(ui.Image image) async {
   return bd!.buffer.asUint8List();
 }
 
-/// 这段时间里建了、还没有释放的图句柄
+/// Image handles created during a period and not disposed yet.
 class _LiveImages {
   final _live = Set<ui.Image>.identity();
   final _prevCreate = ui.Image.onCreate, _prevDispose = ui.Image.onDispose;
@@ -57,7 +60,8 @@ class _LiveImages {
   }
 }
 
-/// 一组各种各样的笔画：很长的折线（多块）、在一小块地方来回涂（要接力）、flow < 1、半透明、擦除
+/// Strokes of many kinds: a very long polyline (several blocks), scribbling in a small area (needs
+/// relays), flow < 1, translucent, erase.
 List<Stroke> _strokes() {
   final rnd = math.Random(11);
   Stroke s(String id, List<Vec2> pts, {double radius = 14, double flow = 1, double opacity = 1, StrokeMode mode = StrokeMode.paint}) =>
@@ -85,7 +89,7 @@ List<Stroke> _strokes() {
   return [
     for (var i = 0; i < 10; i++)
       s('long$i', walk(60 + rnd.nextInt(200), 5), radius: 6 + rnd.nextDouble() * 20, flow: i.isEven ? 1 : 0.6),
-    // 在一小块地方来回涂：分不开的区域，按 8 块一组接力
+    // Scribbles in a small area, which cannot be split and relays in groups of 8 blocks.
     s('scribble', [for (var i = 0; i < 400; i++) Vec2(200 + 30 * math.sin(i * 0.7), 150 + 25 * math.cos(i * 1.3))], radius: 18, flow: 0.5),
     s('soft', walk(90, 6), radius: 30, opacity: 0.5),
     s('erase', walk(120, 6), radius: 16, mode: StrokeMode.erase),
@@ -115,7 +119,7 @@ void main() {
     GpuPacer.debugReset();
   });
 
-  /// 等悬着的标记都完成
+  /// Waits until all outstanding marks have finished.
   Future<void> quiet() async {
     for (var i = 0; i < 400 && GpuPacer.debugOutstanding > 0; i++) {
       await Future<void>.delayed(const Duration(milliseconds: 5));
@@ -123,7 +127,7 @@ void main() {
     expect(GpuPacer.debugOutstanding, 0, reason: '标记没有全部完成');
   }
 
-  /// 开着节流（积压上限 [backlogMs]）跑 [body]
+  /// Runs [body] with pacing on and a backlog limit of [backlogMs].
   Future<T> paced<T>(double backlogMs, Future<T> Function() body) async {
     GpuPacer.debugReset();
     GpuPacer.debugEnabled = true;
@@ -195,12 +199,12 @@ void main() {
       return px;
     }
 
-    // 伸到 frame 外面的区域（覆盖率的 frame 可以比源图大）
+    // A region that reaches outside the frame, as the coverage frame can be larger than the source.
     const region = ui.Rect.fromLTRB(-40, 20, 420, 300);
     final whole = await unpaced(draw);
     final part = await unpaced(() => draw(region: region));
     expect(r.debugLastCells, 0);
-    // 只在左上角的几笔：别的格子里没有笔画
+    // A few strokes in the top left corner only: the other cells have none.
     final corner = [for (final s in strokes) if ((s.bounds?.right ?? 1e9) < 200 && (s.bounds?.bottom ?? 1e9) < 160) s];
     final cornerRef = corner.isEmpty ? null : await unpaced(() => draw(only: corner));
     StrokeRasterizer.debugSplitMinPixels = 1;
@@ -270,7 +274,7 @@ void main() {
           expect(GpuPacer.debugWaits, greaterThan(0), reason: '$name lod $lod：上限很小，应当等过');
           return t;
         });
-        // 留到最后一起交（替换过时的 tile 的那一批）
+        // Delivered together at the end, like the batch that replaces outdated tiles.
         final t2 = await paced(0.01, () => tiles(together: true));
         expect(listEquals(w1, w0), isTrue, reason: '$name lod $lod 整图');
         expect(t1.keys.toSet(), t0.keys.toSet());
@@ -296,7 +300,7 @@ void main() {
       GpuPacer.submitted(probe, 14);
       expect(GpuPacer.debugMarks, 2);
       expect(GpuPacer.gate, isNotNull, reason: '积压 22 > 20');
-      // 等待期间提交的 pass 排在后面
+      // A pass submitted during the wait queues behind it.
       var submitted = false;
       final rec = ui.PictureRecorder();
       ui.Canvas(rec).drawColor(const ui.Color(0xFF336699), ui.BlendMode.src);
@@ -311,18 +315,19 @@ void main() {
       pic.dispose();
       expect(GpuPacer.gate, isNull);
       expect(GpuPacer.debugWaits, 1);
-      // 不做标记的记账（deferred 的 pass）：成本算进下一个标记
+      // Accounting without a mark (deferred passes): the cost goes into the next mark.
       GpuPacer.deferred(3);
       expect(GpuPacer.debugMarks, 2);
       final handed = await GpuPacer.settled(probe);
       expect(identical(handed, probe), isTrue);
       expect(GpuPacer.debugOutstanding, 0, reason: '交出去之前全部做完');
-      // 笔画画布切成段：至少一段、而且至少是拷一遍底图的 3 倍
+      // Stroke canvases are split into pieces of at least one mark and at least 3 times the cost of
+      // copying the base.
       expect(GpuPacer.pieceFull(1, canvasCost: 0.1), isFalse);
       expect(GpuPacer.pieceFull(11, canvasCost: 0.1), isTrue);
       expect(GpuPacer.pieceFull(11, canvasCost: 5), isFalse);
     });
-    // 关着的时候什么都不记、不等
+    // When off, it records nothing and does not wait.
     await unpaced(() async {
       GpuPacer.submitted(probe, 1e9);
       expect(GpuPacer.gate, isNull);
@@ -334,7 +339,7 @@ void main() {
   test('④ 开着节流渲染之后没有泄漏的图句柄、没有悬着的标记', () async {
     final doc = sampleDocs(_w, _h)['locals']!;
     final req = DocRenderRequest(document: doc, purpose: DocPurpose.viewport, source: source, outputLod: 0);
-    // 先跑一遍：进程里共用的占位图等一次性的句柄不算
+    // Run once first, so that one-time handles such as the shared placeholder image do not count.
     (await unpaced(() => DocRenderExecutor(shaders).render(req))).dispose();
     final live = _LiveImages();
     addTearDown(live.stop);
@@ -344,13 +349,15 @@ void main() {
       final layer = DocRenderExecutor.outputLayer(doc, DocPurpose.viewport, 0);
       await DocRenderExecutor(shaders).renderTiles(req, layer.tiles.take(6), (id, img) => img.dispose());
     });
-    // 标记是不等的：最后几个的读回（各拿着一张 1×1 的图）可以在渲染返回之后才完成，真机上常常如此
+    // Marks are not awaited: the readbacks of the last ones, each holding a 1×1 image, can finish
+    // after the render returns, which is common on devices.
     for (var i = 0; i < 400 && GpuPacer.debugOutstanding > 0; i++) {
       await Future<void>.delayed(const Duration(milliseconds: 5));
     }
     expect(GpuPacer.debugOutstanding, 0, reason: '节流器还有悬着的标记');
-    // 标记归零的时候，排在前面、读回晚到的标记还各拿着一张 1×1 的图（后面的先读完时前面的也算完成）：再等一下。
-    // 真的泄漏等多久都不会归零
+    // With the marks at zero, earlier marks whose readback arrives late still hold a 1×1 image
+    // each, because a later one that is read first also completes the earlier ones. Wait a little
+    // more; a real leak never reaches zero.
     for (var i = 0; i < 400 && live.count > 0; i++) {
       await Future<void>.delayed(const Duration(milliseconds: 5));
     }
@@ -359,7 +366,7 @@ void main() {
   });
 }
 
-/// 一张 4×4 的小图（给 [GpuPacer.drain] 当「最近的 pass」）
+/// A 4×4 image that serves [GpuPacer.drain] as the most recent pass.
 Future<ui.Image> drawProbe() async {
   final rec = ui.PictureRecorder();
   ui.Canvas(rec).drawColor(const ui.Color(0xFF808080), ui.BlendMode.src);

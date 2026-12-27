@@ -1,4 +1,5 @@
-// 局部调整的「色调」和全局的同一个方向：正的偏品红。存的值照旧（以前的文档画面不变），只有滑块反过来
+// The local tint goes in the same direction as the global one: positive is more magenta. The stored
+// value stays as it was, so that older documents look the same, and only the slider is reversed.
 import 'dart:ui' as ui;
 
 import 'package:e4pix/core/document/document.dart';
@@ -51,7 +52,7 @@ void main() {
     const source = SourceInfo(60, 40);
     final tint = localParamDefByKey['tint']!;
 
-    /// 绿比红、蓝多多少
+    /// How much green exceeds the mean of red and blue.
     Future<double> green(EditDocument doc) async {
       final result = await DocRenderExecutor(shaders).render(
         DocRenderRequest(

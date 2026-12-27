@@ -1,5 +1,6 @@
-// 一次拖动只属于一张照片、只在一个事务里：拖着滑块、拖着曲线上的点时换了照片、撤销了，剩下的拖动不写到别处，
-// 也不各记一条历史。真的控件、真的手势、真的 DocumentNotifier
+// A drag belongs to one photo and to one transaction. When the photo changes or an undo happens
+// while a slider or a curve point is being dragged, the rest of the drag is not written elsewhere
+// and adds no history steps. Uses the real widgets, real gestures and the real DocumentNotifier.
 import 'dart:io';
 
 import 'package:flutter/gestures.dart';
@@ -25,7 +26,7 @@ import '../helpers/develop_harness.dart';
 
 const _grid = SourceInfo(600, 400);
 
-/// 4 个点，第 3 个在 (0.6, 0.6)
+/// Four points, the third at (0.6, 0.6).
 const _four = ToneCurve([Offset2(0, 0), Offset2(0.3, 0.3), Offset2(0.6, 0.6), Offset2(1, 1)]);
 
 void main() {
@@ -60,7 +61,7 @@ void main() {
   EditDocument Function(EditDocument) setCurves(RgbCurves v) =>
       (d) => d.copyWith(develop: d.develop.copyWith(curves: v));
 
-  /// 导入两张，停在 a 上；b 改过一次，两张都留着历史
+  /// Imports two photos and stays on a. b was changed once, and both keep their history.
   Future<(String, String)> open(WidgetTester tester) async {
     final a = p.join(dir.path, 'a.jpg'), b = p.join(dir.path, 'b.jpg');
     await tester.runAsync(() async {
@@ -123,7 +124,7 @@ void main() {
 
   for (final (name, overlay) in const [('面板', false), ('浮层', true)]) {
     group('曲线（$name）', () {
-      /// 摆出来，返回曲线网格在屏幕上的位置
+      /// Lays it out and returns the position of the curve grid on screen.
       Future<Rect> pumpCurve(WidgetTester tester) async {
         final Widget child;
         if (overlay) {
@@ -139,11 +140,11 @@ void main() {
         await show(tester, child);
         final canvas = find.byWidgetPredicate((w) => w is CustomPaint && w.painter is CurvePainter);
         final box = tester.getRect(canvas);
-        // 浮层的画布四周各大出 6，面板的只在高度上多 12
+        // The canvas of the overlay is 6 larger on each side, and that of the panel only 12 higher.
         return overlay ? box.deflate(6) : Rect.fromLTWH(box.left, box.top, box.width, box.height - 12);
       }
 
-      /// 在曲线的 ([x], [y]) 处按下、拖一小段，直到识别成拖动
+      /// Presses at ([x], [y]) of the curve and moves a little until it is recognized as a drag.
       Future<TestGesture> press(WidgetTester tester, Rect grid, double x, double y) async {
         final g = await tester.startGesture(
           grid.topLeft + toScreen(Offset2(x, y), grid.size),
@@ -161,7 +162,7 @@ void main() {
         }
       }
 
-      /// 抬起，等节流器的定时器走完，收起来
+      /// Releases, waits for the timers of the throttle to run out, and removes the widgets.
       Future<void> release(WidgetTester tester, TestGesture g) async {
         await g.up();
         await tester.pump(const Duration(milliseconds: 100));
@@ -182,7 +183,7 @@ void main() {
         expect(interacting(), isTrue);
         final last = curves();
         expect(last, isNot(const RgbCurves(master: _four)));
-        // 节流器里还等着一下
+        // One more move is waiting in the throttle.
         await g.moveBy(const Offset(0, -4));
         select(b);
         await tester.pump(const Duration(milliseconds: 40));
@@ -206,7 +207,7 @@ void main() {
         final history = st().history.length;
         await tester.pump();
         await move(tester, g);
-        // 再退一步：只剩首尾两个点
+        // One more step back leaves only the first and the last point.
         docs().undo();
         expect(curves(), RgbCurves.identity);
         await tester.pump();
@@ -313,7 +314,7 @@ void main() {
       return handled;
     }
 
-    /// 撤销、缩放、换照片的键都算处理了，什么都没有变
+    /// The keys for undo, zoom and changing the photo count as handled, and nothing changes.
     Future<void> expectIgnored(DevelopHarness h) async {
       final before = h.c.read(documentProvider), zoom = h.transform.clone();
       expect(await key(h.tester, LogicalKeyboardKey.keyZ, withCtrl: true), isTrue);
@@ -326,7 +327,7 @@ void main() {
       expect((now.path, now.index, now.inTransaction), (before.path, before.index, before.inTransaction));
     }
 
-    /// 松手之后都恢复
+    /// Everything works again after the release.
     Future<void> expectWorking(DevelopHarness h) async {
       final index = h.c.read(documentProvider).index;
       await key(h.tester, LogicalKeyboardKey.keyZ, withCtrl: true);
@@ -362,7 +363,7 @@ void main() {
       expect(GpuPacer.backlogMs, backlog);
       await expectWorking(h);
       await h.finish();
-      // 面板卸载时把直方图放回来，要一拍
+      // The panel puts the histogram back when it is unmounted, which takes a moment.
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump(const Duration(milliseconds: 1));
     });

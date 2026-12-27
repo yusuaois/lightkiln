@@ -1,4 +1,5 @@
-// 手机横屏在侧边面板里打字：键盘升起来、高度不够时先不摆直方图那一块，正在填的那一格露在键盘上面
+// Typing in the side panel on a landscape phone: when the keyboard leaves too little height, the
+// histogram block makes room first, and the field being edited stays above the keyboard.
 import 'package:e4pix/core/models/watermark_config.dart';
 import 'package:e4pix/state/providers.dart';
 import 'package:e4pix/widgets/develop/histogram_panel.dart';
@@ -29,7 +30,7 @@ void main() {
     final histogram = find.byType(LiveHistogramPanel);
     final panel = find.byType(HorizontalAdjustmentPanel);
     final field = find.descendant(of: panel, matching: find.byType(TextField));
-    // 直方图换到第二页
+    // Switches the histogram to its second page.
     await tester.tap(histogram);
     await tester.pump();
     expect(find.text('LUMA'), findsOneWidget);
@@ -47,7 +48,8 @@ void main() {
       expect(at.bottom, lessThanOrEqualTo(window.height - keyboard), reason: reason);
       expect(at.top, greaterThanOrEqualTo(tester.getRect(panel).top), reason: reason);
       expect(field.hitTestable(), findsOneWidget, reason: reason);
-      // 340 高的面板放得下直方图；开着键盘剩 180 以下，不摆
+      // A panel 340 high has room for the histogram, but not one of 180 or less with the keyboard
+      // up.
       expect(histogram.hitTestable(), keyboard == 0 ? findsOneWidget : findsNothing, reason: reason);
     }
     expect(find.text('LUMA').hitTestable(), findsOneWidget);

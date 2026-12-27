@@ -1,4 +1,5 @@
-// tile 的网格、笔画的空间索引、超清的可见 tile（阶段 6 子步骤 c，纯 Dart）
+// The tile grid, the spatial index of strokes and the visible tiles of the hi-res preview, in pure
+// Dart.
 
 import 'dart:math' as math;
 import 'dart:ui' as ui;
@@ -52,7 +53,7 @@ void main() {
         }
       }
       expect(area, layer.bounds.area);
-      // 负坐标：tile (-2, -1) 覆盖 [-1024, -512) × [-512, 0)，裁到层内
+      // Negative coordinates: tile (-2, -1) covers [-1024, -512) × [-512, 0), clipped to the layer.
       expect(layer.rectOf(const TileId(TileSpace.canonical, 0, -2, -1)), const TileRect(-700, -300, -512, 0));
       expect(layer.tilesCovering(const TileRect(-10, -10, 10, 10)).toSet(), {
         const TileId(TileSpace.canonical, 0, -1, -1),
@@ -138,14 +139,14 @@ void main() {
       final b = StrokeIndex.of(owner, more);
       expect(identical(b, a), isFalse);
       expect(b.queryIndices(const ui.Rect.fromLTWH(1900, 1900, 200, 200)), [1]);
-      // 外包记在点列上：再问还是同一个值
+      // The bounds are memoized on the points: asking again returns the same value.
       expect(strokes.first.bounds, const ui.Rect.fromLTRB(5, 5, 305, 45));
       expect(strokes.first.points.pointBounds, strokes.first.points.pointBounds);
     });
   });
 
   group('超清：视口里可见的 tile', () {
-    // 输出 4096×3072（L0 分成 8×6 个 tile），显示成 400×300，视口 400×300
+    // Output 4096×3072 (8×6 tiles at L0), displayed at 400×300 in a 400×300 viewport.
     const full = ui.Size(4096, 3072), display = ui.Size(400, 300);
     final layer = TileLayer.output(const Size2i(4096, 3072), 0);
     List<TileId> at(Matrix4? m, {ui.Size? viewport = display}) => visibleTiles(
@@ -171,7 +172,7 @@ void main() {
     });
 
     test('平移：可见区域跟着走，恰好压在网格线上时不多取一格', () {
-      // 显示坐标 (100, 150) 起 100×75 → 输出 [1024, 2048) × [1536, 2304)
+      // Display coordinates (100, 150), size 100×75 → output [1024, 2048) × [1536, 2304).
       final t = at(zoomAt(4, const ui.Offset(100, 150))).toSet();
       expect(t, {
         for (final x in [2, 3])
@@ -180,13 +181,13 @@ void main() {
     });
 
     test('按离可见区域中心由近到远排序', () {
-      final t = at(zoomAt(2, const ui.Offset(100, 75))); // 可见输出 [1024, 3072) × [768, 2304)
+      final t = at(zoomAt(2, const ui.Offset(100, 75))); // visible output [1024, 3072) × [768, 2304)
       final c = const ui.Offset(2048, 1536);
       double d(TileId id) => (layer.rectOf(id).toRect().center - c).distance;
       for (var i = 1; i < t.length; i++) {
         expect(d(t[i]), greaterThanOrEqualTo(d(t[i - 1])));
       }
-      expect(t.length, 4 * 4); // 列 2..5，行 1..4
+      expect(t.length, 4 * 4); // columns 2..5, rows 1..4
     });
 
     test('完全移出画面、视口奇异：没有可见的 tile', () {
@@ -196,7 +197,8 @@ void main() {
 
     test('放大 40 倍只露出一条边：露出 10 个逻辑像素有那一排的 tile，不到 1 个就没有', () {
       const s = 40.0, mid = 150.0 * s;
-      // 画面在屏幕上的左上角（逻辑像素）；视口 400×300，另一个方向停在画面中间
+      // Top left corner of the picture on screen, in logical pixels, for a 400×300 viewport. In the
+      // other direction the view stays in the middle of the picture.
       Matrix4 at0(double x, double y) => zoomAt(s, ui.Offset(-x / s, -y / s));
       final edges = <String, (Matrix4 Function(double show), bool Function(TileId))>{
         '左边': ((v) => at0(400 - v, -mid), (id) => id.ix == 0),
@@ -213,7 +215,7 @@ void main() {
     });
 
     test('粗一层：同一块可见区域对应更少的 tile；tile 的显示位置按 2^lod 放大', () {
-      final l1 = TileLayer.output(const Size2i(4096, 3072), 1); // 2048×1536：单 tile
+      final l1 = TileLayer.output(const Size2i(4096, 3072), 1); // 2048×1536: a single tile
       expect(l1.isSingle, isTrue);
       expect(
         visibleTiles(layer: l1, fullOutSize: full, displaySize: display, viewerMatrix: zoomAt(4, ui.Offset.zero)),

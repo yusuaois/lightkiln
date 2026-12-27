@@ -1,4 +1,5 @@
-// 选了却没有导入的有几张：和筛的那一个函数对得上，编辑文件和已经在列表里的不算
+// How many chosen photos were not imported. Must agree with the function that filters them; edit
+// files and photos already listed do not count.
 import 'dart:math' as math;
 
 import 'package:e4pix/core/constants/raw_formats.dart';

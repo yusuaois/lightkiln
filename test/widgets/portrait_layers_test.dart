@@ -1,4 +1,5 @@
-// 竖屏：曲线浮层盖住整个预览区，别的占预览区的打开时让开。返回键先收起最上面的一样，一次一样
+// Portrait: the curve overlay covers the whole preview area and gives way when something else that
+// uses the area opens. The back button closes the topmost one first, one at a time.
 import 'package:e4pix/state/providers.dart';
 import 'package:e4pix/widgets/develop/sections/light/curve_overlay.dart';
 import 'package:flutter/material.dart';
@@ -11,7 +12,7 @@ void main() {
 
   void openCurve(DevelopHarness h) => h.c.read(activeOverlayProvider.notifier).open(const CurveActiveOverlay());
 
-  /// 五样里现在开着的
+  /// Which of the five are open now.
   Set<String> open(DevelopHarness h) => {
     if (h.c.read(cropEditModeProvider)) '裁剪',
     if (h.c.read(activeOverlayProvider) is CurveActiveOverlay) '曲线',

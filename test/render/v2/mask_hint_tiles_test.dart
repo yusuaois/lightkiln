@@ -1,10 +1,15 @@
-// 蒙版提示的 tile ≡ 整图蒙版在那里的像素（7d：放大时视口按可见的 tile 渲染 `Tap.mask`，与效果同一批、同一套键）。
+// Tiles of the mask hint match those pixels of the whole-image mask. When zoomed in, the viewport
+// renders `Tap.mask` in the visible tiles, in one batch and with the same keys as the effect.
 //
-// 逐位、同 LOD：画笔、线性渐变、径向渐变各一份，带几何校正（透视 + 旋转 + 拉直）的一份，组件多到要分几个 pass 折叠的
-// 一份，要读画面的（明亮度范围、边缘感知）各一份；每份在 LOD 0、1 上把整层的 tile 都画出来，与整图渲染（`render`）裁出来
-// 的那一块比。整图渲染时，蒙版不读画面的那几份从源图到 `warp` 都不算。tile 调小（`TileLayer.debugTileEdge`），768×512 的图也分成十几个
-// tile，笔画、渐变的边都跨过 tile 的边。设备套件的 `mask` 组里也跑（tile 与整图在同一台设备上逐位相同，后端的差别看
-// 不出来，但取样、对齐的错看得出来）。
+// Compared bit for bit at LOD 0 and 1: brush, linear gradient, radial gradient, geometry
+// (perspective + rotation + straighten), components folded in several passes, and masks that read
+// the image (luminance range, edge refinement). All tiles of the layer are compared with the
+// whole-image render (`render`), which computes nothing from the source to `warp` when the mask
+// does not read the image. Small tiles (`TileLayer.debugTileEdge`) split a 768×512 image into a
+// dozen tiles, so strokes and gradients cross their edges.
+//
+// Also in the `mask` group of the device suite. Tiles and whole image run on the same device, so
+// backend differences do not show, but sampling and alignment errors do.
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
@@ -75,7 +80,7 @@ void main() {
     'brush': EditDocument(
       source: src,
       locals: [
-        // 别的局部调整要读画面，与这一个的蒙版无关
+        // Another local adjustment that reads the image and does not affect the mask of this one.
         localOf('l_other', const [LuminanceRangeComponent(id: NodeId('c_other'), curve: LumPresetCurve(LumPreset.midtones))], effect),
         localOf(_local.value, [brush], effect),
       ],

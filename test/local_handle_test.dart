@@ -1,5 +1,6 @@
-// 渐变手柄（7d）：命中半径是屏幕上的固定大小（手指 22、鼠标 / 笔 10 逻辑像素），不随缩放变；拖动时手柄画在指针那里，
-// 不等节流后的文档（文档照旧经 33 ms 的节流）。
+// Gradient handles: the hit radius is fixed on screen (22 logical pixels for a finger, 10 for mouse
+// and pen), whatever the zoom. During a drag the handle is drawn at the pointer without waiting for
+// the document, which is throttled to 33 ms.
 import 'dart:io';
 
 import 'package:flutter/gestures.dart';
@@ -22,11 +23,12 @@ const _grid = SourceInfo(800, 600);
 const _localId = NodeId('l_grad');
 const _compId = NodeId('c_grad');
 
-/// 渐变的两端在 C 里的位置。显示坐标（overlay 本地）是它的一半（800×600 的源图显示成 400×300，没有几何）：
-/// 起点在 (100, 100)
+/// Ends of the gradient in C. Display coordinates (local to the overlay) are half of that, because
+/// the 800×600 source is shown at 400×300 without geometry. The start is at (100, 100).
 const _start = Vec2(200, 200), _end = Vec2(600, 200);
 
-/// 视口（400×300）的中心：起点手柄在屏幕上总是在这里（缩放时平移得让它留在中心）
+/// Center of the 400×300 viewport. The start handle is always here on screen, since the view is
+/// panned to keep it centered when zooming.
 const _center = Offset(200, 150);
 
 Widget _host(ProviderContainer c, TransformationController tc) => UncontrolledProviderScope(
@@ -97,7 +99,8 @@ void main() {
     c.read(selectedLocalIdProvider.notifier).set(_localId);
     c.read(zoomScaleProvider.notifier).set(zoom);
     c.read(debouncedDocumentProvider);
-    // 起点手柄（overlay 本地 (100, 100)）缩放后落在视口中心
+    // The start handle, at (100, 100) in the overlay, lands on the center of the viewport after
+    // zooming.
     final tc = TransformationController(
       Matrix4.diagonal3Values(zoom, zoom, 1)..setTranslationRaw(_center.dx - 100 * zoom, _center.dy - 100 * zoom, 0),
     );
@@ -117,7 +120,9 @@ void main() {
               .painter!
           as LocalMaskOverlayPainter;
 
-  /// 在起点手柄左边 [d]（屏幕上的逻辑像素，沿渐变的延长线、不在线段上）按下、往下拖：起点动了没有。之后放回原处
+  /// Presses [d] logical screen pixels to the left of the start handle, on the extension of the
+  /// gradient and not on its line, and drags down. Returns whether the start moved, then puts it
+  /// back.
   Future<bool> hits(WidgetTester tester, double d, PointerDeviceKind kind) async {
     final g = await tester.startGesture(viewOrigin(tester) + _center - Offset(d, 0), kind: kind);
     await tester.pump();
@@ -174,7 +179,7 @@ void main() {
   group('拖着手柄的时候这一项有了画笔：这一次照常拖完，之后才是画布', () {
     const brush = BrushComponent(id: NodeId('c_brush'));
 
-    /// 从起点手柄往下拖 30，做 [then]，再拖 30，抬起
+    /// Drags down by 30 from the start handle, runs [then], drags another 30 and releases.
     Future<void> dragAcross(WidgetTester tester, {VoidCallback? then}) async {
       final g = await tester.startGesture(viewOrigin(tester) + _center, kind: PointerDeviceKind.mouse);
       for (var i = 0; i < 6; i++) {
@@ -186,7 +191,7 @@ void main() {
       await g.up();
       await tester.pump(const Duration(milliseconds: 400));
       expect(c.read(isUserDraggingSliderProvider), isFalse);
-      // 屏幕上 60 = C 里 120
+      // 60 on screen = 120 in C.
       expect(docComponent().start, _start + const Vec2(0, 120));
       expect(FakeViewport.of(c).log, isNot(contains('start')));
 
@@ -228,7 +233,7 @@ void main() {
       var pos = o + _center;
       final g = await tester.startGesture(pos, kind: PointerDeviceKind.touch);
       await tester.pump();
-      // 先过拖动阈值（开始拖）
+      // Exceed the drag threshold first to start the drag.
       pos += const Offset(0, 30);
       await g.moveTo(pos);
       await tester.pump(const Duration(milliseconds: 50));
@@ -236,10 +241,12 @@ void main() {
       for (var i = 0; i < 5; i++) {
         pos += const Offset(3, 7);
         await g.moveTo(pos);
-        // 不让时间走：节流后的文档多半还没有到，画面上的手柄已经在指针那里
+        // No time passes, so the throttled document has usually not arrived, yet the handle is
+        // already at the pointer.
         await tester.pump();
         final shown = painter(tester).locals.single.componentById(_compId)! as LinearGradientComponent;
-        // 屏幕 → overlay 本地：减去视口的平移、除以缩放；本地 → C：乘 2
+        // Screen → overlay: subtract the pan of the viewport and divide by the zoom. Overlay → C:
+        // multiply by 2.
         final local = Offset(
           (pos.dx - o.dx - (_center.dx - 100 * zoom)) / zoom,
           (pos.dy - o.dy - (_center.dy - 100 * zoom)) / zoom,

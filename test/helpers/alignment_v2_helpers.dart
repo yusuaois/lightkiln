@@ -1,4 +1,5 @@
-// 新管线的对齐测试共用：坐标编码源图、物体 A / 诱饵 B、假分割器
+// Helpers for the alignment tests: coordinate-coded source images, object A, decoy B, a fake
+// segmenter.
 import 'dart:async';
 import 'dart:collection';
 import 'dart:math' as math;
@@ -15,13 +16,14 @@ import 'package:e4pix/render/graph/v2/doc_purposes.dart';
 const int kAlignW = 240, kAlignH = 160;
 const kAlignSource = SourceInfo(kAlignW, kAlignH);
 
-/// A：偏心的 L 形
+/// Object A: an off-center L shape.
 bool inA(double x, double y) => (x >= 40 && x < 80 && y >= 30 && y < 46) || (x >= 40 && x < 56 && y >= 30 && y < 80);
 
-/// B：A 关于中心的对称位置附近的方块（形状与 A 不同）
+/// Object B: a square near the point reflection of A through the center, with a different shape.
 bool inB(double x, double y) => x >= 178 && x < 198 && y >= 100 && y < 120;
 
-/// 离边界 ≥ 2 px 时的归属，太靠近边界返回 null
+/// Value of [f] at [s] when it is at least 2 px from the border of the shape, null when it is
+/// closer.
 bool? robust(bool Function(double, double) f, Vec2 s) {
   var any = false, all = true;
   for (final dx in [-2.0, 0.0, 2.0]) {
@@ -34,7 +36,7 @@ bool? robust(bool Function(double, double) f, Vec2 s) {
   return all ? true : (any ? null : false);
 }
 
-/// R、G 编码像素自身坐标的源图（B = 128）
+/// Source image whose R and G encode the pixel's own coordinates (B = 128).
 Future<ui.Image> coordinateSource() {
   final px = Uint8List(kAlignW * kAlignH * 4);
   for (var y = 0; y < kAlignH; y++) {
@@ -51,10 +53,12 @@ Future<ui.Image> coordinateSource() {
   return done.future;
 }
 
-/// 细坐标的三角波：周期 [_kFinePeriod] 像素，斜率 ±[_kFineSlope] / 像素，值在 0..240
+/// Triangle wave of the fine coordinates: period [_kFinePeriod] pixels, slope ±[_kFineSlope] per
+/// pixel, values in 0..240.
 const int _kFinePeriod = 32, _kFineSlope = 15, _kFinePeak = _kFineSlope * _kFinePeriod ~/ 2;
 
-/// 第二张细坐标图的相位（1/4 周期）：两张图的折点相距 8 px
+/// Phase of the second fine image, a quarter period: the turning points of the two images are 8 px
+/// apart.
 const int _kFineShift = _kFinePeriod ~/ 4;
 
 int _fineValue(int i) {
@@ -62,11 +66,17 @@ int _fineValue(int i) {
   return _kFineSlope * (t <= _kFinePeriod ~/ 2 ? t : _kFinePeriod - t);
 }
 
-/// 细坐标源图：R、G 是坐标的三角波（像素中心之间线性，双线性插值后仍精确），B = 128。
-/// 8 位的 [coordinateSource] 只有整像素精度，几何接近轴对齐、缩放接近 1 时量化误差在一个物体的
-/// 两端各自相关、不能抵消（对齐矩阵的质心判据是 0.5 px）。三角波在折点两侧的值对称，粗坐标
-/// （±0.5 px）分不清在哪一侧，所以另渲染一张相位错开 1/4 周期的（[shifted]），[decodeFine] 每个轴
-/// 取离折点远的那张，解出 ~1/15 px
+/// Source image with fine coordinates: R and G are triangle waves of x and y, B = 128.
+///
+/// The wave is linear between pixel centers, so bilinear interpolation keeps it exact.
+/// [coordinateSource] has only whole-pixel precision: when the geometry is nearly axis-aligned at a
+/// scale near 1, its quantization errors are correlated at both ends of an object and do not
+/// cancel.
+///
+/// The values are symmetric about a turning point, and the coarse coordinate (±0.5 px) cannot tell
+/// the sides apart. [shifted] therefore selects a second image a quarter period out of phase, and
+/// [decodeFine] uses, per axis, the image whose turning point is farther away. The result is good
+/// to about 1/15 px.
 Future<ui.Image> fineCoordinateSource({bool shifted = false}) {
   final s = shifted ? _kFineShift : 0;
   final px = Uint8List(kAlignW * kAlignH * 4);
@@ -84,9 +94,10 @@ Future<ui.Image> fineCoordinateSource({bool shifted = false}) {
   return done.future;
 }
 
-/// 用粗坐标（±0.5 px）在三角波（相位 [shift]）的候选解里选最近的一个
+/// Returns the candidate on the triangle wave of phase [shift] that is closest to the [coarse]
+/// coordinate (±0.5 px).
 double _refine(double coarse, int fine, int shift) {
-  final w = coarse - 0.5 + shift; // 三角波自变量（像素索引单位）
+  final w = coarse - 0.5 + shift; // Argument of the wave, in pixel indices.
   final f = fine / _kFineSlope;
   final n0 = (w / _kFinePeriod).floor() - 1;
   var best = w, bestD = double.infinity;
@@ -99,7 +110,8 @@ double _refine(double coarse, int fine, int shift) {
       }
     }
   }
-  // 粗坐标的误差 ≤ 0.5，离它超过 1 px 的解说明这里不是线性区（钳边、混合），退回粗坐标
+  // The coarse error is at most 0.5. A candidate more than 1 px away means this is not a linear
+  // region (clamped edge, blending), so fall back to the coarse coordinate.
   return bestD <= 1 ? best - shift + 0.5 : coarse;
 }
 
@@ -108,8 +120,10 @@ double _refineAxis(double coarse, int a, int b) {
   return margin(a) >= margin(b) ? _refine(coarse, a, 0) : _refine(coarse, b, _kFineShift);
 }
 
-/// 坐标图的亚像素解码。三张图同一几何渲染：[coarse] 来自 [coordinateSource]，[fine] /
-/// [fineShifted] 来自 [fineCoordinateSource]（`shifted: false / true`）
+/// Decodes a coordinate image to subpixel precision.
+///
+/// All three images are rendered with the same geometry: [coarse] from [coordinateSource], [fine]
+/// and [fineShifted] from [fineCoordinateSource] with `shifted` false and true.
 Vec2 decodeFine(Uint8List coarse, Uint8List fine, Uint8List fineShifted, int i) {
   final c = decode(coarse, i);
   return Vec2(
@@ -118,7 +132,8 @@ Vec2 decodeFine(Uint8List coarse, Uint8List fine, Uint8List fineShifted, int i) 
   );
 }
 
-/// 解码坐标用的三张源图（[coordinateSource]、[fineCoordinateSource] 的两种相位）
+/// The three source images used to decode coordinates: [coordinateSource] and both phases of
+/// [fineCoordinateSource].
 final class CoordImages {
   final ui.Image coarse, fine, fineShifted;
   const CoordImages._(this.coarse, this.fine, this.fineShifted);
@@ -133,7 +148,8 @@ final class CoordImages {
   }
 }
 
-/// [doc] 用 viewport（输出 LOD 0）渲染三张坐标图，返回「输出像素 i 显示的 C 坐标」（亚像素）
+/// Renders the three coordinate images with [doc] for the viewport at output LOD 0 and returns a
+/// function that maps output pixel i to the C coordinates it shows, to subpixel precision.
 Future<Vec2 Function(int i)> renderShown(ShaderRegistry shaders, CoordImages images, EditDocument doc) async {
   Future<Uint8List> one(ui.Image src) async {
     final r = await renderAlign(shaders, src, doc, DocPurpose.viewport);
@@ -153,7 +169,8 @@ Future<Uint8List> readRgba(ui.Image img) async {
   return bd!.buffer.asUint8List();
 }
 
-/// 坐标图解码：像素显示的 C 坐标（双线性下解码值 + 0.5）
+/// Decodes the C coordinates shown by a pixel of a coordinate image: under bilinear sampling, the
+/// decoded value + 0.5.
 Vec2 decode(Uint8List px, int i) => Vec2(px[i * 4] + 0.5, px[i * 4 + 1] + 0.5);
 
 Future<DocRenderResult> renderAlign(
@@ -172,8 +189,10 @@ Future<DocRenderResult> renderAlign(
   ),
 );
 
-/// 确定性的假分割器：在 [p]（samGuide / smartRegionGuide）的 guide 上，种子所在的、内容属于 A 的
-/// 4 连通区域 → 栅格组件（frame = guide 的 frame，不经过任何裁剪数学）
+/// Deterministic fake segmenter: on the guide of [p] (samGuide or smartRegionGuide), returns the
+/// 4-connected region around the seed whose content belongs to A.
+///
+/// The raster component takes its frame from the guide; no crop math is involved.
 Future<RasterComponent> fakeSegment(
   ShaderRegistry shaders,
   ui.Image coords,

@@ -1,4 +1,5 @@
-// 竖向布局进了裁剪：下面的面板收到最矮，地方让给照片；退出裁剪回到进来之前的高
+// Cropping in the vertical layout: the panel below shrinks to its lowest to leave room for the
+// photo, and returns to its previous height afterwards.
 import 'package:e4pix/core/models/crop_ratio.dart';
 import 'package:e4pix/core/document/document.dart';
 import 'package:e4pix/state/providers.dart';

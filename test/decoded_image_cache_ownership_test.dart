@@ -1,13 +1,11 @@
-// 解码缓存与正在显示的图（阶段 6 审查的收尾，第 5 项）
+// Who disposes a decoded image. An image belongs either to the cache, which disposes it when it is
+// evicted, or to `ImageNotifier`, which disposes it when the photo changes. The cache never
+// disposes the image on screen: evicting it hands it back to `ImageNotifier`. Every image is
+// disposed exactly once, also with a capacity of 0 and when the capacity drops to 0 while an image
+// is shown.
 //
-// `DecodedImageCache.put` 接管图的生命周期（淘汰时释放）。容量为 0 时（设置里的滑块最小值是 0）它原来的做法是
-// 「调用方已经交出所有权」：100 ms 之后把传进来的图释放掉——而那张图正是 `ImageNotifier` 刚放进状态、屏幕上正在
-// 显示的。运行中把容量调到 0 也一样：缓存清空，连正在显示的那一张一起释放。
-//
-// 规则：图要么归缓存（在缓存里：淘汰时由缓存释放），要么归 `ImageNotifier`（不在缓存里：它换图时释放）；
-// **正在显示的那一张缓存不释放**，淘汰它只是把它交还给 `ImageNotifier`。每张图恰好释放一次。
-//
-// 真实的 ImageNotifier、真实的解码（标准图），数每张图被释放了几次。
+// Uses the real ImageNotifier and real decoding of standard images, and counts the disposals of
+// each image.
 
 import 'dart:async';
 import 'dart:io';
@@ -33,7 +31,7 @@ void main() {
   final cache = DecodedImageCache.instance;
   final prevOnDispose = ui.Image.onDispose;
 
-  /// 一张 32×24 的纯色 PNG
+  /// A 32×24 PNG of one color.
   Future<String> photo(String name, int level) async {
     final px = Uint8List(32 * 24 * 4);
     for (var i = 0; i < px.length; i += 4) {
@@ -74,7 +72,7 @@ void main() {
     });
   });
 
-  /// 打开 [path]，等它出现在状态里
+  /// Opens [path] and waits until it is in the state.
   Future<DecodedImageState> open(String path) async {
     await c.read(activeFilePathProvider.notifier).set(path);
     for (var i = 0; i < 500; i++) {
@@ -87,7 +85,7 @@ void main() {
 
   int disposed(ui.Image img) => disposals[img] ?? 0;
 
-  /// 还能用：没有释放，画得出来
+  /// Checks that [img] is not disposed and can be drawn.
   Future<void> expectUsable(ui.Image img, String what) async {
     expect(img.debugDisposed, isFalse, reason: '$what：图已经被释放');
     final rec = ui.PictureRecorder();
@@ -115,7 +113,7 @@ void main() {
     await expectUsable(b.uiImage, '切图之后');
     expect(disposed(b.uiImage), 0);
 
-    // 回到第一张：缓存里没有，重新解码
+    // Back to the first photo: not cached, so it is decoded again.
     final a2 = await open(a.path);
     await settle();
     expect(identical(a2.uiImage, a.uiImage), isFalse);
@@ -185,7 +183,7 @@ void main() {
   });
 }
 
-/// 等「帧之后再释放」「延迟释放」都做完
+/// Waits until disposals deferred to after a frame or by a delay are done.
 Future<void> settle() async {
   for (var i = 0; i < 3; i++) {
     await pumpFrame();

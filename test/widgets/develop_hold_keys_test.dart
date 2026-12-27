@@ -1,4 +1,5 @@
-// 按住型的快捷键：在哪里松开都放得开，切走窗口、焦点去了别的页面时也放开
+// Shortcuts that act while held: they let go wherever the key is released, and also when the window
+// is switched away or the focus moves to another page.
 import 'package:e4pix/core/models/watermark_config.dart';
 import 'package:e4pix/state/providers.dart';
 import 'package:flutter/material.dart';

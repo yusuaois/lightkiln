@@ -1,11 +1,22 @@
-// 恢复历史画面的画笔（预设画笔的一支）：一笔落在哪里、设源与选中、涂抹中交给预览区的东西。
-//   ① 新建：局部调整、源的快照和它引用的快照在同一次编辑里，撤销一次全没有；撤销后再画又写进来；接着画进同一项。
-//   ② 选中的恢复历史画面的快照能用：画进它，不看现在的源；缺失、读不懂：有源新建，没有源不收。
-//   ③ 没有源、没有能画的：落笔不收，不出笔迹、不提交；没有备好的东西。
-//   ④ 历史面板里设源：选中的用的是别的快照时取消选中（点已经设着的那一条也算），局部调整页上不动。
-//   ⑤ 涂抹：第一笔新建时蒙版提示按开关，关着时不临时显示；换源、源被改写（污点修复的写回，快照的 id 不变）后重新
-//      备好；松手后与涂抹中的放法一致。
-// 真实控件、真实手势、真实 DocumentNotifier；预览区的调度换成只记调用的替身（helpers/fake_viewport.dart）。
+// The brush of history restore, one of the preset brushes: where a stroke lands, setting a source
+// and the selection, and what the preview area receives while painting.
+//
+// - New: the adjustment, the source snapshot and the ones it references are written in one edit.
+//   One undo removes them all, and painting again writes them again. Further strokes go into the
+//   same item.
+// - Selected item: with a usable snapshot it takes the stroke, whatever the source is. With a
+//   missing or unreadable one, a source gives a new item, and without a source the stroke is
+//   refused.
+// - No source and no usable item: the stroke is refused, with no trace, no commit and nothing
+//   prepared.
+// - Setting a source in the history panel deselects an item that uses another snapshot, also when
+//   that entry is already the source. On the Local Adjustments page the selection stays.
+// - While painting: the mask hint follows its switch when the first stroke creates the item. A new
+//   source, or one rewritten by a spot heal write-back with the same snapshot id, is prepared
+//   again. The commit places the stroke as it was shown.
+//
+// Uses real controls, gestures and DocumentNotifier. The preview scheduler is a stand-in that
+// records calls (helpers/fake_viewport.dart).
 import 'dart:io';
 
 import 'package:flutter/gestures.dart';
@@ -78,7 +89,8 @@ void main() {
   late Directory dir;
   late FakeViewport vp;
 
-  /// 测试的最后（还在假时钟区里）删掉临时目录（[deleteTempDirIn]）
+  /// Deletes the temp folder at the end of the test, still inside the fake clock zone (see
+  /// [deleteTempDirIn]).
   void testWithDir(String description, WidgetTesterCallback body) => testWidgets(description, (tester) async {
     await body(tester);
     await tester.pumpWidget(const SizedBox.shrink());
@@ -115,7 +127,7 @@ void main() {
   NodeId snapshotOf(NodeId local) => (doc().localById(local)!.effect as HistoryRestoreEffect).snapshotId;
   List<Stroke> strokes(NodeId id) => (doc().localById(id)!.components.single as BrushComponent).strokes;
 
-  /// 打开一张图，在恢复历史画面页
+  /// Opens a photo on the history restore page.
   Future<void> open(
     WidgetTester tester, {
     List<LocalAdjustment> locals = const [],
@@ -183,7 +195,8 @@ void main() {
     testWithDir('局部调整、快照、它引用的快照在同一次编辑里；撤销一步全没有，再画又写进来；接着画进同一项', (tester) async {
       await open(tester, locals: [_restore(_item, _inner)], snapshots: {_inner: _snap(2)});
       final withItem = c.read(documentProvider).index;
-      // 把带引用的那一条留在历史里，当前文档里没有它引用的快照
+      // Keep the entry with references in the history, without the snapshot it references in the
+      // current document.
       c.read(documentProvider.notifier).apply((d) => d.removeLocal(_item).copyWith(snapshots: const {}));
       expose(0.3);
       await tester.pump(const Duration(milliseconds: 100));
@@ -206,7 +219,7 @@ void main() {
       expect(c.read(documentProvider).history.last.labelKeys, ['local']);
       expect(DocGraphBuilder.build(d).nodes.whereType<HistoryApplyNode>(), hasLength(1));
 
-      // 接着画：同一项，快照不再写
+      // The next stroke goes into the same item and the snapshot is not written again.
       await paint(tester, pointer: 2, at: const Offset(100, 220));
       expect(doc().locals.single.id, created.id);
       expect(strokes(created.id), hasLength(2));
@@ -250,7 +263,7 @@ void main() {
       expect(strokes(_item), hasLength(1));
 
       setSource(0);
-      select(_item); // 设源之后又点选了它：最后做的动作说了算
+      select(_item); // Selected again after setting the source: the last action decides.
       await tester.pump();
       await paint(tester, pointer: 2, at: const Offset(100, 220));
       expect(strokes(_item), hasLength(2));
@@ -319,7 +332,8 @@ void main() {
       final a = selected()!;
       expect(snapshotOf(a), first.snapshotId);
 
-      // 点的是已经设着的那一条：源不变；选中的就是用它的那一项时留着，是别的就取消
+      // This entry is already the source, which stays the same. An item that uses it stays
+      // selected, any other is deselected.
       setSource(0);
       expect(identical(source(), first), isTrue);
       expect(selected(), a);
@@ -328,7 +342,7 @@ void main() {
       expect(identical(source(), first), isTrue);
       expect(selected(), isNull);
 
-      // 换一条
+      // Another entry.
       select(a);
       setSource(1);
       expect(source()!.snapshotId, isNot(first.snapshotId));
@@ -379,7 +393,7 @@ void main() {
         expect(placed.locals, doc().locals, reason: '涂抹中的文档就是提交后的文档');
         expect(placed.snapshots, doc().snapshots);
 
-        // 第二笔：进同一项
+        // Second stroke: the same item.
         await tester.pump(const Duration(milliseconds: 100));
         await paint(tester, pointer: 2, at: const Offset(100, 220));
         expect(vp.strokes.last.intent.placement.local, created);

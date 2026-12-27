@@ -1,14 +1,16 @@
-// 契约测试：按 tile 渲染时「一个输出 tile 需要输入层的哪一块」是保守的（阶段 6 子步骤 c，纯 Dart）。
+// Which part of the input layer an output tile needs must be answered conservatively.
 //
-// geometry_warp 画输出层的一个 tile 时只拿到输入层的一块（WarpGeometry.sampledTexels 给出的像素矩形）。
-// 这一块不够大的话，shader 读到的是块的边上复制出来的纹素，结果在 tile 接缝处出错。这里在 512 种几何
-// 配置 + 几种极端配置下，逐 tile 用稠密取样核对：shader 会读的每个纹素都在给出的矩形里。
+// To draw one tile, geometry_warp gets only the rectangle given by WarpGeometry.sampledTexels. If
+// that were too small, the shader would read clamped texels and leave a seam. Dense samples in
+// tiles of 512 geometries and a few extreme ones check that every texel the shader reads is inside:
 //
-// 1. sampledTexels（图像模式：超采样的 2×2 个点、TCA 的 R / B 通道、源图外钳边；覆盖率模式：只有
-//    有原像的点）；矩形里有没有原像的点、算不出保守的外包时返回 null（调用方读整层）。
-// 2. GeometryChain.canonicalBoundsOf / outputBoundsOf（§3.5.8 的遗留）：包住稠密取样的真实映射。
+// 1. sampledTexels. Image: the 2×2 supersamples, the R and B samples of TCA, clamping outside the
+//    source. Coverage: only points with a preimage. Null when nothing in the tile has a preimage or
+//    no conservative bound exists, and the caller then reads the whole layer.
+// 2. GeometryChain.canonicalBoundsOf and outputBoundsOf contain the real mapping of dense samples.
 //
-// GPU 上的对应检查是 tile_seam_test 的品红模式（shader 自己报告读到了给它的区域之外）。
+// tile_seam_test does the same on the GPU: its magenta mode makes the shader report reads outside
+// the given rectangle.
 
 import 'dart:math' as math;
 import 'dart:ui' as ui;
@@ -26,10 +28,11 @@ import 'package:e4pix/render/tiles/tile_id.dart';
 
 import 'chain_contract_test.dart' show descCrop, lensConfigs, orientCropConfigs, paramsOf, perspectiveConfigs;
 
-// 24MP：tile 是真实的 512 网格
+// 24 MP, with the real 512 grid of tiles.
 const int _w = 6024, _h = 4016;
 
-/// 极端配置：强桶形（画面里有折叠区）、强透视（远端过采样很多倍）、强透视 + 拉直
+/// Extreme cases: strong barrel (a fold inside the picture), strong perspective (the far end is
+/// minified many times), strong perspective with straightening.
 const _extreme = <String, (LensCorrectionParams, PerspectiveParams, CropParams)>{
   '强桶形 k1=-0.2': (
     LensCorrectionParams(distortionEnabled: true, distortionK1: -0.2),
@@ -53,7 +56,8 @@ const _extreme = <String, (LensCorrectionParams, PerspectiveParams, CropParams)>
   ),
 };
 
-/// 每层抽的 tile：四角、四边的中点、中心，再加几个固定位置
+/// Tiles to check in a layer: the corners, the middle of each side, the center and a few fixed
+/// ones.
 List<TileId> _sampleTiles(TileLayer layer) {
   final all = layer.tiles;
   if (all.length <= 12) return all;
@@ -67,8 +71,8 @@ List<TileId> _sampleTiles(TileLayer layer) {
   ];
 }
 
-/// tile 里的稠密取样位置（输出 LOD 像素坐标）：每隔 [stride] 个像素（含四条边上的像素），每个像素取
-/// 2×2 超采样的 4 个点（±0.25）和像素中心
+/// Dense sampling positions in a tile, in output LOD pixels: every [stride] pixels, the four edges
+/// included, with the 2×2 supersamples (±0.25) and the center of each pixel.
 Iterable<Vec2> _positions(TileRect r, int stride) sync* {
   final xs = <int>{for (var x = r.left; x < r.right; x += stride) x, r.right - 1};
   final ys = <int>{for (var y = r.top; y < r.bottom; y += stride) y, r.bottom - 1};
@@ -87,7 +91,7 @@ class _Stats {
 }
 
 void main() {
-  /// 核对一条链：各 LOD、抽样的 tile。返回统计
+  /// Checks one chain at every LOD on the selected tiles and adds to [st].
   void check(String what, GeometryChain chain, _Stats st, {double caRed = 1, double caBlue = 1, int stride = 37}) {
     final src = ui.Rect.fromLTWH(0, 0, _w.toDouble(), _h.toDouble());
     for (final k in [0, 2]) {
@@ -119,7 +123,7 @@ void main() {
           expect(region.bottom, lessThanOrEqualTo(level.height));
           for (final q in _positions(r, stride)) {
             final sm = g.shaderSample(q);
-            // 覆盖率模式：没有原像的点不取样
+            // Coverage: points without a preimage are not sampled.
             if (!image && !sm.valid) continue;
             st.points++;
             final cs = <Vec2>[sm.c];
@@ -127,7 +131,8 @@ void main() {
             if (image && caBlue != 1) cs.add(g.lensCenter + (sm.c - g.lensCenter) * caBlue);
             for (var c in cs) {
               if (image) c = Vec2(c.x.clamp(0.0, _w.toDouble()), c.y.clamp(0.0, _h.toDouble()));
-              // shader：层的像素坐标钳到纹素中心之间，读 floor(u) 和 floor(u) + 1（钳到最后一个纹素）
+              // The shader clamps the layer coordinates to the outer texel centers and reads
+              // floor(u) and floor(u) + 1, clamped to the last texel.
               final ux = level.sampleIndexX(c.x).clamp(0.0, level.width - 1.0);
               final uy = level.sampleIndexY(c.y).clamp(0.0, level.height - 1.0);
               final i0 = ux.floor(), j0 = uy.floor();
@@ -194,7 +199,7 @@ void main() {
           for (final crop in crops) {
             final chain = paramsOf(lens: lens.value, persp: persp.value, crop: crop).geometryChain(_w, _h);
             final what = '${lens.key} × ${persp.key} × ${descCrop(crop)}';
-            // 输出 tile → C
+            // Output tile → C.
             final layer = TileLayer.output(chain.outputSize, 0);
             for (final t in _sampleTiles(layer)) {
               final r = layer.rectOf(t).toRect();
@@ -212,7 +217,7 @@ void main() {
                 }
               }
             }
-            // C 的 tile → 输出
+            // Tile in C → output.
             const canon = TileLayer(TileSpace.canonical, 0, TileRect(0, 0, _w, _h));
             for (final t in _sampleTiles(canon)) {
               final r = canon.rectOf(t).toRect();

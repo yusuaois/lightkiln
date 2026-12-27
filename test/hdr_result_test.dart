@@ -1,4 +1,5 @@
-// HDR 合成的结果存在第一张源图旁边：不盖已有的图，也不接上以前那张的编辑
+// An HDR result is saved next to the first source photo. It neither replaces an existing photo nor
+// picks up the edits of an earlier one.
 
 import 'dart:io';
 import 'dart:typed_data';

@@ -1,10 +1,14 @@
-// ViewportBaseLayer 的挂上 / 卸下要成对（阶段 6 审查的收尾，第 14 项 a）
+// Attaching and detaching of ViewportBaseLayer come in pairs.
 //
-// 这个 widget 告诉 ViewportRenderNotifier「主预览在画面上」：initState 里挂上（build 期间不能改 provider，挪到
-// 微任务里），dispose 时卸下。它在挂上的微任务执行之前就被卸载时（同一帧里建了又拆），微任务发现已经卸载、
-// 不挂；原来 dispose 仍然卸一次——卸掉的是别的 ViewportBaseLayer 挂的那一次，主预览在画面上却不再画基层。
+// This widget tells ViewportRenderNotifier that the main preview is on screen. It attaches in
+// initState, through a microtask because providers must not change during a build, and detaches in
+// dispose. When it is unmounted before that microtask runs (built and removed in the same frame),
+// the microtask finds it unmounted and does not attach. Dispose must not detach then: it would undo
+// the attach of another ViewportBaseLayer, and the main preview would be on screen without its base
+// layer being drawn.
 //
-// 还没有整图时不放会动的东西（有一处在动就每帧重画整个界面），整图来了画它。
+// Without a whole image it shows nothing that moves, since any animation repaints the whole UI in
+// every frame. It draws the whole image once there is one.
 
 import 'dart:ui' as ui;
 
@@ -48,7 +52,8 @@ void main() {
   });
 
   testWidgets('挂上的微任务还没执行就被卸载：不挂，也不卸', (tester) async {
-    // 两帧连着走、中间不让微任务执行：第一帧建出 ViewportBaseLayer（挂上排在微任务里），第二帧把它拆掉
+    // Two frames in a row without running microtasks between them: the first builds
+    // ViewportBaseLayer, whose attach waits in a microtask, and the second removes it.
     final binding = tester.binding;
     binding.attachRootWidget(binding.wrapWithDefaultView(host(true)));
     binding.handleBeginFrame(null);

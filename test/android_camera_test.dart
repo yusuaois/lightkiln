@@ -1,5 +1,5 @@
-// 安卓联机在 Dart 这一侧：事件按联机的号分给各自的控制器，停得慢的上一次不影响下一次。
-// 插件和相机都是假的
+// The Dart side of Android tethering: events reach the controller of their own session, and a
+// session that is slow to stop does not affect the next one. The plugin and the camera are fakes.
 import 'dart:async';
 
 import 'package:e4pix/services/camera/camera_controller.dart';
@@ -15,16 +15,16 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
 
-  /// 叫过插件的什么
+  /// Plugin methods called so far.
   late List<String> calls;
 
-  /// 每次开始时给的号
+  /// Session number of every start.
   late List<int> sessions;
 
-  /// 停的答复；null 就是马上答
+  /// Completes the reply to stop. Null replies at once.
   Completer<void>? stopping;
 
-  /// 开始时抛的
+  /// Thrown by start.
   PlatformException? refuse;
 
   setUp(() {
@@ -48,7 +48,7 @@ void main() {
     messenger.setMockMethodCallHandler(_camera, null);
   });
 
-  /// 插件发来一个事件。没有人收的，引擎会丢掉
+  /// Delivers an event from the plugin. The engine drops it when nothing listens.
   Future<void> native(int session, String type) async {
     await messenger.handlePlatformMessage(
       _events.name,
@@ -119,7 +119,7 @@ void main() {
     await c.stopTether();
     expect(calls.where((m) => m == 'stopTether'), hasLength(1));
 
-    // 都停了之后再开一次，事件照样收得到
+    // Events still arrive in a session started after both have stopped.
     final (_, again) = start();
     await pumpEventQueue();
     await native(sessions.last, 'connected');

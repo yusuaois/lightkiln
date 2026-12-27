@@ -1,14 +1,16 @@
-// 契约测试：geometry_warp.frag ≡ GeometryChain（§3.1.3、§3.2.6 5b、§3.5.8）
+// Contract: geometry_warp.frag ≡ GeometryChain.
 //
-// 1. 调试模式让 shader 输出它算出的 C 坐标（16 位定点，1/128 px），与 Dart 的 toCanonical（牛顿 +
-//    二分兜底的精确逆）逐像素比较：64 种方向 / 翻转 / 拉直 / 裁剪组合 × 5 种镜头 × 2 种透视，
-//    LOD 0 全部、LOD 1 / 2 抽样；偏差 ≤ 0.01 px，有没有原像（null）一致。牛顿次数
-//    （kWarpNewtonIterations）由这一组决定。
-// 2. 强桶形（k1 = −0.3）时没有原像的区域：shader 与 Dart 一致地判为无原像；图像模式不透明、
-//    径向钳到折叠边；覆盖率模式为 0（2026-11-02 的决定）。
-// 3. 图像模式按 FilterQuality.low 双线性采样：坐标编码图读回的位置与 Dart 预测一致（≤ 0.6 px，
-//    8 位取整）；源图外按钳边显示。
-// 4. 裁剪框只在 L0 取整：LOD k 的偏移 = L0 的整数偏移 / 2^k（§3.5.10）。
+// 1. A debug mode outputs the C coordinates that the shader computes (16-bit fixed point, 1/128
+//    px). They are compared pixel by pixel with toCanonical in Dart, the exact inverse (Newton with
+//    bisection as a fallback): 64 combinations of orientation, flip, straighten and crop × 5 lenses
+//    × 2 perspectives, all at LOD 0 and samples at LOD 1 and 2. They may differ by 0.01 px and must
+//    agree on which pixels have a preimage. This test determines the number of Newton steps
+//    (kWarpNewtonIterations).
+// 2. Where strong barrel distortion (k1 = −0.3) leaves no preimage, shader and Dart agree. An image
+//    stays opaque there and is clamped radially to the fold; coverage is 0.
+// 3. Images are sampled bilinearly like FilterQuality.low: positions read back from a coordinate
+//    image match Dart within 0.6 px (8-bit rounding). Outside the source the edge is shown.
+// 4. The crop is rounded only at L0: the offset at LOD k is the whole L0 offset / 2^k.
 
 import 'dart:math' as math;
 import 'dart:typed_data';
@@ -63,7 +65,7 @@ List<OrientGeometry> orients() => [
           OrientGeometry(quarterTurns: q, flipH: fh, flipV: fv, straighten: st),
 ];
 
-/// 偏心的小数裁剪框：L0 的整数偏移除以 2^k 之后是小数
+/// An off-center crop with fractions: the whole L0 offset divided by 2^k is fractional.
 const crops = [CropBox.full, CropBox(x: 0.1037, y: 0.0519, width: 0.8, height: 0.85)];
 
 GeometryChain chainOf(LensCorrectionParams l, PerspectiveParams p, OrientGeometry o, CropBox c) =>
@@ -95,7 +97,7 @@ Future<Uint8List> readRgba(ui.Image img) async {
 
 const _srcFrame = RasterFrame(ui.Rect.fromLTWH(0, 0, kW * 1.0, kH * 1.0), kW, kH);
 
-/// shader 算出的 C 坐标（null = 没有原像），按输出 LOD 像素排列
+/// C coordinates computed by the shader, one per output LOD pixel. Null has no preimage.
 Future<(int, int, List<Vec2?>)> gpuCanonical(
   ShaderRegistry shaders,
   GeometryChain chain,
@@ -131,7 +133,8 @@ Future<(int, int, List<Vec2?>)> gpuCanonical(
   return (w, h, out);
 }
 
-/// Dart 的 lensCorrected 空间半径，除掉畸变的缩放：和折叠边（多项式的 fAtMono）比，看点离它多近
+/// Radius in lens-corrected space computed in Dart, without the scale of the distortion. Compared
+/// with the fold (fAtMono of the polynomial) to see how close a point is to it.
 double rOutOf(GeometryChain chain, Vec2 o) {
   final x = chain.map(o, from: GeoSpace.output, to: GeoSpace.lensCorrected);
   if (x == null) return double.nan;
@@ -161,7 +164,7 @@ void main() {
         final want = chain.toCanonical(o);
         final got = gpu[j * w + i];
         if ((want == null) != (got == null)) {
-          // 恰好落在折叠边 / 地平线上的点：float32 与 double 可能判得不同
+          // Exactly on the fold or horizon, float32 and double may disagree.
           final r = rOutOf(chain, o);
           final edge = !chain.lens.isIdentity && (r - chain.lens.poly.fAtMono).abs() < 1e-4;
           if (!edge) nullMismatch++;
@@ -240,8 +243,10 @@ void main() {
     });
 
     test('镜头逆的牛顿次数：与 shader 同一算法（WarpGeometry.canonicalOf）在 240×160 / 24MP / 61MP 上', () {
-      // 折叠边附近 f′ → 0，逆变换病态：C 里的偏差在那里没有意义，改用输出空间的残差。
-      // 判据：条件良好（f′(ρ) ≥ 0.05）的点 C 偏差 ≤ 0.01 px；所有有原像的点输出残差 ≤ 0.01 px
+      // Near the fold f′ → 0 and the inverse is ill-conditioned, so a deviation in C means nothing
+      // there and the residual in output space is used instead. Points with f′(ρ) ≥ 0.05 may
+      // deviate by 0.01 px in C. Every point with a preimage may have an output residual of 0.01
+      // px.
       const configs = <String, LensGeometry>{
         'k1 = −0.3': LensGeometry(k1: -0.3),
         'k1 = −0.2': LensGeometry(k1: -0.2),
@@ -296,12 +301,12 @@ void main() {
       test('缩放 $scale：shader 与 Dart 一致地判为没有原像；图像不透明且径向钳到折叠边；覆盖率为 0', () async {
         final (_, _, bad) = await compare(chain, 0);
         expect(bad, 0);
-        // 下面把位置编码进像素值（1 级 = 1 px）再读回来，查的是取样的位置：图像模式量化时的抖动（阶段 6 子步骤 i，
-        // 随机取整，±1 级）不是要查的东西，关着量
+        // Positions are encoded as pixel values (1 level = 1 px) and read back to check where the
+        // image is sampled. The dither would add ±1 level, so it is off.
         debugDisableDither = true;
         addTearDown(() => debugDisableDither = false);
 
-        // 坐标编码源图：R = x，G = y（像素索引），B = 255
+        // Coordinate image: R = x, G = y (pixel index), B = 255.
         final px = Uint8List(kW * kH * 4);
         for (var y = 0; y < kH; y++) {
           for (var x = 0; x < kW; x++) {
@@ -348,11 +353,13 @@ void main() {
             if ((r - lens.poly.fAtMono).abs() < 1e-3) continue;
             noPreimage++;
             expect(c[k + 3], 0, reason: '没有原像的地方覆盖率为 0');
-            // 径向钳到折叠边：取 rMono 处同方向的点，再钳到源图内
+            // Clamp radially to the fold: the point at rMono in the same direction, then clamp to
+            // the source.
             final d = q - lens.center;
             final cl = lens.center + d * (lens.poly.rMono / (d.length / lens.radius));
             final ex = cl.x.clamp(0.0, kW.toDouble()), ey = cl.y.clamp(0.0, kH.toDouble());
-            // 坐标编码值 = 像素索引，双线性下 ≈ 位置 − 0.5（钳到 [0, W−1]）
+            // The value is the pixel index, which bilinear sampling turns into about position −
+            // 0.5, clamped to [0, W−1].
             final wantR = (ex - 0.5).clamp(0.0, kW - 1.0), wantG = (ey - 0.5).clamp(0.0, kH - 1.0);
             worst = math.max(worst, math.max((a[k] - wantR).abs(), (a[k + 1] - wantG).abs()));
           }
@@ -365,7 +372,8 @@ void main() {
 
   group('图像模式的采样与钳边', () {
     test('双线性取样的位置与 Dart 一致；源图外钳边', () async {
-      // 位置编码进像素值（1 级 = 1 px）：关着量化的抖动量（见上一组）
+      // Positions are encoded as pixel values (1 level = 1 px), so the dither is off as in the
+      // group above.
       debugDisableDither = true;
       addTearDown(() => debugDisableDither = false);
       final px = Uint8List(kW * kH * 4);
@@ -420,7 +428,8 @@ void main() {
         for (final lod in [0, 1, 2, 3]) {
           final g = chain.warpGeometry(outputLod: lod);
           final s = g.lodScale;
-          // LOD 像素中心 (i + 0.5)·2^k 映射到 oriented 空间里 (i + 0.5)·2^k + 整数偏移
+          // The LOD pixel center (i + 0.5) · 2^k maps to (i + 0.5) · 2^k + the whole offset in
+          // oriented space.
           for (final q in [const Vec2(0.5, 0.5), const Vec2(7.5, 3.5)]) {
             final c = g.canonicalOf(q)!;
             final viaChain = chain.toCanonical(Vec2(q.x * s, q.y * s))!;

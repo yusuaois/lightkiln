@@ -1,8 +1,11 @@
-// 预览区的解码失败提示：RAW 用的是解码器不支持的压缩格式时，显示的是「文件名 + 不支持这种压缩格式」
-// （翻译键 rawUnsupportedCompression，参数是文件名和格式的名字），不是异常的 toString；别的解码错误照旧原样显示。
+// Decode error message in the preview area. For a RAW whose compression the decoder does not
+// support, it shows the file name and that the compression is not supported (translation key
+// rawUnsupportedCompression, with the file name and the name of the format as arguments), not the
+// toString of the exception. Other decode errors are shown as they are.
 //
-// 测试里没有加载翻译，tr 返回键本身：这里确认预览区走的是 userErrorText、把当前文件的路径交给了它；键对应的
-// 文字和参数在 test/services/user_error_test.dart 里查。
+// The test loads no translations, so tr returns the key. It checks that the preview area uses
+// userErrorText and passes the path of the current file. The text and arguments of the key are
+// checked in test/services/user_error_test.dart.
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -49,9 +52,10 @@ void main() {
   testWidgets('不支持的压缩格式：显示的是带文件名的说明，不是异常的 toString', (tester) async {
     final error = RawUnsupportedCompressionException('JPEG XL mosaic DNG');
     await _pump(tester, error, path);
-    // 标题仍是「解码失败」
+    // The title is still that decoding failed.
     expect(find.text('decodeFailed'), findsOneWidget);
-    // 正文 = userErrorText(错误, 当前文件)：没有加载翻译时就是键
+    // The body is userErrorText(error, current file), which is the key when no translations are
+    // loaded.
     expect(userErrorMessage(error, path: path).args, ['DSC_0001.DNG', 'JPEG XL mosaic DNG']);
     expect(find.text(userErrorText(error, path: path)), findsOneWidget);
     expect(find.text(kRawUnsupportedCompressionKey), findsOneWidget);

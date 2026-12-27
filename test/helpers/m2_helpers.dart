@@ -1,5 +1,6 @@
-// M2（迁移视觉对比，test/render/v2/migration_visual_test.dart）与它的 v1 参考数据记录器共用的
-// 图像工具：源图、差值、掩码、IoU、质心、ΔE、修饰窗口、G1 / G2 的量法
+// Image tools shared by the visual migration test (test/render/v2/migration_visual_test.dart) and
+// the recorder of its v1 reference data: source images, differences, masks, IoU, centroids, ΔE,
+// retouch windows, false color and diagonal energy.
 import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
@@ -34,7 +35,7 @@ Future<Rgba8> readback(ui.Image image) async {
 
 Rgba8 loadGolden(String name) => _loadPng('$kV1FixtureDir/golden/$name.png');
 
-/// m2_reference 里的 v1 整图变体渲染（不存图片的例外，只有 global_grain 的 uncropped / no_grain，§3.5.18）
+/// Loads a whole-image v1 render of a variant. Only global_grain has them (uncropped / no_grain).
 Rgba8 loadM2ReferenceImage(String name, String variant) =>
     _loadPng('$kM2ReferenceDir/${name}_${variant}_v1.png');
 
@@ -43,7 +44,7 @@ Rgba8 _loadPng(String path) {
   return Rgba8(g.convert(numChannels: 4).getBytes(order: img.ChannelOrder.rgba), g.width, g.height);
 }
 
-/// 确定性的随机噪声纹理（仿制 / 修复的足迹在任何位置都会改变像素）
+/// Deterministic random noise, so that a clone or heal footprint changes pixels wherever it lands.
 Future<ui.Image> noiseSource() {
   final px = Uint8List(kGoldenSrcW * kGoldenSrcH * 4);
   var s = 12345;
@@ -59,8 +60,11 @@ Future<ui.Image> noiseSource() {
   return done.future;
 }
 
-/// 平坦源图，HSL 亮度 0.5、饱和度 0.5（191, 115, 64）：量减淡 / 加深 / 海绵的笔刷足迹用。亮度在
-/// 中间调范围的峰值上；减淡 / 加深（exposure 1）、海绵（flow 0.5）在全覆盖时都不会钳位，效果对蒙版线性
+/// Flat source with HSL lightness 0.5 and saturation 0.5 (191, 115, 64), used to measure the
+/// footprints of dodge, burn and sponge.
+///
+/// The lightness is at the peak of the midtone range. Dodge and burn (exposure 1) and sponge (flow
+/// 0.5) do not clip at full coverage, so the effect is linear in the mask.
 Future<ui.Image> flatSource() {
   final px = Uint8List(kGoldenSrcW * kGoldenSrcH * 4);
   for (var i = 0; i < kGoldenSrcW * kGoldenSrcH; i++) {
@@ -74,7 +78,8 @@ Future<ui.Image> flatSource() {
   return done.future;
 }
 
-/// sRGB 0.5 的中灰平坦源图：减淡 / 加深强度换算的标定点（§3.5.11 决定 2）
+/// Flat mid-gray source, sRGB 0.5: the point at which the strengths of dodge and burn are
+/// calibrated.
 Future<ui.Image> graySource() {
   final px = Uint8List(kGoldenSrcW * kGoldenSrcH * 4)..fillRange(0, kGoldenSrcW * kGoldenSrcH * 4, 128);
   for (var i = 0; i < kGoldenSrcW * kGoldenSrcH; i++) {
@@ -85,9 +90,12 @@ Future<ui.Image> graySource() {
   return done.future;
 }
 
-/// [region] 里 [a] 相对 [b] 的感知变化：明度 |ΔL*|，或 [chroma] 时彩度 |ΔC*|；返回平均值和 99% 分位。
-/// 「强度」按感知量比：v1 海绵在 HSL 里改饱和度、v2 在线性光里按亮度混合，两边都完全去饱和时
-/// RGB 通道差也不同（灰的明度不同），RGB 差不是公平的强度
+/// Perceptual change of [a] relative to [b] inside [region]: lightness |ΔL*|, or chroma |ΔC*| with
+/// [chroma]. Returns the mean and the 99th percentile.
+///
+/// Strength is compared perceptually because RGB differences are not a fair measure: the v1 sponge
+/// changes saturation in HSL while v2 blends by luminance in linear light, so fully desaturated
+/// grays differ in lightness.
 (double, double) perceptualStats(Rgba8 a, Rgba8 b, List<bool> region, {bool chroma = false}) {
   final v = <double>[];
   for (var i = 0; i < region.length; i++) {
@@ -101,7 +109,8 @@ Future<ui.Image> graySource() {
   return (v.reduce((x, y) => x + y) / v.length, v[((v.length - 1) * 0.99).round()]);
 }
 
-/// 两份差值图 [a]、[b] 的作用区域（任一 > 2）里，[of] 的平均值和 99% 分位
+/// Mean and 99th percentile of [of] inside the region where either difference map [a] or [b]
+/// exceeds 2.
 (double, int) deltaStats(Uint8List a, Uint8List b, Uint8List of) {
   final v = [
     for (var i = 0; i < of.length; i++)
@@ -111,7 +120,7 @@ Future<ui.Image> graySource() {
   return (v.fold(0, (s, x) => s + x) / v.length, v[((v.length - 1) * 0.99).round()]);
 }
 
-/// 逐像素 RGB 最大差
+/// Largest RGB difference per pixel.
 Uint8List maxDelta(Rgba8 a, Rgba8 b) {
   final out = Uint8List(a.w * a.h);
   for (var i = 0; i < out.length; i++) {
@@ -127,7 +136,7 @@ Uint8List maxDelta(Rgba8 a, Rgba8 b) {
 List<bool> threshold(Uint8List d, int t) => [for (final v in d) v > t];
 List<bool> union(List<bool> a, List<bool> b) => [for (var i = 0; i < a.length; i++) a[i] || b[i]];
 
-/// IoU（[valid] 为 false 的像素不参与；去掉 2 px 边框）
+/// IoU without pixels where [valid] is false and without a 2 px border.
 double iou(List<bool> a, List<bool> b, int w, int h, {List<bool>? valid}) {
   var inter = 0, uni = 0;
   for (var y = 2; y < h - 2; y++) {
@@ -169,11 +178,13 @@ List<bool> dilate(List<bool> m, int w, int h, int r) {
   return out;
 }
 
-/// 掩掉 [mask] 之后的 ΔE00 均值（掩掉的像素两边设成相同的颜色）：(全分辨率, 2× 盒式降采样后)。
+/// Mean ΔE00 with [mask] masked out (masked pixels get the same color on both sides), as (full
+/// resolution, after 2× box downsampling).
 ///
-/// 判据用 2× 降采样后的值：旧管线的镜头、透视各一次最近邻、裁剪用 FilterQuality.high（三次卷积），
-/// 新管线只做一次双线性（§3.5.10 只允许 none / low），1 px 的网格线和纹理逐像素必然不同；
-/// 降采样 2× 去掉亚像素的插值差异，几何错位（≥ 1 px）和颜色错误仍然会被发现
+/// The criterion uses the downsampled value. The v1 pipeline sampled nearest-neighbor for lens and
+/// perspective and cropped with FilterQuality.high (cubic); the current one does a single bilinear
+/// resample. Grid lines and textures 1 px wide therefore always differ pixel by pixel. Downsampling
+/// removes these subpixel differences and still reveals geometric shifts (≥ 1 px) and wrong colors.
 (double, double) deltaEOutside(Rgba8 a, Rgba8 b, List<bool>? mask) {
   var bb = b;
   if (mask != null) {
@@ -189,8 +200,11 @@ List<bool> dilate(List<bool> m, int w, int h, int r) {
   return (deltaE00Stats(a, bb).mean, deltaE00Stats(boxDownsample(a, 2), boxDownsample(bb, 2), border: 1).mean);
 }
 
-/// G2：改动过的像素上「斜向」的亮度梯度能量 4·gx²·gy² / |g|²（= |g|²·sin²2θ）的均值。
-/// 背景只有水平 / 竖直的网格线（能量为 0），v1 污点修复的放射状条纹每 22.5° 一条
+/// Mean energy of diagonal luma gradients, 4·gx²·gy² / |g|² (= |g|²·sin²2θ), over the changed
+/// pixels.
+///
+/// The background has only horizontal and vertical grid lines, whose energy is 0. The v1 spot heal
+/// leaves radial streaks every 22.5°.
 double diagonalEnergy(Rgba8 im, List<bool> changed, ui.Rect rect) {
   var sum = 0.0, n = 0;
   for (var y = math.max(1, rect.top.ceil()); y < math.min(im.h - 1, rect.bottom.floor()); y++) {
@@ -207,7 +221,7 @@ double diagonalEnergy(Rgba8 im, List<bool> changed, ui.Rect rect) {
 }
 
 double luma(Rgba8 im, double x, double y) {
-  // 双线性
+  // Bilinear.
   final x0 = (x - 0.5).floor().clamp(0, im.w - 2), y0 = (y - 0.5).floor().clamp(0, im.h - 2);
   final fx = (x - 0.5 - x0).clamp(0.0, 1.0), fy = (y - 0.5 - y0).clamp(0.0, 1.0);
   double l(int xx, int yy) {
@@ -220,7 +234,8 @@ double luma(Rgba8 im, double x, double y) {
   return top * (1 - fy) + bot * fy;
 }
 
-/// 每一笔修饰在输出里的窗口（C 外包 → 输出外包，外扩 [pad] px）和工具
+/// Window of every retouch stroke in the output (the bounding box in C mapped to the output,
+/// expanded by [pad] px) together with the stroke.
 List<(ui.Rect, RetouchStroke)> retouchWindows(EditDocument doc, {double pad = 3}) {
   final chain = doc.chain;
   final out = chain.outputSize;
@@ -248,8 +263,11 @@ List<(ui.Rect, RetouchStroke)> retouchWindows(EditDocument doc, {double pad = 3}
   return n == 0 ? (x: 0, y: 0, n: 0) : (x: sx / n, y: sy / n, n: n);
 }
 
-/// 仿制一笔的覆盖率在 [win] 里还原：c = ⟨A − T, S − T⟩ / |S − T|²（RGB，0..255）。[a] 画了这一笔，
-/// [s] 足迹里全部换成源，[t] 没有这一笔。|S − T| < 40 的像素不可靠（valid = false）；窗口外都是 false
+/// Recovers the coverage of one clone stroke inside [win]: c = ⟨A − T, S − T⟩ / |S − T|² (RGB,
+/// 0..255).
+///
+/// [a] has the stroke, [s] has the source everywhere in the footprint and [t] lacks the stroke.
+/// Pixels with |S − T| < 40 are unreliable (valid = false). Everything outside the window is false.
 ({List<bool> inside, List<bool> valid}) stampCoverage(Rgba8 a, Rgba8 s, Rgba8 t, ui.Rect win) {
   final n = a.w * a.h;
   final inside = List<bool>.filled(n, false), valid = List<bool>.filled(n, false);
@@ -270,7 +288,8 @@ List<(ui.Rect, RetouchStroke)> retouchWindows(EditDocument doc, {double pad = 3}
   return (inside: inside, valid: valid);
 }
 
-/// 笔画在输出里的外包：每个点前向映射，半径按该点的局部缩放；有点没有像时为 null
+/// Bounding box of a stroke in the output: every point is mapped forward and its radius scaled by
+/// the local scale there. Null when a point has no image.
 ui.Rect? outputFootprint(EditDocument doc, Stroke s) {
   final chain = doc.chain;
   ui.Rect? r;
@@ -284,7 +303,8 @@ ui.Rect? outputFootprint(EditDocument doc, Stroke s) {
   return r;
 }
 
-/// G1：修复区域里改动过的像素，在 (a*, b*) 平面上离周围一圈出现过的颜色的距离，95% 分位
+/// False color of a heal: for the changed pixels of the healed area, the 95th percentile of the
+/// distance in the (a*, b*) plane to the nearest color that occurs in the surrounding ring.
 double falseColor(Rgba8 im, List<bool> changed, ui.Rect rect) {
   final ring = <(double, double)>{};
   final big = rect.inflate(6);
@@ -309,10 +329,13 @@ double falseColor(Rgba8 im, List<bool> changed, ui.Rect rect) {
   return ds[((ds.length - 1) * 0.95).round()];
 }
 
-// ── M2 的选取规则（M2 和参考数据记录器必须一致）──
+// ---- Selection rules (the test and the reference recorder must agree) ----
 
-/// v1 一笔 = 同一支画笔里 createdAt 相同的连续 marks；多支画笔按 (createdAt, 注册顺序, 位置) 排序
-/// （与迁移、与 v1 PixelBrushNode 相同）。v2 修饰层里的笔画是同一个顺序
+/// The v1 retouch strokes. A stroke is a run of marks of one brush with the same createdAt; strokes
+/// of several brushes are sorted by (createdAt, registration order, position), as in the migration
+/// and the v1 PixelBrushNode.
+///
+/// The strokes in the v2 retouch layers have the same order.
 List<(String, List<StampMark>)> m2V1RetouchStrokes(AdjustmentParams v1) {
   final strokes = <(DateTime, int, int, String, List<StampMark>)>[];
   const order = ['spot_removal', 'healing', 'spot_heal', 'history_brush'];
@@ -340,8 +363,9 @@ List<(RetouchLayer, RetouchStroke)> m2V2RetouchStrokes(EditDocument doc) => [
       if (s is RetouchStroke) (l, s),
 ];
 
-/// 修饰笔画量足迹的两种几何：原样；整笔被裁剪框切掉时两边都去掉裁剪框（保留方向 / 拉直 / 镜头 /
-/// 透视）。像素画笔、减淡等局部调整都去掉
+/// The two geometries in which retouch footprints are measured: as is, and without the crop on both
+/// sides (orientation, straighten, lens and perspective stay) for strokes that the crop cuts off.
+/// Pixel brushes and local adjustments such as dodge are removed in both.
 List<(AdjustmentParams, EditDocument)> m2RetouchViews(AdjustmentParams v1, EditDocument doc) {
   final bare1 = v1.copyWith(brushMarks: const {});
   final bare2 = doc.copyWith(
@@ -360,9 +384,14 @@ List<(AdjustmentParams, EditDocument)> m2RetouchViews(AdjustmentParams v1, EditD
   ];
 }
 
-/// 一笔修饰在哪种几何里量：足迹完整落在输出画面里的第一种（足迹按文档数据算：笔画的点和半径前向
-/// 映射到输出）。伸出画面的笔画露出的是一条细片，它的质心对边缘的亚像素位置极其敏感，所以换到去掉
-/// 裁剪框的几何里量。返回 (view, 足迹)；落在输出画面外为 outside；两种都伸出（到了源图外）为 clipped
+/// Chooses the geometry in which a retouch stroke is measured: the first whose output contains the
+/// whole footprint, computed from the document by mapping the points and radii of the stroke
+/// forward.
+///
+/// Only a thin sliver of a stroke that reaches beyond the picture is visible, and its centroid is
+/// extremely sensitive to the subpixel position of the edge; such strokes are measured without the
+/// crop. Returns (view, footprint). `outside` means the stroke lies outside the output. A null view
+/// with a footprint means it reaches beyond both, past the source image.
 ({int? view, ui.Rect? footprint, bool outside}) m2StrokeView(
   List<(AdjustmentParams, EditDocument)> views,
   Stroke stroke,
@@ -382,7 +411,8 @@ List<(AdjustmentParams, EditDocument)> m2RetouchViews(AdjustmentParams v1, EditD
   return (view: null, footprint: null, outside: false);
 }
 
-/// 仿制 / 修复的足迹按仿制渲染（每个像素被改动的权重与仿制相同）
+/// Turns heal marks into clone marks to measure footprints: every pixel changes with the same
+/// weight as in a clone.
 List<StampMark> m2AsClone(List<StampMark> ms, {double scale = 1, double? hardness}) => [
   for (final m in ms)
     SpotMark(
@@ -394,11 +424,12 @@ List<StampMark> m2AsClone(List<StampMark> ms, {double scale = 1, double? hardnes
     ),
 ];
 
-/// 量减淡 / 加深 / 海绵时只留几何（显影参数中性）
+/// Keeps only the geometry, with neutral develop parameters, to measure dodge, burn and sponge.
 AdjustmentParams m2Geom1(AdjustmentParams v1) =>
     AdjustmentParams(crop: v1.crop, lensCorrection: v1.lensCorrection, perspective: v1.perspective);
 
-/// v1 的减淡 / 加深 / 海绵按 (模式, 范围, 强度) 分组（迁移把一组合成一个局部调整），保持出现顺序
+/// Groups the v1 dodge, burn and sponge marks by (mode, range, strength), in order of appearance.
+/// The migration turns each group into one local adjustment.
 List<(String, List<StampMark>)> m2EffectGroups(AdjustmentParams v1) {
   final groups = <String, (String, List<StampMark>)>{};
   for (final id in m2EffectIds) {
@@ -414,28 +445,30 @@ List<(String, List<StampMark>)> m2EffectGroups(AdjustmentParams v1) {
   return groups.values.toList();
 }
 
-/// 量足迹时一组的强度换成固定值（exposure 1、中间调；flow 0.5）
+/// Replaces the strength of a group by a fixed value to measure footprints (exposure 1, midtones;
+/// flow 0.5).
 StampMark m2NormalizedEffect(StampMark m) => switch (m) {
   final DodgeBurnMark d => d.copyWith(exposure: 1.0, range: DodgeBurnRange.midtones),
   final SpongeMark s => s.copyWith(flow: 0.5),
   _ => m,
 };
 
-/// 全覆盖：同参数的一个大硬笔尖（半径上限 0.5 个源图宽），取输出中心处的差值
+/// Full coverage: one large hard tip with the same parameters (the radius limit is 0.5 source
+/// widths). The difference is read at the output center.
 StampMark m2FullEffectMark(StampMark first) => switch (first) {
   final DodgeBurnMark d => d.copyWith(target: const ui.Offset(0.5, 0.5), radius: 0.5, hardness: 1.0),
   final SpongeMark s => s.copyWith(target: const ui.Offset(0.5, 0.5), radius: 0.5, hardness: 1.0),
   final m => m,
 };
 
-/// 参与局部覆盖比较的 v1 局部调整：启用且参数不中性
+/// The v1 local adjustments whose coverage is compared: enabled and not neutral.
 List<v1m.LocalAdjustment> m2V1Locals(AdjustmentParams v1) =>
     v1.locals.where((l) => l.enabled && !l.params.isNeutral).toList();
 
-/// 局部覆盖比较时 v1 的局部调整一律换成 exposure +3
+/// Effect used for all v1 local adjustments when comparing coverage: exposure +3.
 const m2LocalPlus3 = LocalParams(exposure: 3);
 
-/// 去掉 [ids] 这几支画笔的 marks
+/// Removes the marks of the brushes in [ids].
 AdjustmentParams withoutMarks(AdjustmentParams v1, Set<String> ids) => v1.copyWith(
   brushMarks: {
     for (final e in v1.brushMarks.entries)

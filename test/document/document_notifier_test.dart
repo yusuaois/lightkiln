@@ -1,5 +1,6 @@
-// 事务式历史（§3.1.11，DocumentNotifier）：显式提交边界、撤销 / 重做在同一个列表里移动、
-// 跳到某条之后新的编辑截掉后面的条目、历史上限、只读时拒绝编辑、提交写回这张图并安排保存
+// Transactional history (DocumentNotifier): explicit commits, undo and redo within one list, a new
+// edit after a jump drops the later entries, a limit on entries, no edits on a read-only document,
+// and a commit that updates the photo and schedules a save.
 import 'dart:io';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -21,7 +22,7 @@ void main() {
   late ProviderContainer c;
 
   setUp(() async {
-    // 只测内存里的状态：自动保存关掉
+    // Only the state in memory is tested, so auto-save is off.
     SharedPreferences.setMockInitialValues({'sidecar_enabled': false});
     SourceProbe.debugClear();
     SourceProbe.debugOverride = (_) async => _grid;
@@ -287,7 +288,8 @@ void main() {
   test('只读（sidecar 记录的网格与这张图不符）：编辑、撤销都被拒绝', () async {
     await open('a.jpg');
     final path = st().path!;
-    // 这张图的文档记录的是另一种网格（例如 LibRaw 升级后裁边变了）
+    // The document of this photo was recorded for another grid, as after a LibRaw update that
+    // changes the crop of the borders.
     c.read(shotsNotifierProvider.notifier).applySidecar(
       path,
       const EditDocument(source: SourceInfo(602, 400), develop: DevelopParams(exposure: 1)),
@@ -299,7 +301,7 @@ void main() {
     docs().apply(setExposure(2));
     expect(exposure(), 1, reason: '只读时不改');
     expect(st().canUndo, isFalse);
-    // 显示时按比例换到解码出的网格上
+    // For display it is scaled to the decoded grid.
     expect(c.read(renderDocumentProvider)!.source.width, 600);
   });
 

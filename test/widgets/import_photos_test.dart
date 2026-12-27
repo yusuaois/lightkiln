@@ -1,4 +1,6 @@
-// 选照片导入（测试在电脑上跑，走的是选文件那一条）：几处按钮是同一件事；有没导入的，说有几张、为什么
+// Importing chosen photos. Tests run on a desktop, so they use the path with the file picker. The
+// buttons in several places do the same. When some files are not imported, it says how many and
+// why.
 import 'dart:async';
 import 'dart:io';
 
@@ -28,7 +30,7 @@ class _Image extends ImageNotifier {
 void main() {
   setUp(() => loadTranslations('zh-CN'));
 
-  /// 选文件时选了 [paths]，null 是取消；[until] 之后才选好
+  /// The file picker returns [paths], where null is cancel. The choice is made only after [until].
   void pick(WidgetTester tester, List<String>? paths, {Future<void>? until}) {
     const picker = MethodChannel('miguelruivo.flutter.plugins.filepicker');
     final messenger = tester.binding.defaultBinaryMessenger;
@@ -46,7 +48,7 @@ void main() {
     addTearDown(() => messenger.setMockMethodCallHandler(picker, null));
   }
 
-  /// 点 [button]，等导入读完
+  /// Taps [button] and waits until the import has read everything.
   Future<void> tapImport(WidgetTester tester, Finder button) async {
     await tester.tap(button);
     for (var i = 0; i < 20; i++) {
@@ -75,7 +77,8 @@ void main() {
     });
   }
 
-  /// 只有预览区的页面：没有照片，或者照片打不开（[error]）。[files] 是文件夹里的
+  /// A page with only the preview area: without a photo, or with one that cannot be opened
+  /// ([error]). [files] are the files in the folder.
   Future<(ProviderContainer, String Function(String name))> preview(
     WidgetTester tester, {
     Object? error,

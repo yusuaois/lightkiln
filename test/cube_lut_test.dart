@@ -1,4 +1,4 @@
-// 读 .cube / .vlt：别的程序写的、写坏的
+// Reads .cube and .vlt files, including those written by other programs and damaged ones.
 
 import 'dart:convert';
 import 'dart:io';
@@ -34,7 +34,7 @@ void main() {
   ].join('\n');
 
   test('标题、注释是别的编码写的：照常读', () async {
-    // GBK 的「胶片」、Latin-1 的「©」
+    // A GBK title and a Latin-1 copyright sign.
     final bytes = [...latin1.encode('# \xA9\nTITLE "\xBD\xBA\xC6\xAC"\r\n'), ...utf8.encode(cube(3))];
     final lut = await read(bytes);
     expect(lut.size, 3);
@@ -42,7 +42,7 @@ void main() {
   });
 
   test('大小在 2 – 256 之外：不收', () async {
-    // 4194304³ × 3 在 64 位整数里绕回 0，和「一个值都没有」对得上
+    // 4194304³ × 3 wraps to 0 in 64-bit integers, which would match a file without any values.
     for (final size in [-1, 0, 1, 257, 4194304]) {
       final text = 'LUT_3D_SIZE $size\n${size == 1 ? '0 0 0' : ''}';
       await expectLater(read(utf8.encode(text)), throwsFormatException, reason: '$size');

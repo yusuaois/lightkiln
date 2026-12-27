@@ -1,17 +1,30 @@
 part of 's8_perf_main.dart';
 
-// ── 录屏和截帧（`"rec": "d3,d9,d10,d12,d13,cur"`，docs/plan/handtest/classify.md「录屏和截帧的工具要什么」）──
+// ---- Screen recordings and frame grabs (`"rec": "d3,d9,d10,d12,d13,cur"`) ----
 //
-// 每一段先摆好（文档、缩放、工具），手机上写 `rec_ready_<段>` 等主机开始 screenrecord、写来 `rec_go_<段>` 再做（Windows
-// 不等）；输入是性能脚本的合成事件。帧回调里在定好的时刻截预览区：落笔前、落笔后第 1–3 帧、+100 ms、笔迹换成真实结果的
-// 那一帧和它前面的笔迹帧、涂抹中每 [_Rec.everyMs]、松手前、松手后第 1 帧和 +100 / 300 / 500 / 700 / 1000 ms、画面上的文档
-// 换成包含这一笔的那一帧、静下来；拖动 / 平移：开始、每 100 ms、停下之后同上。每张存一份带指针标记的（根层）和一份不带的
-// （预览自己的那一层，找得到时），半分辨率。结束时写 `rec/<段>/frames/*.png` 和 `timeline.json`（事件、截帧的时刻）。
-// 指针标记只在录屏时画：落下实心圆、移动带短拖尾、抬起留空心圆 300 ms；右上角一行：段名、距落笔多少毫秒、状态。
+// Each scene is set up first (document, zoom, tool). On a phone it then writes `rec_ready_<scene>`
+// and waits until the host has started screenrecord and written `rec_go_<scene>`; Windows does not
+// wait. The input is the synthetic events of the perf scripts.
+//
+// A frame callback grabs the preview area at fixed moments:
+// - Strokes: before the down event, frames 1–3 after it, +100 ms, the frame in which the real
+//   result replaces the trace and the trace frame before it, every [_Rec.everyMs] while painting,
+//   before the up event, frame 1 and +100 / 300 / 500 / 700 / 1000 ms after it, the frame whose
+//   document first contains the stroke, and once idle.
+// - Dragging and panning: at the start, every 100 ms, and after the stop as above.
+//
+// Every grab is saved at half resolution, once with the pointer marker (root layer) and, when the
+// layer of the preview is found, once without. The end writes `rec/<scene>/frames/*.png` and
+// `timeline.json`, with the times of events and grabs.
+//
+// The pointer marker is drawn only while recording: a filled circle on down, a short trail on move,
+// and a hollow circle for 300 ms after up. A line in the top right corner shows the scene name, the
+// milliseconds since down and the state.
 
 final Set<String> _recScenes = ((_cfg['rec'] as String?) ?? '').split(',').where((e) => e.isNotEmpty).toSet();
 
-/// 合成指针的每一个事件（[_synthStroke] 在发出之前叫）：落下 / 移动 / 抬起、位置（全局逻辑坐标）
+/// Called by [_synthStroke] before it sends an event of the synthetic pointer, with down / move /
+/// up and the position in global logical pixels.
 void Function(String phase, Offset pos)? _recPointer;
 
 typedef _Shot = ({Uint8List px, int w, int h});
@@ -22,10 +35,11 @@ class _Rec {
   final String name;
   final int t0;
 
-  /// 涂抹中每隔多少毫秒截一张
+  /// Interval between grabs while painting, in milliseconds.
   int everyMs = 250;
 
-  /// 截整个窗口（提示条、设置页在预览区外面），不截不带标记的那一份
+  /// Whether to grab the whole window, for toasts and the settings page outside the preview. There
+  /// is then no grab without the marker.
   bool fullWindow = false;
   final events = <Map<String, Object?>>[];
   final _shots = <({String label, int t, String state, Future<_Shot?> marked, Future<_Shot?> clean})>[];
@@ -38,7 +52,7 @@ class _Rec {
   Object? _shownDoc;
   bool _shownAfterUp = false, _stillAfterUp = false;
 
-  /// 涂抹中的笔迹帧：换成真实结果时只留最后一张
+  /// Trace frames while painting; only the last one is kept when the real result replaces it.
   int _traceShots = 0;
 
   int ms(int t) => ((t - t0) / 1000).round();
@@ -90,7 +104,7 @@ class _Rec {
     }
   }
 
-  /// 拖动 / 平移这类没有指针的：开始、停下
+  /// Marks the start of a drag or pan without a pointer.
   void begin(String what) {
     shot('pre-$what');
     event('$what-start');
@@ -203,7 +217,10 @@ Future<_Shot?> _recGrab(Rect global, double scale) async {
   return bd == null ? null : (px: bd.buffer.asUint8List(), w: w, h: h);
 }
 
-/// 不带指针标记的一张：预览区自己的那一层（InteractiveViewer 往上最近的重绘边界，不是根）；找不到时为 null
+/// Grabs the preview without the pointer marker, from its own layer (the closest repaint boundary
+/// above InteractiveViewer, not the root).
+///
+/// Returns null when the layer is not found.
 Future<_Shot?> _recGrabClean(Rect global, double scale) async {
   RenderObject? viewer;
   void visit(Element e) {
@@ -249,7 +266,8 @@ Future<_Shot?> _recGrabClean(Rect global, double scale) async {
   }
 }
 
-/// 指针标记：最近的几个位置、落下 / 抬起的时刻、右上角的那一行
+/// State of the pointer marker: the last positions, the time of down / up, and the line in the top
+/// right corner.
 class _RecMarkState {
   const _RecMarkState({this.trail = const [], this.down = false, this.upAt, this.text = ''});
 
@@ -308,7 +326,7 @@ class _RecMarkPainter extends CustomPainter {
         ),
         textDirection: ui.TextDirection.ltr,
       )..layout();
-      // 预览区的右上角（全局坐标：这一层铺满窗口）
+      // Top right corner of the preview in global coordinates, as this layer fills the window.
       final r = _viewerGlobalRect() ?? Offset.zero & size;
       tp.paint(canvas, Offset(r.right - tp.width - 8, r.top + 8));
     }
@@ -318,7 +336,7 @@ class _RecMarkPainter extends CustomPainter {
   bool shouldRepaint(_RecMarkPainter old) => false;
 }
 
-/// 录一段：[body] 做输入；之前摆好的由调用方做
+/// Records one scene, whose input comes from [body]. The caller does the setup.
 Future<void> _recScene(String name, Future<void> Function() body, {int everyMs = 250, bool fullWindow = false}) async {
   if (!_recHookInstalled) {
     _recHookInstalled = true;
@@ -336,7 +354,7 @@ Future<void> _recScene(String name, Future<void> Function() body, {int everyMs =
   _recMarks.value = const _RecMarkState();
   await frames(3);
   if (Platform.isAndroid) {
-    // 主机开始 screenrecord 之后写 go；最多等 30 s
+    // The host writes go after it has started screenrecord; wait at most 30 s.
     final go = File('$_work/rec_go_$name');
     File('$_work/rec_ready_$name').writeAsStringSync('${DateTime.now().millisecondsSinceEpoch}');
     await waitFor(() => go.existsSync(), timeoutMs: 30000);
@@ -373,7 +391,7 @@ BuildContext? _anyContextUnderNavigator() {
   return found;
 }
 
-/// 平移 [steps] 帧、每帧 [delta]（逻辑像素）
+/// Pans for [steps] frames by [delta] logical pixels each.
 Future<void> _recPan(TransformationController tc, Offset delta, int steps) async {
   for (var i = 0; i < steps; i++) {
     tc.value = Matrix4.translationValues(delta.dx, delta.dy, 0) * tc.value;
@@ -381,11 +399,13 @@ Future<void> _recPan(TransformationController tc, Offset delta, int steps) async
   }
 }
 
-/// 点名的录屏段（1:1 已经摆好：[recenter] 回到中间的 1:1）
+/// Records the requested scenes. The view is already at 1:1, and [recenter] returns to the center
+/// at 1:1.
 Future<void> runRec(TransformationController tc, Size vp, double oneToOne, Future<void> Function() recenter) async {
   _recPointer = (phase, pos) => _rec?.pointer(phase, pos);
   final docs = c.read(documentProvider.notifier);
-  // 撤销 / 重做之后多久效果、蒙版提示换成这一步的文档上屏（M4：只量、只报）。后面 1.1 s 不再有输入
+  // Time from undo / redo until the effect and the mask hint of that document are on screen. There
+  // is no input in the 1.1 s that follow.
   final vpn = c.read(viewportRenderProvider.notifier);
   Future<void> undoRedo(String where) async {
     for (final what in const ['undo', 'undo', 'redo', 'redo']) {
@@ -403,8 +423,9 @@ Future<void> runRec(TransformationController tc, Size vp, double oneToOne, Futur
       final sub = c.listen(viewportRenderProvider, (_, s) {
         final t = _now();
         check(s, t);
-        // 蒙版 tile 换上的那一次通知之后，同一段同步代码里才记下它们是哪份文档的（之后不再通知）：这一段走完再读
-        // 一次，时刻仍是通知的那一刻
+        // The document of the mask tiles is recorded in the same synchronous code after the
+        // notification that swaps them, without another notification. Read once more after that
+        // code; the time is still that of the notification.
         scheduleMicrotask(() => check(s, t));
       });
       await frames(1);
@@ -415,7 +436,7 @@ Future<void> runRec(TransformationController tc, Size vp, double oneToOne, Futur
         'scenario': 'rec_undo_redo', 'where': where, 'what': what,
         'effectOnScreenMs': te == null ? null : _onScreenMs(t0, te!),
         'maskOnScreenMs': tm == null ? null : _onScreenMs(t0, tm!),
-        // 视口的时间线（这一步之后 1.1 s 里的）：事件@毫秒
+        // Timeline of the viewport in the 1.1 s after this step: event@milliseconds.
         'selEvents': () {
           final off = _now() - monotonicNow().inMicroseconds;
           return [
@@ -429,10 +450,10 @@ Future<void> runRec(TransformationController tc, Size vp, double oneToOne, Futur
 
   for (final name in _recScenes) {
     switch (name) {
-      // 7d 手测第 3 条：1:1 拖渐变手柄
+      // Drag a gradient handle at 1:1.
       case 'd3':
         await _recScene(name, () async => await s7Gradient('1to1_rec'), everyMs: 100);
-      // 第 9 条：1:1 平移，新露出来的地方先整图后清晰
+      // Pan at 1:1: newly visible areas show the base first and then become sharp.
       case 'd9':
         await recenter();
         await _recScene(name, () async {
@@ -443,16 +464,18 @@ Future<void> runRec(TransformationController tc, Size vp, double oneToOne, Futur
             await sleep(1300);
           }
         }, everyMs: 100);
-      // 第 10 条（和 M2）：涂抹中的提示跟着笔；连画几笔、停下，0.5 s 后蒙版提示变清晰
+      // The hint follows the pen while painting; after several quick strokes and a pause of 0.5 s
+      // the mask hint becomes sharp.
       case 'd10':
         await recenter();
         await _recScene(name, () async => await s7Multi(S7Tool.local, count: 6, suffix: '_rec'));
-      // 第 12 条：撤销 / 重做，提示与画面同时变（1:1，再适应窗口）
+      // Undo / redo changes hint and picture at the same time, at 1:1 and then in fit view.
       case 'd12':
         await recenter();
         await _recScene(name, () async {
           await s7Multi(S7Tool.local, count: 2, suffix: '_rec12');
-          // 连画结束时收起了画笔工具（蒙版提示只在局部调整页显示）：撤销 / 重做时再拿起来
+          // The brush tool was put away after the quick strokes. Take it up again for undo / redo,
+          // because the mask hint shows only on the page of local adjustments.
           final arm = await _armTool(S7Tool.local, localIndex: 1);
           await sleep(1500);
           await undoRedo('1to1');
@@ -462,11 +485,12 @@ Future<void> runRec(TransformationController tc, Size vp, double oneToOne, Futur
           if (arm != null) _disarmTool(arm.toolBefore);
         }, everyMs: 100);
         await recenter();
-      // 第 13 条：刚选中马上画（选中后 4 帧落笔）
+      // Paint right after selecting, with the down event 4 frames later.
       case 'd13':
         await recenter();
         await _recScene(name, () async => await s7Stroke(S7Tool.local, seconds: 2, span: 0.7, suffix: '_rec'));
-      // 光标、修饰笔迹、取样处：局部画笔、仿制、污点修复各一笔（几何由 `"s7Geom"` 定：透视下看笔尖的形状）
+      // Cursor, retouch trace and source point: one stroke each with the local brush, clone and
+      // spot heal. `"s7Geom"` sets the geometry; perspective shows the shape of the brush tip.
       case 'cur':
         await recenter();
         await _recScene(name, () async {
@@ -476,7 +500,8 @@ Future<void> runRec(TransformationController tc, Size vp, double oneToOne, Futur
           await sleep(800);
           await s7Stroke(S7Tool.spotHeal, seconds: 0.6, span: 0.2, suffix: '_rec');
         });
-      // 7e：第一次用笔（这一份的偏好是默认的：关、没提示过）：笔在画面上方悬停，出提示条；之后打开设置页看开关
+      // First use of a pen, with default preferences (off, not told yet): the pen hovers over the
+      // picture and a toast appears; then open the settings page to see the switch.
       case 'e1':
         await _recScene(name, () async {
           final r = _viewerGlobalRect()!;
@@ -499,8 +524,9 @@ Future<void> runRec(TransformationController tc, Size vp, double oneToOne, Futur
           if (ctx.mounted) Navigator.of(ctx).pop();
           await sleep(800);
         }, fullWindow: true);
-      // 7f：第一次用笔之后画笔面板里出现压感的选项，提示条里带着「压感的选项在画笔设置里」（这一份的偏好是默认的：
-      // 没提示过、没记过收到过笔）。之后把两个开关拨开，看灵敏度和两个最小值
+      // After the first use of a pen the brush panel shows the pressure options, and the toast
+      // mentions them (default preferences: not told yet, no pen recorded). Then turn on both
+      // switches to see the sensitivity and the two minimum values.
       case 'f1':
         final arm = await _armTool(S7Tool.local);
         if (arm == null) break;
@@ -525,7 +551,8 @@ Future<void> runRec(TransformationController tc, Size vp, double oneToOne, Futur
           await sleep(2500);
         }, fullWindow: true);
         _disarmTool(arm.toolBefore);
-      // 7e：笔模式开（`"s7Stylus": true`）、局部画笔、1:1：手指单指平移、双指缩放、双击复位，都不出笔画；笔落下即画
+      // Pen mode on (`"s7Stylus": true`), local brush, 1:1: panning with one finger, zooming with
+      // two and resetting with a double tap make no strokes; the pen paints on contact.
       case 'e2':
         await recenter();
         final arm = await _armTool(S7Tool.local);
@@ -536,7 +563,8 @@ Future<void> runRec(TransformationController tc, Size vp, double oneToOne, Futur
           _rec?.event('finger pan');
           await _recTouchDrag(r.center, const Offset(-140, -60), steps: 40);
           await sleep(1200);
-          // 往里收（缩小）：1:1 在有的屏上已经是最大的缩放，往外张开看不出来
+          // Pinch in to zoom out. 1:1 can already be the maximum zoom on some screens, where
+          // spreading would show nothing.
           _rec?.event('pinch');
           await _recPinch(r.center, -140, start: 200);
           await sleep(1200);
@@ -549,8 +577,9 @@ Future<void> runRec(TransformationController tc, Size vp, double oneToOne, Futur
           await sleep(1500);
         }, everyMs: 200);
         _disarmTool(arm.toolBefore);
-      // 7e：先落的手掌（笔模式开、局部画笔、1:1）：手指按下拖动画面 → 笔悬停，画面退回；手掌还按着时笔画一笔；手掌抬起、
-      // 0.3 s 没有笔的事件之后手指又能平移
+      // Palm first (pen mode, local brush, 1:1): a finger drags the picture, the pen hovers and the
+      // picture moves back; the pen paints while the palm is still down; 0.3 s after the palm is up
+      // and the last pen event, a finger can pan again.
       case 'e3':
         await recenter();
         final arm = await _armTool(S7Tool.local);
@@ -595,8 +624,10 @@ Future<void> runRec(TransformationController tc, Size vp, double oneToOne, Futur
           await sleep(1500);
         }, everyMs: 150);
         _disarmTool(arm.toolBefore);
-      // 7e：画到一半离开应用（手机；主机用注入程序按住画一段，按 Home / 拉下通知栏，回来）：这一笔按已有的点留下，回来之后
-      // 这个指针再动不接着画。这里只记真实的指针、生命周期和提交下来的笔
+      // Leave the app in the middle of a stroke (phone only; an injector on the host holds the
+      // stroke, presses Home or pulls down the notification shade, and returns). The stroke keeps
+      // the points it has, and the same pointer does not continue it afterwards. This scene only
+      // records real pointers, the lifecycle and committed strokes.
       case 'e4' || 'e5':
         if (!Platform.isAndroid) break;
         await recenter();
@@ -634,7 +665,7 @@ Future<void> runRec(TransformationController tc, Size vp, double oneToOne, Futur
   _recPointer = null;
 }
 
-// ── 7e 的合成输入：触摸、笔的悬停（[_synthStroke] 发的是画笔场景的笔画，种类跟着 `"s7Stylus"`）──
+// ---- Synthetic input: touch and pen hover ([_synthStroke] sends the strokes of the brush scenes, with the kind set by `"s7Stylus"`) ----
 
 int _recTouchId = 300;
 
@@ -642,7 +673,9 @@ Duration _ts() => Duration(microseconds: _now());
 
 void _recSend(PointerEvent e) => GestureBinding.instance.handlePointerEvent(e);
 
-/// 笔在 [from] 进入感应范围，悬停着移到 [to]（[ms] 毫秒，60 Hz）；不发离开（笔离开感应范围时系统不给事件）
+/// Hovers the pen from [from] to [to] in [ms] milliseconds at 60 Hz.
+///
+/// Sends no exit event, because the system sends none when the pen leaves its range.
 Future<void> _recPenHover(Offset from, Offset to, {int ms = 600}) async {
   final id = ++_recTouchId;
   _recSend(PointerAddedEvent(pointer: id, device: id, kind: PointerDeviceKind.stylus, position: from, timeStamp: _ts()));
@@ -655,7 +688,7 @@ Future<void> _recPenHover(Offset from, Offset to, {int ms = 600}) async {
   }
 }
 
-/// 一根手指从 [from] 拖 [delta]（[steps] 步、120 Hz），抬起
+/// Drags one finger from [from] by [delta] in [steps] steps at 120 Hz and lifts it.
 Future<void> _recTouchDrag(Offset from, Offset delta, {int steps = 30}) async {
   final id = ++_recTouchId;
   _recSend(PointerDownEvent(pointer: id, device: id, kind: PointerDeviceKind.touch, position: from, timeStamp: _ts()));
@@ -673,7 +706,8 @@ Future<void> _recTouchDrag(Offset from, Offset delta, {int steps = 30}) async {
   _rec?.pointer('up', prev);
 }
 
-/// 两根手指在 [center] 两边、相距 [start] 落下，张开 [spread]（逻辑像素；负的是往里收），抬起
+/// Puts two fingers [start] apart around [center], spreads them by [spread] logical pixels
+/// (negative pinches in) and lifts them.
 Future<void> _recPinch(Offset center, double spread, {double start = 80, int steps = 40}) async {
   final a = ++_recTouchId, b = ++_recTouchId;
   var pa = center - Offset(start / 2, 0), pb = center + Offset(start / 2, 0);
@@ -694,7 +728,7 @@ Future<void> _recPinch(Offset center, double spread, {double start = 80, int ste
   _rec?.pointer('up', pa);
 }
 
-/// 一根手指在 [at] 双击（两下隔 80 ms）
+/// Double-taps with one finger at [at], 80 ms apart.
 Future<void> _recDoubleTap(Offset at) async {
   for (var k = 0; k < 2; k++) {
     final id = ++_recTouchId;
@@ -708,7 +742,7 @@ Future<void> _recDoubleTap(Offset at) async {
   }
 }
 
-/// 一根手指在带 [key] 的控件正中点一下（找不到这个控件时什么都不做）
+/// Taps the center of the widget with [key], or does nothing when there is none.
 Future<void> _recTapKey(Key key) async {
   RenderBox? box;
   void visit(Element e) {
@@ -732,7 +766,7 @@ Future<void> _recTapKey(Key key) async {
   _rec?.pointer('up', at);
 }
 
-/// 把带 [key] 的控件滚到看得见的地方（设置页里的一行）
+/// Scrolls the widget with [key] into view, such as a row of the settings page.
 Future<void> _recReveal(Key key) async {
   BuildContext? found;
   void visit(Element e) {
@@ -749,7 +783,8 @@ Future<void> _recReveal(Key key) async {
   if (ctx != null && ctx.mounted) await Scrollable.ensureVisible(ctx, alignment: 0.5);
 }
 
-/// 录屏里主机注入的真实指针和生命周期：给标记，记进时间线
+/// Watches real pointers injected by the host and the lifecycle while recording, for the marker and
+/// the timeline.
 class _RecSysWatch with WidgetsBindingObserver {
   void start() {
     GestureBinding.instance.pointerRouter.addGlobalRoute(_route);

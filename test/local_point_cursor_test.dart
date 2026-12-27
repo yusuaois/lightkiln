@@ -1,5 +1,5 @@
-// 智能选区 / 主体用十字准星（5c 手测 B8：切到智能选区和主体时光标仍是画笔的圆圈，不好点准）。
-// 画笔模式是笔刷大小的圆圈；智能选区、主体是十字准星（黑边白线、中心圆点，主体的排除点是红点）。
+// The cursor: a ring of the brush size when painting, a crosshair for smart select and subject
+// (black border, white lines, dot in the center, red for an exclude point of subject).
 import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
@@ -26,7 +26,8 @@ void main() {
   late ProviderContainer c;
   late Directory dir;
 
-  /// 测试的最后（还在假时钟区里）删掉临时目录（[deleteTempDirIn]）
+  /// Deletes the temp folder at the end of the test, still inside the fake clock zone (see
+  /// [deleteTempDirIn]).
   void testWithDir(String description, WidgetTesterCallback body) => testWidgets(description, (tester) async {
     await body(tester);
     await deleteTempDirIn(tester, dir);
@@ -121,25 +122,25 @@ void main() {
   });
 
   test('十字准星的样子：横竖两条线、中心圆点，对角方向是空的', () async {
-    const at = Offset(20.5, 20.5); // 线落在像素中心
+    const at = Offset(20.5, 20.5); // The lines lie on pixel centers.
     final rec = ui.PictureRecorder();
     drawPointCrosshair(Canvas(rec), at, const Color(0xFFFF0000));
     final img = await rec.endRecording().toImage(40, 40);
     final bd = await img.toByteData(format: ui.ImageByteFormat.rawRgba);
     final px = bd!.buffer.asUint8List();
     Uint8List at4(int x, int y) => px.sublist((y * 40 + x) * 4, (y * 40 + x) * 4 + 4);
-    // 臂上（离中心 8 px）：白线
+    // On the arms, 8 px from the center: white.
     for (final q in [at4(28, 20), at4(12, 20), at4(20, 28), at4(20, 12)]) {
       expect(q[3], greaterThan(200));
       expect(q[0], greaterThan(200));
       expect(q[1], greaterThan(200));
     }
-    // 中心：红点
+    // Center: red dot.
     expect(at4(20, 20)[0], greaterThan(200));
     expect(at4(20, 20)[1], lessThan(60));
-    // 对角：空
+    // Diagonal: empty.
     expect(at4(26, 26)[3], 0);
-    // 臂长 11 px 以外：空
+    // Beyond the arms, 11 px long: empty.
     expect(at4(20 + kCrosshairArm.toInt() + 3, 20)[3], 0);
     img.dispose();
   });

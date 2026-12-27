@@ -1,15 +1,17 @@
-// 裁剪编辑模式：开着透视（和镜头）时，裁剪框里看到的就是实际裁出的内容（新管线）
+// Crop editing with perspective and lens correction: the crop box shows exactly what the crop
+// outputs.
 //
-// 源图 240×160，R、G 编码像素自身坐标。裁剪编辑模式按 DocPurpose.cropEditor 渲染（preview_area
-// 实际用的同一个用途：去掉方向和裁剪框，输出在透视之后的空间），画面经裁剪草稿的几何链（只有
-// 方向 / 裁剪）映射到 oriented 空间显示，裁剪框画在 oriented 空间里。对最终输出（DocPurpose.viewport）
-// 的每个像素：取它在 oriented 空间的位置（框里的同一点），再看编辑画面在那里显示的源像素，两者应当
-// 是同一个位置。
+// The 240×160 source encodes each pixel's own coordinates in R and G. The editor renders with
+// DocPurpose.cropEditor, as preview_area does: without orientation and crop, in the space after
+// perspective. The geometry chain of the crop draft (orientation and crop only) maps that picture
+// to oriented space, where the crop box is drawn. For every pixel of the final output
+// (DocPurpose.viewport) the test takes the same point in oriented space and compares the source
+// pixel the editor shows there.
 //
-// 新管线的几何一次双线性（geometry_warp），坐标图插值后 R、G 就是连续的源坐标（取整），所以按源坐标
-// 的偏差判：不拉直时 ≤ 1.5 px（编辑画面按像素取整查找，最多差半个像素再加两边各自的取整），拉直时
-// 再加上编辑画面像素格本身的一个对角（≤ 2.5 px）。反例：编辑画面去掉透视（以前的做法）时偏差是
-// 几十个像素。旧管线版本（逐位相同）随旧管线删除（§3.5.17）。
+// The geometry resamples once, bilinearly, so R and G stay continuous source coordinates. The
+// tolerance is 1.5 px without straighten (the lookup rounds to whole editor pixels, and both sides
+// round their values) and 2.5 px with it, which adds a diagonal of the editor's pixel grid. In the
+// counterexample the editor drops the perspective and the deviation is tens of pixels.
 
 import 'dart:async';
 import 'dart:math' as math;
@@ -45,7 +47,7 @@ class _Img {
   final Uint8List px;
   _Img(this.w, this.h, this.px);
 
-  /// 像素 (i, j) 显示的源像素坐标
+  /// Source pixel coordinates shown at pixel (i, j).
   (int, int) texel(int i, int j) {
     final o = (j * w + i) * 4;
     return (px[o], px[o + 1]);
@@ -77,12 +79,14 @@ EditDocument _doc({LensCorrectionParams lens = const LensCorrectionParams(), req
       ),
     );
 
-/// 对照结果：样本数、源坐标的最大偏差（px）
+/// Number of samples and largest deviation of the source coordinates in px.
 typedef _Cmp = ({int n, double maxErr});
 
-/// 最终输出 [out] 的每个像素 vs 编辑画面 [editor] 在裁剪框里同一点显示的内容
+/// Compares every pixel of the final output [out] with what [editor] shows at the same point of the
+/// crop box.
 _Cmp _compare(_Img out, _Img editor, CropParams draft) {
-  // 与 preview_area 的裁剪编辑相同：裁剪草稿的几何链（只有方向 / 裁剪）
+  // Geometry chain of the crop draft (orientation and crop only), as in the crop editing of
+  // preview_area.
   final chain = GeometryChain.of(SourceInfo(editor.w, editor.h), draft.geometry);
   expect((out.w, out.h), (chain.outputSize.width, chain.outputSize.height));
   final outFrame = RasterFrame.covering(out.w * 1.0, out.h * 1.0, out.w, out.h);
@@ -91,9 +95,9 @@ _Cmp _compare(_Img out, _Img editor, CropParams draft) {
   for (var j = 0; j < out.h; j += 2) {
     for (var i = 0; i < out.w; i += 2) {
       final t = out.texel(i, j);
-      // 避开源图边缘：镜头 / 透视在图外钳边
+      // Stay away from the source edge, where lens and perspective clamp.
       if (t.$1 < 3 || t.$1 > kW - 4 || t.$2 < 3 || t.$2 > kH - 4) continue;
-      // 框里的同一点（oriented）→ 编辑画面的像素
+      // Same point of the box (oriented) → pixel of the editor picture.
       final q = chain.map(outFrame.centerOf(i, j), from: GeoSpace.output, to: GeoSpace.oriented)!;
       final p = chain.map(q, from: GeoSpace.oriented, to: GeoSpace.perspectiveCorrected)!;
       final ex = p.x.floor(), ey = p.y.floor();

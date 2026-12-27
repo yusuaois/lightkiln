@@ -1,31 +1,33 @@
-// v1 黄金样本的源图（S8 ②）：1200×800，只用整数运算生成，各平台逐字节相同。
+// Source image of the v1 golden samples: 1200×800, computed with integers only, so all platforms
+// get identical bytes.
 //
-// 不要改这个文件：黄金样本是用它渲染的，改了就要重新生成全部黄金样本（见 README.md）。
-// 阶段 5b 用同一张源图渲染迁移后的文档，与黄金样本比较（§3.2.9 ④ M2）。
+// Do not change this file. The golden samples were rendered from it and would all have to be
+// generated again (see README.md). The tests of the current pipeline render the migrated documents
+// from the same image and compare them with the samples.
 import 'dart:async';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 const int kGoldenSrcW = 1200, kGoldenSrcH = 800;
 
-/// 物体 A（L 形，偏心）：竖条 + 底边，黄色
+/// Object A, yellow: an off-center L made of a vertical bar and a base.
 bool inObjectA(int x, int y) =>
     (x >= 180 && x < 270 && y >= 150 && y < 420) ||
     (x >= 180 && x < 420 && y >= 340 && y < 420);
 
-/// 诱饵 B：A 关于中心对称的位置上的圆盘（形状不同），青色
+/// Decoy B, cyan: a disc at the point reflection of A through the center, with a different shape.
 bool inDecoyB(int x, int y) {
   final dx = x - (kGoldenSrcW - 1 - 260), dy = y - (kGoldenSrcH - 1 - 320);
   return dx * dx + dy * dy < 90 * 90;
 }
 
-/// 角上的物体 C（右上角的小方块），品红
+/// Object C, magenta: a small square in the top right corner.
 bool inCornerC(int x, int y) => x >= 1140 && x < 1190 && y >= 10 && y < 60;
 
-/// 纹理区（仿制、修复的取样源）：6 px 棋盘格 + 斜纹
+/// Textured area, the source for clone and heal: 6 px checkerboard with diagonal stripes.
 bool inTexture(int x, int y) => x >= 600 && x < 800 && y >= 480 && y < 680;
 
-/// 污点：5 个暗色小圆，污点修复 / 修复画笔的目标
+/// Spots: 5 small dark discs, targets for spot heal and the healing brush.
 const goldenSpots = [(700, 200), (760, 240), (820, 190), (900, 260), (960, 210)];
 
 bool _inSpot(int x, int y) {
@@ -36,16 +38,16 @@ bool _inSpot(int x, int y) {
   return false;
 }
 
-/// RGBA，逐像素：色相沿 x 变化，亮度沿 y 从暗到亮（覆盖阴影 / 中间调 / 高光），
-/// 每 100 px 一条网格线，再叠上物体、纹理和污点
+/// RGBA pixels. Hue changes along x and lightness rises along y through shadows, midtones and
+/// highlights, with a grid line every 100 px. Objects, texture and spots are drawn on top.
 Uint8List goldenSourceRgba() {
   const w = kGoldenSrcW, h = kGoldenSrcH;
   final px = Uint8List(w * h * 4);
   for (var y = 0; y < h; y++) {
-    // 亮度 20..250（整数）
+    // Lightness 20 to 250, in integers.
     final lum = 20 + y * 230 ~/ (h - 1);
     for (var x = 0; x < w; x++) {
-      // 色相：6 段折线，0..1535
+      // Hue: 6 linear segments, 0 to 1535.
       final hue = x * 1536 ~/ w;
       final seg = hue ~/ 256, f = hue % 256;
       final (hr, hg, hb) = switch (seg) {
@@ -56,7 +58,7 @@ Uint8List goldenSourceRgba() {
         4 => (f, 0, 255),
         _ => (255, 0, 255 - f),
       };
-      // 饱和度约 45%：颜色 = lum × (140 + 115·hue/255) / 255
+      // Saturation of about 45 %: color = lum × (140 + 115 · hue / 255) / 255.
       var r = lum * (140 + hr * 115 ~/ 255) ~/ 255;
       var g = lum * (140 + hg * 115 ~/ 255) ~/ 255;
       var b = lum * (140 + hb * 115 ~/ 255) ~/ 255;

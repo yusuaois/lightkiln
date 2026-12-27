@@ -1,15 +1,16 @@
-// 契约测试：GeometryChain 本身（§3.2.4 阶段 3 验收）
+// Contract of GeometryChain:
 //
-// 1. 每一段的 fwd ∘ inv、inv ∘ fwd 往返误差 ≤ 1e-6 px（64 种方向 / 翻转 / 拉直 / 裁剪组合
-//    × 5 种镜头 × 2 种透视，纯 Dart）；雅可比与数值差分一致；
-// 2. 镜头逆在胡子形畸变上不发散，超出单调区时返回 null；
-// 3. 畸变的缩放只是绕光心再缩放一次，缩小的时候画面的角仍在定义域里；
-// 4. 几何放大一点点时不去读更细的一层；
-// 5. 裁剪框的平移取整到整像素，输出不比裁剪前大。
+// 1. fwd ∘ inv and inv ∘ fwd of every stage return to the start within 1e-6 px (64 combinations of
+//    orientation, flip, straighten and crop × 5 lenses × 2 perspectives), and the Jacobian matches
+//    numeric differences.
+// 2. The lens inverse does not diverge on mustache distortion and returns null beyond the monotonic
+//    range.
+// 3. The scale of a distortion only scales once more around the optical center. When it shrinks,
+//    the corners of the image stay inside the domain.
+// 4. A slight enlargement does not read a finer level.
+// 5. The crop is moved to whole pixels, and the output is never larger than before the crop.
 //
-// 以前还有一组「与旧渲染器对照」（lens_correct / perspective pass、applyCropTransform、整条旧管线），
-// 随旧管线删除（§3.5.17）；新管线的 geometry_warp 与这条链的对照在 warp_contract_test 和
-// alignment_matrix_test。
+// warp_contract_test and alignment_matrix_test compare geometry_warp with this chain.
 
 import 'dart:math' as math;
 import 'dart:ui' as ui;
@@ -24,14 +25,14 @@ import 'package:e4pix/core/models/lens_correction_params.dart';
 import 'package:e4pix/core/models/perspective_params.dart';
 import 'package:e4pix/core/models/geometry_adapter.dart';
 
-// 非正方形、坐标 ≤ 255 能无损编码进 8-bit 通道
+// Not square, and coordinates up to 255 fit losslessly in an 8-bit channel.
 const int kW = 240;
 const int kH = 160;
 
-// ── 配置 ──
+// ---- Configurations ----
 
-/// 64 种：方向 4 × 翻转 4 × 拉直 {0, 7.5°} × 裁剪框 {全幅, 偏心}
-/// 裁剪框选整数像素友好的值：oriented 240×160 或 160×240 下都落在整像素
+/// 64 combinations: 4 orientations × 4 flips × straighten {0, 7.5°} × crop {full, off-center}. The
+/// crop lies on whole pixels for an oriented size of 240×160 and 160×240.
 List<CropParams> orientCropConfigs() => [
   for (var q = 0; q < 4; q++)
     for (final fh in [false, true])
@@ -50,7 +51,8 @@ List<CropParams> orientCropConfigs() => [
             ),
 ];
 
-/// 5 种镜头：无、桶形、枕形、胡子形（poly5）、带缩放的桶形（光心偏）
+/// 5 lenses: none, barrel, pincushion, mustache (poly5), and scaled barrel with an off-center
+/// optical axis.
 const lensConfigs = <String, LensCorrectionParams>{
   '无镜头': LensCorrectionParams(),
   '桶形 k1=-0.08': LensCorrectionParams(
@@ -75,7 +77,7 @@ const lensConfigs = <String, LensCorrectionParams>{
   ),
 };
 
-/// 2 种透视：无、梯形（上边内收）
+/// 2 perspectives: none, and a keystone narrower at the top.
 const perspectiveConfigs = <String, PerspectiveParams>{
   '无透视': PerspectiveParams(),
   '梯形': PerspectiveParams(topLeftX: 0.1, topRightX: -0.1),
@@ -97,7 +99,7 @@ void main() {
   GeometryChain chainOf(AdjustmentParams p) => p.geometryChain(kW, kH);
 
   group('往返：每一段 fwd ∘ inv、inv ∘ fwd ≤ 1e-6 px（640 种配置）', () {
-    // 每个空间里取一组点：覆盖图内和图外一圈
+    // Points in each space, covering the image and a margin around it.
     List<Vec2> samples(ui.Size s) => [
       for (var i = 0; i <= 12; i++)
         for (var j = 0; j <= 12; j++)
@@ -116,7 +118,7 @@ void main() {
             for (final (si, st) in chain.stages.indexed) {
               final from = GeoSpace.values[si], to = GeoSpace.values[si + 1];
               for (final p in samples(chain.sizeOf(from))) {
-                // 镜头折叠区以外的点不可逆，不参与
+                // Points beyond the lens fold have no inverse and are left out.
                 if (st is LensStage) {
                   final r = (p - st.center).length / st.radius;
                   if (r > st.poly.rMono) continue;
@@ -139,7 +141,7 @@ void main() {
                 }
               }
             }
-            // 整条链
+            // The whole chain.
             for (final o in samples(chain.sizeOf(GeoSpace.output))) {
               final c = chain.toCanonical(o);
               if (c == null) continue;
@@ -212,7 +214,7 @@ void main() {
     test('shader 矩阵与 Dart 逆变换同源', () {
       final chain = chainOf(paramsOf(persp: perspectiveConfigs['梯形']!));
       final m = chain.perspectiveShaderMatrix();
-      // GLSL 列主序：src = M · (u, v, 1)
+      // GLSL is column-major: src = M · (u, v, 1).
       const uv = Vec2(0.3, 0.7);
       final x = m[0] * uv.x + m[3] * uv.y + m[6];
       final y = m[1] * uv.x + m[4] * uv.y + m[7];
@@ -254,7 +256,7 @@ void main() {
       );
       final poly = chain.lens.poly;
       expect(poly.rMono, lessThan(1.5 * 1.0), reason: '应在定义域内出现折叠');
-      // 沿对角线往外走
+      // Move outward along the diagonal.
       final o = chain.lens.center;
       final dir = const Vec2(kW / 2, kH / 2) * (1 / const Vec2(kW / 2, kH / 2).length);
       var sawNull = false;
@@ -314,7 +316,7 @@ void main() {
     });
 
     test('缩小的时候画面的角来自更远的地方：仍在定义域里，有原像', () {
-      // 1 / 0.8 = 1.25 倍半对角线；定义域不跟着放宽时到 f(1.5) = 1.23 为止
+      // 1 / 0.8 = 1.25 half diagonals. Without a wider domain it would end at f(1.5) = 1.23.
       final chain = GeometryChain.of(
         const SourceInfo(kW, kH),
         const GeometryParams(lens: LensGeometry(k1: -0.08, scale: 0.8)),
@@ -332,12 +334,12 @@ void main() {
     GeometryChain chainOf(LensGeometry g) => GeometryChain.of(const SourceInfo(kW, kH), GeometryParams(lens: g));
 
     test('放大不到四分之一层不加细，再大就细到够用', () {
-      // 只有 k1 时放大最多的是角上，√((1 + 3k1)(1 + k1)) 倍
+      // With k1 alone the corners are enlarged most, by √((1 + 3k1)(1 + k1)).
       for (final (k1, finer) in [(0.0, 0), (0.05, 0), (0.09, 0), (0.1, 1), (0.5, 1), (0.8, 2)]) {
         final chain = chainOf(LensGeometry(k1: k1));
         for (final k in [3, 4]) {
           expect(chain.canonicalLodFor(k), k - finer, reason: 'k1 = $k1，输出第 $k 层');
-          // 要插值的再细一层，在每个输出像素里取 2×2 个点
+          // Interpolated reads go one level finer still, with 2×2 samples per output pixel.
           expect(chain.warpSourceLodFor(k), chain.resamples ? k - finer - 1 : k, reason: 'k1 = $k1');
         }
         expect(chain.canonicalLodFor(0), 0, reason: '最细到第 0 层');
@@ -351,7 +353,7 @@ void main() {
         (const LensGeometry(scale: 0.97), 0),
         (const LensGeometry(scale: 0.51), 0),
         (const LensGeometry(scale: 0.5), -1),
-        // 广角的桶形，边上不露空白
+        // Wide-angle barrel distortion, scaled so that no border shows.
         (const LensGeometry(k1: -0.05, k2: 0.012, scale: 1.04), 0),
       ]) {
         expect(chainOf(g).canonicalLodFor(3), 3 - finer, reason: 'k1 = ${g.k1}，缩放 ${g.scale}');
@@ -359,7 +361,8 @@ void main() {
     });
   });
 
-  // 裁剪框的平移取整到整像素：不拉直时像素中心映射到像素中心，不插值
+  // The crop is moved to whole pixels: without straightening, pixel centers map to pixel centers
+  // and nothing is interpolated.
   group('裁剪段：平移取整到整像素', () {
     test('宽高大得离谱：输出不比裁剪前大', () {
       for (final v in const [1.5, 1e9, 1e300]) {

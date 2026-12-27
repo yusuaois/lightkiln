@@ -1,5 +1,7 @@
-// 同步设置与「恢复历史画面」：它的快照是源照片的，不跟着过去——目标里它的快照能用（目标就是这张照片）才带；
-// 别的局部调整、别的同步项不受影响；同步到另一张照片不留下指着不存在的快照的项。
+// Syncing settings and history restore: its snapshot belongs to the source photo and does not go
+// along. It is included only when its snapshot works in the target, which means that the target is
+// the same photo. Other local adjustments and other synced items are unaffected, and no item in
+// another photo points to a snapshot that does not exist.
 import 'dart:io';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';

@@ -1,20 +1,26 @@
-// 很小的半径（零点几到几个**层像素**）的笔画在统一光栅化器里是什么样子。
+// Strokes with a very small radius (a fraction of a **layer pixel** up to a few) in the rasterizer.
+// The local brush can be as small as 0.1% of the output width divided by the zoom: about 0.75 C
+// pixels in a 6000 px wide photo at the largest zoom, a fraction of a layer pixel on coarser
+// levels, and five times less with pressure on size.
 //
-// 局部画笔的大小可以小到输出宽度的 0.1%（再除以缩放）：6000 px 宽的图放到最大时落进文档的半径约 0.75 个 C 像素，
-// 在更粗的层上（缩小之后看、缩略图）就是零点几个层像素；以后压力控制大小（最小 0.2）时还会再小五倍。
+// Measured on lines with slope 0.03 / 0.37 / 1 as the area perpendicular to the line per unit
+// length, which is the coverage sum of each column × cos θ. r* = width of antialiasing ÷ (1 +
+// hardness), or 0.5 / 0.59 / 1.0 layer pixels for hardness 1 / 0.7 / 0:
+// - Radius ≥ r*: the area is that of the tip profile, r·(1 + hardness). The line is continuous and
+//   even (each column within ±20% of the mean), without empty columns.
+// - Smaller radii (0.05–0.55) fade by area: r·(1 + hardness) (±5%, plus one level of quantization
+//   of the sum), even, without empty columns.
+// - Coarse levels: the area drawn at L2 is 0.9–1.1 of the one drawn at L0 and averaged 4 × 4.
+// - Flow 0.3 and r < r*: coverage = k × the coverage of the same stroke at r*, with k = r / r* (±1
+//   level per pixel).
+// - A radius that grows from 0.1 to 2 layer pixels: the coverage does not decrease and does not
+//   jump at r*.
 //
-// 判据（斜率 0.03 / 0.37 / 1 的直线；量的是「垂直于线的面积 ÷ 单位长度」，即沿线每一列覆盖率之和 × cos θ）。
-// r* = 抗锯齿宽度 ÷ (1 + 硬度)（硬度 1 时 0.5、0.7 时 0.59、0 时 1.0 个层像素）：
-//   ① 半径 ≥ r*：面积 = 笔尖曲线的面积 r·(1 + 硬度)，线是连续的、沿线均匀（每一列的和离平均值不超过 ±20%），
-//      没有空的列；
-//   ② 更小的半径（0.05–0.55，硬度 0 / 0.7 / 1）：按面积变淡——面积 = r·(1 + 硬度)（± 5 %，再加列和的一级量化），
-//      沿线均匀，没有空的列；
-//   ③ 同一笔在粗的层上：直接在 L2 上画与「L0 上画好再 4 × 4 平均缩小」的面积之比在 0.9–1.1；
-//   ④ 流量 0.3、r < r*：覆盖率 = k × 同一笔在 r* 上的覆盖率（k = r / r*，逐像素 ±1 级；一块的直线、四块的折线）；
-//   ⑤ 逐点半径从 0.1 线性变到 2 个层像素：覆盖率随半径不减，跨过 r* 的地方不跳。
-// 另外：半径 0.1 个层像素的笔画压在 tile 的边界上，tile ≡ 整图、带缓存 ≡ 冷渲染。
+// Also for strokes of 0.1 layer pixels on a tile edge: tiles match the whole image and cached
+// matches cold.
 //
-// `E4PIX_SMALL_RADIUS_FIGURE=<目录>`：另外把放大的图写到那个目录（small_radius_h1.0.png、…_h0.7.png、…_lod.png）。
+// `E4PIX_SMALL_RADIUS_FIGURE=<directory>` also writes enlarged figures there
+// (small_radius_h1.0.png, …_h0.7.png, …_lod.png).
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
@@ -48,14 +54,15 @@ Stroke _line(Vec2 a, Vec2 b, double radius, double hardness) => Stroke(
   points: StrokePoints.fromVecs([a, b]),
 );
 
-/// 斜率 [slope] 的线的两端（C 像素 = L0 的层像素）；起点不在像素中心上，沿线各种亚像素位置都会经过
+/// Ends of the line with slope [slope], in C pixels = L0 layer pixels. The start is not on a pixel
+/// center, so the line passes all subpixel positions.
 (Vec2, Vec2) _ends(double slope) {
   const x0 = 20.0, y0 = 15.3;
   final x1 = slope >= 1 ? 110.0 : 220.0;
   return (const Vec2(x0, y0), Vec2(x1, y0 + (x1 - x0) * slope));
 }
 
-/// 一笔：流量、逐点压力（压力控制大小，最小 [minSize]）可选
+/// A stroke with optional flow and pressure per point (pressure controls size, minimum [minSize]).
 Stroke _stroke(
   List<Vec2> pts,
   double radius,
@@ -75,7 +82,8 @@ Stroke _stroke(
   points: StrokePoints.fromVecs(pts, pressure01: pressure),
 );
 
-/// r*：半径不小于它时笔尖是原来的曲线，面积 = r·(1 + 硬度)；更小的按它的形状、乘 r / r*
+/// r*: with a radius of at least this the tip keeps its profile and the area is r·(1 + hardness).
+/// Smaller ones use its shape × r / r*.
 double _trueFrom(double hardness) => kStrokeAaPx / (1 + hardness);
 
 typedef _Stats = ({double area, double minOverMean, double maxOverMean, int empty, double peakMin, double peakMax});
@@ -97,8 +105,11 @@ void main() {
     return Float64List.fromList([for (var i = 3; i < px.length; i += 4) px[i] / 255]);
   }
 
-  /// 线的中段（离两端 8 px 以上）每一列的覆盖率之和：面积（平均值 × cos θ）、最小 / 最大与平均值的比、空的列数、
-  /// 每一列最大覆盖率的范围。[scale]：画布像素 ÷ C 像素
+  /// Statistics of the coverage sum of each column in the middle of the line, more than 8 px from
+  /// both ends: area (mean × cos θ), minimum and maximum relative to the mean, empty columns, and
+  /// the range of the maximum coverage per column.
+  ///
+  /// [scale] is canvas pixels ÷ C pixels.
   _Stats stats(Float64List c, int w, int h, double slope, {double scale = 1}) {
     final (a, b) = _ends(slope);
     final cosT = 1 / math.sqrt(1 + slope * slope);
@@ -155,7 +166,8 @@ void main() {
           final s = stats(await coverage(_frame, [_line(a, b, r, hardness)]), _w, _h, slope);
           final why = '半径 $r，斜率 $slope：$s';
           final area = r * (1 + hardness);
-          // 每一列的和是几个 8 位的值相加：± 5 % 之外再留一级的量化（k 很小时一列只有一两个很淡的像素）
+          // The sum of a column adds a few 8-bit values: allow ±5% plus one level of quantization,
+          // as with a small k a column has only one or two very faint pixels.
           expect(s.area, closeTo(area, 0.05 * area + 1 / 255), reason: why);
           expect(s.empty, 0, reason: why);
           expect(s.minOverMean, greaterThan(0.8), reason: why);
@@ -174,7 +186,7 @@ void main() {
         final stroke = _line(a, b, rC, hardness);
         final l0 = await coverage(_frame, [stroke]);
         final direct = stats(await coverage(l2, [stroke]), l2.width, l2.height, slope, scale: 0.25);
-        // L0 缩小到 L2：4×4 平均
+        // Downsample L0 to L2: 4×4 average.
         final down = Float64List(l2.width * l2.height);
         for (var y = 0; y < l2.height; y++) {
           for (var x = 0; x < l2.width; x++) {
@@ -221,7 +233,8 @@ void main() {
             final why = '硬度 $hardness，斜率 $slope，半径 $r（k = ${k.toStringAsFixed(3)}）${many ? '，四块' : ''}：'
                 '最大差 ${(worst * 255).toStringAsFixed(2)} 级，在 (${at % _w}, ${at ~/ _w})';
             expect(lit, greaterThan(100), reason: '线画出来了：$why');
-            // 两边每块之后各量化一次：一块时最多差一级；四块的接缝处两块都有贡献，最多 1 + k 级
+            // Both sides quantize after every block. One block differs by at most one level; at the
+            // seams of four blocks two of them contribute, at most 1 + k levels.
             expect(worst * 255, lessThanOrEqualTo((many ? 1 + k : 1.0) + 1e-6), reason: why);
           }
         }
@@ -234,7 +247,7 @@ void main() {
     final rs = _trueFrom(hardness);
     for (final flow in [1.0, 0.3]) {
       for (final y0 in [15.3, 15.0]) {
-        // 水平线，每 2 px 一个点；压力 0 → 1，半径 = 2·(0.05 + 0.95·p)
+        // Horizontal line with a point every 2 px; pressure 0 → 1, radius = 2·(0.05 + 0.95·p).
         final pts = [for (var i = 0; i <= 100; i++) Vec2(20 + 2.0 * i, y0)];
         final pr = [for (var i = 0; i <= 100; i++) i / 100];
         final c = await coverage(_frame, [_stroke(pts, 2, hardness, flow: flow, pressure: pr, minSize: 0.05)]);
@@ -257,7 +270,8 @@ void main() {
           if (flow >= 1 || r1 < rs + 0.1) {
             expect(d, greaterThanOrEqualTo(-1.0 - 1e-9), reason: '变淡了：$why');
           } else {
-            // 粗的那一段（半径 ≥ r*，没有变的代码）：累积按每一段的中点半径算，相邻两列可以差一点
+            // In the thick part (radius ≥ r*) the accumulation uses the radius at the middle of
+            // each segment, so neighboring columns can differ a little.
             expect(d, greaterThanOrEqualTo(-2.0 - 1e-9), reason: '变淡了：$why');
           }
           if (crossing) {
@@ -305,8 +319,9 @@ void main() {
       ],
     );
 
-    // 半径 0.1 C 像素（L0 上 0.1 个层像素，L1 上 0.05）：竖线、横线压在 L0 的 tile 边界 160 上和 L1 的边界 320（C）上，
-    // 一个点在两层共同的 tile 角上
+    // Radius 0.1 C pixels (0.1 layer pixels at L0, 0.05 at L1): vertical and horizontal lines on
+    // the tile edges 160 at L0 and 320 (in C) at L1, and a dot on a tile corner shared by both
+    // levels.
     List<Stroke> thin(double flow) => [
       _stroke([for (var y = 20.0; y <= 490; y += 7) Vec2(159.95, y)], 0.1, 0.7, flow: flow, id: 's_v160'),
       _stroke([for (var y = 20.0; y <= 490; y += 7) Vec2(320.03, y)], 0.1, 0.7, flow: flow, id: 's_v320'),
@@ -412,7 +427,7 @@ void main() {
         for (var k = 0; k < slopes.length; k++) {
           final (a, b) = _ends(slopes[k]);
           final c = await coverage(_frame, [_line(a, b, radii[j], hardness)]);
-          // 截线的中点周围的一块
+          // Area around the middle of the line.
           final cx = ((a.x + b.x) / 2).round(), cy = ((a.y + b.y) / 2).round();
           fig.blit(c, _w, _h, cx - cropW ~/ 2, cy - cropH ~/ 2, cropW, cropH, zoom, labelW + k * (cropW * zoom + pad),
               labelH + j * (cropH * zoom + pad));
@@ -420,7 +435,7 @@ void main() {
       }
       await fig.save('$dir/small_radius_h$hardness.png');
     }
-    // 同一笔：L0（放大 3 倍）、直接在 L2 上画（放大 12 倍）、L0 缩小到 L2（放大 12 倍）
+    // The same stroke: at L0 (3×), drawn at L2 (12×), downsampled from L0 to L2 (12×).
     const l2 = RasterFrame(ui.Rect.fromLTWH(0, 0, 240, 120), _w ~/ 4, _h ~/ 4);
     const rs = [0.4, 0.75, 1.5, 3.0];
     const cw = 96, ch = 44;
@@ -454,7 +469,7 @@ void main() {
   });
 }
 
-/// 一张灰底的图：往上贴放大的覆盖率（最近邻）和数字
+/// Gray image for enlarged coverage (nearest neighbor) and numbers.
 class _Figure {
   final int width, height;
   final Uint8List px;
@@ -472,7 +487,8 @@ class _Figure {
     px[i] = px[i + 1] = px[i + 2] = v;
   }
 
-  /// 覆盖率 [c]（[w] × [h]）里从 (sx, sy) 起 cw × ch 的一块，放大 [zoom] 倍贴到 (dx, dy)：黑底白线
+  /// Copies the cw × ch block at (sx, sy) of the coverage [c] ([w] × [h]), enlarged [zoom] times,
+  /// to (dx, dy), white on black.
   void blit(Float64List c, int w, int h, int sx, int sy, int cw, int ch, int zoom, int dx, int dy) {
     for (var y = 0; y < ch; y++) {
       for (var x = 0; x < cw; x++) {
@@ -487,7 +503,7 @@ class _Figure {
     }
   }
 
-  // 3 × 5 的数字、小数点，和列标题用的 L、>
+  // 3 × 5 digits, the decimal point, and L and > for column titles.
   static const _glyphs = {
     '0': '111101101101111', '1': '010110010010111', '2': '111001111100111', '3': '111001111001111',
     '4': '101101111001001', '5': '111100111001111', '6': '111100111101111', '7': '111001001001001',

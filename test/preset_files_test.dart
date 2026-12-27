@@ -1,7 +1,9 @@
-// 预设目录里的文件：升级时用户的预设不丢，重名不直接盖掉
+// Files in the preset folder: an update never loses the user's presets, and a name in use is not
+// replaced without asking.
 //
-// 走真实的路径：PresetNotifier.build 把自带的 .xmp 释放到临时的「文档目录」再解析，
-// 版本号由 PackageInfo 假造，偏好由 SharedPreferences 假造
+// Follows the real path: PresetNotifier.build releases the bundled .xmp files to a temporary
+// documents folder and parses them. PackageInfo fakes the version, SharedPreferences the
+// preferences.
 
 import 'dart:convert';
 import 'dart:io';
@@ -32,7 +34,7 @@ import 'helpers/damage.dart';
 const _hashesKey = 'assets_release_hashes_presets';
 const _versionKey = 'assets_release_version_presets';
 
-/// 一份能读出来的预设，内容和自带的都不一样
+/// A readable preset that differs from all bundled ones.
 String _xmp(String exposure) =>
     '''
 <x:xmpmeta xmlns:x="adobe:ns:meta/" x:xmptk="test">
@@ -43,7 +45,7 @@ String _xmp(String exposure) =>
 </x:xmpmeta>
 ''';
 
-/// 2.10.1 自带的 Kodak Portra 400
+/// The Kodak Portra 400 bundled with 2.10.1.
 const _oldPortra = '''
 <x:xmpmeta xmlns:x="adobe:ns:meta/">
   <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
@@ -65,7 +67,8 @@ const _oldPortra = '''
 
 String _sha(String content) => sha256.convert(utf8.encode(content.replaceAll('\r\n', '\n'))).toString();
 
-/// 让产品代码在假时钟里启动的文件读写往前走，直到 [done]，再把界面动画走完
+/// Lets file access that the app started under the fake clock proceed until [done], then finishes
+/// the animations.
 Future<void> _pumpUntil(WidgetTester tester, bool Function() done) async {
   final waited = Stopwatch()..start();
   while (!done()) {
@@ -76,7 +79,7 @@ Future<void> _pumpUntil(WidgetTester tester, bool Function() done) async {
   await tester.pumpAndSettle();
 }
 
-/// 当前照片的文档，由测试换
+/// Document of the current photo, replaced by the test.
 class _ShownDocument extends DocumentNotifier {
   @override
   DocumentState build() => const DocumentState();
@@ -88,7 +91,8 @@ class _ShownDocument extends DocumentNotifier {
   );
 }
 
-/// 不听换图、换 shader（真的那个在容器释放时还要读自己的状态）
+/// Does not listen for a new image or new shaders. The real one reads its own state when the
+/// container is disposed.
 class _Thumbnails extends ThumbnailRenderer {
   @override
   ThumbnailRenderState build() => const ThumbnailRenderState();
@@ -116,7 +120,7 @@ void main() {
     await docs.delete(recursive: true);
   });
 
-  /// 用 [version] 这一版打开一次，回预设的 notifier（列表已经读完）
+  /// Starts the app once as [version] and returns the preset notifier, with the list read.
   Future<(PresetNotifier, ProviderContainer)> launch(String version, {_ShownDocument? shown}) async {
     PackageInfo.setMockInitialValues(
       appName: 'e4pix',
@@ -140,17 +144,17 @@ void main() {
   void write(String name, String content) => file(name).writeAsStringSync(content);
   String read(String name) => file(name).readAsStringSync();
 
-  /// 磁盘上真正的名字（不带扩展名），排好序
+  /// The names on disk without extension, sorted.
   List<String> names() =>
       [for (final e in Directory(dir).listSync()) p.basenameWithoutExtension(e.path)]..sort();
 
-  /// 列表里的名字，不含「原图」
+  /// The names in the list, without "Original".
   List<String> listed(ProviderContainer c) => [
     for (final preset in c.read(presetNotifierProvider).requireValue)
       if (preset.id != 'origin') preset.id,
   ]..sort();
 
-  /// 自带的预设：名字 → 内容（按打包的样子）
+  /// The bundled presets as packaged: name → content.
   Future<Map<String, String>> shipped() async {
     final manifest = await AssetManifest.loadFromAssetBundle(rootBundle);
     return {
@@ -400,7 +404,7 @@ void main() {
     final broken = {
       for (var i = 0; i < 40; i++)
         'Broken $i': i.isEven ? damaged(random, utf8.encode(good)) : utf8.encode(damagedText(random, good)),
-      // 自带的名字
+      // The name of a bundled preset.
       'Vintage Warm': utf8.encode(good.substring(0, 60)),
     };
     for (final MapEntry(:key, :value) in broken.entries) {
@@ -422,7 +426,7 @@ void main() {
       expect(name.length, lessThanOrEqualTo(21), reason: name);
       final (params, corrections) = XmpImport.parsePreset(xmp);
       expect(corrections, isEmpty, reason: name);
-      // 去掉一个字段，读出来的就不一样：没有写了又没人认得的
+      // Removing any field changes what is read, so no field is written without being recognized.
       final fields = [
         ...RegExp(r'crs:\w+="[^"]*"').allMatches(xmp),
         ...RegExp(r'<crs:(\w+)>.*?</crs:\1>', dotAll: true).allMatches(xmp),
@@ -436,7 +440,7 @@ void main() {
   });
 
   group('次序：', () {
-    /// 列表里的名字，照列表的次序，不含「原图」
+    /// The names in the list, in its order, without "Original".
     List<String> ordered(ProviderContainer c) =>
         [for (final preset in c.read(presetNotifierProvider).requireValue) preset.id].skip(1).toList();
 
@@ -520,7 +524,7 @@ void main() {
   });
 
   group('黑色', () {
-    // 2.10.1 和更早的版本写出来的样子
+    // As written by 2.10.1 and earlier.
     String old({String blacks = 'crs:Blacks2012="+30.00"', String tk = '', String body = '/>', String about = ''}) =>
         '<?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?>\n'
         '<x:xmpmeta xmlns:x="adobe:ns:meta/"$tk>\n'
@@ -545,7 +549,7 @@ void main() {
           '>\n<crs:ToneCurvePV2012><rdf:Seq><rdf:li>0, 10</rdf:li><rdf:li>255, 255</rdf:li></rdf:Seq></crs:ToneCurvePV2012>'
           '\n</rdf:Description>';
       expect(blacks(old(body: curve)), 30);
-      // 去掉 xpacket 的（自带的预设就是这样写的）
+      // Without the xpacket, as the bundled presets are written.
       expect(blacks(old().split('\n').where((l) => !l.startsWith('<?')).join('\n')), 30);
     });
 
@@ -597,7 +601,7 @@ void main() {
       expect(whiteBalanceSkipped, skipped, reason: name);
       expect(XmpImport.parsePreset(content).$2, isEmpty, reason: name);
     }
-    // 我们自己写的没有它
+    // Files we write do not have it.
     final (params, hit, whiteBalanceSkipped) = XmpImport.parse(xmp(values), base);
     expect((params.temperature, params.tint), (4500, 20));
     expect(hit, hasLength(3));
@@ -650,11 +654,11 @@ void main() {
       expect(listed(container), before);
     });
 
-    // 最近一次保存还没有做完
+    // The latest save has not finished.
     var saving = false;
 
-    /// 打开保存预设的对话框，输入 [name]，按「保存」，等到问要不要替换或者做完。
-    /// [whileOpen]：对话框开着的时候发生的事
+    /// Opens the save preset dialog, enters [name], taps Save, and waits until it asks whether to
+    /// replace or the save is done. [whileOpen] runs while the dialog is open.
     Future<void> saveInDialog(
       WidgetTester tester,
       PresetNotifier notifier,

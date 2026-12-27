@@ -1,12 +1,13 @@
-// 笔的光标在笔离开之后消失（7a 的手测，2026-11-25：平板上用笔画完一笔、笔离开之后，光标圈留在离开的地方）。
+// The cursor of a pen disappears once the pen is gone. A pen that leaves the sensing range sends no
+// event, and `MouseRegion.onExit` does not come. So a cursor that comes from pen hover or move
+// events is hidden after about 150 ms without a new one. The mouse is not affected.
 //
-// 笔离开感应范围时没有事件（S7），`MouseRegion.onExit` 不会来。规则（计划 7e 的「悬停光标」里写的，提前做这一条）：
-// 光标来自笔的悬停 / 移动事件时，约 150 ms 没有新的事件就隐藏；鼠标不变。判据（两个 overlay，真实控件、合成事件）：
-//   ① 笔悬停之后不再有事件：150 ms 后光标消失；不到 150 ms 时还在；
-//   ② 笔的悬停事件一直在来：光标一直在；
-//   ③ 鼠标悬停之后不动：光标一直在（原来的行为）；
-//   ④ 笔按着不动（一笔还没结束）：光标不消失；抬起之后没有事件，150 ms 后消失。
-// 触控笔模式开着时两个 overlay 再各跑一遍这四条，外加 ⑤ 手指按下、拖动不出光标（手指不进 overlay）。
+// For both overlays, with real controls and synthetic events, and again in stylus mode:
+// - After the last hover event the cursor stays for less than 150 ms, and as long as hover events
+//   keep coming.
+// - The cursor of a resting mouse stays.
+// - A pen held still during a stroke keeps the cursor, which goes 150 ms after the release.
+// - In stylus mode a finger shows no cursor, since it does not enter the overlay.
 
 import 'dart:io';
 
@@ -34,7 +35,8 @@ void main() {
   late ProviderContainer c;
   late Directory dir;
 
-  /// 测试的最后（还在假时钟区里）删掉临时目录（[deleteTempDirIn]）
+  /// Deletes the temp folder at the end of the test, still inside the fake clock zone (see
+  /// [deleteTempDirIn]).
   void testWithDir(String description, WidgetTesterCallback body) => testWidgets(description, (tester) async {
     await body(tester);
     await deleteTempDirIn(tester, dir);
@@ -84,7 +86,8 @@ void main() {
       .widget<CustomPaint>(find.descendant(of: find.byType(overlay), matching: find.byType(CustomPaint)).last)
       .painter!;
 
-  /// 两个 overlay 各跑一遍同样的四条；[cursorOf] 取 painter 手里的光标位置。[stylusMode]：先打开触控笔模式
+  /// The same cases for both overlays. [cursorOf] reads the cursor position from the painter.
+  /// [stylusMode] turns stylus mode on first.
   void cases(
     String name,
     Future<void> Function(WidgetTester tester) pumpOverlay,
@@ -108,7 +111,7 @@ void main() {
         expect(cursorOf(tester), const Offset(120, 110), reason: '不到 150 ms：还在');
         await tester.pump(const Duration(milliseconds: 60));
         expect(cursorOf(tester), isNull, reason: '150 ms 没有新的笔事件：隐藏');
-        // 笔又靠近：光标回来
+        // The pen comes near again: the cursor is back.
         await pen.moveTo(const Offset(130, 115));
         await tester.pump();
         expect(cursorOf(tester), const Offset(130, 115));
@@ -139,7 +142,7 @@ void main() {
         expect(cursorOf(tester), const Offset(120, 110));
         await tester.pump(const Duration(seconds: 2));
         expect(cursorOf(tester), const Offset(120, 110), reason: '鼠标不受影响');
-        // 先笔后鼠标：鼠标的光标不被笔留下的计时收走
+        // Pen first, then mouse: the timer left by the pen does not hide the mouse cursor.
         final pen = await tester.createGesture(kind: PointerDeviceKind.stylus, pointer: 7);
         await pen.addPointer(location: const Offset(60, 60));
         await pen.moveTo(const Offset(200, 200));
@@ -157,7 +160,7 @@ void main() {
         await pen.moveBy(const Offset(20, 0), timeStamp: const Duration(milliseconds: 1008));
         await tester.pump();
         expect(cursorOf(tester), const Offset(120, 150));
-        // 按着不动 400 ms：一笔还没结束，光标留着
+        // Held still for 400 ms: the stroke has not ended, so the cursor stays.
         await tester.pump(const Duration(milliseconds: 400));
         expect(cursorOf(tester), const Offset(120, 150), reason: '笔还按着');
         await pen.up(timeStamp: const Duration(milliseconds: 1500));

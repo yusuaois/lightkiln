@@ -1,4 +1,5 @@
-// 放不下的文件名：省略中间，扩展名和它前面的几个字留着，不出格、不切开一个字
+// A file name that does not fit drops its middle and keeps the extension with a few characters
+// before it. It never overflows or splits a character.
 import 'dart:math' as math;
 
 import 'package:e4pix/core/theme/app_theme.dart';
@@ -12,7 +13,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'helpers/roboto.dart';
 
 void main() {
-  /// 放得下 [n] 个字
+  /// Room for [n] characters.
   String cut(String name, int n) => shortenFileName(name, (s) => s.characters.length <= n);
 
   test('放得下的不动；放不下的先省中间，再省扩展名前面的几个字，最后不写', () {
@@ -65,7 +66,8 @@ void main() {
   });
 
   group('画出来', () {
-    /// 放在 [width] 宽的地方，回写出来的字。[scale]、[bold] 是系统里设的字号和粗体
+    /// Shows [name] in a box [width] wide and returns the text drawn. [scale] and [bold] are the
+    /// system font settings.
     Future<String> show(WidgetTester tester, String name, double width, {double scale = 1, bool bold = false}) async {
       await tester.pumpWidget(
         MaterialApp(

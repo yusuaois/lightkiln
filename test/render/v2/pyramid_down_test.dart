@@ -1,10 +1,14 @@
-// 金字塔的 2×2 缩小（core/pyramid_down.frag，阶段 6 子步骤 g）：源图金字塔的层级、「降噪之后再缩小」的预览底图
-// 都用它逐级减半。平时直接平均 sRGB 编码值（kPyramidLinearLight = false：与界面缩放画面的方式一致）；线性光的
-// 做法留着（uLinear = 1），两种都测。
-// ① 黑白相间：编码值上平均是 128；线性光里是 50% 的光（sRGB 编码值约 188）。默认是前一种；
-// ② 与 Dart 侧逐像素的参考最多差 1 级；纯色不变；
-// ③ 奇数宽 / 高：输出是 ceil(W / 2) × ceil(H / 2)，最后一列 / 行只平均层内的纹素；
-// ④ 画一块区域 ≡ 整层在那里的像素（逐位）；输入只给一块（带它在层里的矩形）也一样。
+// 2×2 reduction of the pyramid (core/pyramid_down.frag), which halves level by level for source
+// levels and for the base downsampled after denoise. By default it averages sRGB encoded values
+// (kPyramidLinearLight = false), as the UI does when it scales the picture; linear light (uLinear =
+// 1) is tested too.
+// - Alternating black and white averages to 128 in encoded values, and to 50% light (about 188 in
+//   sRGB) in linear light.
+// - At most 1 level from a Dart reference for every pixel; solid colors do not change.
+// - Odd width / height: the output is ceil(W / 2) × ceil(H / 2), and the last column / row averages
+//   only texels inside the layer.
+// - Drawing a region matches those pixels of the whole layer bit for bit, also with only a block of
+//   the input (with its rectangle in the layer).
 import 'dart:async';
 import 'dart:math' as math;
 import 'dart:typed_data';
@@ -40,8 +44,8 @@ int _toSrgb(double l) {
   return (s.clamp(0.0, 1.0) * 255).round();
 }
 
-/// Dart 侧的参考：输出像素 (i, j) = 输入 [2i, 2i + 2) × [2j, 2j + 2) 里落在图内的像素的平均
-/// （[linear]：在线性光里；否则直接平均编码值）
+/// Dart reference: output pixel (i, j) = mean of the pixels of [2i, 2i + 2) × [2j, 2j + 2) inside
+/// the image, in linear light with [linear], otherwise of encoded values.
 Uint8List _reference(Uint8List src, int w, int h, {required bool linear}) {
   final ow = (w + 1) ~/ 2, oh = (h + 1) ~/ 2;
   final out = Uint8List(ow * oh * 4);
@@ -111,7 +115,7 @@ void main() {
       expect(o[i + 1], o[i]);
       expect(o[i + 3], 255);
     }
-    // 测试用的开关覆盖默认值
+    // A test switch overrides the default.
     debugPyramidLinear = true;
     addTearDown(() => debugPyramidLinear = null);
     final viaSwitch = await pyramidDown(shaders, src);
@@ -166,7 +170,8 @@ void main() {
       for (var i = 0; i < o.length; i++) {
         expect((o[i] - ref[i]).abs(), lessThanOrEqualTo(1), reason: '第 $i 个字节，linear = $linear');
       }
-      // 最后一行最后一列只有一个纹素：必须原样（不把边上的纹素重复算进去、也不和层外的东西平均）
+      // The last row and column have a single texel, which must stay as it is: neither counted
+      // twice nor averaged with anything outside.
       final corner = (11 * 19 + 18) * 4, s = ((h - 1) * w + (w - 1)) * 4;
       expect(o.sublist(corner, corner + 3), px.sublist(s, s + 3), reason: '角上只有一个纹素，linear = $linear');
       out.dispose();
@@ -185,7 +190,8 @@ void main() {
       final ow = whole.width;
 
       Future<void> expectRegion(TileRect out, {TileRect? input}) async {
-        // 输入：整层，或者只有 [input] 那一块（包住 out 对应的 2×2）
+        // Input: the whole layer, or only the block [input], which contains the 2×2 texels of every
+        // pixel of out.
         final inRect = input ?? prev;
         final part = input == null ? src.clone() : await cropRegion(src, prev, input);
         final r = await pyramidDown(shaders, part, inRect: inRect, layer: prev, outRect: out, linear: linear);
@@ -203,7 +209,7 @@ void main() {
 
       await expectRegion(const TileRect(0, 0, 20, 10));
       await expectRegion(const TileRect(13, 7, 51, 39));
-      await expectRegion(const TileRect(30, 20, 51, 39)); // 含右下角（奇数边）
+      await expectRegion(const TileRect(30, 20, 51, 39)); // Includes the bottom right corner (odd sides).
       await expectRegion(const TileRect(13, 7, 30, 20), input: const TileRect(26, 14, 60, 40));
       await expectRegion(const TileRect(40, 30, 51, 39), input: const TileRect(80, 60, w, h));
       whole.dispose();

@@ -1,4 +1,4 @@
-// 快门和 ISO：显示的、写进 JPEG 再读回来的都和相机上的一样
+// Shutter time and ISO are the camera's own, both as displayed and after a round trip through JPEG.
 
 import 'dart:typed_data';
 
@@ -21,7 +21,7 @@ RawMetadata _shot({double shutter = 0, int iso = 0}) => RawMetadata(
   cameraWhiteBalance: const [1, 1, 1, 1],
 );
 
-/// 写进一张小的 JPEG。[edit]：编码之前再改 EXIF
+/// Writes [metadata] into a small JPEG. [edit] changes the EXIF data before encoding.
 Uint8List _jpeg(RawMetadata metadata, {void Function(img.IfdDirectory exif)? edit}) {
   final image = img.Image(width: 8, height: 8, numChannels: 3);
   writeExifToImage(image, metadata);
@@ -103,9 +103,9 @@ void main() {
         }),
         409600,
       );
-      // 就是 65535，旁边什么都没有
+      // 65535 is the real value when no other tag is set.
       expect(read((exif) => exif[0x8827] = img.IfdValueShort(65535)), 65535);
-      // 那一格是好的：不看旁边的
+      // The ISO tag is valid, so the others are ignored.
       expect(
         read((exif) {
           exif[0x8827] = img.IfdValueShort(400);

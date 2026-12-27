@@ -1,8 +1,9 @@
-// 星级 / 旗标在两处显示一致：直方图下方的 RatingFlagBar 和缩略图条
+// Rating and flag agree in both places that show them: the RatingFlagBar below the histogram and
+// the thumbnail strip.
 //
-// 真实控件、真实调用路径：点 RatingFlagBar 的星星 / 旗标按钮 → ShotsNotifier.updateRating /
-// updateFlag。以前 RatingFlagBar watch 的 activeShotProvider 在改星级时不通知
-// （TetheredShot 的 == 只比较路径），缩略图条更新了它不更新。
+// Real widgets and the real call path: tapping a star or flag of the RatingFlagBar calls
+// ShotsNotifier.updateRating or updateFlag. The bar must also update although TetheredShot compares
+// only the path, so that watching only the active shot would miss a new rating.
 
 import 'dart:convert';
 import 'dart:io';
@@ -29,11 +30,13 @@ void main() {
 
   setUp(() {
     SharedPreferences.setMockInitialValues({});
-    // 照片是假字节：源图网格由测试钩子给（5c 起写的是 v2 文件，要记下源图尺寸）
+    // The photos are fake bytes, so a test hook provides the source grid (a v2 file records the
+    // source size).
     SourceProbe.debugClear();
     SourceProbe.debugOverride = (_) async => const SourceInfo(600, 400);
     dir = Directory.systemTemp.createTempSync('e4pix_rating_flag_');
-    // 「当前图解码完成」由覆盖模拟：不在后台真的去解码假字节（收尾时文件还开着，删不掉临时目录）
+    // An override simulates the end of decoding. Really decoding the fake bytes in the background
+    // would keep the file open at the end, so that the temp folder could not be deleted.
     c = ProviderContainer(
       overrides: [
         activeSourceInfoProvider.overrideWith(
@@ -54,14 +57,15 @@ void main() {
   final bar = find.byType(RatingFlagBar);
   final strip = find.byType(TetherThumbStrip);
 
-  /// 与 develop_screen 相同的两处：直方图下方（compact）和缩略图条
+  /// The same two places as in develop_screen: below the histogram (compact) and the thumbnail
+  /// strip.
   Future<String> openPhoto(WidgetTester tester, {String? sidecar}) async {
     final path = p.join(dir.path, 'a.jpg');
     File(path).writeAsBytesSync([0, 1, 2, 3]);
     if (sidecar != null) {
       File(SidecarService.sidecarPath(path)).writeAsStringSync(sidecar);
     }
-    // 先挂上控件树，Riverpod 的刷新才走 Flutter 的帧
+    // Mount the widget tree first, so that Riverpod refreshes with the frames of Flutter.
     await tester.pumpWidget(
       UncontrolledProviderScope(
         container: c,
@@ -145,8 +149,9 @@ void main() {
     expect(barFlag(tester), flag, reason: '星级条的旗标');
   }
 
-  /// 等保存完成。写入在 isolate 里，结果从真实事件循环回来：轮流让真实时间走一点
-  /// （runAsync）和处理测试时钟里的微任务（pump）
+  /// Waits until the save is done. It runs in an isolate and its result comes from the real event
+  /// loop, so this alternates between letting real time pass (runAsync) and handling microtasks of
+  /// the test clock (pump).
   Future<void> settleWrites(WidgetTester tester) async {
     var finished = false;
     c
@@ -173,7 +178,7 @@ void main() {
 
     await tapStar(tester, 3);
     expectSame(tester, rating: 3, flag: ShotFlag.none);
-    await tapStar(tester, 3); // 再点同一颗：按当前星级减一
+    await tapStar(tester, 3); // Tapping the same star again lowers the current rating by one.
     expectSame(tester, rating: 2, flag: ShotFlag.none);
     await tapFlag(tester, Icons.flag);
     expectSame(tester, rating: 2, flag: ShotFlag.pick);

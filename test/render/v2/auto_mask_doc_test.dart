@@ -1,10 +1,21 @@
-// 自动蒙版（带颜色门的画笔组件）在文档层面，走产品路径。设备套件的 mask 组。
-// ① tile ≡ 整图，② 带缓存 ≡ 冷渲染（改容差、改画过的一笔、改规范层），③ 导出 ≡ 预览，一次导出只读一次参照色取的那一层；④ 门只会把蒙版变小、覆盖率为空的组件；
-// ⑤ 修饰改了规范层：蒙版只在规范层变了的像素、参照色变了的那几段上变；⑥ 改容差只重算这个组件；
-// ⑦ 不同 LOD：差 ≥ 0.1 的像素只在粗的那一层上跨着颜色边的那一列；⑧ 都开得了实时会话；
-// ⑨ 参照色取的那一层只读回一次；⑩ 边缘强度不影响画面，没有自动蒙版的文档不读那一层；
-// ⑪ 宽照片：导向图和参照色先收成 8 位，蒙版 ≡ 收成 8 位的那张照片的。
-// 每条打印一行 `AUTOMASKDOC|{json}`。
+// Auto Mask (brush components with a color gate) at the document level, through the paths of the
+// product. Also in the mask group of the device suite.
+// - Tiles match the whole image, cached matches cold (after changing the tolerance, a painted
+//   stroke or the canonical layer), and export matches preview. An export reads the layer of the
+//   reference colors only once.
+// - The gate can only shrink a mask; components with empty coverage.
+// - When a retouch changes the canonical layer, the mask changes only at the changed pixels and on
+//   the segments whose reference color changed. Changing the tolerance recomputes only this
+//   component.
+// - Between LODs, pixels differ by ≥ 0.1 only in the column that straddles a color edge on the
+//   coarser level.
+// - Every document can open a live session.
+// - The layer of the reference colors is read back only once. The edge strength does not affect the
+//   picture, and documents without Auto Mask do not read that layer.
+// - Wide-range photos: guide and reference colors are narrowed to 8 bits first, so the mask matches
+//   that of the narrowed photo.
+//
+// Each test prints a line `AUTOMASKDOC|{json}`.
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
@@ -48,7 +59,8 @@ void _say(Map<String, Object?> m) {
   print('AUTOMASKDOC|${jsonEncode(m)}');
 }
 
-/// 三行合成的边（每行 360 px 高）：阶跃（暗 60 / 亮 190）、60 px 宽的渐变、左边带纹理；边在 [edgeX]
+/// Three rows of synthetic edges, 360 px high each: a step (dark 60 / bright 190), a gradient 60 px
+/// wide, and one with texture on the left. The edge is at [edgeX].
 Uint8List _rows(int edgeX, int w, int h) {
   final rnd = math.Random(7);
   final src = Uint8List(w * h * 4);
@@ -104,7 +116,7 @@ void main() {
     strokes: [
       strokeOf('s1', const [Vec2(cx - 200, cy - 40), Vec2(cx - 30, cy - 80), Vec2(cx + 150, cy - 20)], radius: 42, hardness: 0.5),
       strokeOf('s2', const [Vec2(cx - 80, cy + 20), Vec2(cx - 80, cy - 70)], radius: 12, mode: StrokeMode.erase),
-      // 画到层外：层外的点取边上的纹素
+      // Reaches outside the layer, where points take the edge texel.
       strokeOf('s4', const [Vec2(kW - 70, kH - 60), Vec2(kW + 30, kH + 10)], radius: 26, hardness: 0.6, flow: 0.4),
       if (more) strokeOf('s3', const [Vec2(cx + 40, cy + 100), Vec2(cx + 200, cy + 130)], radius: 28, hardness: 0.8),
     ],
@@ -149,7 +161,7 @@ void main() {
       ),
     ],
   );
-  // 压在 s1 的第二段上，离它的点都远
+  // Covers the second segment of s1, far from its points.
   final cloneOnBrush = cloneAt(const Vec2(cx + 60, cy - 60), const Vec2(cx + 110, cy - 30));
   const geo = DocumentGeometry(
     orient: OrientGeometry(quarterTurns: 1, straighten: 3),
@@ -262,13 +274,13 @@ void main() {
         }
       }
     }
-    // 整图（适应窗口的基层那条路）同样
+    // Same for the whole image, the path of the base in the fit view.
     for (final (step, d) in steps) {
       final (warm, _) = await whole(d, DocPurpose.viewport, 1, ex: ex);
       final (cold, _) = await whole(d, DocPurpose.viewport, 1);
       expect(warm, cold, reason: '整图 $step：带缓存与冷渲染不同');
     }
-    // 拖动途中的请求（降噪的做法不同）也一样
+    // Same for a transient request, which denoises differently.
     final d = docOf([brush(more: true), plain], develop: const DevelopParams(exposure: 0.2, denoiseLuma: 40));
     Future<Uint8List> transient(DocRenderExecutor e) async {
       final r = await e.render(
@@ -353,7 +365,7 @@ void main() {
   }, timeout: const Timeout(Duration(minutes: 10)));
 
   test('④ 只有涂抹的组件：门只会把蒙版变小；只有擦除的组件（覆盖率为空）≡ 没有这个组件', () async {
-    // 擦除的笔画也过门（擦得少），所以只拿涂抹的笔画比
+    // Erase strokes pass the gate too and then erase less, so compare painting strokes only.
     BrushComponent paints(EdgeRefine? r) => BrushComponent(
       id: const NodeId('c_gate'),
       strokes: [for (final s in brush().strokes) if (s.mode == StrokeMode.paint) s],
@@ -385,7 +397,8 @@ void main() {
   test('⑤ 修饰改了规范层：蒙版只在规范层变了的像素、参照色变了的那几段上变；远处的修饰不让覆盖率重算', () async {
     final base = docOf([brush()]);
     final near = docOf([brush()], retouch: cloneOnBrush);
-    // 盖住 s1 中间那个点：它两边的两段的参照色跟着变
+    // Covers the middle point of s1, which changes the reference colors of the segments on both
+    // sides.
     final onPoint = docOf(
       [brush()],
       retouch: cloneAt(const Vec2(cx - 36, cy - 82), const Vec2(cx - 24, cy - 78), offset: const Vec2(60, 170), radius: 14),
@@ -399,7 +412,7 @@ void main() {
     final (m2, _) = await whole(far, DocPurpose.maskView, 0);
     final (m3, _) = await whole(onPoint, DocPurpose.maskView, 0);
 
-    /// [m] 与 m0 不同的像素：在 [box] 里的、在外面的
+    /// Number of pixels of [m] that differ from m0, inside and outside [box].
     (int, int) changed(Uint8List m, TileRect box) {
       var inside = 0, outside = 0;
       for (var i = 0; i < m0.length; i += 4) {
@@ -414,11 +427,12 @@ void main() {
       return (inside, outside);
     }
 
-    // 仿制写的范围：笔画的外包外扩半径和抗锯齿边
+    // Area the clone writes: the bounds of its stroke, expanded by the radius and the antialiased
+    // edge.
     const reach = 20 + 2;
     final nearBox = TileRect((cx + 60).floor() - reach, (cy - 60).floor() - reach, (cx + 110).ceil() + reach, (cy - 30).ceil() + reach);
     final (nearIn, nearOut) = changed(m1, nearBox);
-    // s1 画到的范围：点的外包外扩半径和抗锯齿边
+    // Area s1 paints: the bounds of its points, expanded by the radius and the antialiased edge.
     const r1 = 42 + 2;
     final s1Box = TileRect((cx - 200).floor() - r1, (cy - 80).floor() - r1, (cx + 150).ceil() + r1, (cy - 20).ceil() + r1);
     final pointBox = TileRect((cx - 36).floor() - 16, (cy - 82).floor() - 16, (cx - 24).ceil() + 16, (cy - 78).ceil() + 16);
@@ -439,7 +453,8 @@ void main() {
     expect(pointAway, greaterThan(0), reason: '参照色变了：仿制没写到的像素上，那两段的门也跟着变');
     expect(m2, m0, reason: '离画笔很远的一笔仿制不该改变蒙版');
 
-    // 带缓存：远处的仿制不让组件覆盖率重算；压在画笔上的那一笔只让碰到它的 tile 重算（要重新光栅化）
+    // With the cache: a distant clone does not recompute the component's coverage. A clone on the
+    // brush recomputes only the tiles it touches, which are rasterized again.
     final ex = DocRenderExecutor(shaders, cache: TileCache());
     await tiles(ex, base, DocPurpose.viewport, 0);
     final layer = DocRenderExecutor.outputLayer(base, DocPurpose.viewport, 0);
@@ -470,7 +485,7 @@ void main() {
       }
     }
     expect(own, greaterThan(0));
-    // 强度不读：键不变
+    // The strength is not used, so the keys stay the same.
     final c = docOf([brush(refine: const EdgeRefine(tolerance: 0.15, edgeStrength: 0.2)), plain], others: [second()]);
     final kc = ex.debugKeys(req(c, DocPurpose.viewport, 0));
     for (final name in ka.keys) {
@@ -483,7 +498,7 @@ void main() {
     final warm = await tiles(ex, b, DocPurpose.viewport, 0);
     expect((ex.debugNodeRuns[DocNodeKind.geometryWarp] ?? 0) - (before[DocNodeKind.geometryWarp] ?? 0), 0, reason: '图像的 warp 结果应当命中');
     _say({'t': 'tolerance', 'keysChanged': own, 'strokesRedrawn': ex.debugStrokesDrawn - drawn});
-    // 重画的只有 c_gate 的三笔（一块区域）
+    // Only the three strokes of c_gate are drawn again, for one region.
     expect(ex.debugStrokesDrawn - drawn, inInclusiveRange(1, 3));
     final cold = await tiles(DocRenderExecutor(shaders), b, DocPurpose.viewport, 0);
     for (final id in cold.keys) {
@@ -589,7 +604,8 @@ void main() {
       }
       final reads = ex.debugRefLevelReads, points = ex.debugRefPoints;
       for (final develop in develops) {
-        // 画面、蒙版、覆盖率不走缓存，只留下参照色取的那一层
+        // Keep only the layer of the reference colors: picture, mask and coverage must not come
+        // from the cache.
         CacheKind.values.forEach(ex.cache!.clearKind);
         await whole(docOf([stroke()], develop: develop), DocPurpose.viewport, 1, ex: ex);
       }
@@ -643,7 +659,8 @@ void main() {
           final wide = onWide(d), narrow = d.copyWith(source: plainInfo);
           final (a, w) = await whole(wide, DocPurpose.maskView, 0, from: from);
           expect(a.any((v) => v > 0 && v < 255), isTrue);
-          // 修饰、降噪出来的规范层，普通照片每一步都取整到 8 位，宽照片只在最后收一次
+          // With retouch or denoise, a standard photo rounds to 8 bits at every step on the way to
+          // the canonical layer, a wide-range photo only once at the end.
           if (d.retouch.isEmpty) {
             final (b, _) = await whole(narrow, DocPurpose.maskView, 0, from: plainFrom);
             expect(a, b, reason: '$name ×$gain：蒙版与收成 8 位的照片的不同');

@@ -1,21 +1,26 @@
-// 渲染缓存的随机测试（阶段 6 子步骤 g）：对一份文档做随机的编辑序列，每一步都断言
-// **带缓存的渲染 ≡ 不带缓存的冷渲染（逐位）**。键算错一处就是「显示旧的内容」，最难靠看发现，所以用这个兜。
+// Random test of the render cache. Runs a random sequence of edits on a document and checks after
+// every step that **the render with the cache matches the cold render bit for bit**. A wrong key
+// shows outdated content, which is hard to notice by eye.
 //
-// 每一步随机做一件事：
-//   调色（曝光 / 对比 / 高光 / 阴影 / 白 / 黑 / 饱和 / 自然饱和 / 色温 / 色调 / HSL / 曲线 / 颗粒）、降噪、锐化；
-//   局部画笔：画一笔、擦掉一笔、改最后一笔；局部调整：新建（画笔 / 线性 / 径向 / 明亮度范围 / 栅格）、删除、
-//   改数量 / 反相 / 参数 / 开关、改组件的运算 / 不透明度 / 开关、拖渐变的手柄；
-//   修饰：加仿制 / 修复 / 污点修复（含还没有源点的）/ 历史画笔、删一笔、改偏移、层的不透明度和开关、存快照；
-//   几何：裁剪、拉直、旋转 90°、翻转、透视、镜头（畸变 / 色差 / 暗角）；
-//   撤销 / 重做（回到历史里的任何一份文档）；缩放（换 LOD）、平移（换可见的 tile）；
-//   实时的一笔（阶段 7b）：在可见的 tile 上开实时会话（目标的图随机地给 / 不给），随机分帧，随机提交 / 放弃——
-//   提交时会话按提交后的文档的键往缓存里放的东西，由下面的比较兜着。
-// 然后用同一个带缓存的执行器（缓存跨步骤留着）渲染当前可见的 tile，隔几步再渲染一次整图预览、一次蒙版显示
-// （它们与 tile 共用同一个缓存），与新的、不带缓存的执行器逐位比较。
+// Each step does one of these at random:
+// - Develop, denoise, sharpen.
+// - Local brush: add a stroke, erase, change the last stroke. Local adjustments: add, delete,
+//   change their settings and components, drag gradient handles.
+// - Retouch: add clone / heal / spot heal (with and without a source) / history brush, delete a
+//   stroke, change its offset, change a layer, store a snapshot.
+// - Geometry: crop, straighten, rotate by 90°, flip, perspective, lens.
+// - Undo / redo to any document in the history, zoom (another LOD), pan (other visible tiles).
+// - A live stroke: opens a session on the visible tiles, with or without images, in random frames,
+//   then commits or cancels. The comparison below also covers what the session puts into the cache.
 //
-// 种子固定（失败时报种子、第几步、做了什么，能原样重放）。有的种子把缓存的预算设得很小（不断淘汰），
-// 有的模拟 Android 的内存下限（缓存不让变大 / 被清空）。
-// 步数：RANDOM_STEPS（默认 90）× 4 个种子；主机、Windows GPU、手机（设备套件的 cache 组）都跑。
+// Then one executor, whose cache lives through all steps, renders the visible tiles, and every few
+// steps also the whole preview and a mask view. All are compared bit for bit with a new executor
+// without a cache.
+//
+// Seeds are fixed; a failure prints seed, step and edits, so it can be replayed. Some seeds have a
+// very small budget (constant eviction), some simulate the memory floor on Android, where the cache
+// may not grow or is cleared. RANDOM_STEPS sets the number of steps (default 90) for each of 4
+// seeds. Also in the cache group of the device suite.
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
@@ -88,7 +93,8 @@ void main() {
     );
   }
 
-  /// [start]，第一个画笔组件的笔画前面垫 40 笔短的：改一笔时它前面、后面都有碰得到它的笔画
+  /// [start] with 40 short strokes before those of the first brush component, so that a changed
+  /// stroke has strokes before and after it that touch it.
   EditDocument crowded() {
     final rnd = math.Random(1), d = start();
     final l = d.locals.firstWhere((l) => l.components.any((c) => c is BrushComponent));
@@ -103,8 +109,9 @@ void main() {
     return d.updateLocal(l.id, (l) => l.updateComponent(b.id, (_) => b.copyWith(strokes: [...more, ...b.strokes])));
   }
 
-  /// [make]：这个种子用的缓存；[memory]：每一步之后系统的「可用内存」（模拟 Android 的硬下限）
-  /// [gated]：起始文档的画笔组件带自动蒙版的参数
+  /// Runs a random session with the cache from [make]. [memory] gives the available memory of the
+  /// system after every step, to simulate the hard floor on Android. [gated] adds Auto Mask
+  /// parameters to the brush component of the first document.
   Future<void> session(
     int seed, {
     required TileCache Function(RandomEditSession s, int? Function() avail) make,
@@ -163,7 +170,8 @@ void main() {
       }
     }
 
-    /// 实时的一笔：返回 false = 这份文档没有画笔组件，没有做
+    /// Paints a live stroke. Returns false when the document has no brush component and nothing was
+    /// done.
     Future<bool> liveStroke() async {
       final at = s.brushTarget();
       if (at == null) return false;
@@ -171,7 +179,8 @@ void main() {
       final ids = s.visible();
       final layer = DocRenderExecutor.outputLayer(s.doc, DocPurpose.viewport, s.lod);
       final req = DocRenderRequest(document: s.doc, purpose: DocPurpose.viewport, source: source, outputLod: s.lod);
-      // 目标上现在的图：都给 / 给一半 / 都不给（没有图的目标由会话整块画出来）
+      // Images of the targets: all, half or none. The session draws targets without an image as a
+      // whole.
       final images = <TileId, ui.Image>{};
       final give = s.rnd.nextInt(3);
       if (give < 2) await ex.renderTiles(req, ids, (id, img) => images[id] = img);
@@ -211,7 +220,8 @@ void main() {
 
     for (var i = 0; i <= _steps; i++) {
       if (i > 0 && !(s.rnd.nextInt(6) == 0 && await liveStroke())) s.step();
-      // 模拟内存：偶尔掉到「不让变大」「清空」以下，再恢复
+      // Simulated memory: now and then below the limits where the cache may not grow or is cleared,
+      // then back up.
       avail = switch (s.rnd.nextInt(12)) {
         0 => 1800 << 20,
         1 => 1200 << 20,
@@ -220,9 +230,9 @@ void main() {
       cache.debugForgetMemoryReading();
 
       final ids = s.visible();
-      // 拖动途中的渲染（transient）与正式的渲染像素可以不同（带降噪时前者在这一层上直接降噪，后者从全尺寸的
-      // 结果缩小而来）：冷渲染要用同一个请求
-      // 连着改同一笔的那几步：拖动途中的和正式的交替
+      // Transient and final renders may differ (with denoise, the first denoises on the level
+      // itself and the second downsamples from full size), so the cold render uses the same
+      // request. Steps that keep changing the same stroke alternate between the two.
       final dragging = s.strokeEditsLeft > 0 ? s.strokeEditsLeft.isOdd : s.rnd.nextInt(5) == 0;
       final a = await tiles(ex, ids, transient: dragging);
       final b = await tiles(plain, ids, transient: dragging);
@@ -238,7 +248,8 @@ void main() {
         await whole(i, DocPurpose.viewport, lod: 1 + s.rnd.nextInt(2));
       }
       if (i % 5 == 0) {
-        // 蒙版显示：图里有蒙版的局部调整（刚新建、还没生效的也能看）
+        // Mask view: local adjustments with a mask in the graph, including new ones without an
+        // effect yet.
         final shown = [
           for (final l in s.editableLocals)
             if (DocGraphBuilder.build(s.doc, maskLocal: l.id).maskEnd.containsKey(l.id)) l.id,
@@ -262,9 +273,9 @@ void main() {
       await session(
         seed,
         make: (s, avail) => switch (seed % 4) {
-          // 预算很小：一次渲染里不断淘汰
+          // A very small budget: constant eviction during a render.
           2 => TileCache(budgetBytes: 600 << 10, availableMemory: () => null),
-          // Android 的内存下限：可用内存忽高忽低
+          // Memory floor on Android: the available memory goes up and down.
           3 => TileCache(
             budgetBytes: 64 << 20,
             stopBelowBytes: TileCache.androidStopBelowBytes,
@@ -306,8 +317,9 @@ void main() {
     }, timeout: const Timeout(Duration(minutes: 30)));
   }
 
-  // 恢复历史画面：新建 / 删掉、换快照、改当前的调色、往它的画笔里加一笔、快照里一笔污点修复写回、撤销重做，
-  // 拖动途中和正式的渲染交替——每一步带缓存的渲染（tile 和整层）≡ 冷渲染
+  // History restore: add / delete it, use another snapshot, change the current develop, add a
+  // stroke to its brush, write back a spot heal in the snapshot, undo / redo, with transient and
+  // final renders alternating. After every step cached matches cold, for tiles and the whole layer.
   group('恢复历史画面', () {
     const hr = NodeId('l_hr'), spotId = NodeId('s_hr_spot');
 
@@ -325,7 +337,9 @@ void main() {
       return d.copyWith(snapshots: {...d.snapshots, id: snap.withRetouch(retouch)});
     }
 
-    // [cells]：快照的画面按小格子算（子图的矩形比当前文档的小，键相同的检查点从当前文档的条目裁）
+    // With cells, the snapshot picture is computed in small cells: rectangles of the subgraph are
+    // smaller than those of the current document, and checkpoints with equal keys are cut from its
+    // entries.
     for (final (seed, cells) in [(1, false), (2, false), (3, false), (4, true), (5, true)]) {
       test('随机编辑序列（种子 $seed${cells ? '，快照的画面按格子算' : ''}）：带缓存的渲染 ≡ 冷渲染', () async {
         if (cells) {
@@ -350,21 +364,21 @@ void main() {
           EditDocument mapHr(LocalAdjustment Function(LocalAdjustment l) f) =>
               d.copyWith(locals: [for (final l in d.locals) l.id == hr ? f(l) : l]);
           switch (op) {
-            case 0: // 删掉 / 放回（排在中间）
+            case 0: // Delete / put back (in the middle).
               if (i >= 0) {
                 removed.add(d.locals[i]);
                 d = d.copyWith(locals: [...d.locals]..removeAt(i));
               } else if (removed.isNotEmpty) {
                 d = d.copyWith(locals: [...d.locals]..insert(1, removed.removeLast()));
               }
-            case 1: // 换快照
+            case 1: // Use another snapshot.
               if (i >= 0) {
                 final cur = (d.locals[i].effect as HistoryRestoreEffect).snapshotId.value;
                 d = mapHr((l) => l.copyWith(effect: HistoryRestoreEffect(NodeId(cur == 'h_r1' ? 'h_r0' : 'h_r1'))));
               }
-            case 2: // 改当前的调色
+            case 2: // Change the current develop.
               d = d.copyWith(develop: d.develop.copyWith(exposure: rnd.nextDouble() * 2 - 1));
-            case 3: // 往它的画笔里加一笔
+            case 3: // Add a stroke to its brush.
               if (i >= 0) {
                 final p = Vec2(rnd.nextDouble() * _w, rnd.nextDouble() * _h);
                 final stroke = strokeOf('s_hr_x${strokes++}', [p, p + const Vec2(40, 25)], radius: 20 + rnd.nextDouble() * 30);
@@ -373,12 +387,12 @@ void main() {
                   return l.copyWith(components: [b.copyWith(strokes: [...b.strokes, stroke]), ...l.components.skip(1)]);
                 });
               }
-            case 4: // 快照里那一笔污点修复写回（只有第一次有东西可写）
+            case 4: // Write back the spot heal in the snapshot (only the first time has something to write).
               d = d.withSpotHealOffset(spotId, const Vec2(60, -30));
-            case 5: // 撤销
+            case 5: // Undo.
               if (at > 0) at--;
               d = history[at];
-            case 6: // 重做
+            case 6: // Redo.
               if (at < history.length - 1) at++;
               d = history[at];
           }
@@ -422,19 +436,24 @@ void main() {
     }
   });
 
-  // ── 影响像素、却不在键里的请求属性（阶段 6 审查的收尾，第 4 项）──
+  // ---- Request properties that affect pixels but are not in the keys ----
   //
-  // 规则：任何影响像素的请求属性，要么进键，要么由父请求传给子请求。这里是三种把它试出来的序列，
-  // 每一步都与「同样的请求、不带缓存」逐位比较：
-  //   ① 历史画笔引用的快照带降噪、当前文档不带：拖动途中（transient，在这一层上直接降噪）和正式的渲染
-  //      （全尺寸上降噪再缩小）交替，按 tile 和整层都画；同一个请求下 tile ≡ 整层；
-  //   ② 先在没有全尺寸像素时渲染，再把像素挂到同一张图上：与「一开始就有像素」的冷渲染相同；
-  //   ③ 拖动途中的渲染、`prewarmIntermediates`（按拖动途中的请求算、按普通条目存）之后接正式的渲染。
+  // A request property that affects pixels must either enter the key or be passed on from a request
+  // to its child requests. These sequences check it, comparing every step bit for bit with the same
+  // request without a cache:
+  // - A history brush refers to a snapshot with denoise that the current document lacks: transient
+  //   renders (denoise on the level itself) and final ones (full size, then downsample) alternate,
+  //   as tiles and whole layer, and tiles match the whole layer for the same request.
+  // - Render without full-size pixels first, then attach them to the same image: matches a cold
+  //   render that had them from the start.
+  // - A final render after a transient one and after `prewarmIntermediates`, which computes like a
+  //   transient request and stores normal entries.
   group('请求的属性与缓存', () {
     const lod = 1;
     final info = sourceOf(_w, _h);
 
-    /// 每次调用都是新的对象（污点修复选源的备忘按笔画对象记：冷渲染要用另一份文档才是真的冷）
+    /// Every call creates new objects. The choice of a spot heal source is memoized per stroke
+    /// object, so a really cold render needs another document.
     RetouchStroke clone() => RetouchStroke(
       stroke: strokeOf('s_c', [const Vec2(120, 90), const Vec2(200, 130)], radius: 30),
       toolId: 'clone',
@@ -442,7 +461,7 @@ void main() {
       data: const OffsetToolData(Vec2(90, 40)),
     );
 
-    /// 历史画笔引用的快照带降噪，当前文档不带
+    /// A history brush refers to a snapshot with denoise that the current document lacks.
     EditDocument histDoc() => EditDocument(
       source: info,
       develop: const DevelopParams(exposure: 0.3),
@@ -472,7 +491,7 @@ void main() {
       },
     );
 
-    /// 当前文档带降噪，有修饰和局部调整
+    /// The current document has denoise, retouch and a local adjustment.
     EditDocument denoiseDoc() => EditDocument(
       source: info,
       develop: const DevelopParams(exposure: 0.2, denoiseLuma: 60, denoiseColor: 40),
@@ -484,7 +503,8 @@ void main() {
       locals: sampleDocs(_w, _h)['locals']!.locals,
     );
 
-    /// 还没有源点的污点修复（半径小：在全尺寸上搜索），几笔分散在画面上
+    /// Spot heals without a source yet (small radius, searched at full size), spread over the
+    /// picture.
     EditDocument spotDoc() => EditDocument(
       source: info,
       retouch: RetouchStack(
@@ -505,7 +525,7 @@ void main() {
       ),
     );
 
-    /// 要重采样的文档（读细一层的规范层）
+    /// A document that needs resampling and reads a finer canonical level.
     EditDocument straightenDoc() => EditDocument(
       source: info,
       develop: const DevelopParams(exposure: 0.2),
@@ -548,7 +568,7 @@ void main() {
       }
     }
 
-    /// tile 与整层渲染 [whole] 在各自的位置上逐位相同
+    /// Checks that the tiles match their part of the whole-layer render [whole] bit for bit.
     void tilesMatchWhole(Map<TileId, Uint8List> t, Uint8List whole, DocRenderRequest r, String what) {
       final layer = DocRenderExecutor.outputLayer(r.document, DocPurpose.viewport, r.outputLod!);
       final lw = layer.bounds.width;
@@ -564,8 +584,10 @@ void main() {
       }
     }
 
-    /// 同一个带缓存的执行器 [ex] 上按 [steps] 的顺序渲染（每一步：是不是拖动途中、按 tile 还是整层），
-    /// 每一步与不带缓存的同一个请求比；[cold] 给冷渲染用的文档（默认同一份）
+    /// Renders [steps] in order with one cached executor [ex] (each step: transient or not, tiles
+    /// or whole layer) and compares each with the same request without a cache.
+    ///
+    /// [cold] gives the document for the cold render, by default the same one.
     Future<void> sequence(
       String what,
       DocRenderExecutor ex,
@@ -595,11 +617,12 @@ void main() {
 
     test('① 历史画笔引用带降噪的快照、当前文档不带降噪：拖动途中和正式的渲染交替，带缓存 ≡ 冷渲染；tile ≡ 整层', () async {
       final d = histDoc();
-      // 快照的降噪在这一层上确实有两种做法（不然量不到东西）
+      // The two ways to denoise the snapshot do differ at this level, otherwise this measures
+      // nothing.
       final a = await wholeOf(DocRenderExecutor(shaders), req(d, source, lod));
       final b = await wholeOf(DocRenderExecutor(shaders), req(d, source, lod, transient: true));
       expect(listEquals(a, b), isFalse, reason: '历史画笔恢复的内容：全尺寸上降噪再缩小 ≠ 在这一层上直接降噪');
-      // 同一个请求下，按 tile 画与整层画相同
+      // For the same request, tiles match the whole layer.
       for (final transient in [false, true]) {
         final r = req(d, source, lod, transient: transient);
         tilesMatchWhole(
@@ -622,7 +645,8 @@ void main() {
     });
 
     test('② 先在没有全尺寸像素时渲染，再把像素挂到同一张图上：≡ 一开始就有像素的冷渲染', () async {
-      // RAW 的样子：界面上拿着的是金字塔的第 1 层，全尺寸的像素在内存里（这里先不挂）
+      // Like a RAW: the UI holds level 1 of the pyramid and the full-size pixels are in memory (not
+      // attached yet).
       final px = await sourcePixelsOf(image);
       final level = await pyramidLevelFromPixels(shaders, px, 1);
       SourcePixels.attach(level, null);
@@ -639,7 +663,8 @@ void main() {
         ('还没有源点的污点修复', spotDoc),
         ('要重采样的文档', straightenDoc),
       ];
-      // 每份文档一个缓存、一个执行器，先在没有像素时把各种请求都画一遍
+      // A cache and an executor for every document, which first draw all kinds of requests without
+      // the pixels.
       final sessions = <(String, EditDocument, EditDocument Function(), DocRenderExecutor)>[];
       const steps = [(f, f), (f, t), (t, f), (t, t)];
       for (final (name, make) in docs) {
@@ -651,7 +676,8 @@ void main() {
         }
         sessions.add((name, d, make, ex));
       }
-      // 像素到了：挂在同一张图上（源图身份不变，缓存不清）
+      // The pixels arrive and are attached to the same image; the identity of the source stays and
+      // the cache is not cleared.
       SourcePixels.attach(level, px);
       expect(src.pixels, isNotNull);
       for (final (name, d, make, ex) in sessions) {
@@ -670,14 +696,14 @@ void main() {
         ('要重采样的文档', straightenDoc),
       ]) {
         final d = make();
-        // 备料：按拖动途中的请求算，按普通条目存
+        // Prepare intermediates: computed like a transient request and stored as normal entries.
         final ex = DocRenderExecutor(shaders, cache: newCache());
         final r = req(d, source, lod, transient: true);
         final layer = DocRenderExecutor.outputLayer(d, DocPurpose.viewport, lod);
         final warmed = await ex.prewarmIntermediates(r, layer.tiles);
         expect(warmed.rendered, greaterThan(0), reason: name);
         await sequence('$name，备料之后', ex, d, source, [(f, f), (t, f), (f, t), (t, t)], cold: make);
-        // 拖动途中的整层 / tile 在前
+        // Transient whole layer / tiles first.
         await sequence(
           '$name，拖动在前',
           DocRenderExecutor(shaders, cache: newCache()),
@@ -700,7 +726,8 @@ void main() {
         ('要重采样的文档', () => straightenDoc().copyWith(locals: locals)),
       ];
 
-      /// 在 [ex] 上对 [d] 开实时会话（[r] 的属性），画一笔（中途调 [midway]）、松手。返回提交后的文档
+      /// Opens a live session for [d] on [ex] with the properties of [r], paints a stroke (calling
+      /// [midway] on the way) and releases it. Returns the committed document.
       Future<EditDocument> paint(
         DocRenderExecutor ex,
         EditDocument d,
@@ -735,11 +762,12 @@ void main() {
         }
       }
 
-      // 这里看的是晋升的键：每一帧都出真实结果（没备好时在 update 里等）
+      // This is about the promoted keys, so every frame gives a real result and update waits for
+      // what is not ready.
       LiveSession.debugWaitForCoverage = true;
       addTearDown(() => LiveSession.debugWaitForCoverage = false);
 
-      // ⓐ 像素在涂抹中途才挂上（RAW：界面上拿着金字塔的第 1 层）
+      // Pixels are attached while painting (RAW: the UI holds level 1 of the pyramid).
       final px = await sourcePixelsOf(image);
       final level = await pyramidLevelFromPixels(shaders, px, 1);
       addTearDown(() {
@@ -752,7 +780,8 @@ void main() {
         SourcePixels.attach(level, null);
         final d = make();
         final ex = DocRenderExecutor(shaders, cache: newCache());
-        // 落笔前的文档在没有像素时各种请求都画过（检查点在缓存里）
+        // The document before the stroke was drawn with all kinds of requests without pixels, so
+        // its checkpoints are cached.
         await sequence('$name，没有像素', ex, d, src, steps, cold: make);
         final committed = await paint(ex, d, req(d, src, lod), 81, midway: () => SourcePixels.attach(level, px));
         expect(src.pixels, isNotNull);
@@ -761,13 +790,15 @@ void main() {
         }
       }
 
-      // ⓑ 拖动途中的请求开的会话（全尺寸的标准图：两种降噪的做法像素不同）
+      // Session opened from a transient request, with a full-size standard photo, where the two
+      // ways of denoising give different pixels.
       for (final (name, make) in docs) {
         final d = make();
         final ex = DocRenderExecutor(shaders, cache: newCache());
         final committed = await paint(ex, d, req(d, source, lod, transient: true), 82);
         await sequence('$name，拖动途中开的会话，松手之后', ex, committed, source, steps);
-        // 反过来：正式的请求开的会话，之后拖动途中的请求不能拿到它的像素
+        // The other way round: after a session from a final request, transient requests must not
+        // get its pixels.
         final ex2 = DocRenderExecutor(shaders, cache: newCache());
         final committed2 = await paint(ex2, d, req(d, source, lod), 83);
         await sequence('$name，正式的请求开的会话，松手之后', ex2, committed2, source, [(t, f), (t, t), (f, f), (f, t)]);
@@ -775,9 +806,10 @@ void main() {
     }, timeout: const Timeout(Duration(minutes: 10)));
 
     test('⑤ 一次渲染进行到一半全尺寸的像素才挂上：这一次的键和像素都按没有像素；之后有像素的渲染 ≡ 冷渲染', () async {
-      // 「有没有像素」在一次请求里只读一次：键（规范层、源图的层级、历史快照的子渲染）和像素出自同一个时刻。
-      // 途中再去问源图的话，这一次按没有像素算出来的层级（把缩小图放大）会存在「有像素」的键下面，之后有像素的
-      // 渲染命中它，画面一直是放大的那一张
+      // A request reads only once whether there are pixels, so its keys (canonical layer, source
+      // levels, child renders of snapshots) and its pixels belong to the same moment. Asking the
+      // source again midway would store a level enlarged from the small image under the key with
+      // pixels, and later renders would keep hitting it.
       final px = await sourcePixelsOf(image);
       final level = await pyramidLevelFromPixels(shaders, px, 1);
       SourcePixels.attach(level, null);
@@ -799,11 +831,12 @@ void main() {
             final what = '$name，${whole ? '整层' : 'tile'}，LOD $k';
             SourcePixels.attach(level, null);
             final d = make();
-            // 参照：没有像素时的冷渲染
+            // Reference: cold render without pixels.
             final coldWhole = whole ? await wholeOf(DocRenderExecutor(shaders), req(make(), src, k)) : null;
             final coldTiles = whole ? null : await tilesOf(DocRenderExecutor(shaders), req(make(), src, k));
             final ex = DocRenderExecutor(shaders, cache: newCache());
-            // 这一次渲染的第一个检查点上像素挂上：它的执行状态是按没有像素建的
+            // Attach the pixels at the first checkpoint of this render, whose execution was created
+            // without them.
             var attached = false;
             DocRenderExecutor.debugStepDelay = () async {
               if (attached) return;
@@ -825,7 +858,8 @@ void main() {
             } else {
               sameTiles(gotTiles!, coldTiles!, '$what：途中挂上像素的那一次与没有像素的冷渲染');
             }
-            // 之后（像素在了）：同一个缓存上各种请求都 ≡ 一开始就有像素的冷渲染
+            // Later, with the pixels there: all kinds of requests on the same cache match a cold
+            // render that had them from the start.
             for (final k2 in [k, if (k != 1) 1]) {
               await sequence('$what，之后 LOD $k2', ex, d, src, [(f, whole), (f, !whole), (t, f), (t, t)], cold: make, k: k2);
             }

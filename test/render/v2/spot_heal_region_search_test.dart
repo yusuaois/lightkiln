@@ -1,14 +1,18 @@
-// 污点修复的搜索只渲染笔画周围、打分进 isolate（阶段 7c）：选到的源点与原来（整层渲染 + 整幅打分）逐个相同。
+// Spot heal search renders only the area around the stroke and scores in an isolate. It must choose
+// the same source as rendering the whole layer and scoring the full image.
 //
-// ① 打分函数：只给搜索读的那一块，与给整幅选到的偏移相同；与原来的打分函数（`helpers/spot_heal_search_head.dart`，
-//    改之前的实现原样留着）在同一批图上选到的偏移逐个相同；
-// ② 执行器：搜索读回来的那一块像素 ≡ 原来那条路（这一笔下面的文档整层渲染、不带缓存）在同一个 frame 上同一块的
-//    像素，逐字节；选到的偏移 ≡ 原来那条路的。一批文档：半径小（frame 是全尺寸）、半径大（frame 不是金字塔的
-//    某一层；比手里的图细、比它粗各一种）、笔画在图中间 / 贴边 / 在角上、点一下 / 一条折线、下面已有修饰笔画
-//    （仿制、修复，源在别处）、带降噪；源图是一整张图、或者像 RAW 那样全尺寸的像素 + 缩小的一层；
-// ③ 带缓存再搜一次：同一个偏移（缓存里是上一次留下的源图区域、补丁）；
-// ④ 处处相等的平坦图上各候选同分：取先遇到的（文档注释里写的规则）。原来的实现在这种图上选哪一个由整幅求和的
-//    舍入决定，这里只钉新的行为。
+// - Scoring: with only the area that the search reads, the offset is the same as with the full
+//   image, and the same as with the earlier scoring function kept in
+//   `helpers/spot_heal_search_head.dart`.
+// - Executor: the pixels read back match, byte for byte, the same area of a whole-layer render of
+//   the document below the stroke (same frame, no cache), and so does the offset. The documents
+//   cover small radii (full-size frame), large radii (a frame that is not a pyramid level, finer or
+//   coarser than the image at hand), strokes in the middle, at edges and in corners, taps and
+//   polylines, existing retouch below, denoise, and both kinds of source (one image, or full-size
+//   pixels + a reduced level like a RAW).
+// - Searching again with the cache (source regions and patches of the last search) gives the same
+//   offset.
+// - On a flat image all candidates have the same score and the first one wins, as documented.
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
@@ -50,7 +54,8 @@ RetouchStroke _spot(String id, List<Vec2> pts, double radius) => RetouchStroke(
   data: SpotHealData.pending,
 );
 
-/// 已有的修饰笔画：仿制、修复各两笔，一笔在图中间、一笔的源在很远的地方
+/// Existing retouch strokes: two clone and two heal strokes, one in the middle of the image and one
+/// with a distant source.
 List<RetouchItem> _others() => [
   RetouchStroke(
     stroke: strokeOf('o_clone', const [Vec2(700, 560), Vec2(820, 600), Vec2(900, 640)], radius: 26, hardness: 0.7),
@@ -139,7 +144,7 @@ void main() {
   });
 
   group('② 执行器：读回来的那一块 ≡ 整层渲染的同一块，选到的偏移 ≡ 原来那条路', () {
-    // (名字, 这一笔, 下面有没有别的修饰, 降噪)
+    // (name, stroke, other retouch below, denoise)
     final cases = <(String, RetouchStroke, bool, bool)>[
       ('半径 6（frame 全尺寸），图中间，点一下', _spot('s', const [Vec2(800, 600)], 6), false, false),
       ('半径 7.9，折线，下面有仿制 / 修复', _spot('s', const [Vec2(760, 590), Vec2(800, 610), Vec2(850, 600)], 7.9), true, false),
@@ -158,7 +163,8 @@ void main() {
           final source = raw ? CanonicalSource(level, doc.source) : CanonicalSource(image, doc.source);
           final frame = DocRenderExecutor.spotSearchFrame(doc.source, spot.stroke);
 
-          // 原来那条路：这一笔下面的文档整层渲染（不带缓存）、整幅读回、原来的打分函数
+          // Reference: render the document below the stroke as a whole layer without a cache, read
+          // it all back and use the earlier scoring function.
           final input = DocRenderExecutor.spotSearchInput(doc, spot.id)!;
           final whole = await DocRenderExecutor(shaders).render(
             DocRenderRequest(
@@ -180,7 +186,7 @@ void main() {
             got = px;
             window = win;
           };
-          // 一半的用例在 isolate 里打分，一半就地算：两种应当相同
+          // Half of the cases score in an isolate and half in place; both should agree.
           DocRenderExecutor.spotScoreInIsolate = raw;
           final cache = TileCache(budgetBytes: 512 << 20);
           final ex = DocRenderExecutor(shaders, cache: cache);
@@ -197,7 +203,7 @@ void main() {
           expect(offset, want, reason: '选到的源点与原来那条路不同');
           expect(offset, isNotNull);
 
-          // ③ 带着上一次留下的缓存再搜一次
+          // Search again with the cache of the last search.
           final again = await ex.searchSpotHeal(doc, spot.id, source);
           expect(again, want, reason: '带缓存再搜一次选到的不同');
           cache.clear();
@@ -221,7 +227,7 @@ void main() {
     final win = spotHealSearchWindow(frame, stroke)!;
     final part = searchSpotHealOffset(rgba: _crop(flat, w, win), frame: frame, stroke: stroke, window: win);
     expect(part, whole);
-    // 全部候选的分数都是 0：先遇到的是扫描顺序里第一个合格的（最上面一行里最靠左的）
+    // All scores are 0, so the first candidate in scan order wins: the leftmost one in the top row.
     expect(whole, isNotNull);
     expect(whole!.y, lessThan(0));
     final again = searchSpotHealOffset(rgba: flat, frame: frame, stroke: stroke);

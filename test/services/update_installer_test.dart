@@ -76,7 +76,7 @@ void main() {
       expect(image.readAsStringSync(), 'new!');
       expect(image.statSync().mode & 0x1FF, 0x1ED);
       expect(names(), ['My e4pix.AppImage', 'update']);
-      // 正在跑的还是旧的
+      // The running one is still the old one.
       expect(String.fromCharCodes(running.readSync(9)), 'old');
       running.closeSync();
     });

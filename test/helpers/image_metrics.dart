@@ -1,7 +1,8 @@
-// §3.1.6「预览与导出一致」的度量工具（S8 ③ 校准阈值时写成，阶段 4 / 5b / 6 的一致性测试共用）
+// Metrics for the consistency of preview and export.
 //
-// 约定：输入是 8-bit RGBA（直通 alpha）；比较时去掉 [border] 像素的边框和任一侧 alpha < 255 的像素。
-// ΔE00 按 sRGB（D65）→ CIELAB 计算；亮度 PSNR 用 Rec.709 系数作用在 sRGB 编码值上。
+// Inputs are 8-bit RGBA with straight alpha. Comparisons skip a frame of [border] pixels and every
+// pixel whose alpha is below 255 on either side. ΔE00 goes from sRGB (D65) to CIELAB. Luma PSNR
+// applies the Rec. 709 coefficients to sRGB-encoded values.
 import 'dart:math' as math;
 import 'dart:typed_data';
 
@@ -13,7 +14,7 @@ class Rgba8 {
   int at(int x, int y, int c) => px[(y * w + x) * 4 + c];
   bool opaque(int x, int y) => px[(y * w + x) * 4 + 3] == 255;
 
-  /// 子区域（拷贝）
+  /// Copies a subregion.
   Rgba8 crop(int x0, int y0, int cw, int ch) {
     final out = Uint8List(cw * ch * 4);
     for (var y = 0; y < ch; y++) {
@@ -24,8 +25,10 @@ class Rgba8 {
   }
 }
 
-/// 按整数因子 [f] 盒式降采样（§3.1.6 ③：L0 结果按 2^k 盒式降采样后与 LOD k 比较）。
-/// 尺寸取 floor(w / f)；alpha 也取平均，所以跨过透明像素的块不再是 255，会被比较排除
+/// Box downsampling by the integer factor [f], used to compare an L0 result with LOD k.
+///
+/// The size is floor(w / f). Alpha is averaged too, so a block that touches transparent pixels is
+/// no longer 255 and comparisons skip it.
 Rgba8 boxDownsample(Rgba8 a, int f) {
   if (f == 1) return a;
   final w = a.w ~/ f, h = a.h ~/ f;
@@ -48,7 +51,7 @@ Rgba8 boxDownsample(Rgba8 a, int f) {
   return Rgba8(out, w, h);
 }
 
-/// 面积平均缩放到任意尺寸（预览代理图的缩放比不是 2 的幂时用）
+/// Resizes to any size by area averaging, for preview proxies whose scale is not a power of 2.
 Rgba8 areaResize(Rgba8 a, int w2, int h2) {
   final out = Uint8List(w2 * h2 * 4);
   final sx = a.w / w2, sy = a.h / h2;
@@ -79,7 +82,7 @@ Rgba8 areaResize(Rgba8 a, int w2, int h2) {
   return Rgba8(out, w2, h2);
 }
 
-/// §3.1.6 ②：(|Δ| ≤ 1 的像素占比, 最大 |Δ|)，RGB + alpha 四个通道取最大
+/// Share of pixels with |Δ| ≤ 1 and the largest |Δ|, taking the maximum over RGB and alpha.
 ({double ratio, int maxDelta}) sameLodStats(Rgba8 a, Rgba8 b) {
   _sameSize(a, b);
   var ok = 0, maxD = 0;
@@ -100,7 +103,7 @@ double _luma(Rgba8 a, int x, int y) {
   return 0.2126 * a.px[o] + 0.7152 * a.px[o + 1] + 0.0722 * a.px[o + 2];
 }
 
-/// 亮度 PSNR（dB）；完全相同时返回正无穷
+/// Luma PSNR in dB. Infinity when the images are identical.
 double psnrLuma(Rgba8 a, Rgba8 b, {int border = 2}) {
   _sameSize(a, b);
   var se = 0.0;
@@ -118,7 +121,7 @@ double psnrLuma(Rgba8 a, Rgba8 b, {int border = 2}) {
   return mse == 0 ? double.infinity : 10 * math.log(255 * 255 / mse) / math.ln10;
 }
 
-// ── sRGB → CIELAB（D65）──
+// ---- sRGB → CIELAB (D65) ----
 final Float64List _lin = Float64List.fromList([
   for (var i = 0; i < 256; i++)
     () {
@@ -138,7 +141,7 @@ double _f(double t) => t > 216 / 24389 ? math.pow(t, 1 / 3).toDouble() : (24389 
   return (116 * fy - 16, 500 * (fx - fy), 200 * (fy - fz));
 }
 
-/// CIEDE2000（Sharma, Wu, Dalal 2005），kL = kC = kH = 1
+/// CIEDE2000 (Sharma, Wu, Dalal 2005) with kL = kC = kH = 1.
 double deltaE00(double l1, double a1, double b1, double l2, double a2, double b2) {
   const p25 = 6103515625.0; // 25^7
   final c1 = math.sqrt(a1 * a1 + b1 * b1), c2 = math.sqrt(a2 * a2 + b2 * b2);
@@ -195,7 +198,8 @@ double deltaE00(double l1, double a1, double b1, double l2, double a2, double b2
   return math.sqrt(dl * dl + dc * dc + dh * dh + rt * dc * dh);
 }
 
-/// ΔE00 的均值、p99、最大值（逐像素；[stride] > 1 时每隔 stride 行 / 列取一个像素，大图统计用）
+/// Mean, 99th percentile and maximum of ΔE00 per pixel. With [stride] > 1 only every stride-th row
+/// and column is used, for large images.
 ({double mean, double p99, double max}) deltaE00Stats(Rgba8 a, Rgba8 b, {int border = 2, int stride = 1}) {
   _sameSize(a, b);
   final values = <double>[];
@@ -224,7 +228,7 @@ double deltaE00(double l1, double a1, double b1, double l2, double a2, double b2
   return (mean: mean, p99: values[((values.length - 1) * 0.99).round()], max: values.last);
 }
 
-// ── 相位相关 ──
+// ---- Phase correlation ----
 
 void _fft(Float64List re, Float64List im, {bool inverse = false}) {
   final n = re.length;
@@ -296,8 +300,11 @@ void _fft2(Float64List re, Float64List im, int s, {bool inverse = false}) {
   }
 }
 
-/// 相位相关：[b] 相对 [a] 的平移（像素，亚像素用抛物线插值）。取中心最大的 2 的幂方块
-/// （不超过 [maxSize]），亮度加 Hann 窗
+/// Translation of [b] relative to [a] by phase correlation, in pixels with parabolic subpixel
+/// interpolation.
+///
+/// Uses the luma of the largest centered power-of-two square of at most [maxSize], under a Hann
+/// window.
 ({double dx, double dy, double peak}) phaseCorrelation(Rgba8 a, Rgba8 b, {int maxSize = 512}) {
   _sameSize(a, b);
   var s = 1;
@@ -328,7 +335,7 @@ void _fft2(Float64List re, Float64List im, int s, {bool inverse = false}) {
   final br = win(b), bi = Float64List(s * s);
   _fft2(ar, ai, s);
   _fft2(br, bi, s);
-  // R = B · conj(A) / |B · conj(A)|：峰值位置就是 b 相对 a 的平移
+  // R = B · conj(A) / |B · conj(A)|: the peak is at the translation of b relative to a.
   for (var i = 0; i < s * s; i++) {
     final r = br[i] * ar[i] + bi[i] * ai[i];
     final im = bi[i] * ar[i] - br[i] * ai[i];
@@ -359,7 +366,8 @@ void _fft2(Float64List re, Float64List im, int s, {bool inverse = false}) {
   return (dx: dx, dy: dy, peak: best);
 }
 
-/// 噪声 / 颗粒量：亮度减去 3×3 均值后的标准差（[stride] 同 [deltaE00Stats]）
+/// Amount of noise or grain: standard deviation of the luma minus its 3×3 mean. [stride] as in
+/// [deltaE00Stats].
 double highPassStd(Rgba8 a, {int border = 2, int stride = 1}) {
   var s = 0.0, s2 = 0.0;
   var n = 0;
@@ -381,7 +389,8 @@ double highPassStd(Rgba8 a, {int border = 2, int stride = 1}) {
   return math.sqrt(math.max(0, s2 / n - mean * mean));
 }
 
-/// 边缘陡度：亮度梯度幅值（中心差分）最大的 1% 像素的平均值（[stride] 同 [deltaE00Stats]）
+/// Edge steepness: mean of the largest 1% of luma gradient magnitudes (central differences).
+/// [stride] as in [deltaE00Stats].
 double edgeSteepness(Rgba8 a, {int border = 2, int stride = 1}) {
   final g = <double>[];
   for (var y = math.max(border, 1); y < a.h - math.max(border, 1); y += stride) {

@@ -1,4 +1,5 @@
-// 画到一半撤销（顶栏的按钮、另一只手）、画到一半 overlay 换了样子：这一笔照常结束，不会悬着
+// Undo during a stroke (top bar button, other hand) and a change of the overlay during a stroke:
+// the stroke ends as usual and is not left hanging.
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -27,7 +28,8 @@ LocalAdjustment _brushLocal() => LocalAdjustment(
 );
 
 void main() {
-  /// 局部画笔页，两步历史：加了一个有画笔的局部调整；[painted] 时在里面又画了一笔
+  /// Opens the local brush page with two history steps: a local adjustment with a brush was added,
+  /// and with [painted] a stroke was painted in it.
   Future<DevelopHarness> open(WidgetTester tester, {bool painted = false}) async {
     final h = await DevelopHarness.pump(tester, viewport: _Viewport.new);
     final doc = h.c.read(documentProvider.notifier);
@@ -55,7 +57,8 @@ void main() {
       for (final c in l.components.whereType<BrushComponent>()) ...c.strokes,
   ];
 
-  /// 鼠标从画面中间画一笔，画到一半做 [midway]
+  /// Paints a stroke with the mouse from the center of the picture and runs [midway] in the middle
+  /// of it.
   Future<void> paint(DevelopHarness h, Future<void> Function() midway) async {
     final g = await h.tester.createGesture(kind: PointerDeviceKind.mouse);
     await g.addPointer(location: h.rect.center);
@@ -96,7 +99,7 @@ void main() {
     await paint(h, () async {
       h.c.read(documentProvider.notifier).undo();
       undone = h.c.read(documentProvider);
-      // 撤销的结果传到 overlay
+      // The result of the undo reaches the overlay.
       await tester.pump(const Duration(milliseconds: 50));
       await tester.pump(const Duration(milliseconds: 50));
     });

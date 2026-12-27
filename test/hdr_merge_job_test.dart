@@ -1,4 +1,5 @@
-// 一次 HDR 合成：不该开始的不开始，随时能取消，取消、超时都把 isolate 停掉，RAW 的原生内存都还
+// One HDR merge: does not start when it should not, can be canceled at any time, stops the isolate
+// on cancel and timeout, and frees the native memory of all RAW files.
 
 import 'dart:async';
 import 'dart:io';
@@ -24,11 +25,12 @@ import 'package:e4pix/services/sr/sr_service.dart';
 
 const _w = 8, _h = 4;
 
-/// 不透明的灰图
+/// An opaque gray image.
 Uint8List _gray(int w, int h, int v) =>
     Uint8List.fromList([for (var i = 0; i < w * h; i++) ...[v, v, v, 255]]);
 
-/// 假的解码：每张都是 [_w]×[_h] 的灰图，或者 [sizes] 里写的；[held] 里的要等放行
+/// Fake decoder: every photo is a gray image of [_w]×[_h] or the size in [sizes]. Photos in [held]
+/// wait until released.
 class _Decoder {
   final started = <String>[], cancelled = <String>[];
   final sizes = <String, (int, int)>{};
@@ -49,17 +51,17 @@ class _Decoder {
   }
 }
 
-/// 假的对齐、融合：原样回第一张
+/// Fake alignment and fusion: returns the first photo.
 void _echo(HdrIsolateParams p) =>
     p.sendPort.send(HdrFusionResult(rgba: p.images.first, width: p.width, height: p.height));
 
-/// 说一声开始了，然后一直算不完
+/// Reports that it has started, then never finishes.
 void _forever(HdrIsolateParams p) {
   p.progressPort!.send(0.31);
   while (true) {}
 }
 
-/// 有两张没能对齐：问一句，等到回答再接着
+/// Two photos could not be aligned: asks, and goes on after the answer.
 Future<void> _asks(HdrIsolateParams p) async {
   final answer = ReceivePort();
   p.sendPort.send(HdrUnaligned(2, answer.sendPort));
@@ -68,7 +70,7 @@ Future<void> _asks(HdrIsolateParams p) async {
   _echo(p);
 }
 
-/// 问完了又一直算不完
+/// Asks, then never finishes.
 Future<void> _asksForever(HdrIsolateParams p) async {
   final answer = ReceivePort();
   p.sendPort.send(HdrUnaligned(1, answer.sendPort));
@@ -112,7 +114,7 @@ void main() {
     availableMemory: availableMemory ?? () => null,
   );
 
-  /// 等到进度满足 [test]
+  /// Waits until the progress satisfies [test].
   Future<void> until(HdrMergeJob job, bool Function(HdrMergeProgress) test) async {
     if (test(job.progress.value)) return;
     final done = Completer<void>();
@@ -254,7 +256,7 @@ void main() {
 
       merge.goOn();
       expect(merge.progress.value, (value: 0.5, text: 'hdrMergeFusing', cancellable: true, asks: false));
-      // 多点一下没有用
+      // A second tap does nothing.
       merge.goOn();
       expect(p.basename((await run)!.path), 'a_HDR.jpg');
     });
@@ -316,7 +318,8 @@ void main() {
     late int live;
     setUp(() => live = SourcePixels.debugLiveCount);
 
-    /// 解出来的是原生内存；[held] 的那一张等放行，被叫停时以 [RawDecodeCancelled] 结束；[fails] 的那一张失败
+    /// Decodes to native memory. The photo in [held] waits until released and ends with
+    /// [RawDecodeCancelled] when told to stop. The photo in [fails] fails.
     void decodesNative({Completer<void>? held, bool fails = false}) {
       RawFullDecoder.debugDecode = (path, {required ahd}) {
         expect(ahd, isTrue);
@@ -367,7 +370,8 @@ void main() {
   });
 
   group('真的合成', () {
-    /// 随机的小方块叠出来的纹理，从 ([dx], [dy]) 起取 [w]×[h]，亮度乘 [gain]
+    /// A texture of random small squares: [w]×[h] from ([dx], [dy]), brightness multiplied by
+    /// [gain].
     Uint8List texture(int w, int h, {int dx = 0, int dy = 0, double gain = 1}) {
       const margin = 16;
       final random = math.Random(7);

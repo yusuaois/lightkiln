@@ -1,10 +1,8 @@
-// 蒙版显示与实际作用一致（5c 手测 D1：减淡的红色蒙版在天空里有空洞，实际效果却盖住了空洞）。
-//
-// 原因在显示：蒙版提示以前按覆盖率 > 0 阈值化（见 mask_view_tint_test.dart），「画笔 ∩ 明亮度范围」
-// 在亮处的覆盖率很小但不为 0 的地方显示成满红，恰好为 0 的地方（阴影曲线 lum > 0.75）成了空洞，
-// 而实际效果在这两种地方都很弱、连续过渡。渲染图里显示用的 maskView 就是局部调整实际用的覆盖率：
-// 这里按 local_apply 的 out = mix(in, adjust(in), c) 从三次渲染反推出实际覆盖率
-// c = (out − base) / (full − base)，与 maskView 逐像素比较。
+// The mask view matches the real effect: maskView in the graph is the coverage that the local
+// adjustment uses. From local_apply, out = mix(in, adjust(in), c), so three renders give the real
+// coverage c = (out − base) / (full − base), which is compared with maskView pixel by pixel. For a
+// brush ∩ luminance range, small coverage in bright areas has to show as faint, with a continuous
+// transition to 0.
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
@@ -57,7 +55,7 @@ void main() {
   for (final range in LumPreset.values) {
     test('减淡 / 加深的蒙版（画笔 ∩ ${range.name}）：maskView = 实际作用的覆盖率', () async {
       const effect = {'exposure': 1.5};
-      // 与减淡预设相同的组件：软画笔（加）∩ 明亮度范围（交）
+      // The components of the dodge preset: soft brush (add) ∩ luminance range (intersect).
       final brush = BrushComponent(
         id: const NodeId('c_brush'),
         strokes: [
@@ -71,7 +69,7 @@ void main() {
       );
       final local = localOf('l_dodge', [brush, lum], effect);
       final doc = EditDocument(source: src, locals: [local]);
-      // 全覆盖：同样的效果，线性渐变在整幅图上都是 1
+      // Full coverage: the same effect with a linear gradient that is 1 in the whole image.
       final full = EditDocument(
         source: src,
         locals: [
@@ -87,7 +85,8 @@ void main() {
 
       var n = 0, worst = 0.0, partial = 0;
       for (var i = 0; i < kW * kH; i++) {
-        // 用变化最大的通道反推（分母 ≥ 40 / 255：8 位取整的误差 ≤ 1 / 40）
+        // Compute it from the channel that changes most (denominator ≥ 40 / 255, so 8-bit rounding
+        // adds an error of at most 1 / 40).
         var best = 0, ch = 0;
         for (var k = 0; k < 3; k++) {
           final d = (all[i * 4 + k] - base[i * 4 + k]).abs();

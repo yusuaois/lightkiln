@@ -1,4 +1,4 @@
-// sidecar v2 测试共用：v1 fixtures、迁移
+// Helpers for the v2 sidecar tests: v1 fixtures and migration.
 
 import 'dart:convert';
 import 'dart:io';
@@ -17,7 +17,8 @@ export 'codec_v2_helpers.dart';
 const kV1FixtureDir = 'test/fixtures/sidecar_v1';
 const _suffix = '.e4pix.json';
 
-/// fixtures 的源图（`golden_source.dart`，1200×800，横向 RAW 的约定）
+/// Source image of the fixtures (`golden_source.dart`, 1200×800, following the convention for
+/// landscape RAWs).
 const kFixtureSource = SourceInfo(
   1200,
   800,
@@ -44,7 +45,8 @@ Uint8List v1FixtureBytes(String name) =>
 Map<String, dynamic> v1FixtureJson(String name) =>
     jsonDecode(utf8.decode(v1FixtureBytes(name))) as Map<String, dynamic>;
 
-/// fixture 迁移成 v2 JSON（与读文件时的路径相同：资产先读好放进上下文）
+/// Migrates a fixture to v2 JSON, the way a file is read: assets are read first and put into the
+/// context.
 Map<String, dynamic> migrateFixture(String name, {SourceInfo source = kFixtureSource}) {
   final json = v1FixtureJson(name);
   return const V1ToV2().migrate(
@@ -56,7 +58,7 @@ Map<String, dynamic> migrateFixture(String name, {SourceInfo source = kFixtureSo
   );
 }
 
-/// fixture 迁移成 v2 文件模型
+/// Migrates a fixture to the v2 file model.
 SidecarV2 migrateFixtureModel(String name, {SourceInfo source = kFixtureSource}) {
   final json = v1FixtureJson(name);
   return V1ToV2.toModel(json, source, AssetStore.loadEmbedded(json['assets']));

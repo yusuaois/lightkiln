@@ -1,13 +1,20 @@
-// e4pix_read_metadata 的 S0 宽高（阶段 5a，spike S4 ③）：与非 half-size 解码的输出尺寸相同。
+// The S0 width and height of e4pix_read_metadata equal the output size of a full-size decode.
 //
-// 需要编译好的 native 库和样张，所以按环境变量开启，没有就跳过：
-//   E4PIX_RAW_LIB      e4pix_raw 动态库的路径（Windows：build/windows/x64/runner/<配置>/e4pix_raw.dll）
-//   E4PIX_RAW_SAMPLES  放 RAW 样张的目录（至少包括竖拍 flip 5 / 6、像素非方形的 D1X、Fuji SuperCCD）
-// 直接用 dart:ffi 绑定调库（RawBridge 按平台名字找库，测试里找不到）。
+// Needs the compiled native library and sample files, so environment variables enable it, and it is
+// skipped without them:
+//   E4PIX_RAW_LIB      path of the e4pix_raw library (Windows:
+//                      build/windows/x64/runner/<configuration>/e4pix_raw.dll)
+//   E4PIX_RAW_SAMPLES  folder with RAW samples (at least upright photos with flip 5 and 6, a D1X
+//                      with non-square pixels, and a Fuji SuperCCD)
 //
-// Android 真机（§3.5.11 决定 6）：环境变量传不进去，同名的 --dart-define 也可以，库名用
-// libe4pix_raw.so（随 app 打包）：
-//   flutter run test/raw_bridge_s0_test.dart -d <设备> --dart-define=E4PIX_RAW_LIB=libe4pix_raw.so //     --dart-define=E4PIX_RAW_SAMPLES=/sdcard/Android/data/com.yusuaois.e4pix.debug/files/s0
+// Binds the library directly through dart:ffi, since RawBridge finds the library by its platform
+// name, which fails in tests.
+//
+// An Android device cannot get environment variables, so --dart-define with the same names also
+// works. The library name is libe4pix_raw.so, packaged with the app:
+//   flutter run test/raw_bridge_s0_test.dart -d <device>
+//   --dart-define=E4PIX_RAW_LIB=libe4pix_raw.so
+//   --dart-define=E4PIX_RAW_SAMPLES=/sdcard/Android/data/com.yusuaois.e4pix.debug/files/s0
 
 import 'dart:ffi';
 import 'dart:io';
@@ -56,10 +63,11 @@ void main() {
             'S0 ${m.ref.s0Width}×${m.ref.s0Height}，解码 ${d.ref.width}×${d.ref.height}',
           );
           expect((m.ref.s0Width, m.ref.s0Height), (d.ref.width, d.ref.height), reason: name);
-          // 解码结果里也带同样的 S0
+          // The result of the decode has the same S0.
           expect((d.ref.s0Width, d.ref.s0Height), (d.ref.width, d.ref.height), reason: name);
           expect(const {0, 3, 5, 6}, contains(m.ref.orientation), reason: name);
-          // flip 含转置（bit2）时 S0 的宽高与传感器可见区互换（像素非方形 / Fuji 另算）
+          // When flip contains a transposition (bit 2), the width and height of S0 are swapped
+          // against the visible sensor area. Non-square pixels and Fuji are separate cases.
           if (m.ref.orientation & 4 != 0) {
             expect(m.ref.s0Width < m.ref.s0Height, m.ref.width > m.ref.height, reason: name);
           }

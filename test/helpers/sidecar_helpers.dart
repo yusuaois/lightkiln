@@ -1,10 +1,12 @@
-// sidecar 测试共用
+// Helpers for the sidecar tests.
 
 import 'dart:io';
 
-/// 让 [path] 暂时读不出：Windows 上加独占字节锁（另一个句柄读会失败，
-/// 与同步盘、杀毒软件占用文件相同），POSIX 上 chmod 000。返回解除函数；
-/// 构造不出来（例如以 root 运行）时返回 null
+/// Makes [path] unreadable for a while: an exclusive byte lock on Windows (reading through another
+/// handle fails, as when a sync client or virus scanner holds the file), chmod 000 on POSIX.
+///
+/// Returns a function that undoes it, or null when it cannot be set up, for example when running as
+/// root.
 Future<Future<void> Function()?> lockForRead(String path) async {
   if (Platform.isWindows) {
     final raf = await File(path).open(mode: FileMode.append);
@@ -28,8 +30,11 @@ Future<Future<void> Function()?> lockForRead(String path) async {
   }
 }
 
-/// 让目录 [d] 不能写入（Windows：icacls 拒绝写数据 / 追加 / 删除子项；POSIX：chmod 555）。
-/// 返回解除函数；构造不出来（例如以管理员或 root 运行）时返回 null
+/// Makes the directory [d] unwritable (icacls denies writing data, appending and deleting children
+/// on Windows; chmod 555 on POSIX).
+///
+/// Returns a function that undoes it, or null when it cannot be set up, for example when running as
+/// administrator or root.
 Future<Future<void> Function()?> denyWrites(Directory d) async {
   Future<void> Function() restore;
   if (Platform.isWindows) {
@@ -56,8 +61,10 @@ Future<Future<void> Function()?> denyWrites(Directory d) async {
   }
 }
 
-/// 把文件夹改名，当作盘断开、接回来。返回改成了没有：Windows 上里面有文件正开着时改不了，隔 2 ms 再试，
-/// 一共 [tries] 次
+/// Renames a folder to simulate a drive that is disconnected and reconnected.
+///
+/// Returns whether it was renamed. Windows refuses while a file inside is open, so this tries up to
+/// [tries] times, 2 ms apart.
 bool moveFolder(String from, String to, {int tries = 100}) {
   for (var i = 1; ; i++) {
     try {

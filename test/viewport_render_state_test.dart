@@ -1,22 +1,30 @@
-// 预览区的 tile（ViewportRenderNotifier）：不能把旧参数的结果当成当前结果复用（阶段 3 修过的问题的回归用例），
-// 以及 tile 的显示规则。基层、预加载、调度的用例在 viewport_scheduling_test.dart。
+// Tiles of the preview area (ViewportRenderNotifier): results of old parameters must not be reused
+// as current ones. Also the rules for showing tiles. For the base layer, preloading and scheduling
+// see viewport_scheduling_test.dart.
 //
-// 真实调用路径：ProviderContainer 里的 ViewportRenderNotifier，文档走真实的
-// renderDocument → debouncedDocument 链，渲染走新管线的 DocRenderExecutor（DocPurpose.viewport，
-// 真实 shader、真实修饰工具）。只替换源图和文档本身；要不要 tile 由缩放决定（比基层细的层才画 tile）。
+// Real call path: ViewportRenderNotifier in a ProviderContainer, the document through the real
+// renderDocument → debouncedDocument chain, and rendering by DocRenderExecutor
+// (DocPurpose.viewport, real shaders, real retouch tools). Only the source image and the document
+// are replaced. The zoom decides whether tiles are needed, since only levels finer than the base
+// layer have them.
 //
-// 1. 某一层级的渲染进行中提交新笔画：渲染结束后，当前层级和之前缓存过的其他层级都显示
-//    新笔画（阶段 3 之前渲染结束时把旧参数的结果存进去，之后因为「该层级已存在」一直复用）；
-// 2. 缩回基层够用的倍数时改参数，2 s 内再放大：不复用旧层级（阶段 3 之前这期间不逐出）；
-// 3. 只渲染视口里看得见的 tile，平移后补渲染新露出来的（阶段 6 子步骤 c）；画面上只留可见的 tile，
-//    平移回去时从渲染缓存里取，不重新渲染（子步骤 g）；
-// 4. 文档变了不逐出（子步骤 g）：旧的 tile 留在画面上，只重画内容变了的 tile，新的一批就绪后一起换；
-//    拖滑块途中也照这样跟着画；输出的几何变了才全部逐出。
-// 5. 带恢复历史画面的文档：可见的一批到齐时 ≡ 冷渲染，换显示的层也是；实时的一笔照常开会话，提交后
-//    ≡ 冷渲染。
+// - A new stroke is committed while a level renders: afterwards this level and other levels cached
+//   before show it.
+// - Parameters change while the base layer is fine enough, and zooming in within 2 s does not reuse
+//   the old level.
+// - Only tiles visible in the viewport are rendered, and a pan adds the newly visible ones. Only
+//   visible tiles are on screen, and a pan back takes them from the render cache without rendering.
+// - A document change does not evict: old tiles stay, only tiles with changed content are drawn
+//   again, and they change together when the batch is complete. The same holds while a slider is
+//   dragged. Only a change of the output geometry evicts all of them.
+// - Documents with a history restore: the visible batch equals the cold render when it is complete,
+//   also after the level shown changes. A live stroke opens a session as usual and equals the cold
+//   render after the commit.
 //
-// 基层固定在 LOD 2（预览边长 400，不按屏幕补），tile 的层是 1 和 0。1、2 里整张图都在视口里、每层不超过
-// 2048²，所以每层就是一个 tile (0, 0)；3、4 用测试钩子把 tile 调小。预加载关着（只看可见的 tile 的行为）。
+// The base layer is fixed to LOD 2 (preview edge 400, without matching the screen), and tiles have
+// the levels 1 and 0. In the first two cases the whole image is in the viewport and no level
+// exceeds 2048², so a level is a single tile (0, 0). The next two use a test hook for smaller
+// tiles. Preloading is off, so that only the behavior of visible tiles counts.
 
 import 'dart:typed_data';
 import 'dart:ui' as ui;
@@ -67,7 +75,7 @@ Future<Uint8List> _rgba(ui.Image img) async =>
     (await img.toByteData(format: ui.ImageByteFormat.rawRgba))!.buffer
         .asUint8List();
 
-/// RGB 平均绝对差
+/// Mean absolute difference over RGB.
 Future<double> _diff(ui.Image a, ui.Image b) async {
   expect((a.width, a.height), (b.width, b.height));
   final pa = await _rgba(a), pb = await _rgba(b);
@@ -80,7 +88,8 @@ Future<double> _diff(ui.Image a, ui.Image b) async {
   return s / (pa.length / 4 * 3);
 }
 
-/// 仿制：把亮块 (0.3, 0.3)（相对源图）复制到暗处的 [target]，一笔一个点（C 像素）
+/// Clone: copies the bright block at (0.3, 0.3), relative to the source, to [target] in the dark.
+/// One stroke with one point (C pixels).
 RetouchStroke _clone(Offset target, String id) {
   final t = Vec2(target.dx * kW, target.dy * kH);
   return RetouchStroke(
@@ -108,10 +117,10 @@ void main() {
   late ProviderContainer container;
   late bool coarseDefault;
   late EditDocument p0, p1, p2;
-  late Map<int, double> zoomFor; // 层级 → 选中该层级的缩放
+  late Map<int, double> zoomFor; // level → zoom that selects it
 
   setUpAll(() async {
-    // 暗灰底 + 仿制源处的亮块
+    // Dark gray with a bright block at the clone source.
     final px = Uint8List(kW * kH * 4);
     for (var y = 0; y < kH; y++) {
       for (var x = 0; x < kW; x++) {
@@ -126,8 +135,8 @@ void main() {
     }
     _Source.image = await sourceImageOf(px, kW, kH);
 
-    // 与手测 4a 相同的组合：镜头 + SAM 栅格局部调整（flutter_tester 上新管线渲染一个层级要几秒，
-    // 足够在渲染途中提交新笔画）
+    // Lens correction plus a local adjustment with a SAM raster. A level then takes seconds to
+    // render on flutter_tester, long enough to commit a new stroke meanwhile.
     const bw = 512, bh = 384;
     final base = Uint8List(bw * bh);
     for (var y = 0; y < bh; y++) {
@@ -164,7 +173,7 @@ void main() {
     p1 = _withClones(p0, [a]);
     p2 = _withClones(p0, [a, b]);
 
-    // 按测试环境的 DPR 找出选中每个层级的缩放
+    // Find the zoom that selects each level with the DPR of the test environment.
     final dpr = ui.PlatformDispatcher.instance.views.first.devicePixelRatio;
     final out = p0.chain.outputSize;
     final view = ViewTransform(
@@ -177,8 +186,8 @@ void main() {
     }
     expect(zoomFor.keys, containsAll([0, 1, 2]));
     ViewportRenderNotifier.debugPrefetch = false;
-    // 这里的用例看的是「同一层的 tile 留着、跟着画」：拖滑块时粗一层的做法（Android 上默认开）在
-    // viewport_scheduling_test ⑥ 里测
+    // These cases are about tiles of the same level that stay and follow. For coarser tiles during
+    // a drag, the default on Android, see viewport_scheduling_test.
     coarseDefault = ViewportRenderNotifier.dragCoarserTiles;
     ViewportRenderNotifier.dragCoarserTiles = false;
   });
@@ -187,8 +196,8 @@ void main() {
     ViewportRenderNotifier.dragCoarserTiles = coarseDefault;
   });
 
-  // 每个用例一个新的 container（新的 HiResRenderNotifier）。不 dispose 旧的：
-  // 层级图靠帧回调延迟释放，测试里没有帧
+  // A new container (with a new HiResRenderNotifier) for every case. The old one is not disposed:
+  // level images are released by frame callbacks, and tests have no frames.
   setUp(() async {
     container = ProviderContainer(
       overrides: [
@@ -199,7 +208,7 @@ void main() {
     );
     await container.read(shaderRegistryProvider.future);
     container.listen(viewportRenderProvider, (_, _) {});
-    // 基层固定在 LOD 2（1600 / 4 = 400）
+    // Fix the base layer to LOD 2 (1600 / 4 = 400).
     container.read(previewEdgesProvider.notifier).set((idle: 400, dragging: 200, matchScreen: false));
     container.read(hiResDisplaySizeProvider.notifier).set(kDisplay);
   });
@@ -218,7 +227,8 @@ void main() {
     return r.image;
   }
 
-  /// 等到层级 [level] 可见的 tile 都渲染完，且 tile 表 0.6 s 不再变化
+  /// Waits until all visible tiles of level [level] are rendered and the tiles have not changed for
+  /// 0.6 s.
   Future<Map<TileId, ui.Image>> settledTiles(int level) async {
     var last = '';
     var stable = 0;
@@ -240,7 +250,7 @@ void main() {
     fail('层级 $level 60 s 内没有渲染完');
   }
 
-  /// 整张图可见、一层一个 tile 时：层级 [level] 的那张图
+  /// The image of level [level], when the whole image is visible and a level is one tile.
   Future<ui.Image> settled(int level) async {
     final tiles = await settledTiles(level);
     expect(tiles.keys, [TileId(TileSpace.output, level, 0, 0)]);
@@ -250,10 +260,11 @@ void main() {
   void zoomTo(int level) =>
       container.read(zoomScaleProvider.notifier).set(zoomFor[level]!);
 
-  /// 缩回基层够用的倍数（不再需要 tile）
+  /// Zooms out until the base layer is fine enough (tiles are not needed).
   void zoomOut() => zoomTo(2);
 
-  /// 层级图应当等于按 [want] 直接渲染的结果，并且看得出与 [notWant] 不同（新笔画在）
+  /// The image of the level must equal a direct render with [want] and visibly differ from
+  /// [notWant] (the new stroke is there).
   Future<void> expectShows(
     ui.Image shown,
     int level,
@@ -273,21 +284,24 @@ void main() {
   }
 
   test('渲染进行中提交新笔画：当前层级和其他已缓存层级都显示新笔画', () async {
-    // 层级 1、0 按 p0 渲染并缓存
+    // Levels 1 and 0 are rendered with p0 and cached.
     container.read(_testParams.notifier).set(p0);
     zoomTo(1);
     await settled(1);
     zoomTo(0);
     await settled(0);
-    // 画面上只留当前层级的 tile；层级 1 的在渲染缓存里（内容是 p0）
+    // Only tiles of the current level are on screen. Those of level 1 are in the render cache, with
+    // the content of p0.
     expect(container.read(viewportRenderProvider).levels, {0});
 
-    // 层级 0 的渲染要持续一段时间，才能在进行中提交新笔画（GPU 后端上画得快：拖长）
+    // The render of level 0 must take long enough for a stroke to be committed meanwhile, so slow
+    // it down (GPU backends are fast).
     addTearDown(() => DocRenderExecutor.debugStepDelay = null);
     final renderMs = await slowRendersTo(150, () async => (await direct(p1, 0)).dispose());
     expect(renderMs, greaterThanOrEqualTo(150), reason: '渲染太快（$renderMs ms），测不到竞态');
 
-    // 画笔画 A：马上开始渲染层级 0（文档变化不等去抖）；渲染进行到三分之一时画笔画 B
+    // Stroke A starts to render level 0 at once, without waiting for a debounce. Paint stroke B
+    // after a third of the render.
     container.read(_testParams.notifier).set(p1);
     await Future<void>.delayed(Duration(milliseconds: renderMs ~/ 3));
     container.read(_testParams.notifier).set(p2);
@@ -302,12 +316,13 @@ void main() {
     zoomTo(1);
     await settled(1);
 
-    // 缩回：tile 还要保留 2 s 才逐出；这期间画笔画 B，再放大
+    // Zoomed out: tiles are kept for another 2 s. Paint stroke B meanwhile and zoom in again.
     zoomOut();
     await Future<void>.delayed(const Duration(milliseconds: 100));
     expect(container.read(viewportRenderProvider).tiles, isNotEmpty, reason: '宽限期里留着');
     container.read(_testParams.notifier).set(p2);
-    // 不需要 tile 的状态：没有人会来替换它们，旧内容不能盖在基层上
+    // Tiles are not needed now: nothing will replace them, so old content must not cover the base
+    // layer.
     expect(container.read(viewportRenderProvider).tiles, isEmpty);
     await Future<void>.delayed(const Duration(milliseconds: 300));
     zoomTo(1);
@@ -328,7 +343,8 @@ void main() {
     final layer = DocRenderExecutor.outputLayer(p0, DocPurpose.viewport, level);
     expect(layer.isSingle, isFalse);
 
-    // 视口 = 显示区域那么大，放大 3 倍看左上角：只看得见一部分 tile
+    // The viewport is as large as the display area and shows the top left corner at 3×, so only
+    // some tiles are visible.
     Matrix4 view(Offset pan) => Matrix4.identity()
       ..translateByDouble(-pan.dx, -pan.dy, 0, 1)
       ..scaleByDouble(3, 3, 1, 1);
@@ -350,7 +366,7 @@ void main() {
     final t1 = await settledTiles(level);
     expect(t1.keys.toSet(), first, reason: '只渲染看得见的 tile');
 
-    // 每个 tile 等于整图渲染在那里的内容
+    // Every tile equals the render of the whole image at its place.
     final whole = await direct(p0, level);
     final wholeBytes = await _rgba(whole);
     for (final e in t1.entries) {
@@ -366,7 +382,8 @@ void main() {
     }
     whole.dispose();
 
-    // 平移到右下：新露出来的 tile 补上；仍然可见的是同一张图；看不见的从画面上拿掉（留在缓存里）
+    // Pan to the bottom right: newly visible tiles are added, tiles that stay visible keep the same
+    // image, and the others leave the screen but stay in the cache.
     final pan = Offset(kDisplay.width * 0.8, kDisplay.height * 0.8);
     final second = visibleAt(pan).toSet();
     expect(second.difference(first), isNotEmpty);
@@ -379,7 +396,8 @@ void main() {
       expect(identical(t2[id], t1[id]), isTrue, reason: '$id 不应重新渲染');
     }
 
-    // 平移回去：看过的 tile 从缓存里取（不等去抖、不重新渲染），内容相同
+    // Pan back: tiles seen before come from the cache with the same content, without a debounce or
+    // a render.
     final cache = container.read(renderCacheProvider);
     final hits = cache.hitsOf(CacheKind.finalTile), puts = cache.putsOf(CacheKind.finalTile);
     final back = <TileId, Uint8List>{
@@ -406,7 +424,7 @@ void main() {
       });
     });
 
-    /// 整张图都在视口里（多个 tile）
+    /// The whole image is in the viewport, with several tiles.
     Future<Map<TileId, ui.Image>> showAll(EditDocument p) async {
       container.read(_testParams.notifier).set(p);
       container.read(hiResViewportSizeProvider.notifier).set(kDisplay);
@@ -418,7 +436,7 @@ void main() {
       final t1 = await showAll(p1);
       expect(t1.length, greaterThan(4));
 
-      // 记下之后每一次状态：画面上的 tile 一直是齐的
+      // Record every later state: the tiles on screen are always complete.
       final seen = <ViewportRenderState>[];
       final sub = container.listen(viewportRenderProvider, (_, next) => seen.add(next));
       addTearDown(sub.close);
@@ -432,12 +450,12 @@ void main() {
       final swapped = {for (final id in t1.keys) if (!identical(t1[id], t2[id])) id};
       expect(swapped, isNotEmpty);
       expect(swapped.length, lessThan(t1.length), reason: '新的一笔只碰到一部分 tile：$swapped');
-      // 换的那一批是一起换的：中途的状态里它们要么全是旧图、要么全是新图
+      // The tiles of a batch change together: in every state they are either all old or all new.
       for (final st in seen) {
         final news = swapped.where((id) => identical(st.tiles[id], t2[id])).length;
         expect(news == 0 || news == swapped.length, isTrue, reason: '新旧参差：$news / ${swapped.length}');
       }
-      // 内容：每个 tile 等于按 p2 直接渲染在那里的内容
+      // Every tile equals the direct render of p2 at its place.
       final layer = DocRenderExecutor.outputLayer(p2, DocPurpose.viewport, level);
       final whole = await direct(p2, level);
       final wholeBytes = await _rgba(whole);
@@ -453,7 +471,7 @@ void main() {
       }
       whole.dispose();
 
-      // 撤销：回到渲染过的内容，从缓存取
+      // Undo: back to content rendered before, taken from the cache.
       final cache = container.read(renderCacheProvider);
       final puts = cache.putsOf(CacheKind.finalTile);
       container.read(_testParams.notifier).set(p1);
@@ -501,7 +519,7 @@ void main() {
       expect(container.read(viewportRenderProvider).tiles, isNotEmpty, reason: '旧的留着等新的');
       zoomOut();
       expect(container.read(viewportRenderProvider).tiles, isEmpty);
-      // 内容是当前的时候缩回去：留着（宽限）
+      // Zoomed out with current content: kept for the grace period.
       zoomTo(level);
       await settledTiles(level);
       zoomOut();
@@ -543,7 +561,7 @@ void main() {
       });
     });
 
-    /// 选中 [d] 的输出层 [level] 的缩放
+    /// The zoom that selects output level [level] of [d].
     double zoomOf(EditDocument d, int level) {
       final dpr = ui.PlatformDispatcher.instance.views.first.devicePixelRatio;
       final out = d.chain.outputSize;
@@ -561,7 +579,7 @@ void main() {
       return settledTiles(level);
     }
 
-    /// 每个 tile 与按 [d] 冷渲染的整层在那里逐像素相同
+    /// Every tile equals, pixel by pixel, the cold render of the whole level of [d] at its place.
     Future<void> expectCold(Map<TileId, ui.Image> tiles, EditDocument d, int level, String what) async {
       final layer = DocRenderExecutor.outputLayer(d, DocPurpose.viewport, level);
       final whole = await direct(d, level);
@@ -601,7 +619,8 @@ void main() {
       final p = n.liveStart(LiveBrushIntent(placeInto(const NodeId('l_hr_a'), const NodeId('c_hr_a'))));
       final s = strokeOf('s_live', const [Vec2(500, 400), Vec2(700, 520), Vec2(900, 560), Vec2(1100, 600)], radius: 60);
       for (var k = 1; k <= s.points.length; k++) {
-        // 像 overlay 那样连同显示坐标交上去（笔迹画在显示坐标里；这里不看画在哪里）
+        // Pass display coordinates too, like the overlay. The trace is drawn in them, and its
+        // position does not matter here.
         final part = strokePrefix(s, k);
         const c2d = 0.05;
         n.liveUpdate(

@@ -1,11 +1,12 @@
-// 阶段 2 验收：sidecar 持久化基础设施（03-architecture §3.2.3）
+// Infrastructure of the sidecar files, with real files and the real call path (SidecarService.read
+// / write, SidecarWriter):
 //
-// 全部用真实文件和真实调用路径（SidecarService.read / write、SidecarWriter）：
-//   ① 损坏的 JSON 不会被覆盖，编辑后原文件被改名为 .corrupt-*；
-//   ② 写到一半中断（残留 tmp 文件 / rename 失败）时原文件完好；
-//   ③ 栅格总量超过 2MB 时改用旁路文件，读回内容的哈希一致；
-//   ④ 未知项往返后逐字节一致；
-//   ⑤ 只读目录写入失败时返回错误并发出提示，而不是静默。
+// - Damaged JSON is not overwritten, and an edit first renames the original to .corrupt-*.
+// - An interrupted write (leftover tmp file, failed rename) leaves the original intact.
+// - More than 2 MB of rasters go to side files whose content reads back with the same hash.
+// - Unknown entries are byte-identical after a round trip.
+// - A failed write to a read-only folder returns an error and shows a notice instead of passing
+//   silently.
 
 import 'dart:convert';
 import 'dart:io';
@@ -40,7 +41,8 @@ void main() {
     if (await dir.exists()) await dir.delete(recursive: true);
   });
 
-  // 这里测的是写入本身：以磁盘上现在的文件为准（指纹检查见 sidecar_load_state_test）
+  // This tests the write itself, against the file now on disk. For the fingerprint check see
+  // sidecar_load_state_test.
   Future<SidecarWriteResult> write(
     AdjustmentParams params, {
     int rating = 0,
@@ -66,13 +68,14 @@ void main() {
       expect(d!.readFailed, isTrue);
       expect(d.failure, SidecarReadFailure.corrupt);
 
-      // 切到这张图时 app 会用读到的（默认）参数写一次：不能删除、不能覆盖
+      // Switching to this photo writes the parameters that were read (defaults) once, which must
+      // neither delete nor overwrite.
       final r1 = await write(d.params);
       expect(r1, isA<SidecarWriteSkipped>());
       expect(File(sidecar).readAsStringSync(), corrupt);
       expect(siblings(), ['IMG_0001.ARW.e4pix.json']);
 
-      // 用户坚持编辑
+      // The user edits anyway.
       final r2 = await write(d.params.copyWith(exposure: 0.7));
       expect(r2, isA<SidecarWritten>());
       final moved = (r2 as SidecarWritten).quarantinedTo;
@@ -120,7 +123,8 @@ void main() {
     test('残留的半截 tmp 文件不影响读取，原文件完好，下一次写入正常', () async {
       await write(const AdjustmentParams(exposure: 1.0));
       final original = File(sidecar).readAsBytesSync();
-      // 模拟上一次写到一半时进程被杀：tmp 只写了一半，rename 没有发生
+      // The process was killed halfway through the last write: the tmp file is half written and was
+      // not renamed.
       final leftover = File('$sidecar.tmp-0badf00d')
         ..writeAsBytesSync(original.sublist(0, original.length ~/ 2));
 
@@ -188,7 +192,7 @@ void main() {
     String sha(Uint8List b) => sha256.convert(b).toString();
 
     test('总量超过 2MB：写旁路文件，读回像素哈希一致；去掉后清理文件和目录', () async {
-      // 随机噪声几乎不可压缩：两张 1100² ≈ 2.4MB PNG
+      // Random noise is nearly incompressible: two rasters of 1100² make about 2.4 MB of PNG.
       final a = noise(1100, 1100, 1), b = noise(1100, 1100, 2);
       final params = AdjustmentParams(
         locals: [
@@ -212,7 +216,7 @@ void main() {
       );
       final assetDir = Directory(p.join(dir.path, 'IMG_0001.ARW.e4pix.assets'));
       expect(assetDir.listSync(), hasLength(2));
-      // 联机拍摄的目录监听是递归的：旁路文件不能被当成照片导入
+      // Tethering watches the folder recursively, so side files must not be imported as photos.
       expect(
         assetDir.listSync().where((f) => RawFormats.isSupported(f.path)),
         isEmpty,
@@ -227,7 +231,7 @@ void main() {
       expect(ma.baseExtent, [0, 0, 6000, 4000]);
       expect(ma.baseGuideSpace, RasterGuideSpace.source);
 
-      // 去掉一个：只剩一张 ≈1.2MB，改为嵌入，旁路文件全部清理
+      // Remove one: the remaining 1.2 MB or so are embedded, and all side files are deleted.
       await write(params.copyWith(locals: [params.locals[0]]));
       final json2 = jsonDecode(File(sidecar).readAsStringSync()) as Map;
       expect(
@@ -429,7 +433,7 @@ void main() {
         '未知 guideSpace 的 base 引用',
       );
 
-      // 再读一次再写一次：结果稳定
+      // Read and write once more: the result is stable.
       final d2 = await SidecarService.read(rawPath);
       await write(d2!.params, rating: d2.rating);
       final again = jsonDecode(File(sidecar).readAsStringSync()) as Map;
@@ -460,7 +464,7 @@ void main() {
           [rawPath],
         );
 
-        // 同样的失败连续发生只提示一次
+        // The same failure in a row is shown only once.
         await write(const AdjustmentParams(exposure: 2.5));
         await Future<void>.delayed(Duration.zero);
         expect(notices.whereType<SidecarWriteFailedNotice>(), hasLength(1));
@@ -474,7 +478,8 @@ void main() {
 
   group('写入调度与外层', () {
     test('SidecarWriter：写入进行中连续来的请求只保留最新一次', () async {
-      // 请求只是载体（5c 起是 v2 文档），这里用星级区分每一次请求，写入仍走 v1 的 write
+      // The request is only a carrier here. The rating tells the requests apart, and the write
+      // still goes through the v1 write.
       final written = <double>[];
       final writer = SidecarWriter((path, r) async {
         written.add(r.rating / 10);
@@ -546,8 +551,9 @@ class _FakeV1ToV2 extends SidecarMigration {
   ) => {...json, 'version': 2, 'migratedFrom': 1};
 }
 
-/// 让 [d] 对当前进程不可写（Windows：ACL 拒绝创建 / 写入 / 删除；POSIX：chmod 555）。
-/// 返回恢复函数；构造不出来（例如 root）时返回 null
+/// Makes [d] not writable for this process (Windows: an ACL that denies create, write and delete;
+/// POSIX: chmod 555). Returns a function that restores it, or null when this is impossible, for
+/// example as root.
 Future<Future<void> Function()?> _denyWrites(Directory d) async {
   Future<void> Function() restore;
   if (Platform.isWindows) {

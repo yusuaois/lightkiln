@@ -1,12 +1,14 @@
-// 拖动中控件被卸载（阶段 6 审查的收尾，第 1 项）
+// A control is unmounted in the middle of a drag, as when one finger holds a slider and another
+// switches the tab. Slider then never calls onChangeEnd, so the control itself has to clear the
+// dragging flag and commit its transaction. The same goes for gradient handles, the crop frame and
+// curves.
 //
-// 手机上一根手指按着滑块、另一根手指切标签页：滑块被移出控件树，Slider 不调 onChangeEnd。
-// 「正在拖动」的标志只在 onChangeEnd 里复位，于是留在 true：事务一直开着，修改不进历史、不写
-// sidecar，直方图冻结，预加载不开始，tile 一直画粗一层。渐变手柄、裁剪框、曲线是同样的写法。
+// Uses the real controls, gesture recognition, DocumentNotifier and sidecar writes. After the
+// control is gone, the flag is false, the transaction has ended, and the edit is in the history, in
+// the photo and on disk.
 //
-// 真实控件、真实手势识别、真实 DocumentNotifier 和 sidecar 写入。判据：控件被移除之后标志回到
-// false、事务结束、这次修改在历史里、写回了这张图并且保存到了磁盘。
-// 另外两道保险：应用进后台时开着的事务先提交；事务开着时切图，修改提交到原来那张图上。
+// Also covered: an open transaction is committed when the app goes to the background, and into the
+// original photo when the photo changes.
 
 import 'dart:convert';
 import 'dart:io';
@@ -31,7 +33,8 @@ import 'package:e4pix/widgets/preview/crop_overlay.dart';
 
 import 'helpers/temp_dir.dart';
 
-/// overlay 的显示尺寸，与源图同比例：显示坐标 × 2 = C 坐标（没有几何）
+/// Display size of the overlay, in the proportions of the source: display coordinates × 2 = C
+/// without geometry.
 const _size = Size(400, 300);
 const _grid = SourceInfo(800, 600);
 
@@ -39,14 +42,15 @@ void main() {
   late ProviderContainer c;
   late Directory dir;
 
-  /// 测试的最后（还在假时钟区里）删掉临时目录（[deleteTempDirIn]）
+  /// Deletes the temp folder at the end of the test, still inside the fake clock zone (see
+  /// [deleteTempDirIn]).
   void testWithDir(String description, WidgetTesterCallback body) => testWidgets(description, (tester) async {
     await body(tester);
     await deleteTempDirIn(tester, dir);
   });
 
   setUp(() async {
-    // 自动保存开着：要看到修改真的写到了磁盘
+    // Auto-save is on, to see the edit on disk.
     SharedPreferences.setMockInitialValues({});
     SourceProbe.debugClear();
     SourceProbe.debugOverride = (_) async => _grid;
@@ -67,7 +71,7 @@ void main() {
     });
   });
 
-  /// 导入并选中一张（假字节的）图
+  /// Imports and selects a photo with fake content.
   Future<String> open(WidgetTester tester, String name, {EditDocument? doc}) async {
     final path = p.join(dir.path, name);
     await tester.runAsync(() async {
@@ -85,9 +89,11 @@ void main() {
   EditDocument Function(EditDocument) setExposure(double v) =>
       (d) => d.copyWith(develop: d.develop.copyWith(exposure: v));
 
-  /// 等 sidecar 的写入全部完成。写入可能是在假时钟的区里开始的（应用进后台时 AppExitGuard 立即写盘）：它后面的
-  /// 步骤排在假时钟区的微任务里，要 pump 才走；文件读写是真实的异步，要 runAsync 才走。所以两边轮流推进
-  /// （pump 不带时长：假时钟不动）。只在 runAsync 里等的话，等的是一个永远走不下去的写入
+  /// Waits until all sidecar writes are done. A write may start in the fake clock zone
+  /// (AppExitGuard writes at once when the app goes to the background). Its later steps are
+  /// microtasks of that zone, which need a pump, while the file access is real and needs runAsync,
+  /// so the two take turns. The pump has no duration and does not move the fake clock. Waiting in
+  /// runAsync alone would never end.
   Future<void> settled(WidgetTester tester) async {
     var done = false;
     c.read(sidecarSyncProvider.notifier).settle().then((_) => done = true);
@@ -97,14 +103,14 @@ void main() {
     }
   }
 
-  /// 等写入完成，读磁盘上的 sidecar
+  /// The sidecar on disk, once the writes are done.
   Future<Map<String, dynamic>?> onDisk(WidgetTester tester, String path) async {
     await settled(tester);
     final f = File(SidecarService.sidecarPath(path));
     return f.existsSync() ? jsonDecode(f.readAsStringSync()) as Map<String, dynamic> : null;
   }
 
-  /// [show] 为 false 时把 [child] 从树上拿掉
+  /// Removes [child] from the tree when [show] is false.
   Widget host(ValueNotifier<bool> show, Widget child) => UncontrolledProviderScope(
     container: c,
     child: MaterialApp(
@@ -123,7 +129,8 @@ void main() {
     ),
   );
 
-  /// 卸载之后：标志复位、事务结束、多了一条历史、写回了这张图
+  /// Checks the state after the control is gone: flag cleared, transaction ended, one more history
+  /// entry, photo updated.
   void expectCommitted(String path, {required int historyBefore}) {
     expect(dragging(), isFalse, reason: '控件卸载之后「正在拖动」要复位');
     expect(st().inTransaction, isFalse, reason: '事务要提交');
@@ -161,7 +168,7 @@ void main() {
     expect(dragged, greaterThan(0.5));
     expect(st().history, hasLength(1), reason: '拖动中只是预览');
 
-    // 另一根手指切了标签页：滑块没了，手指还没抬
+    // Another finger switches the tab: the slider is gone while the finger is still down.
     show.value = false;
     await tester.pump();
     await tester.pump();
@@ -202,7 +209,7 @@ void main() {
     await tester.pump();
     expect(dragging(), isFalse);
     expect(st().history, hasLength(2));
-    // 松手之后再卸载：不应再动标志（别的控件可能正在拖）
+    // Unmounting after the release must not touch the flag, since another control may be dragging.
     c.read(isUserDraggingSliderProvider.notifier).set(true);
     show.value = false;
     await tester.pump();
@@ -257,7 +264,7 @@ void main() {
         ),
       ),
     );
-    // 按住右边的把手往右拖
+    // Drag the right thumb to the right.
     final box = tester.getRect(find.byType(RangeSlider));
     final g = await tester.startGesture(Offset(box.left + 16 + 0.5 * (box.width - 32), box.center.dy));
     await tester.pump();
@@ -307,7 +314,7 @@ void main() {
     final show = ValueNotifier(true);
     await tester.pumpWidget(host(show, const LocalMaskOverlay(imageDisplaySize: _size)));
 
-    // 起点手柄在显示坐标 (100, 150)
+    // The start handle is at (100, 150) in display coordinates.
     final g = await tester.startGesture(const Offset(100, 150));
     await tester.pump(const Duration(milliseconds: 20));
     for (var i = 0; i < 6; i++) {
@@ -351,7 +358,7 @@ void main() {
     await tester.pump();
     expect(dragging(), isFalse, reason: '控件卸载之后「正在拖动」要复位');
 
-    // 标志留在 true 的后果：下一次滑块类的修改开一个没有人提交的事务
+    // If the flag stayed true, the next slider edit would open a transaction that nobody commits.
     docs().edit(setExposure(0.7));
     expect(st().inTransaction, isFalse);
     expect(st().history, hasLength(2));
@@ -366,7 +373,7 @@ void main() {
     final show = ValueNotifier(true);
     await tester.pumpWidget(host(show, const CurveSection()));
 
-    // 按住右上角的那个点往下拖
+    // Drag the top right point down.
     final canvas = find.byWidgetPredicate((w) => w is CustomPaint && w.painter is CurvePainter);
     final g = await tester.startGesture(
       tester.getTopRight(canvas) + const Offset(-4, 4),
@@ -416,7 +423,7 @@ void main() {
         final disk = await onDisk(tester, path);
         expect(((disk!['document'] as Map)['develop'] as Map)['exposure'], 0.4);
 
-        // 不经过标志、直接 begin 的事务（曲线）也一样
+        // The same for a transaction started with begin without the flag, as curves do.
         docs().begin();
         docs().preview(setExposure(0.9));
         tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
@@ -430,7 +437,7 @@ void main() {
     }
 
     testWithDir('事务开着时切图：修改提交到原来那张图上并保存，新图不带着事务', (tester) async {
-      // 一起导入：导入会选中新导入的第一张（a）
+      // Imported together, which selects the first new photo (a).
       final a = p.join(dir.path, 'a.jpg'), bPath = p.join(dir.path, 'b.jpg');
       await tester.runAsync(() async {
         File(a).writeAsBytesSync([0, 1, 2, 3]);
@@ -453,7 +460,8 @@ void main() {
       final disk = await onDisk(tester, a);
       expect(((disk!['document'] as Map)['develop'] as Map)['exposure'], 0.6);
 
-      // 手指还按着滑块（标志仍是 true）：剩下的拖动不写到新图上
+      // The finger is still on the slider and the flag still true: the rest of the drag must not
+      // reach the new photo.
       expect(dragging(), isTrue);
       docs().edit(setExposure(0.2));
       expect(st().inTransaction, isFalse);
@@ -461,7 +469,7 @@ void main() {
       expect(st().history, hasLength(1));
       expect(st().doc!.develop.exposure, 0);
       await tester.runAsync(() => c.read(sidecarSyncProvider.notifier).settle());
-      // Riverpod 在切图时排的零延时刷新
+      // The zero-delay refresh that Riverpod schedules on a photo change.
       await tester.pump(const Duration(milliseconds: 1));
     });
   });

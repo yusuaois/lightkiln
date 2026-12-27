@@ -1,26 +1,29 @@
-// tile 接缝（§3.1.6 ④，阶段 6 子步骤 c）：同一份文档，整层一次渲染（DocRenderExecutor.render）对
-// 按 tile 渲染（renderTiles）。设备上也跑（设备套件的 seam 组）：
+// Tile seams: renders a document as a whole layer (`DocRenderExecutor.render`) and by tiles
+// (`renderTiles`). Also runs on devices:
 //   flutter run test/render/v2/tile_seam_test.dart -d windows
-//   flutter run test/device/render_v2_device_suite.dart -d <android 设备> --dart-define=SUITE=seam
+//   flutter run test/device/render_v2_device_suite.dart -d <android device>
+//   --dart-define=SUITE=seam
 //
-// 判据：**逐位相同**。每个 tile 的每个像素等于整层渲染在那里的像素（带锐化的也是：子步骤 d 起锐化按
-// 层的像素下标自己做双线性，读「tile ⊕ halo」的输入、只画 tile）。
+// Every pixel of every tile must be bit-identical to the whole-layer render. What makes this
+// possible, and what is checked here:
+// - Warp: the shader uses pixel coordinates of the output layer, whatever rectangle is drawn, and
+//   interpolates by pixel index of the layer, so its input can be a part of the layer. Two hooks
+//   are on: the image warp also gets only the computed input region (`debugCropWarpInput`), and
+//   reads outside it output magenta (`debugWarpOutOfBounds`). An input region that is too small
+//   shows up as magenta.
+// - Grain and analytic masks: position = pixel center · 2^k + tile origin, with the pixel center
+//   snapped first. On Impeller FlutterFragCoord is interpolated, so the same pixel drawn by
+//   different rectangles differs in the last bits of a float. The whole layer and the tiles are
+//   different rectangles, and one group also draws with other tile sizes.
+// - Brush coverage: rasterizes only the region used by the requested tiles (translated canvas, same
+//   point coordinates) and skips strokes that do not intersect it.
+// - Luminance range, local adjustments and raster components read the same tile per pixel.
+// - Sharpen: earlier nodes run on tile ⊕ halo. Sharpen samples at fractional positions with its own
+//   bilinear filter, whose indices and weights depend only on layer pixel coordinates. It clamps at
+//   image edges and reads the halo at tile edges.
 //
-// 为什么能逐位相同、这里实际在查什么：
-// - warp：shader 用输出层的像素坐标（与画哪个矩形无关），自己按层的像素下标做双线性插值；输入可以
-//   只是层的一块。测试里打开两个钩子：图像的 warp 也只拿到算出的那一块输入（debugCropWarpInput），
-//   读到这一块之外时输出品红（debugWarpOutOfBounds）。输入区域不够保守的话结果里会出现品红，
-//   与整层不同。
-// - 颗粒、解析蒙版：位置 = 像素中心·2^k + tile 原点，像素中心先吸附。**Impeller 上 FlutterFragCoord
-//   是插值出来的，同一个像素由不同的矩形画时差几个浮点末位**（6b 遗留的第 3 条）：整层和 tile 是不同的
-//   矩形，③ 再用两种 tile 尺寸各画一遍，都必须与整层逐位相同。
-// - 画笔覆盖率：只光栅化这次请求的 tile 合起来用到的那一块（画布平移、点坐标不变）；与它不相交的
-//   笔画不画。
-// - 明亮度范围、局部调整、栅格组件：逐像素读同一个 tile。
-// - 锐化：tile ⊕ halo 上跑完前面的节点，锐化在小数位置取样（自己做双线性，下标和权重只由层的像素坐标
-//   决定），图像边上钳边、tile 边上读 halo。
-//
-// 测试里把 tile 调小（钩子 TileLayer.debugTileEdge），768×512 的图也分成十几个 tile；⑦ 用真实的 512。
+// The tests use small tiles (`TileLayer.debugTileEdge`), so that an image of 768×512 has more than
+// ten; one group uses the real 512.
 
 import 'dart:math' as math;
 import 'dart:typed_data';
@@ -49,7 +52,7 @@ Future<Uint8List> _bytes(ui.Image image) async {
   return bd!.buffer.asUint8List();
 }
 
-/// 整层和各个 tile 的比较结果
+/// Result of comparing the whole layer with the tiles.
 class _Diff {
   int pixels = 0, differing = 0, maxDiff = 0, magenta = 0;
   String? first;
@@ -70,7 +73,8 @@ void main() {
     shaders = await loadShaderRegistry();
     image = await photoLikeSource(_w, _h, sensorNoise: 4);
     source = CanonicalSource(image, sourceOf(_w, _h));
-    // 样例文档里带 refine 的那一份按打开的边缘感知来测（产品里关着）
+    // Test the sample document that uses refine with edge-aware refinement on. The app keeps it
+    // off.
     DocGraphBuilder.debugEdgeRefine = true;
   });
 
@@ -96,7 +100,7 @@ void main() {
   DocRenderRequest request(EditDocument doc, DocPurpose purpose, int lod, {NodeId? mask, CanonicalSource? src}) =>
       DocRenderRequest(document: doc, purpose: purpose, source: src ?? source, outputLod: lod, maskLocal: mask);
 
-  /// 整层一次渲染（钩子关着：与产品里的整图渲染相同）
+  /// Renders the whole layer at once with the hooks off, like a whole-image render in the app.
   Future<(Uint8List, int, int)> whole(
     EditDocument doc,
     int lod, {
@@ -112,8 +116,10 @@ void main() {
     }
   }
 
-  /// 按 tile 渲染（[ids] 不给时是这一层的全部 tile）。[strict]：图像的 warp 只拿到算出的输入区域，
-  /// 读到区域之外输出品红
+  /// Renders by tiles, all tiles of the layer without [ids].
+  ///
+  /// With [strict] the image warp gets only the computed input region, and reads outside it output
+  /// magenta.
   Future<Map<TileId, Uint8List>> tiles(
     EditDocument doc,
     int lod, {
@@ -173,7 +179,7 @@ void main() {
     return d;
   }
 
-  /// 整层 对 全部 tile，要求逐位相同
+  /// Expects the whole layer and all tiles to be bit-identical.
   Future<void> expectIdentical(String what, EditDocument doc, int lod, {DocPurpose purpose = DocPurpose.viewport, NodeId? mask}) async {
     final layer = DocRenderExecutor.outputLayer(doc, purpose, lod);
     expect(layer.isSingle, isFalse, reason: '$what：这一层只有一个 tile，测不到接缝');
@@ -195,8 +201,9 @@ void main() {
       }, timeout: const Timeout(Duration(minutes: 10)));
     }
 
-    // 恢复历史画面：快照的画面由它的子文档在各个 tile 上算（几何不是恒等、快照的修饰和降噪与当前不同、排在局部
-    // 调整中间、两层嵌套）
+    // History restore: a child document computes the snapshot picture on each tile. Covers geometry
+    // that is not identity, a snapshot whose retouch and denoise differ from the current ones, a
+    // place between other local adjustments, and two levels of nesting.
     final restoring = historyRestoreDocs(_w, _h);
     for (final name in restoring.keys) {
       test('恢复历史画面：$name', () async {
@@ -240,9 +247,12 @@ void main() {
   });
 
   group('③ 结果与怎么分 tile 无关（Impeller 上 FlutterFragCoord 不是精确的像素中心）', () {
-    // 同一个像素由不同的矩形（不同的三角形）画：整层、160 的 tile、96 的 tile、224 的 tile。
-    // 颗粒（位置进哈希）、解析蒙版（位置进 smoothstep）、warp（位置进矩阵）、覆盖率（位置进距离）
-    // 都对位置的末位敏感；吸附到像素中心之后必须逐位相同
+    // The same pixel is drawn by different rectangles, and so by different triangles: whole layer
+    // and tiles of 160, 96 and 224.
+    //
+    // Grain (position in a hash), analytic masks (in smoothstep), warp (in a matrix) and coverage
+    // (in a distance) are all sensitive to the last bits of the position. Snapped to the pixel
+    // center, they must be bit-identical.
     for (final name in ['grain', 'locals', 'everything']) {
       test(name, () async {
         final doc = name == 'everything'
@@ -288,14 +298,14 @@ void main() {
       expect(ex.debugCoverageWholeFallbacks, 0);
       expect(compare(await whole(doc, 0), layer, first).differing, 0);
 
-      // 同一份文档再来一次：tile 都在缓存里，什么都不画
+      // The same document again: all tiles are cached and nothing is drawn.
       final again = await tiles(doc, 0, executor: ex);
       expect(ex.debugCoverageRegionsDrawn, 0);
       expect(ex.debugStrokesDrawn, brushStrokes);
       expect(ex.cache!.putsOf(CacheKind.retouched), 0, reason: '没有修饰层和降噪：规范层就是源图，不做检查点');
       expect(compare(await whole(doc, 0), layer, again).differing, 0);
 
-      // 加一小笔：只补画这一笔
+      // Add a small stroke: only this stroke is drawn.
       final s = strokeOf('s_new', [const Vec2(78, 82), const Vec2(84, 76)], radius: 10);
       final doc2 = withStroke(doc, s);
       final t2 = await tiles(doc2, 0, executor: ex);
@@ -305,7 +315,7 @@ void main() {
       expect(d2.differing, 0, reason: '加一笔之后：$d2');
       expect(compare(await whole(doc, 0), layer, t2).differing, greaterThan(0), reason: '新的一笔应当看得出来');
 
-      // 撤销：回到原来的文档，tile 都在缓存里，不用画
+      // Undo to the first document: all tiles are cached and nothing is drawn.
       final t3 = await tiles(doc, 0, executor: ex);
       expect(ex.debugCoverageRegionsDrawn, 0);
       expect(ex.debugStrokesDrawn, brushStrokes + 1);
@@ -315,17 +325,20 @@ void main() {
     test('只请求一部分 tile：只画与它们用到的区域相交的笔画', () async {
       final doc = docs['locals']!;
       final layer = DocRenderExecutor.outputLayer(doc, DocPurpose.viewport, 0);
-      // 远离所有笔画的一角（笔画都在画面中间偏左上，右下角那个 tile 用到的区域里没有）
+      // A corner far from all strokes, which lie around the middle and the upper left. The region
+      // used by the bottom right tile has none.
       final corner = layer.tiles.last;
       final ex = DocRenderExecutor(shaders, cache: TileCache());
       addTearDown(ex.cache!.clear);
       final t = await tiles(doc, 0, executor: ex, ids: [corner]);
       expect(ex.debugStrokesDrawn, 0, reason: '这个 tile 用到的区域里没有笔画');
-      // 6i：没有笔画碰到的 tile 上这个局部调整处处为 0，整个不执行——连空白的覆盖率也不画
+      // On a tile without strokes this local adjustment is 0 everywhere and does not run at all, so
+      // not even an empty coverage is drawn.
       expect(ex.debugCoverageRegionsDrawn, 0);
       expect(compare(await whole(doc, 0), layer, t).differing, 0);
 
-      // 不用跨次缓存的执行器走同一条路径：两个有笔画的 tile（s_b1 的两头）合用一块区域，角上那个不参加
+      // An executor without a persistent cache takes the same path: two tiles with strokes (both
+      // ends of s_b1) share one region, and the corner tile is not a part of it.
       final plain = DocRenderExecutor(shaders);
       TileId at(double x, double y) => layer.tiles.firstWhere((id) {
         final r = layer.rectOf(id);
@@ -361,7 +374,8 @@ void main() {
   });
 
   group('⑤ 带锐化：每个 tile 读带 halo 的输入，逐位相同', () {
-    // 半径 1.2 / 2.6 / 3.0 px（子步骤 e 起是离散高斯：halo 在 LOD 0 上是 4 / 8 / 9 px）；LOD 2 上半径小于 1 个像素
+    // Radius 1.2 / 2.6 / 3.0 px, a discrete Gaussian with a halo of 4 / 8 / 9 px at LOD 0. At LOD 2
+    // the radius is below 1 pixel.
     for (final name in ['sharpen', 'everything']) {
       for (final radius in [1.2, 2.6, 3.0]) {
         test('$name，半径 $radius', () async {
@@ -410,7 +424,8 @@ void main() {
       );
       final layer = DocRenderExecutor.outputLayer(doc, DocPurpose.viewport, 0);
       expect(layer.isSingle, isFalse);
-      // 抽一部分 tile（主机上是 CPU 光栅化，全部画完太慢）：四角、中间
+      // Only some tiles (corners and middle), as drawing all of them is slow on the CPU rasterizer
+      // of the host.
       final all = layer.tiles;
       final ids = {all.first, all[all.length ~/ 2], all[all.length ~/ 2 + 1], all.last}.toList();
       final d = compare(await whole(doc, 0, src: src), layer, await tiles(doc, 0, src: src, ids: ids));
@@ -420,8 +435,10 @@ void main() {
   });
 
   group('⑧ 降噪按区域：边长不整除 4、区域原点为奇数（子步骤 e：颜色在低分辨率上求）', () {
-    // 颜色降噪的低分辨率网格锚在层的原点，区域按 f 向外取整。771×509 的源图：层的边长不是 4 的倍数（最后一块只有
-    // 3 / 1 个有效像素）；拉直让 warp 只读一块输入，降噪按区域画（规范层的区域原点可以是奇数）
+    // The low resolution grid of color denoise is anchored at the origin of the layer, and regions
+    // round outwards to multiples of f. The edges of a 771×509 source are not multiples of 4, so
+    // the last cell has only 3 / 1 valid pixels. Straighten makes warp read a part of its input, so
+    // denoise runs by region, and the region origin in the canonical layer can be odd.
     test('771×509，拉直 1.5°，明度 + 颜色降噪，LOD 0 / 1', () async {
       const w = 771, h = 509;
       final img = await photoLikeSource(w, h, seed: 11, sensorNoise: 6);
@@ -436,7 +453,8 @@ void main() {
         final layer = DocRenderExecutor.outputLayer(doc, DocPurpose.viewport, k);
         expect(layer.isSingle, isFalse);
         final ex = DocRenderExecutor(shaders);
-        // 每个 tile 单独请求：区域只是这个 tile 的 warp 输入（全部一起请求时合起来是整层）
+        // Request each tile on its own, so that the region is only the warp input of that tile.
+        // Requested together they would add up to the whole layer.
         final ref = await whole(doc, k, src: src);
         final t = <TileId, Uint8List>{};
         for (final id in layer.tiles) {
@@ -445,7 +463,7 @@ void main() {
         final d = compare(ref, layer, t);
         expect(d.pixels, layer.bounds.area);
         expect(d.differing, 0, reason: 'LOD $k：$d');
-        // 确实是按区域降噪的，而且区域原点有奇数
+        // Denoise did run by region, and some region origins are odd.
         final rects = ex.debugDenoiseRects;
         expect(rects, isNotEmpty);
         expect(rects.any((r) => r.left.isOdd || r.top.isOdd), isTrue, reason: '降噪的区域：$rects');

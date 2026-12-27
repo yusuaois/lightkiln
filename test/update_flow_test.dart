@@ -1,4 +1,5 @@
-// 「重启并更新」和趁退出安装：先存编辑；有事没做完、编辑没存上时不装
+// "Restart and update" and installing at exit: edits are saved first, and nothing is installed
+// while something is unfinished or edits are not saved.
 import 'dart:io';
 import 'dart:ui' show AppExitResponse;
 
@@ -34,7 +35,7 @@ const _info = UpdateInfo(
 class _Update extends UpdateNotifier {
   _Update(this.onInstall);
 
-  /// 装的时候看一眼，返回要不要退出
+  /// Takes a look during the installation and returns whether to exit.
   final bool Function(bool reopen) onInstall;
 
   @override
@@ -61,7 +62,7 @@ void main() {
   late int exits;
   late String photo;
 
-  /// 装的那一刻磁盘上有没有编辑文件
+  /// Whether the edit file was on disk at the moment of the installation.
   late bool? savedBefore;
 
   setUp(() {
@@ -105,7 +106,7 @@ void main() {
     return done();
   }
 
-  /// 打开一张照片，改一下曝光（还没有写盘），放上那一块
+  /// Opens a photo, changes the exposure without writing it yet, and adds the panel.
   Future<void> open(WidgetTester tester) async {
     await tester.runAsync(() async {
       File(photo).writeAsBytesSync([0, 1, 2, 3]);
@@ -145,12 +146,13 @@ void main() {
     Directory(SidecarService.sidecarPath(photo)).createSync();
     await tester.tap(find.text('updateRestart'));
     expect(await until(tester, () => find.text('updateUnsaved').evaluate().isNotEmpty), isTrue);
-    // 写得慢时盖住界面的提示已经出来了：收起要几帧
+    // With a slow write the notice that covers the app is already shown, and takes a few frames to
+    // go away.
     expect(await until(tester, () => find.text('updateInstalling').evaluate().isEmpty), isTrue);
     expect(installs, isEmpty);
     expect(exits, 0);
 
-    // 平时退出时选了「仍然退出」：也不趁这时装
+    // "Exit anyway" at a normal exit: it does not install then either.
     AppExitResponse? response;
     tester.binding.handleRequestAppExit().then((r) => response = r);
     expect(await until(tester, () => find.text('exitAnyway').evaluate().isNotEmpty), isTrue);
@@ -186,7 +188,7 @@ void main() {
 
     (c.read(tetherSessionNotifierProvider.notifier) as _Tether).begin(dir.path);
     await tester.tap(find.text('updateRestart'));
-    // 前一条提示收起来以后才出下一条
+    // The next notice appears only after the previous one is gone.
     for (var i = 0; i < 7; i++) {
       await tester.pump(const Duration(seconds: 1));
     }

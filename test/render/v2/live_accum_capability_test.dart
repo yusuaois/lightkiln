@@ -1,16 +1,22 @@
-// 能力回归（阶段 7 的准备，spike S11）：涂抹中每一帧只重画「这一笔还没定下来的那几块」的外包（脏矩形），
-// 画布上其余的地方沿用上一帧——松手时的画布与「从头把这一笔画完」逐位相同；途中任何一帧也与「从头画到这里」相同。
+// While painting, each frame redraws only the bounds of the blocks that are not final yet (the
+// dirty rectangle) and keeps the rest of the canvas. The canvas at release matches drawing the
+// whole stroke from the start bit for bit, and every frame on the way matches drawing up to that
+// point.
 //
-// 依据：`dab_coverage.frag` 一笔的覆盖率是按块（32 个点）依次折叠出来的，每块之后量化到 8 位；外包不含某个像素的块
-// 对它是恒等的。折线的点里，除最后两个之外都不会因为后面又来了点而改变（`StrokePolyline.of` 合并相邻点的规则只动
-// 最后保留的那个点和终点），所以点数够了的块就定下来了（[finalChunks]），之后再画多少都不变；没定下来的只有最后
-// 一两块。每帧的脏矩形 = 「上一帧还没定下来的那些点」在上一帧和这一帧里的外包之并。这一帧在脏矩形里从**已提交的
-// 覆盖率**出发把到目前为止的整笔画一遍（`StrokeRasterizer.rasterize` 的 `base` + `region`，与覆盖率缓存「接着画」
-// 是同一个入口），不在上一帧的结果上叠加（srcOver 叠两次不等于一次）。
+// Why it works: `dab_coverage.frag` folds the coverage of a stroke block by block (32 points) and
+// quantizes to 8 bits after each. A block whose bounds do not contain a pixel is the identity
+// there. All points of the polyline except the last two stay when more points arrive (merging in
+// `StrokePolyline.of` changes only the last kept point and the end point), so a block with enough
+// points is final ([finalChunks]) and only the last one or two are not. The dirty rectangle of a
+// frame is the union of the bounds of the points that were not final in the last frame, as they are
+// in the last and in this frame.
 //
-// 每帧的脏矩形由产品里的 `LiveStrokeTracker` 给（阶段 7b：实时会话用的就是它；这份测试原来自带一个原型，7b 换成了
-// 产品的那一个）。也在真机上跑：
-//   fvm flutter run test/render/v2/live_accum_capability_test.dart -d <设备>
+// Inside it, a frame draws the whole stroke so far starting from the **committed** coverage (`base`
+// + `region` of `StrokeRasterizer.rasterize`, the entry also used to continue cached coverage). It
+// does not draw on the last frame, because srcOver twice is not once.
+//
+// The dirty rectangle comes from the product's `LiveStrokeTracker`. Also runs on devices:
+//   fvm flutter run test/render/v2/live_accum_capability_test.dart -d <device>
 import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:typed_data';
@@ -50,8 +56,8 @@ Future<ui.Image> _draw(int w, int h, void Function(ui.Canvas c) paint) async {
 
 int finalChunks(int keptPoints) => LiveStrokeTracker.finalChunks(keptPoints);
 
-/// 涂抹中的覆盖率画布：[base] 是已提交的笔画的覆盖率，[live] 是加上正在画的这一笔之后的。每帧只重画
-/// [LiveStrokeTracker] 给的那一块
+/// Coverage canvas while painting: [base] is the coverage of the committed strokes, [live] includes
+/// the current stroke. Each frame redraws only the region given by [LiveStrokeTracker].
 class LiveCoverage {
   LiveCoverage(this.raster, this.frame, this.base) : live = base.clone();
 
@@ -63,7 +69,8 @@ class LiveCoverage {
   late final LiveStrokeTracker _tracker = LiveStrokeTracker(frame);
   late final StrokeFold fold = StrokeFold(frame, _canvas, tracker: _tracker);
 
-  /// 统计：帧数、每帧脏矩形的面积、每帧的 draw 数和中间 pass 数
+  /// Statistics: number of frames, and per frame the area of the dirty rectangle, the draws and the
+  /// intermediate passes.
   int frames = 0;
   final areas = <double>[];
   final draws = <int>[];
@@ -71,7 +78,9 @@ class LiveCoverage {
 
   ui.Rect get _canvas => ui.Rect.fromLTWH(0, 0, frame.width.toDouble(), frame.height.toDouble());
 
-  /// 这一笔到目前为止是 [partial]：更新 [live]。返回这一帧的脏矩形（没有可画的时为 null）
+  /// Updates [live] for the stroke so far, [partial].
+  ///
+  /// Returns the dirty rectangle of this frame, or null when there is nothing to draw.
   Future<ui.Rect?> update(Stroke partial) async {
     if (partial.points.isEmpty) return null;
     final all = _tracker.advance(partial);
@@ -95,7 +104,9 @@ class LiveCoverage {
       c.drawImage(live, ui.Offset.zero, copy);
       c.drawImage(patch, d.topLeft, copy);
     });
-    // 一帧接一帧画下去的图：隔一阵另存一份，不让几千帧连成一条链（折格子的另存会把 `rasterizePass` 自己攒的字节数清零）
+    // Each frame draws on the last one. Detach the image from time to time so that thousands of
+    // frames do not form one chain; detaching while folding cells resets the byte count of
+    // `rasterizePass`.
     if (frames % 64 == 0) next = await detachImage(next);
     patch.dispose();
     live.dispose();
@@ -109,7 +120,7 @@ class LiveCoverage {
   }
 }
 
-/// 一笔的前 [n] 个点
+/// First [n] points of a stroke.
 Stroke _prefix(Stroke s, int n) => s.copyWith(
   points: StrokePoints(
     xy: Float32List.sublistView(s.points.xy, 0, 2 * n),
@@ -118,7 +129,10 @@ Stroke _prefix(Stroke s, int n) => s.copyWith(
   ),
 );
 
-/// 随机游走的一笔。[step]：相邻点的距离（C 像素，可以小到触发相邻点合并）；[box]：限制在这个范围里来回涂
+/// Random walk stroke.
+///
+/// [step] is the distance between points in C pixels and may be small enough to merge them. [box]
+/// keeps the walk inside a rectangle, scribbling back and forth.
 Stroke _walk(
   math.Random r,
   String id,
@@ -186,7 +200,8 @@ List<Stroke> _committed(double scale) {
   ];
 }
 
-/// [s] 的点换上 0.2 → 0.8 → 0.2 的压力，映射是笔的一笔开着两个选项时写的那种（gamma 曲线、大小和流量各有下限）
+/// [s] with pressure 0.2 → 0.8 → 0.2, and the mapping written for a pen stroke with both options on
+/// (gamma curve, minimum for size and flow).
 Stroke _pressed(Stroke s, {double minSize = 0.2}) {
   final n = s.points.length;
   return s.copyWith(
@@ -266,10 +281,11 @@ void main() {
   test('finalChunks：点数与定下来的块数', () {
     expect(finalChunks(1), 0);
     expect(finalChunks(33), 0);
-    expect(finalChunks(34), 1); // 第 0 块 [0, 32)：32 ≤ 34 − 2
+    expect(finalChunks(34), 1); // Block 0 [0, 32): 32 ≤ 34 − 2.
     expect(finalChunks(64), 1);
-    expect(finalChunks(65), 2); // 第 1 块 [31, 63)：63 ≤ 65 − 2
-    // 定下来的块在更长的折线里点不变：对随机的一笔逐个前缀核对
+    expect(finalChunks(65), 2); // Block 1 [31, 63): 63 ≤ 65 − 2.
+    // The points of final blocks stay the same in longer polylines: check every prefix of a random
+    // stroke.
     final r = math.Random(3);
     final s = _walk(r, 's', 400, radius: 5, step: 0.3);
     final frame = RasterFrame.covering(_w.toDouble(), _h.toDouble(), _w, _h);
@@ -296,7 +312,8 @@ void main() {
       while (n < 160) {
         n = math.min(160, n + 1 + r.nextInt(5));
         final p = _prefix(s, n);
-        // 问的那一笔不一定就是接着画的那一笔（来了新的点）；同一笔也可以问几次
+        // The stroke asked about need not be the one drawn next, as new points may arrive. The same
+        // stroke may also be asked about several times.
         if (r.nextBool()) asked.peek(_prefix(s, math.max(1, n - 1)));
         final got = asked.peek(p);
         if (r.nextBool()) expect(asked.peek(p), got);
@@ -305,7 +322,7 @@ void main() {
         if (!all) expect(got, want, reason: '第 $seed 笔，前 $n 个点');
         expect(asked.advance(p, all: all), want, reason: '第 $seed 笔，前 $n 个点，问过之后往前走');
         expect(asked.bounds, plain.bounds);
-        // 点没有变：问、走都没有可重画的，状态不动
+        // No new points: neither call has anything to redraw and the state stays.
         expect(asked.peek(p), isNull);
         expect(asked.advance(p), isNull);
         expect(plain.advance(p), isNull);
@@ -314,11 +331,14 @@ void main() {
   });
 
   test('压力控制流量、开头满压力、后来变轻：已经画过的地方也换成带累积的算法', () async {
-    // 流量处处是 1 时一笔的覆盖率就是 fMax，有一处小于 1 就是 min(fMax, 累积)：很大的硬边笔尖边上最淡的几级，两种不一样
+    // With a flow of 1 everywhere the coverage of a stroke is fMax; with a flow below 1 anywhere it
+    // is min(fMax, accumulated). In the faintest levels at the edge of a very large hard brush the
+    // two differ.
     const radius = 1200.0;
     final raster = StrokeRasterizer(shaders);
     final frame = RasterFrame.covering(_w.toDouble(), _h.toDouble(), _w, _h);
-    // 笔的下沿斜着穿过画布（取到边上的各种相位），笔尖一路往右走远
+    // The lower edge of the stroke crosses the canvas diagonally, to cover all phases of the edge,
+    // and the tip moves far to the right.
     final stroke = Stroke(
       id: const NodeId('s_live'),
       mode: StrokeMode.paint,
@@ -369,23 +389,26 @@ void main() {
           try {
             var have = 0, frameNo = 0;
             while (have < n) {
-              // 每帧来 1–7 个点（120 Hz 的输入对 60 Hz 的帧是 2 个；卡一下就是好几个）
+              // Each frame brings 1–7 points. Input at 120 Hz with frames at 60 Hz gives 2, a
+              // stutter gives several.
               have = math.min(n, have + 1 + r.nextInt(7));
               await live.update(_prefix(stroke, have));
               frameNo++;
               if (frameNo % 9 == 0 || have == n) {
-                // 这一帧的画布 ≡ 从头画到这里（已提交的笔画 + 这一笔的前 have 个点）
+                // The canvas of this frame matches drawing from the start: the committed strokes
+                // and the first [have] points of this one.
                 final scratch = await raster.rasterize(frame, [...committed, _prefix(stroke, have)]);
                 final a = await _pixels(live.live), b = await _pixels(scratch);
                 scratch.dispose();
                 expect(listEquals(a, b), isTrue, reason: '${cs.name}，种子 $seed，第 $frameNo 帧（$have / $n 个点）');
               }
             }
-            // 点不再来：再更新一次不改变画布
+            // No more points: another update does not change the canvas.
             final before = await _pixels(live.live);
             await live.update(stroke);
             expect(listEquals(before, await _pixels(live.live)), isTrue, reason: '${cs.name}：重复更新');
-            // 与「在已提交的覆盖率上接着画整笔」也相同（覆盖率缓存的做法）
+            // It also matches continuing on the committed coverage with the whole stroke, as the
+            // coverage cache does.
             final cont = await raster.rasterize(frame, [stroke], base: base);
             expect(listEquals(before, await _pixels(cont)), isTrue, reason: '${cs.name}：base 接着画');
             cont.dispose();

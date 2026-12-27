@@ -1,4 +1,4 @@
-// 裁剪：选了比例之后怎么拖都是那个比例，点「自由」才随便拖
+// Crop: once an aspect ratio is chosen, every drag keeps it. Only the free option allows any shape.
 import 'dart:math' as math;
 
 import 'package:e4pix/core/document/document.dart';
@@ -20,7 +20,8 @@ import '../helpers/translations.dart';
 
 const _source = SourceInfo(6000, 4000);
 
-/// 手柄在框上的哪里：横 -1 / 0 / 1 是左 / 中 / 右，竖着同理
+/// Where a handle is on the frame: horizontally -1 / 0 / 1 for left / center / right, and
+/// vertically the same way.
 const _handles = [(-1, -1), (0, -1), (1, -1), (-1, 0), (1, 0), (-1, 1), (0, 1), (1, 1)];
 
 void main() {
@@ -29,10 +30,10 @@ void main() {
   CropParams draft(DevelopHarness h) => h.c.read(cropDraftProvider);
   CropAspect aspect(DevelopHarness h) => h.c.read(cropAspectProvider);
 
-  /// 裁出来的宽 ÷ 高（没有取整）
+  /// Width ÷ height of the crop, without rounding.
   double shape(CropParams c) => c.width / c.height * c.photoAspectFor(_source.width, _source.height);
 
-  /// 开发页开着裁剪，照片原来裁成 [crop]
+  /// Opens the develop screen in crop editing. The photo has the crop [crop].
   Future<DevelopHarness> open(WidgetTester tester, {CropParams? crop, Size size = const Size(1400, 900)}) async {
     final h = await DevelopHarness.pump(tester, source: _source, size: size);
     if (crop != null) {
@@ -54,7 +55,8 @@ void main() {
     await tester.pump();
   }
 
-  /// 按住框上的 [handle]（(0, 0) 附近是框里面）拖 [by]，还没有松手
+  /// Drags [handle] of the frame by [by] without releasing. A position near (0, 0) is inside the
+  /// frame.
   Future<TestGesture> drag(
     DevelopHarness h,
     (int, int) handle,
@@ -63,7 +65,8 @@ void main() {
   }) async {
     final view = h.tester.getRect(find.byType(CropOverlay));
     final c = draft(h);
-    // 框是整张时手柄就在画面的边上，右边、下边那一线已经不算画面里
+    // With a frame of the whole photo, the handles are on the edge of the picture, and the lines on
+    // the right and at the bottom are already outside.
     final at = Offset(
       math.min((c.x + c.width * (handle.$1 + 1) / 2) * view.width, view.width - 1),
       math.min((c.y + c.height * (handle.$2 + 1) / 2) * view.height, view.height - 1),
@@ -76,7 +79,8 @@ void main() {
     return g;
   }
 
-  /// 不动的那一点：对面的角，拖边时是对边的中点
+  /// The point that does not move: the opposite corner, or the middle of the opposite side when a
+  /// side is dragged.
   void expectAnchored(CropParams now, CropParams before, (int, int) handle, String why) {
     double at(int side, double from, double length) => from + length * (1 - side) / 2;
     expect(at(handle.$1, now.x, now.width), closeTo(at(handle.$1, before.x, before.width), 1e-9), reason: why);
@@ -98,7 +102,7 @@ void main() {
           final why = '($sx, $sy) $by';
           expect(shape(now), closeTo(16 / 9, 1e-9), reason: why);
           expectAnchored(now, small, (sx, sy), why);
-          // 拖边时框的那条边跟着手指
+          // When a side is dragged, that side of the frame follows the finger.
           final view = tester.getRect(find.byType(CropOverlay));
           if (sy == 0) expect((now.width - small.width) * view.width, closeTo(sx * by.dx, 1e-6), reason: why);
           if (sx == 0) expect((now.height - small.height) * view.height, closeTo(sy * by.dy, 1e-6), reason: why);
@@ -161,7 +165,7 @@ void main() {
   testWidgets('没有裁过的照片是「自由」；选过的再进来还认得出来，重置回到「自由」', (tester) async {
     final h = await open(tester);
     expect(aspect(h), CropAspect.free);
-    // 选着的那一格告诉读屏它选着
+    // The selected cell tells the screen reader that it is selected.
     Set<String> selected() => {
       for (final e in find.byWidgetPredicate((w) => w is Semantics && w.properties.selected == true).evaluate())
         for (final t in find.descendant(of: find.byWidget(e.widget), matching: find.byType(Text)).evaluate())
@@ -172,7 +176,7 @@ void main() {
       ('原始', '原始', 1.5),
       ('1:1', '1:1', 1.0),
       ('5:4', '5:4', 1.25),
-      // 已经选着：再点一次是横竖对调
+      // Already selected: another tap swaps landscape and portrait.
       ('5:4', '4:5', 0.8),
       ('16:9', '16:9', 16 / 9),
     ]) {
@@ -315,7 +319,8 @@ void main() {
       h.c.read(cropDraftProvider.notifier).reset(before);
       await tester.pump();
 
-      /// 框的正中间和它上边的中点是源图的哪里
+      /// The point in the source image at the center of the frame and at the middle of its top
+      /// side.
       Vec2 at(CropParams c, double u, double v) {
         final chain = GeometryChain.of(_source, c.geometry);
         final size = chain.sizeOf(GeoSpace.oriented);

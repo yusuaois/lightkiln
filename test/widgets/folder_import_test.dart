@@ -1,5 +1,7 @@
-// 安卓从文件夹导入的那一页。缩略图只留看得见的那几行附近的，滚远了就放掉；不是 RAW 的标出格式；
-// 只列按导入模式会导入的，没列的说有几张：按钮上的张数就是导入之后多出来的张数
+// The page on Android that imports from a folder. It keeps thumbnails only near the visible rows
+// and lets go of those scrolled far away. Files that are not RAW are labeled with their format. It
+// lists only what the import mode would import and says how many are not listed, so the number on
+// the button is the number of photos added.
 import 'dart:async';
 import 'dart:io';
 import 'dart:ui' as ui;
@@ -30,10 +32,10 @@ void main() {
 
   late Directory dir;
 
-  /// 按「导入」之后页面回的
+  /// What the page returns after the import button is pressed.
   late Future<List<String>?> picked;
 
-  /// 打开一个有 [files] 的文件夹，回它的滚动位置
+  /// Opens a folder with [files] and returns its scroll position.
   Future<ScrollPosition> open(
     WidgetTester tester,
     Map<String, List<int>> files, {
@@ -62,7 +64,8 @@ void main() {
     return tester.state<ScrollableState>(find.byType(Scrollable).last).position;
   }
 
-  /// 真的读文件、解码在真的时钟里走，画面在假时钟里动：轮流来，到 [done]
+  /// Reading and decoding run on the real clock and the frames on the fake clock, so they take
+  /// turns until [done].
   Future<void> waitFor(WidgetTester tester, bool Function() done) async {
     await tester.pump(const Duration(milliseconds: 100));
     for (var i = 0; i < 100 && !done(); i++) {
@@ -72,10 +75,10 @@ void main() {
     expect(done(), isTrue);
   }
 
-  /// 树上的格子都解完了（不在画面里的也算）
+  /// All cells in the tree are decoded, also those off screen.
   bool loaded() => find.byType(CircularProgressIndicator, skipOffstage: false).evaluate().isEmpty;
 
-  /// 树上现在有的图
+  /// The images in the tree now.
   List<ui.Image> images(WidgetTester tester) => [
     for (final w in tester.widgetList<RawImage>(find.byType(RawImage, skipOffstage: false))) ?w.image,
   ];
@@ -144,12 +147,12 @@ void main() {
     });
   });
 
-  /// 格子上的文件名，按排的顺序
+  /// The file names on the cells, in their order.
   List<String> names(WidgetTester tester) => [
     for (final w in tester.widgetList<FileNameText>(find.byType(FileNameText))) w.name,
   ];
 
-  /// 假的照片：只看列不列，不看图
+  /// Fake photos: only the list matters, not the image.
   Map<String, List<int>> fake(List<String> names) => {for (final name in names) name: const [0, 1, 2, 3]};
 
   const folder = ['a.arw', 'a.arw.e4pix.json', 'a.jpg', 'b.arw', 'b.JPG', 'b.png', 'c.jpg', 'd.tif', '说明.txt'];

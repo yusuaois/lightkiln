@@ -1,4 +1,5 @@
-// test/helpers/image_metrics.dart 的单测：一致性判据（§3.1.6）靠这些度量，度量本身先要对
+// Tests of test/helpers/image_metrics.dart. The consistency tests rely on these metrics, so the
+// metrics have to be right first.
 import 'dart:math' as math;
 import 'dart:typed_data';
 
@@ -6,7 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'helpers/image_metrics.dart';
 
-/// 确定性的带纹理图：低频渐变 + 若干方块，[dx]/[dy] 整体平移
+/// A deterministic textured image: a smooth gradient with some squares, shifted by [dx] and [dy].
 Rgba8 _scene(int w, int h, {int dx = 0, int dy = 0}) {
   final px = Uint8List(w * h * 4);
   for (var y = 0; y < h; y++) {
@@ -26,7 +27,7 @@ Rgba8 _scene(int w, int h, {int dx = 0, int dy = 0}) {
 
 void main() {
   test('CIEDE2000 与 Sharma 等人的参考数据一致', () {
-    // (L1, a1, b1, L2, a2, b2, ΔE00)，摘自 Sharma, Wu, Dalal (2005) 表 1
+    // (L1, a1, b1, L2, a2, b2, ΔE00) from Sharma, Wu, Dalal (2005), table 1.
     const pairs = [
       [50.0, 2.6772, -79.7751, 50.0, 0.0, -82.7485, 2.0425],
       [50.0, 3.1571, -77.2803, 50.0, 0.0, -82.7485, 2.8615],

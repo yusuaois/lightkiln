@@ -1,4 +1,4 @@
-// NewFile：新写的文件不盖已有的，写失败不留半个文件
+// NewFile: a new file never replaces an existing one, and a failed write leaves no partial file.
 
 import 'dart:io';
 

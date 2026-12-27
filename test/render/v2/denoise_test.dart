@@ -1,13 +1,16 @@
-// 降噪按 shader 审计 Q8 改写之后的绝对语义（阶段 6 子步骤 e）。设备上也跑（设备套件的 develop 组）。
+// Quality of denoise. Also runs on devices (develop group of the device suite).
+// - The residue of color denoise shows no grid of sparse samples: flat gray with per-pixel chroma
+//   noise, color 100. A sparse kernel (7×7 points with nearest sampling) is a comb and leaves about
+//   4% of the noise power at 0.2–0.5 cycles per pixel; the dense discrete Gaussian on 4×4 blocks
+//   leaves far less.
+// - Color edges do not bleed, because both the bilateral at low resolution and the upsampling are
+//   guided by luma. A vertical edge between green and grayish blue (luma difference 0.13, not
+//   aligned to the 4 px grid) has a 10%–90% chroma transition of about 3 px, as the 4×4 block that
+//   straddles the edge mixes both colors.
+// - No steps on a smooth chroma gradient: low-resolution chroma is stored with 12 bits. One level
+//   of an 8-bit Cb is about 1.86 levels in B and would show steps of 2 levels.
 //
-// ① 颜色降噪的残余没有稀疏取样的网格：平坦的灰 + 逐像素的色噪，颜色 100。旧算法 7×7 个点、步长 = 半径 / 3、最近邻取样，
-//    核是一把梳子，0.2–0.5 周 / 像素的色噪留下约 4% 的功率（实测 Cb 4.19%、Cr 3.83%）；新的在 L0 的 4×4 上求、稠密的
-//    离散高斯（0.06%）。
-// ② 彩色边缘不渗：低分辨率上的双边和上采样都按亮度引导。绿 | 灰蓝（亮度差 0.13）的竖边（不对齐 4 像素网格），色度的
-//    10%–90% 过渡宽度：旧的 6 px，新的 3 px（跨在边上的那一个 4×4 块里两边的颜色混在一起）；只按色度差的低分辨率
-//    双边是 8 px（颜色 60 时值域 σ 比两边的色度差还大）。
-// ③ 平滑的色度渐变上没有台阶：低分辨率的色度按 12 位存；8 位的 Cb 一级约等于 B 通道的 1.86 级，渐变上会出 2 级的台阶。
-// 跨 LOD 的一致性在 consistency_test ③（噪声量 ±20%、边缘陡度 ±10%）。
+// consistency_test covers the agreement across LODs.
 
 import 'dart:async';
 import 'dart:math' as math;
@@ -25,7 +28,7 @@ import 'package:e4pix/render/graph/v2/doc_purposes.dart';
 import '../../helpers/image_metrics.dart';
 import '../../helpers/render_helpers.dart';
 
-/// YCbCr（BT.709，编码值，Cb / Cr 偏移 0）→ RGB
+/// YCbCr (BT.709, encoded values, Cb / Cr centered at 0) → RGB.
 List<double> _rgb(double y, double cb, double cr) {
   final r = y + cr / 0.6350;
   final b = y + cb / 0.5389;
@@ -67,7 +70,8 @@ double _gauss(math.Random r) {
   return t - 6;
 }
 
-/// 一维功率谱（每行去均值后的 DFT，按行平均）在 [lo, hi] 周 / 像素之间的总和
+/// Sum of the one-dimensional power spectrum within [lo, hi] cycles per pixel (DFT of each row
+/// minus its mean, averaged over rows).
 double _bandPower(List<List<double>> rows, double lo, double hi) {
   final n = rows.first.length;
   var total = 0.0;
@@ -112,7 +116,7 @@ void main() {
     const w = 256, h = 128;
     final rnd = math.Random(7);
     final src = await _image(w, h, (x, y) => _rgb(0.5, 0.03 * _gauss(rnd), 0.03 * _gauss(rnd)));
-    // 颜色 100：新旧的混合比例都是 1，只比核本身
+    // Color 100 blends fully, so this compares only the kernel.
     final (out, inp) = await denoise(src, const DevelopParams(denoiseColor: 100));
     src.dispose();
     List<List<double>> rows(Rgba8 a, double Function(Rgba8, int, int) ch) => [
@@ -139,7 +143,7 @@ void main() {
     });
     final (out, _) = await denoise(src, const DevelopParams(denoiseColor: 60));
     src.dispose();
-    // 每列的 Cb、Cr 按行平均（噪声平均掉），量 10%–90% 的宽度
+    // Averages Cb and Cr per column to remove the noise and measures the 10%–90% width.
     double width(double Function(Rgba8, int, int) ch) {
       final col = [
         for (var x = 0; x < w; x++) [for (var y = 8; y < h - 8; y++) ch(out, x, y)].reduce((a, b) => a + b) / (h - 16),
@@ -166,10 +170,11 @@ void main() {
 
   test('③ 平滑的色度渐变上没有台阶', () async {
     const w = 512, h = 16;
-    // 亮度 0.35 不变，Cb 从 −0.05 到 +0.05、Cr 从 +0.04 到 −0.04
+    // Luma stays at 0.35, Cb goes from −0.05 to +0.05 and Cr from +0.04 to −0.04.
     final src = await _image(w, h, (x, y) => _rgb(0.35, -0.05 + 0.1 * x / w, 0.04 - 0.08 * x / w));
-    // 关着抖动量（四舍五入）：查的是降噪本身不产生台阶。开着抖动（产品的做法）时相邻两个像素各自随机取整，
-    // 差可以再多 1 级——那是噪声，不是台阶（色带的判据在 dither_test ④）
+    // Measure without dither (plain rounding) to see only steps made by denoise. With dither,
+    // neighboring pixels round randomly and can differ by one more level, which is noise and not a
+    // step.
     debugDisableDither = true;
     addTearDown(() => debugDisableDither = false);
     final (out, inp) = await denoise(src, const DevelopParams(denoiseColor: 60));

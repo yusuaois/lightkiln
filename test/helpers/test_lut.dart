@@ -7,13 +7,15 @@ import 'package:path_provider/path_provider.dart';
 
 import 'package:e4pix/render/cache/lut_texture_cache.dart';
 
-/// 放在 LUT 库目录里的一个 `.cube` 文件，测试结束时删掉、清空 [LutTextureCache]。
+/// A `.cube` file in the LUT library folder. It is deleted at the end of the test, and
+/// [LutTextureCache] is cleared.
 ///
-/// 主机上没有 path_provider 的实现，指到临时目录；设备上替身不起作用，用它自己的目录
+/// The host has no path_provider implementation, so the folder is a temporary one. On a device the
+/// mock has no effect and the real folder is used.
 class TestLut {
   TestLut._(this.name, this._file);
 
-  /// 写进 `DevelopParams.lutNameA` / `lutNameB` 的名字
+  /// Name for `DevelopParams.lutNameA` and `lutNameB`.
   final String name;
   final File _file;
 
@@ -39,16 +41,16 @@ class TestLut {
     return lut;
   }
 
-  /// 装上了（有一次渲染用过它）
+  /// Whether a render has loaded it.
   bool get loaded => LutTextureCache.instance.peek(name) != null;
 
-  /// 同一个名字换成别的内容，下一次用到时重新装载
+  /// Replaces the content under the same name. The next use loads it again.
   void replace((double, double, double) gains) {
     _write(gains);
     LutTextureCache.instance.invalidate(name);
   }
 
-  /// 红、蓝对调，再乘上各通道的系数
+  /// Swaps red and blue, then multiplies each channel by its gain.
   void _write((double, double, double) gains) => _file.writeAsStringSync(
     [
       'LUT_3D_SIZE 2',

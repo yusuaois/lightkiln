@@ -1,16 +1,20 @@
-// 比全尺寸粗的规范层上，降噪 = 全尺寸上降噪、再逐级 2×2 缩小到这一层（阶段 6 子步骤 g；6e 的遗留「河面的
-// 预览一致性」）。设备上也跑（设备套件的 seam 组）。
-//
-// ① 第 m 层的底图 ≡ 全尺寸上降噪、再逐级减半（逐位）：m = 1 / 2 / 3，整张图当源图和像素在内存里的源图，
-//    块调小（一层跨很多块）；
-// ② 拖动途中（transient）的渲染 ≡ 在这一层上直接降噪（改写之前的做法），与缓存里有什么无关；
-// ③ 全尺寸降噪只算一次：同一层再渲染、改调色、同一层的 tile 都不重算；改降噪参数才重算；算到一半被取消，
-//    下一次从算好的块接着来；
-// ④ 按 tile ≡ 整图（降噪 + 修饰 + 几何），带 / 不带缓存；
-// ⑤ 跨层更一致：带噪声的图上，LOD 1 / 2 的渲染与「全尺寸渲染再缩小」的差比在这一层上直接降噪小。
-// ⑥ 更粗的层不重做全尺寸降噪：缓存里有更细一层的同一次降噪时从它减半（整图预览之后的直方图 / 取色），
-//    与冷渲染逐位相同；拖动途中的渲染、别的降噪参数不借用；
-// ⑦ 随机序列（层、整图 / tile、两种源图、两组降噪参数、中途取消、拖动途中）：每一步 ≡ 冷渲染（逐位）。
+// On a canonical layer coarser than full size, denoise = denoise at full size, then downsample 2×2
+// level by level. Also runs on devices (seam group of the device suite).
+// - The base of level m matches full-size denoise and repeated halving bit for bit, for m = 1 / 2 /
+//   3, for a whole image and for pixels in memory as the source, with small blocks so that a level
+//   spans many of them.
+// - A transient render denoises on the level itself, whatever the cache holds.
+// - Full-size denoise runs once: rendering again, changing develop parameters and tiles of the same
+//   level do not repeat it, changing denoise parameters does. After a cancellation the next render
+//   continues from the finished blocks.
+// - Tiles match the whole image (denoise + retouch + geometry), with and without a cache.
+// - LODs agree better: on a noisy image, LOD 1 / 2 is closer to "render at full size, then
+//   downsample" than denoising on the level itself.
+// - Coarser levels do not repeat full-size denoise when the cache holds a finer level of the same
+//   denoise (histogram and color picker after the whole-image preview). They match the cold render
+//   bit for bit. Transient renders and other denoise parameters do not borrow.
+// - Random sequences (level, whole image / tiles, two sources, two sets of denoise parameters,
+//   cancellation, transient): every step matches the cold render bit for bit.
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
@@ -30,7 +34,7 @@ import 'package:e4pix/render/tiles/tile_id.dart';
 import '../../helpers/doc_v2_samples.dart';
 import '../../helpers/render_helpers.dart';
 
-// 奇数边：层级的最后一列 / 行只有一个纹素宽
+// Odd sides: the last column or row of a level covers only one texel.
 const int kW = 771, kH = 509;
 
 Future<Uint8List> _bytes(ui.Image image) async {
@@ -38,7 +42,7 @@ Future<Uint8List> _bytes(ui.Image image) async {
   return bd!.buffer.asUint8List();
 }
 
-/// 一层有多大
+/// Size of level [m].
 TileRect _level(int w, int h, int m) =>
     TileRect(0, 0, (w + (1 << m) - 1) >> m, (h + (1 << m) - 1) >> m);
 
@@ -76,7 +80,7 @@ void main() {
   CanonicalSource whole() => CanonicalSource(full, info);
   CanonicalSource tiled() => CanonicalSource.fromPixels(pixels, info);
 
-  /// 规范层第 [m] 层的内容（源图 → 降噪 → 修饰层）
+  /// Content of level [m] of the canonical layer (source → denoise → retouch layers).
   Future<ui.Image> canon(
     DocRenderExecutor ex,
     EditDocument d,
@@ -101,7 +105,7 @@ void main() {
 
   test('① 第 m 层的底图 ≡ 全尺寸上降噪、再逐级减半（逐位）', () async {
     final d = denoised();
-    // 参照：全尺寸的规范层（在全尺寸上降噪），手工逐级减半
+    // Reference: the canonical layer at full size (denoised there), halved by hand level by level.
     var ref = await canon(DocRenderExecutor(shaders), d, whole(), 0);
     for (var m = 1; m <= 3; m++) {
       final next = await pyramidDown(shaders, ref, layer: _level(kW, kH, m - 1));
@@ -124,7 +128,7 @@ void main() {
   test('② 拖动途中 ≡ 在这一层上直接降噪；与缓存里有什么无关', () async {
     final d = denoised();
     for (final m in [1, 2]) {
-      // 改写之前的做法
+      // Denoise on the level itself.
       DocRenderExecutor.debugDenoiseFromFull = false;
       final old = await canon(DocRenderExecutor(shaders), d, whole(), m);
       final oldBytes = await _bytes(old);
@@ -140,7 +144,7 @@ void main() {
       final finBytes = await _bytes(fin);
       expect(finBytes, isNot(oldBytes), reason: '两种做法的像素不同');
       fin.dispose();
-      // 正式的结果已经在缓存里：拖动途中的渲染仍然是它自己的做法
+      // With the final result in the cache, a transient render still goes its own way.
       final t1 = await canon(ex, d, whole(), m, transient: true);
       expect(await _bytes(t1), oldBytes, reason: 'm = $m：缓存里有正式的结果之后');
       t1.dispose();
@@ -149,7 +153,7 @@ void main() {
       fin2.dispose();
       cache.clear();
     }
-    // 规范层就是全尺寸：没有区别
+    // When the canonical layer has full size there is no difference.
     final a = await canon(DocRenderExecutor(shaders), d, whole(), 0);
     final b = await canon(DocRenderExecutor(shaders), d, whole(), 0, transient: true);
     expect(await _bytes(a), await _bytes(b));
@@ -175,18 +179,19 @@ void main() {
     expect(await run(() async => (await ex.render(view(d, whole(), lod))).dispose()), 0, reason: '再渲染一次');
     final graded = d.copyWith(develop: d.develop.copyWith(exposure: 0.4));
     expect(await run(() async => (await ex.render(view(graded, whole(), lod))).dispose()), 0, reason: '改调色');
-    // 同一层的 tile（几何不插值：读的规范层也是第 1 层）
+    // Tiles of the same level. The geometry does not interpolate, so they also read level 1 of the
+    // canonical layer.
     final layer = DocRenderExecutor.outputLayer(graded, DocPurpose.viewport, lod);
     expect(
       await run(() => ex.renderTiles(view(graded, whole(), lod), layer.tiles, (_, img) => img.dispose())),
       0,
       reason: '同一层的 tile 用整图渲染留下的底图',
     );
-    // 改降噪参数：重算
+    // New denoise parameters: compute again.
     final stronger = d.copyWith(develop: d.develop.copyWith(denoiseLuma: 80));
     expect(await run(() async => (await ex.render(view(stronger, whole(), lod))).dispose()), blocks);
 
-    // 算到一半取消：算好的块留着，下一次只算剩下的
+    // Cancel midway: finished blocks stay and the next render computes only the rest.
     final other = d.copyWith(develop: d.develop.copyWith(denoiseLuma: 35));
     final start = ex.debugFullDenoiseBlocks;
     final partial = await run(() async {
@@ -203,13 +208,13 @@ void main() {
         r.dispose();
         fail('应当被取消');
       } on DocRenderCancelled {
-        // 预期
+        // expected
       }
     });
     expect(partial, inExclusiveRange(0, blocks));
     final rest = await run(() async => (await ex.render(view(other, whole(), lod))).dispose());
     expect(partial + rest, blocks, reason: '取消之前算好的 $partial 块没有重算');
-    // 结果与没被打断过的相同
+    // Same result as without the interruption.
     final a = await ex.render(view(other, whole(), lod));
     final b = await DocRenderExecutor(shaders).render(view(other, whole(), lod));
     expect(await _bytes(a.image), await _bytes(b.image));
@@ -238,7 +243,7 @@ void main() {
           for (final cached in [false, true]) {
             final cache = cached ? TileCache() : null;
             final ex = DocRenderExecutor(shaders, cache: cache);
-            // 一次一个 tile（每次要的规范层区域都不一样）、再全部
+            // One tile at a time, each needing another canonical region, then all together.
             for (final batch in [
               for (final id in layer.tiles) [id],
               layer.tiles.toList(),
@@ -287,17 +292,18 @@ void main() {
         return bytes;
       }
 
-      // 整图预览那一层（第 1 层）：每块一次全尺寸降噪
+      // Level 1, the one of the whole-image preview: full-size denoise once per block.
       expect((await run(view(d, s, 1))).$1, blocks, reason: label);
-      // 直方图 / 取色那样更粗的层（第 3 层，隔一层）：从第 1 层的结果减半两次
+      // A coarser level as used by the histogram and color picker (level 3, two levels away): level
+      // 1 halved twice.
       final l3 = await run(view(d, s, 3));
       expect(l3.$1, 0, reason: '$label：第 3 层不应再做全尺寸降噪');
       expect(l3.$2, await cold(view(d, s, 3)), reason: '$label：第 3 层 ≡ 冷渲染');
-      // 中间那一层（第 2 层）：最近的更细一层是第 1 层
+      // The level in between (level 2): the nearest finer level is level 1.
       final l2 = await run(view(d, s, 2));
       expect(l2.$1, 0, reason: '$label：第 2 层');
       expect(l2.$2, await cold(view(d, s, 2)), reason: '$label：第 2 层 ≡ 冷渲染');
-      // 第 2 层的 tile，换一份调色（最终结果不在缓存里）
+      // Tiles of level 2 with other develop parameters, so that the final results are not cached.
       final graded = d.copyWith(develop: d.develop.copyWith(exposure: 0.3));
       final layer = DocRenderExecutor.outputLayer(graded, DocPurpose.viewport, 2);
       final before = ex.debugFullDenoiseBlocks;
@@ -319,12 +325,13 @@ void main() {
       for (final id in want.keys) {
         expect(got[id], want[id], reason: '$label：tile $id ≡ 冷渲染');
       }
-      // 别的降噪参数：不借用（键里有参数）
+      // Other denoise parameters are part of the key and do not borrow.
       final other = denoised(luma: 35);
       final o3 = await run(view(other, s, 3));
       expect(o3.$1, blocks, reason: '$label：降噪参数不同，要重算');
       expect(o3.$2, await cold(view(other, s, 3)));
-      // 拖动途中的渲染在这一层上直接降噪（另一种做法，像素不同）：不借用，也不留下会被正式渲染借用的东西
+      // A transient render denoises on the level itself and gets other pixels: it does not borrow,
+      // and leaves nothing a final render would borrow.
       final t2 = await run(view(other, s, 2, transient: true));
       expect(t2.$1, 0);
       expect(t2.$2, await cold(view(other, s, 2, transient: true)), reason: '$label：拖动途中 ≡ 冷渲染');
@@ -370,7 +377,8 @@ void main() {
               want[id]!.dispose();
             }
           default:
-            // 算了几块就取消：留下半层，之后的渲染从它接着来 / 借用
+            // Cancel after a few blocks: the partial level is continued or borrowed by later
+            // renders.
             final start = ex.debugFullDenoiseBlocks;
             final stopAt = 1 + rnd.nextInt(4);
             try {
@@ -389,7 +397,7 @@ void main() {
               r.dispose();
               b.dispose();
             } on DocRenderCancelled {
-              // 预期
+              // expected
             }
         }
       }
@@ -400,7 +408,8 @@ void main() {
   }, timeout: const Timeout(Duration(minutes: 15)));
 
   test('⑤ 跨层更一致：与「全尺寸渲染再缩小」的差比在这一层上直接降噪小', () async {
-    // 边长是 4 的倍数：输出层的像素与规范层的像素一一对应（奇数边长时输出层要重采样，比不出降噪的差别）
+    // Sides that are multiples of 4 map output pixels one to one to canonical pixels. With odd
+    // sides the output layer is resampled, which would hide the difference.
     const w = 768, h = 512;
     final src = await photoLikeSource(w, h, sensorNoise: 0.04);
     addTearDown(src.dispose);

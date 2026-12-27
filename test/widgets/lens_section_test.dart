@@ -1,5 +1,6 @@
-// 镜头那一页：「自动」把镜头库里的标定写进文档、说一句认的是哪一支；认不出时什么都不动。
-// 真的面板、真的文档；镜头库是这里写的一份小的
+// The lens page. The auto button writes the calibration from the lens database to the document and
+// says which lens it recognized. When it recognizes none, nothing changes. Uses the real panel and
+// the real document, with a small lens database written here.
 import 'dart:async';
 import 'dart:io';
 import 'dart:ui' as ui;
@@ -29,7 +30,8 @@ import '../helpers/translations.dart';
 
 const _grid = SourceInfo(6000, 4000);
 
-/// 两台机身、三支镜头：变焦的三样标定都有；定焦的只有畸变；第三支装不上这两台
+/// Two camera bodies and three lenses. The zoom has all three calibrations, the prime has only
+/// distortion, and the third does not fit either body.
 String _library({String prime = 'Acme 50mm f/2'}) =>
     '''
 <lensdatabase version="2">
@@ -57,7 +59,7 @@ String _library({String prime = 'Acme 50mm f/2'}) =>
 </lensdatabase>
 ''';
 
-/// 原来手动调过的
+/// Values set by hand before.
 const _manual = LensCorrectionParams(
   enabled: true,
   caRed: 1.01,
@@ -111,10 +113,10 @@ void main() {
   late ProviderContainer c;
   late ui.Image image;
 
-  /// 读镜头库读到的；换掉它就是换了库里的文件
+  /// What reading the lens database returns. Replacing it replaces the file of the database.
   late LensfunData data;
 
-  /// 读不了
+  /// Cannot be read.
   late bool broken;
   var reads = 0;
 
@@ -150,7 +152,7 @@ void main() {
     addTearDown(image.dispose);
   });
 
-  /// 打开一张照片，文档里的镜头校正是 [_manual]，摆出镜头那一页
+  /// Opens a photo whose document has the lens correction [_manual] and lays out the lens page.
   Future<void> open(WidgetTester tester, RawMetadata? metadata) async {
     final path = p.join(dir.path, 'a.jpg');
     c = ProviderContainer(
@@ -310,7 +312,8 @@ void main() {
     expect(tops, [...tops]..sort());
     expect(find.descendant(of: tile('K4'), matching: find.text('+2.5000')), findsOneWidget);
 
-    // 按着停一下再松开：圆点停在头上，数不能被夹成 0.5
+    // Press, wait and release: the thumb stays at the end, and the value must not be clamped to
+    // 0.5.
     final slider = find.descendant(of: tile('K4'), matching: find.byType(TrackedSlider));
     final press = await tester.startGesture(tester.getCenter(slider));
     await tester.pump(const Duration(milliseconds: 600));

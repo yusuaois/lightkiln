@@ -1,7 +1,10 @@
-// PNG 编码器（阶段 6 子步骤 f：导出的整幅图在 CPU 缓冲里，自己编码）：
-// - 引擎解码出来的像素与输入相同（不透明的写成 RGB，带透明度的写成 RGBA、按预乘还原）；
-// - 文件结构：签名、IHDR、sRGB、IDAT…、IEND，每块的 CRC 正确（image 包也能解）；
-// - 各种尺寸（1×1、宽度不是 4 的倍数、行数超过一个条带、输出超过一个 IDAT 块）。
+// PNG encoder for exports, whose whole image is in a CPU buffer.
+// - The engine decodes the same pixels: opaque images are written as RGB, images with alpha as
+//   RGBA, compared premultiplied.
+// - File structure: signature, IHDR, sRGB, IDAT…, IEND, with a correct CRC for each chunk
+//   (package:image can decode it too).
+// - Sizes: 1×1, widths that are not a multiple of 4, more rows than one strip, output larger than
+//   one IDAT chunk.
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
@@ -19,7 +22,7 @@ Uint8List _pixels(int w, int h, {required bool opaque, int seed = 5, bool noise 
     for (var x = 0; x < w; x++) {
       final o = (y * w + x) * 4;
       final a = opaque ? 255 : (x * 255 ~/ math.max(1, w - 1));
-      // 预乘：颜色不超过 alpha
+      // Premultiplied: colors do not exceed alpha.
       for (var c = 0; c < 3; c++) {
         final v = noise ? rnd.nextInt(256) : (x * (c + 3) + y * (5 - c) + rnd.nextInt(6)) & 255;
         px[o + c] = v * a ~/ 255;
@@ -30,7 +33,7 @@ Uint8List _pixels(int w, int h, {required bool opaque, int seed = 5, bool noise 
   return px;
 }
 
-/// 解析 PNG 的块：(类型, 数据)；顺便核对每块的 CRC
+/// Parses the chunks of a PNG into (type, data) and checks their CRCs.
 List<(String, Uint8List)> _chunks(Uint8List png) {
   expect(png.sublist(0, 8), [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]);
   final bd = ByteData.sublistView(png);

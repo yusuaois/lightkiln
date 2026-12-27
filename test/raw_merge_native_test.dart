@@ -1,12 +1,17 @@
-// RAW 合成从头到尾走一遍真的原生库：绑定的结构体大小对得上，解码、对齐、合成、改名、清理都走通。
+// A RAW merge from start to end with the real native library: the sizes of the bound structs match,
+// and decoding, aligning, merging, renaming and cleaning up all work.
 //
-// 需要编译好的原生库和一组包围曝光的 RAW，所以按环境变量开启，没有就跳过：
-//   E4PIX_RAW_LIB        e4pix_raw 动态库的路径
-//   E4PIX_MERGE_SAMPLES  放一组包围曝光的文件夹（里面的 RAW / DNG 全部拿来合）。没有真的照片时可以造一组：
-//                        native/raw_bridge 的测试程序 `merge_job_test write <文件夹>`
-//   E4PIX_MERGE_KEEP     （可以不给）把合出来的文件另存到这个路径。造出来的那一组可以接着用
-//                        `merge_job_test verify <这个路径>` 核对结果对不对得上真值（对齐的矩阵用对了才对得上）
-// Android 真机上环境变量传不进去，用同名的 --dart-define
+// Needs the compiled native library and a set of bracketed RAW files, so environment variables
+// enable it, and it is skipped without them:
+//   E4PIX_RAW_LIB        path of the e4pix_raw library
+//   E4PIX_MERGE_SAMPLES  folder with one bracketed set; every RAW and DNG in it is merged
+//   E4PIX_MERGE_KEEP     optional, path where a copy of the merged file is kept
+//
+// Without real photos, the test program of native/raw_bridge can make a set: `merge_job_test write
+// <folder>`. For such a set, `merge_job_test verify <path of the kept copy>` checks the result
+// against the ground truth, which matches only when the alignment matrices were applied correctly.
+//
+// An Android device cannot get environment variables; use --dart-define with the same names.
 
 import 'dart:ffi';
 import 'dart:io';
@@ -35,7 +40,7 @@ void main() {
 
   setUp(() {
     if (skip != null) return;
-    // 拷到一个临时的文件夹里合：结果存在第一张旁边
+    // Merge a copy in a temp folder, since the result is saved next to the first photo.
     dir = Directory.systemTemp.createTempSync('e4pix_raw_merge_native_');
     final photos = Directory(p.join(dir.path, 'photos'))..createSync();
     paths = [
@@ -61,7 +66,7 @@ void main() {
   );
 
   test('结构体的大小和库里的一样', () {
-    // 不一样时构造就抛
+    // The constructor throws when they differ.
     RawMergeBindings(DynamicLibrary.open(lib!));
   }, skip: skip);
 
@@ -78,7 +83,8 @@ void main() {
       final values = <double>[];
       j.progress.addListener(() {
         values.add(j.progress.value.value);
-        // 造出来的那一组没有多少能配的角点：对不上就照原样合
+        // The synthetic set has few corners to match: when alignment fails, merge the photos as
+        // they are.
         if (j.progress.value.asks && !asked) {
           asked = true;
           j.goOn();
@@ -98,7 +104,7 @@ void main() {
       expect(temps(), isEmpty);
       expect(Directory(p.dirname(paths.first)).listSync().where((e) => e.path.contains('.part.')), isEmpty);
       if (keep != null) output.file.copySync(keep);
-      // 读回来是宽图：一个像素 8 字节，尺寸是摆正后的画面
+      // It reads back as a wide-range image: 8 bytes per pixel, sized as the upright picture.
       final raw = RawBridgeBindings(DynamicLibrary.open(lib!));
       final path = output.file.path.toNativeUtf8();
       final table = malloc<Uint8>(65536);
@@ -115,7 +121,7 @@ void main() {
         malloc.free(table);
         malloc.free(path);
       }
-      // 合出来的是浮点的 DNG：自己不再收它
+      // The result is a floating point DNG, which the merge itself does not accept again.
       await expectLater(
         native.probe(output.file.path),
         throwsA(isA<RawMergeUnsupportedException>().having((e) => e.kind, 'kind', RawMergeKind.float)),

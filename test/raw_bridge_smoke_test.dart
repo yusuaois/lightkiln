@@ -1,6 +1,8 @@
-// 用真的原生库读一张真的 RAW。需要的东西不在就跳过：
-//   E4PIX_RAW_SAMPLE  一张 RAW 的路径
-// RawBridge 按平台的名字找库：先编译应用，再把 e4pix_raw 动态库所在的文件夹加进 PATH（Linux 是 LD_LIBRARY_PATH）
+// Reads a real RAW file with the real native library. Skipped unless this is set:
+//   E4PIX_RAW_SAMPLE  path of a RAW file
+//
+// RawBridge finds the library by its platform name. Build the app first, then add the folder of the
+// e4pix_raw library to PATH (LD_LIBRARY_PATH on Linux).
 
 import 'dart:io';
 

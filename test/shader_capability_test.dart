@@ -1,19 +1,26 @@
-// 能力回归测试（spike S1）：几何模块和契约测试依赖的 FragmentShader 行为
+// Regression test of capabilities: the FragmentShader behavior that the geometry modules and
+// contract tests depend on.
 //
-// 用 assets/shaders/probe/shader_capability_probe.frag 把平台行为编码进颜色，读回比对。
-// Flutter 升级、换渲染后端（Skia / Impeller）时先看这里是否还成立：
-//   ① flutter_tester 能加载并执行 FragmentProgram（契约测试可以作为普通单测运行）；
-//   ② FlutterFragCoord() 在不带变换的 drawRect 里返回像素中心 (i + 0.5, j + 0.5)；
-//   ③ 常量上限循环里用循环下标读 uniform 数组；setFloat 下标与 getUniformVec4Array 一致；
-//   ④ 同一个 FragmentShader 在一个 Picture 里多次设置 uniform 并 draw，每次 draw 按当时的值；
-//   ⑤ 按名字取 uniform / sampler 与按下标绑定结果相同；
-//   ⑥ setImageSampler 各档 FilterQuality：texture() 的纹素中心在 (i + 0.5) / 尺寸；
-//      none = 最近邻，low = 双线性；是否 mipmap 见下。
-// 另外记录（只打印，不断言）：FlutterFragCoord 在 canvas 变换下的值、后端是否为 Impeller。
+// assets/shaders/probe/shader_capability_probe.frag encodes platform behavior as colors, which are
+// read back and compared. After a Flutter upgrade or a change of the rendering backend (Skia /
+// Impeller), check here first:
 //
-// 主机上随 `flutter test` 运行。在设备上跑：
+// - flutter_tester can load and run a FragmentProgram, so contract tests can run as unit tests.
+// - FlutterFragCoord() in a drawRect without transform returns the pixel center (i + 0.5, j + 0.5).
+// - A loop with a constant bound can index a uniform array by its loop variable, and setFloat
+//   indices agree with getUniformVec4Array.
+// - One FragmentShader can set uniforms and draw several times in one Picture, each draw with the
+//   values at that time.
+// - Uniforms and samplers bound by name behave like those bound by index.
+// - setImageSampler with each FilterQuality: the texel center for texture() is at (i + 0.5) / size,
+//   none is nearest neighbor and low is bilinear. For mipmaps see below.
+//
+// Only printed, not checked: values of FlutterFragCoord under a canvas transform, and whether the
+// backend is Impeller.
+//
+// Runs with `flutter test` on the host. On a device:
 //   flutter run test/shader_capability_test.dart -d windows
-//   flutter run test/shader_capability_test.dart -d <android 设备>
+//   flutter run test/shader_capability_test.dart -d <android device>
 
 import 'dart:async';
 import 'dart:io';
@@ -24,7 +31,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 const _probeAsset = 'assets/shaders/probe/shader_capability_probe.frag';
 
-// uniform 下标（按 shader 里的声明顺序，sampler 不计）
+// Uniform indices, in the order of declaration in the shader, not counting samplers.
 const _iSize = 0;
 const _iMode = 2;
 const _iValue = 3;
@@ -47,7 +54,7 @@ Future<Uint8List> _readRgba(ui.Image img) async {
   return bd!.buffer.asUint8List();
 }
 
-/// 录制一张 Picture 并读回 RGBA
+/// Records a Picture and reads it back as RGBA.
 Future<Uint8List> _record(int w, int h, void Function(ui.Canvas c) draw) async {
   final rec = ui.PictureRecorder();
   draw(ui.Canvas(rec));
@@ -83,7 +90,8 @@ void main() {
     return s;
   }
 
-  /// mode 0 / 1 读回每个像素的 FlutterFragCoord：(fract x, fract y, floor x, floor y)
+  /// Modes 0 and 1 read back FlutterFragCoord of every pixel as (fract x, fract y, floor x, floor
+  /// y).
   Future<List<(double, double, int, int)>> fragCoords(
     int w,
     int h,
@@ -255,9 +263,10 @@ void main() {
         s.getUniformVec4('uSample').set(0, 0, 2, 1);
         s.getImageSampler('uTex').set(tex);
       } else {
-        // uSample.xy 也必须显式写 0：uniform 缓冲是未初始化的内存
-        // （engine lib/ui/painting/fragment_shader.cc 用 SkData::MakeUninitialized 分配），
-        // 与 setFloat 文档里「未设置的默认为 0」不符，这里以前偶发读到上一个 shader 的残留值
+        // uSample.xy must be set to 0 explicitly. The uniform buffer is uninitialized memory
+        // (SkData::MakeUninitialized in lib/ui/painting/fragment_shader.cc of the engine), although
+        // the docs of setFloat promise a default of 0, so values of the previous shader can show
+        // up.
         s.setFloat(_iSize, 2);
         s.setFloat(_iSize + 1, 1);
         s.setFloat(_iMode, 4);
@@ -282,7 +291,7 @@ void main() {
   });
 
   group('⑥ setImageSampler 的 FilterQuality', () {
-    // 4×4 纹理：R = 64·x，G = 64·y
+    // 4×4 texture: R = 64·x, G = 64·y.
     Future<ui.Image> ramp() {
       final px = Uint8List(4 * 4 * 4);
       for (int y = 0; y < 4; y++) {
@@ -325,7 +334,8 @@ void main() {
         final px = await sample(tex, q, 4, 4, 0);
         final row = [for (int x = 0; x < 4; x++) px[(1 * 4 + x) * 4]];
         _log('$q 偏移 0：第 1 行 R = $row');
-        // high 是三次卷积，在纹素中心也会混入邻居，只记录
+        // high is a bicubic filter that mixes in neighbors even at the texel center, so it is only
+        // recorded.
         if (q != ui.FilterQuality.high) {
           expect(row, [0, 64, 128, 192], reason: '$q');
         }
@@ -359,7 +369,8 @@ void main() {
       }
       final tex = await _imageFromRgba(px, n, n);
       for (final q in ui.FilterQuality.values) {
-        // 输出像素 i 的中心映射到纹素 16i + 8.5 的中心（白），没有 mipmap 时读到 255
+        // The center of output pixel i maps to the center of texel 16i + 8.5, which is white, so it
+        // reads 255 without mipmaps.
         final out = await sample(tex, q, 4, 4, 1 / 32);
         _log('$q 缩小 16×：R = ${[for (int i = 0; i < 4; i++) out[i * 4]]}');
       }

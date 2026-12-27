@@ -4,11 +4,12 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 
-/// 用真的 Roboto 量字宽（测试字体的每个字都是方的，宽得多）；找不到字体文件时跳过这一条，回 false
+/// Loads the real Roboto to measure text widths, because every glyph of the test font is a much
+/// wider square. Skips the test and returns false when the font files are missing.
 Future<bool> loadRoboto(WidgetTester tester) async {
   final root = Platform.environment['FLUTTER_ROOT'];
   final dir = Directory(p.join('$root', 'bin', 'cache', 'artifacts', 'material_fonts'));
-  // 不同版本的 SDK 里文件名的大小写不一样
+  // The case of the file names differs between SDK versions.
   final fonts = {
     if (dir.existsSync())
       for (final f in dir.listSync().whereType<File>()) p.basename(f.path).toLowerCase(): f,

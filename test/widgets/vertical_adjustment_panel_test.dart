@@ -1,7 +1,10 @@
-// 竖向布局的工具面板与 developToolProvider（两种布局共用的「现在是哪个工具」）：
-// - 点 tab、左右滑停下之后写它；别处改了它，tab 跟着走；打开时停在它那一页；
-// - 离开局部调整清掉选中，离开仿制关掉取样，与横向布局相同；
-// - 只有横向布局有的页（曲线）按第一个 tab 显示。
+// The tool panel of the vertical layout and developToolProvider, the current tool that both layouts
+// share:
+// - A tap on a tab or a finished swipe writes it. When something else changes it, the tab follows.
+//   The panel opens on its page.
+// - Leaving the local adjustments clears the selection and leaving the clone tool ends sampling, as
+//   in the horizontal layout.
+// - A page that only the horizontal layout has (curve) is shown as the first tab.
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -99,7 +102,7 @@ void main() {
     await pump(tester);
     expect(shown(tester), DevelopTool.dodgeBurn);
     final view = find.byType(TabBarView);
-    final at = tester.getTopLeft(view) + const Offset(210, 12); // 分区标识那一行：没有滑块
+    final at = tester.getTopLeft(view) + const Offset(210, 12); // The row with the section label has no slider.
     final g = await tester.startGesture(at);
     for (var i = 0; i < 4; i++) {
       await g.moveBy(const Offset(-20, 0));
@@ -149,7 +152,7 @@ void main() {
     await tapTab(tester, DevelopTool.sponge);
     expect(c.read(selectedLocalIdProvider), _localId);
 
-    // 别处改了工具：同样清
+    // The tool is changed elsewhere: clears it too.
     setTool(DevelopTool.local);
     await tester.pumpAndSettle();
     expect(c.read(selectedLocalIdProvider), _localId);

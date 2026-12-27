@@ -1,4 +1,5 @@
-// 连着点几张照片：画面停在最后点的那一张。切之前要先读那张照片的 LUT，读得慢的后读完，不能盖掉后点的
+// Opening several photos in quick succession ends on the last one. A photo's LUT is read before the
+// switch, and one that is slow to read must not replace a photo opened later.
 import 'dart:async';
 import 'dart:io';
 
@@ -25,7 +26,7 @@ void main() {
   late Completer<void> gate;
   late String slow, plain, lutName;
 
-  /// [slow] 用了一个 LUT，要等 [gate] 才读得到；[plain] 没有用
+  /// [slow] uses a LUT that can be read only after [gate] opens. [plain] uses none.
   setUp(() async {
     SharedPreferences.setMockInitialValues({'sidecar_enabled': false});
     SourceProbe.debugClear();
@@ -95,7 +96,7 @@ void main() {
     c.read(selectShotProvider)(shots.shotByPath(slow)!);
     c.read(selectShotProvider)(shots.shotByPath(plain)!);
     gate.complete();
-    // 前一张的 LUT 读完了，切到它的那一次才走得完
+    // The switch to the first photo can finish only once its LUT has been read.
     while (LutTextureCache.instance.peek(lutName) == null) {
       await Future<void>.delayed(const Duration(milliseconds: 1));
     }

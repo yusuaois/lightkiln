@@ -1,18 +1,23 @@
-// 渲染缓存的键（TileKeyer，阶段 6 子步骤 g）。不变量：**键相同 ⇒ 像素逐位相同**；反过来，影响渲染的参数
-// 变了键必须变（否则显示旧的内容）。
+// Keys of the render cache ([TileKeyer]). Invariant: the same key means bit-identical pixels.
+// Conversely, a changed parameter that affects the render must change the key, or old content is
+// shown.
 //
-// ① 字段审计：把一份用到每种对象、每个字段的文档里的每一个字段逐个改一次（与 architecture test 的指纹审计
-//    同一套遍历，test/helpers/codec_field_audit.dart：编解码器以后新增的字段自动进来）。每个改动：
-//    - 不影响渲染的字段（renderIrrelevant：id、名字、revision……）：键不能变（改个名字不该让缓存失效）；
-//    - 其余的字段：至少有一个键变；改了键却不变的字段必须列在 [_inert] 里并写明原因；
-//    - 无论哪一类：键没变的 tile，改动前后渲染出来逐位相同（真的渲染出来比）。所以「没有进键的参数不影响
-//      这个 tile」是每个字段都验证过的，不是靠名单保证的。日常每种字段（对象种类 + 键名）渲染核对它第一次
-//      出现的那一处，以及所有「一个键都没变」的改动；设置 E4PIX_FULL_KEY_AUDIT=1 时每一处都渲染核对
-//      （567 处改动、约 4700 个 tile，主机上约 8 分钟；2026-11-20 跑过，全部通过）。
-//    - 几何的字段（镜头、透视、方向、裁剪的每一个）：warp 之后的图的键一个都不能留（§3.1.9：镜头参数中
-//      任意一个字段变化都失效）。
-// ② 局部性：画笔 / 修饰笔画只改变它碰到的 tile 的键；全局调色不改 warp 和蒙版的键；同一层里各个 tile 的键
-//    互不相同；源图身份。
+// Field audit: changes every field of a document that uses all objects and fields, one at a time.
+// The traversal is shared with the fingerprint audit (test/helpers/codec_field_audit.dart), so new
+// codec fields are included automatically. For every change:
+// - Fields that do not affect the render (`renderIrrelevant`: id, name, revision, …) must not
+//   change a key.
+// - Every other field must change at least one key, or be listed in [_inert] with the reason.
+// - In both cases, tiles with unchanged keys must render bit-identical before and after, which is
+//   checked by rendering. A normal run renders the first occurrence of each kind of field (object
+//   kind + key name) and every change that leaves all keys as they were; E4PIX_FULL_KEY_AUDIT=1
+//   renders every change.
+// - A geometry field (lens, perspective, orientation, crop) must change all keys of the images
+//   after warp.
+//
+// Locality: a brush or retouch stroke changes only the keys of the tiles it touches, and global
+// develop settings do not change the keys of warp and masks. Tiles of a layer have distinct keys,
+// and the identity of the source is a part of the key.
 import 'dart:io' show Platform;
 import 'dart:math' as math;
 import 'dart:ui' as ui;
@@ -34,17 +39,16 @@ import '../../helpers/codec_field_audit.dart';
 import '../../helpers/doc_v2_samples.dart';
 import '../../helpers/render_helpers.dart';
 
-/// 审计文档的网格是 6000×4000；源图用它的一张小代理图
+/// The grid of the audit document is 6000×4000; its source is a small proxy of it.
 const int _pw = 750, _ph = 500;
 const int _lod = 5;
 
-/// 改了键也不变的字段（路径的前缀或后缀匹配）和原因。除了这里列出的和 renderIrrelevant，每个字段都必须进键。
-/// 列在这里的字段同样要过「键没变 ⇒ 像素没变」的渲染核对
+/// Fields that may leave all keys unchanged (matched by path prefix or infix), with the reason.
+/// Every field that is not here or in `renderIrrelevant` must be in a key.
+///
+/// These fields must also pass the render check of unchanged keys.
 const _inert = <String, String>{
-  // 没有历史画笔引用的快照
   'document.snapshots.h_snap2.': '没有被任何历史画笔引用的快照',
-  // H1 的历史画笔只用快照的降噪和修饰层；快照的键取的是整份快照的指纹（偏保守），这里只有局部调整不进
-  // （快照的 locals 是 H2 用的，快照的指纹里有它，所以实际上键会变——留着这一条说明它不影响像素）
   '.output.': '导出阶段的参数（超分、格式……），不进渲染图',
 };
 
@@ -61,8 +65,10 @@ Future<Uint8List> _pixels(ui.Image image) async {
   return bd!.buffer.asUint8List();
 }
 
-/// 让文档里的东西都「生效」（审计文档故意有关着的组件、还没有源点的污点修复）：否则它们的字段本来就不渲染。
-/// [forRender]：真的要渲染时去掉 LUT（测试环境里装不了 LUT 文件）
+/// Makes everything in the document take effect, as the audit document has disabled components and
+/// a spot heal without a source, whose fields would not be rendered.
+///
+/// [forRender] also removes LUTs, because the test environment cannot load LUT files.
 EditDocument _activate(EditDocument d, {bool forRender = false}) {
   MaskComponent on(MaskComponent c) => c.enabled || c is UnknownComponent ? c : c.withHeader(enabled: true);
   RetouchItem resolve(RetouchItem s) => s is RetouchStroke && s.data is SpotHealData && (s.data as SpotHealData).isPending
@@ -115,11 +121,12 @@ void main() {
     maskLocal: mask,
   );
 
-  /// 键的多重集合（不看条目的名字：名字里有 id，改 id 不算键变了）
+  /// Multiset of keys, without the entry names, which contain ids.
   List<int> bag(Map<String, int> keys) => keys.values.toList()..sort();
 
-  /// [d] 的内容键，分三组（按算的先后）：viewport 的每个 tile（最终结果、warp 之后、各个蒙版）；
-  /// 规范空间的截断点；每个局部调整的蒙版显示
+  /// Content keys of [d] in three groups, in the order of computing: every viewport tile (final
+  /// result, after warp, each mask), the checkpoints in canonical space, and the mask view of each
+  /// local adjustment.
   List<List<int> Function()> keyGroups(EditDocument d) => [
     () => bag(ex.debugKeys(req(d, DocPurpose.viewport, lod: _lod))),
     () => bag(ex.debugKeys(req(d, DocPurpose.samGuide))),
@@ -133,7 +140,7 @@ void main() {
                   '${l.id.value}/${e.key}': e.value,
               };
             } on ArgumentError {
-              // 这个局部调整没有可显示的蒙版（不进图）
+              // This local adjustment has no mask to show and is not in the graph.
               return const <String, int>{};
             }
           }(),
@@ -149,18 +156,20 @@ void main() {
   ];
 
   group('① 字段审计', () {
-    // 边缘感知打开来审（产品里关着）：refine 的两个字段都要进键
+    // Turn on edge refinement, which is off in the app, so that both refine fields must be in the
+    // key.
     setUp(() => DocGraphBuilder.debugEdgeRefine = true);
     tearDown(() => DocGraphBuilder.debugEdgeRefine = false);
 
     test('每个字段：不影响渲染的不改键，其余的至少改一个键；键没变的 tile 渲染出来逐位相同', () async {
       final base = auditDocument();
-      // 原文档各个变体、各组的键（用到时才算，记住）
+      // Keys of the original document by variant and group, computed on demand and kept.
       final baseVariants = variants(base);
       final baseBags = <(int, int), List<int>>{};
       List<int> baseBag(int v, int g) => baseBags[(v, g)] ??= keyGroups(baseVariants[v]())[g]();
 
-      /// [mutated] 有没有哪个键与原文档不同：一个变体一组键地比，变了就停
+      /// Whether any key of [mutated] differs from the original document. Compares group by group
+      /// and stops at the first difference.
       bool keysChanged(EditDocument mutated) {
         final vs = variants(mutated);
         for (var v = 0; v < vs.length; v++) {
@@ -172,7 +181,7 @@ void main() {
         return false;
       }
 
-      // 渲染核对用的文档：全部生效、去掉 LUT，几何照原样
+      // Document for the render check: everything takes effect, no LUTs, same geometry.
       final renderBase = _activate(base, forRender: true);
       final layer = DocRenderExecutor.outputLayer(renderBase, DocPurpose.viewport, _lod);
       expect(layer.tiles.length, greaterThan(6));
@@ -230,7 +239,7 @@ void main() {
           }
         }
 
-        // 几何的任何一个字段：warp 之后的图的键一个都不能留
+        // A geometry field must change all keys of the images after warp.
         if (path.length > 1 && path[1] == 'geometry') {
           geometryFields++;
           final vp = ex.debugKeys(req(mutated, DocPurpose.viewport, lod: _lod));
@@ -241,7 +250,8 @@ void main() {
           if (kept.isNotEmpty) violations.add('$where：改了几何，这些 tile 的 warp 键却没有变：$kept');
         }
 
-        // 键没变的 tile：改动前后渲染出来逐位相同。输出的几何变了（层的尺寸不同）时键必然全变，不用比
+        // Tiles with unchanged keys must render bit-identical before and after. When the output
+        // geometry changes the size of the layer, all keys differ and there is nothing to compare.
         final renderDoc = _activate(mutated, forRender: true);
         if (DocRenderExecutor.outputLayer(renderDoc, DocPurpose.viewport, _lod) != layer) continue;
         final f = finalKeys(renderDoc);
@@ -250,7 +260,8 @@ void main() {
           keyOnly++;
           continue;
         }
-        // 日常：这种字段第一次出现的那一处，和所有「一个键都没变」的改动
+        // A normal run renders the first occurrence of each kind of field and every change that
+        // leaves all keys as they were.
         final firstOfKind = renderedKinds.add((kind, key));
         if (!fullAudit && !firstOfKind && changed) continue;
         rendered++;
@@ -275,7 +286,7 @@ void main() {
   });
 
   group('① 字段审计（自动蒙版的颜色门）', () {
-    // 改了键也不变的字段
+    // Fields that may leave all keys unchanged.
     const inertWithGate = {'.refine.edgeStrength.': '颜色门不读强度（字段留着）'};
 
     test('画笔组件（refine、笔画）和修饰层的字段：不影响渲染的不改键，其余的至少改一个键；键没变的 tile 渲染出来逐位相同', () async {
@@ -416,7 +427,7 @@ void main() {
       addTearDown(clone.dispose);
       expect(keysOf(d, src: clone, identityOf: image), a);
       expect(diff(keysOf(d, src: clone), a), isNotEmpty, reason: '没有指明原图的另一个句柄算另一份源图');
-      // 去马赛克质量是源图身份的一部分（PPG → AHD）
+      // The demosaic quality is a part of the source identity (PPG → AHD).
       final ppg = d.copyWith(source: d.source.copyWith(decoder: d.source.decoder.withDemosaic(Demosaic.ppg)));
       expect(kind(diff(keysOf(ppg), a), 'final:').length, kind(a.keys.toSet(), 'final:').length);
     });
@@ -431,14 +442,14 @@ void main() {
       expect(kind(changed, 'mask:l_brush:'), isEmpty);
       expect(kind(changed, 'mask:l_grad:'), isEmpty);
       expect(kind(changed, 'mask:l_sam:'), isNotEmpty, reason: '它有明亮度范围组件，读调色之后的图');
-      // 降噪在规范空间：warp 之后的图也变
+      // Denoise runs in canonical space, so the images after warp change too.
       final dn = keysOf(d.copyWith(develop: d.develop.copyWith(denoiseLuma: 20)));
       expect(kind(diff(a, dn), 'warped:').length, kind(a.keys.toSet(), 'warped:').length);
       expect(kind(diff(a, dn), 'mask:l_brush:'), isEmpty);
     });
 
     test('画笔笔画：只改变它碰到的 tile；别的局部调整的蒙版、warp 之后的图不变', () {
-      final d = docs['locals']!; // 几何是恒等的：输出像素 = 规范像素
+      final d = docs['locals']!; // Identity geometry: output pixels are canonical pixels.
       final layer = DocRenderExecutor.outputLayer(d, DocPurpose.viewport, 0);
       final a = keysOf(d);
       final rnd = math.Random(5);
@@ -458,7 +469,7 @@ void main() {
           for (final t in layer.tiles)
             if (layer.rectOf(t).toRect().overlaps(b)) t,
         };
-        // 笔画的中心一定在它碰到的某个 tile 里
+        // The center of the stroke lies in one of the tiles it touches.
         final home = layer.tilesCovering(TileRect.enclosing(ui.Rect.fromLTWH(x.clamp(0, w - 1), y.clamp(0, h - 1), 1, 1)));
         final changedFinal = {for (final t in layer.tiles) if (changed.contains('final:$t')) t};
         expect(touching.containsAll(changedFinal), isTrue, reason: '笔画 $i：键变了的 tile $changedFinal 超出它碰到的 $touching');

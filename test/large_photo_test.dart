@@ -1,4 +1,5 @@
-// 比一张纹理放得下的还大的照片：按比例缩小了打开，不变形；读宽高的那条路和解码得到同一个尺寸；说一声缩小了
+// Photos larger than a texture open reduced in proportion, without distortion. Probing the size and
+// decoding give the same result, and the user is told about the reduction.
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -21,14 +22,14 @@ import 'fixtures/orientation/orientation_fixtures.dart';
 import 'helpers/develop_harness.dart';
 import 'helpers/temp_dir.dart';
 
-/// 黑底上一个 40×40 的白方块
+/// A white 40×40 square on black.
 img.Image _picture(int width, int height, int x, int y) {
   final picture = img.Image(width: width, height: height);
   img.fillRect(picture, x1: x, y1: y, x2: x + 39, y2: y + 39, color: img.ColorRgb8(255, 255, 255));
   return picture;
 }
 
-/// 白方块在图里的位置和大小
+/// Position and size of the white square in the image.
 Future<Rect> _square(ui.Image image) async {
   final px = (await image.toByteData(format: ui.ImageByteFormat.rawRgba))!;
   var left = image.width, top = image.height, right = 0, bottom = 0;
@@ -44,7 +45,7 @@ Future<Rect> _square(ui.Image image) async {
   return Rect.fromLTRB(left.toDouble(), top.toDouble(), right.toDouble(), bottom.toDouble());
 }
 
-/// 一片黑的 PNG：1 位，压到最小
+/// A black 1-bit PNG, compressed as much as possible.
 Uint8List _blankPng(int width, int height) {
   final out = BytesBuilder()..add(const [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]);
   void chunk(String type, List<int> data) {

@@ -1,16 +1,27 @@
-// 自动保存的随机测试：照片列表、文档、历史、编辑文件的读写都是真的；盘断开（照片的文件夹不见了）、别的程序改了编辑
-// 文件，由测试在磁盘上造。
+// Random walks through auto-save. The photo list, documents, history and edit files are real. The
+// test makes the drive drop out (the folder of the photos disappears) and lets another program
+// change edit files, both on disk.
 //
-// 每个种子随机地走一串：选照片、改、撤销 / 重做、重置、打星、标旗标、批量同步、导入（不一定等它读完）、关上 / 打开
-// 自动保存、盘断开 / 接回来、别的程序改或者删编辑文件、重新读取、放弃读不出的、过一会儿、都写完、进后台。每一步之后查：
-//   ① 内存里的编辑、星级、旗标，没有经用户的手不变；
-//   ② 应用没有读过、读不出、对不上的编辑文件，不被盖掉、删掉；
-//   ③ 没有别的程序动过的，不说对不上；
-//   ④ 进后台时说都存上了，就是都存上了：没有还没读的，没有新发现对不上的，磁盘上的和内存里的一样；
-//   ⑤ 重新读取之后，内存里的是磁盘上的；还是读不出的，内存里的不变；
-//   ⑥ 盘好好的时候，打开自动保存、放弃读不出的，写完之后都存上了。
-// 走完、盘接回来之后：⑦ 都存得上，磁盘上的和内存里的一样，不再重试。
-// 种子固定，失败时写出种子和走过的每一步。要走得更久：--dart-define=SAVE_SEEDS=… --dart-define=SAVE_STEPS=…
+// Each seed takes random steps: select a photo, edit, undo or redo, reset, rate, flag, batch sync,
+// import (without always waiting for the read), switch auto-save off or on, unplug or reconnect the
+// drive, change or delete an edit file from outside, reload, discard an unreadable file, wait,
+// write everything, go to the background. Checked after each step:
+// - Edits, ratings and flags in memory change only through the user.
+// - An edit file the app has not read, cannot read or finds changed is neither overwritten nor
+//   deleted.
+// - A file no other program has touched is never reported as changed.
+// - When going to the background reports that everything is saved, it is: no photo is unread, no
+//   conflict is newly found, and the files match memory.
+// - After a reload, memory holds what is on disk, or stays as it was when the file is still
+//   unreadable.
+// - With the drive present, switching auto-save on or discarding an unreadable file leaves
+//   everything saved after a write.
+//
+// At the end, with the drive back, everything can be saved, the files match memory and no retry is
+// scheduled.
+//
+// Seeds are fixed. A failure prints the seed and every step taken. For longer runs:
+// --dart-define=SAVE_SEEDS=… --dart-define=SAVE_STEPS=…
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
@@ -38,7 +49,7 @@ const _base = int.fromEnvironment('SAVE_BASE');
 
 const _grid = SourceInfo(600, 400);
 
-/// 一张照片要存的内容
+/// What is saved for one photo.
 typedef _Edits = (DevelopParams, int, ShotFlag);
 const _Edits _none = (DevelopParams.neutral, 0, ShotFlag.none);
 
@@ -73,15 +84,16 @@ class _Walk {
 
   late final root = Directory.systemTemp.createTempSync('e4pix_autosave_random_');
 
-  /// 拔得掉的盘；拔掉了是 [away]
+  /// A drive that can be unplugged. While it is, its content is in [away].
   late final card = Directory(p.join(root.path, 'card'))..createSync();
   late final away = Directory(p.join(root.path, 'away'));
   bool gone = false;
 
-  /// 磁盘上现在这一份是别的程序写的（或者删的），应用没有读过
+  /// Photos whose edit file was last written or deleted by another program and not read by the app
+  /// since.
   final unseen = <String>{};
 
-  /// 没有等读完的导入
+  /// Imports that have not been awaited.
   final importing = <Future<void>>[];
 
   late final c = ProviderContainer(
@@ -94,7 +106,7 @@ class _Walk {
   bool chance(int percent) => random.nextInt(100) < percent;
   T pick<T>(List<T> from) => from[random.nextInt(from.length)];
 
-  /// 每次都不一样的数
+  /// A different number each time.
   double value() => ++_values / 1000;
 
   ShotsNotifier get shots => c.read(shotsNotifierProvider.notifier);
@@ -108,13 +120,14 @@ class _Walk {
     return (shot.document?.develop ?? DevelopParams.neutral, shot.rating, shot.flag);
   }
 
-  // ── 磁盘 ──
+  // ---- Disk ----
 
-  /// [path] 现在真的在哪里
+  /// Where [path] really is at the moment.
   String _where(String path) => gone && p.isWithin(card.path, path) ? p.join(away.path, p.basename(path)) : path;
   File _sidecarOf(String path) => File(SidecarV2Io.sidecarPath(_where(path)));
 
-  /// 应用可能正在换掉、删掉它：Windows 上那一刻打不开，等一下再读
+  /// The app may be replacing or deleting the file. Windows cannot open it at that moment, so wait
+  /// and read again.
   List<int>? _bytes(String path) {
     for (var tries = 0; ; tries++) {
       try {
@@ -134,7 +147,8 @@ class _Walk {
     SidecarV2Failed() => null,
   };
 
-  /// 别的程序写一份：有编辑的、只打过星的，或者写坏了的。每次的字节都不一样
+  /// Lets another program write an edit file: with edits, with only a rating, or damaged. The bytes
+  /// differ each time.
   void _writeForeign(String path, {required bool broken}) {
     _sidecarOf(path).writeAsStringSync(
       broken
@@ -150,7 +164,8 @@ class _Walk {
     unseen.add(path);
   }
 
-  /// 应用读到了磁盘上现在的这一份；没有文件、又还没有读过的，没有什么可保护
+  /// Records that the app has read what is on disk now. Without a file, a photo that has not been
+  /// read has nothing to protect.
   void _noteRead(Map<String, SidecarStatus> statuses) => unseen.removeWhere((path) {
     final bytes = _bytes(path);
     return switch (statuses[path]) {
@@ -160,14 +175,15 @@ class _Walk {
     };
   });
 
-  /// 断开、接回来。断不开（正开着里面的文件）就当没有断
+  /// Unplugs or reconnects the drive. Returns false when it cannot be unplugged because a file in
+  /// it is open.
   bool _plug(bool out) {
     final done = out ? moveFolder(card.path, away.path, tries: 1) : moveFolder(away.path, card.path);
     if (done) gone = out;
     return done;
   }
 
-  // ── 走 ──
+  // ---- Walk ----
 
   Future<void> run() async {
     SharedPreferences.setMockInitialValues({});
@@ -210,13 +226,13 @@ class _Walk {
     final before = {for (final path in paths) path: inMemory(path)};
     final status = {for (final path in paths) path: sidecar.statusOf(path)};
     final disk = {for (final path in paths) path: _bytes(path)};
-    // 应用不能动的：没有读过的，读不出、对不上的
+    // Files the app must not touch: not read, unreadable or changed from outside.
     final guarded = {
       for (final path in paths)
         if (unseen.contains(path) || status[path]!.blocked) path,
     };
     final current = c.read(activeShotPathProvider);
-    // 这一步里用户动了的照片；磁盘上由测试动了的照片
+    // Photos the user changed in this step, and photos whose file the test changed on disk.
     final touched = <String>{}, foreign = <String>{};
     final String what;
     switch (random.nextInt(100)) {
@@ -282,7 +298,7 @@ class _Walk {
             _sidecarOf(path).deleteSync();
             unseen.add(path);
           } on FileSystemException {
-            // 本来就没有；或者应用正在读，Windows 上删不掉
+            // There was none, or the app is reading it and Windows cannot delete it.
           }
         } else {
           what = '别的程序改 ${p.basename(path)}';
@@ -290,7 +306,7 @@ class _Walk {
         }
         _noteRead(c.read(sidecarSyncProvider));
       case < 89:
-        // 有时一连拨几下
+        // Sometimes toggled several times in a row.
         for (var times = chance(30) ? 2 + random.nextInt(2) : 1; times > 0; times--) {
           await c.read(sidecarEnabledProvider.notifier).set(!autosave);
           if (times > 1) await Future<void>.delayed(Duration(milliseconds: random.nextInt(4)));
@@ -301,7 +317,8 @@ class _Walk {
           if (autosave) await _checkSaved('⑥ 打开自动保存', before.keys);
         }
       case < 94:
-        // 界面上只在读不出、对不上的时候给「重新读取」；点的时候可能已经好了
+        // The UI offers a reload only for an unreadable or changed file. By the time it is tapped,
+        // the file may be fine again.
         final read = paths.where((x) => sidecar.statusOf(x) is! SidecarNotLoaded).toList();
         final blocked = read.where((x) => sidecar.statusOf(x).blocked).toList();
         if (read.isEmpty) {
@@ -356,7 +373,7 @@ class _Walk {
     _check(before, status, disk, guarded, touched, foreign);
   }
 
-  // ── 查 ──
+  // ---- Checks ----
 
   Never _fail(String what) => fail(
     '种子 $seed：$what\n  ${log.join('\n  ')}\n'
@@ -385,13 +402,13 @@ class _Walk {
       final name = p.basename(path);
       final old = status[path]!, now = sidecar.statusOf(path);
       if (!touched.contains(path) && inMemory(path) != before[path]) {
-        // 打开自动保存之后读到的，只换上没有编辑的
+        // A file read after auto-save is switched on replaces only a photo without edits.
         final caughtUp = old is SidecarNotLoaded && now is! SidecarNotLoaded;
         if (!caughtUp || before[path] != _none) {
           _fail('① $name 内存里的变了：${_show(before[path])} → ${_show(inMemory(path))}');
         }
       }
-      // 这一步里先读到、用户再改的可以写
+      // A file that was read earlier in this step and then edited by the user may be written.
       final readThenEdited = touched.contains(path) && !old.blocked && !unseen.contains(path);
       if (guarded.contains(path) &&
           !foreign.contains(path) &&
@@ -408,8 +425,10 @@ class _Walk {
     }
   }
 
-  /// 存得了的，磁盘上的和内存里的一样。别的程序动过、应用还没有发现的不算：没有要写的，就不会去看。
-  /// 还在数下一次的时候（盘断开时开始的那一次刚失败）只有 [retrying] 才查
+  /// Checks that the files of the photos that can be saved match memory. A file changed from
+  /// outside that the app has not noticed is left out: with nothing to write, the app does not
+  /// look. While a retry is scheduled (a write started without the drive has failed), only
+  /// [retrying] checks.
   Future<void> _checkSaved(String why, Iterable<String> which, {bool retrying = false}) async {
     if (sidecar.debugRetryScheduled && !retrying) return;
     for (final path in which) {
@@ -425,7 +444,8 @@ class _Walk {
     if (gone) expect(_plug(false), isTrue);
     await Future.wait(importing);
     if (!autosave) await c.read(sidecarEnabledProvider.notifier).set(true);
-    // 第一遍可能还在等盘断开时开始的那一次，第二遍可能新发现对不上的
+    // The first pass may still wait for a write started while the drive was gone. The second may
+    // find new conflicts.
     await sidecar.flushAll();
     await sidecar.flushAll();
     if (!await sidecar.flushAll()) _fail('⑦ 盘好好的，还说没存上');

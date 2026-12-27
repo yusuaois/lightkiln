@@ -1,5 +1,8 @@
-// 筛选开着时只碰看得见的（随机地走）：真的开发页，真的照片列表、筛选、多选、按键；旁边一份只有规矩的模型，每一步之后比：
-// 当前是哪一张、筛选是什么、选中了哪些、「全选」按钮是哪一种。种子固定；要走得更久：--dart-define=FILTER_SEEDS=…
+// With a filter on, only visible photos are touched, checked by a random walk. It uses the real
+// develop screen with the real photo list, filter, multi-select and keys. Next to it runs a model
+// of the rules, and after each step the two are compared: the current photo, the filter, what is
+// selected, and which kind the select-all button is. The seeds are fixed. For a longer walk:
+// --dart-define=FILTER_SEEDS=…
 import 'dart:io';
 import 'dart:math' as math;
 
@@ -49,7 +52,7 @@ class _Walk {
   T pick<T>(List<T> from) => from[random.nextInt(from.length)];
   String name(String? path) => path == null ? 'null' : p.basename(path);
 
-  // ── 规矩 ──
+  // Rules.
 
   bool shows(_Photo x) =>
       x.rating >= filter.minRating &&
@@ -58,7 +61,8 @@ class _Walk {
   List<String> get visible => [for (final x in photos) if (shows(x)) x.path];
   int get at => photos.indexWhere((x) => x.path == active);
 
-  /// 当前这张不合筛选了：后面最近的一张，后面没有就往前
+  /// When the current photo no longer matches the filter: the nearest one after it, or before it if
+  /// there is none after.
   void leaveHidden() {
     selected = selected.intersection(visible.toSet());
     if (visible.isEmpty || shows(photos[at])) return;
@@ -75,7 +79,7 @@ class _Walk {
     active = photos[i].path;
   }
 
-  // ── 走 ──
+  // ---- Walk ----
 
   ShotsNotifier get shots => h.c.read(shotsNotifierProvider.notifier);
 
@@ -113,7 +117,8 @@ class _Walk {
     return next ? '下一张' : '上一张';
   }
 
-  /// 改星级或旗标。当前这张看不见时多改别的，走到「当前这张看不见、别的看得见」
+  /// Changes a rating or a flag. When the current photo is not visible, it changes others more
+  /// often, to reach the state where the current one is hidden and others are visible.
   Future<String> _mark() async {
     final was = shows(photos[at]);
     final seen = photos.where((x) => x.path != active && shows(x)).toList();
@@ -135,7 +140,7 @@ class _Walk {
     final n = h.c.read(shotFilterProvider.notifier);
     switch (random.nextInt(6)) {
       case 0:
-        // 最严的：常常一张都看不见，当前这张就留在那里
+        // The strictest filter: often no photo is visible, and the current one stays.
         n.setMinRating(3);
         filter = filter.copyWith(minRating: 3);
         leaveHidden();
@@ -182,7 +187,7 @@ class _Walk {
     return all ? '全不选' : '全选';
   }
 
-  /// 磁盘上的编辑文件换了、重新读取：不是当前这张
+  /// The edit file on disk was replaced and is read again. Not for the current photo.
   Future<String> _reload() async {
     final x = pick(photos.where((x) => x.path != active).toList());
     x.rating = random.nextInt(4);
@@ -211,7 +216,7 @@ class _Walk {
       for (var i = 0; i < 1 + random.nextInt(3); i++) chance(50) ? pick(photos).path : file(),
     }.toList();
     await tester.runAsync(() => shots.addFiles(given));
-    // 有新的就看新的
+    // Shows the new one if there is any.
     final fresh = given.where((path) => !photos.any((x) => x.path == path)).toList();
     photos.addAll(fresh.map(_Photo.new));
     final from = fresh.isEmpty ? given : fresh, shown = from.where(visible.contains).firstOrNull;
@@ -224,7 +229,7 @@ class _Walk {
     h = await DevelopHarness.pump(tester);
     photos.addAll([for (final s in h.c.read(shotsNotifierProvider)) _Photo(s.path)]);
     active = h.a;
-    // 先有几张打过星、标过旗标的
+    // Start with some photos that have ratings and flags.
     final more = [for (var i = 0; i < 3; i++) file()];
     await tester.runAsync(() => shots.addFiles(more));
     photos.addAll(more.map(_Photo.new));

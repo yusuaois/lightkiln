@@ -1,4 +1,5 @@
-// 一次 RAW 合成（假的原生层）：不该开始的不开始，次序对，随时能取消，怎么结束都不留临时文件和半个结果
+// One RAW merge with a fake native layer: it does not start when it should not, runs in the right
+// order, can be canceled at any time, and never leaves temp files or half a result.
 
 import 'dart:async';
 import 'dart:convert';
@@ -65,7 +66,7 @@ void main() {
     threads: 4,
   );
 
-  /// 等到进度满足 [test]
+  /// Waits until the progress satisfies [test].
   Future<void> until(RawMergeJob job, bool Function(HdrMergeProgress) test) async {
     if (test(job.progress.value)) return;
     final done = Completer<void>();
@@ -78,7 +79,7 @@ void main() {
     job.progress.removeListener(check);
   }
 
-  /// 等到假的原生层走到 [key] 这一步
+  /// Waits until the fake native layer reaches step [key].
   Future<void> reached(String key) async {
     while (!native.log.contains(key)) {
       await Future<void>.delayed(Duration.zero);
@@ -113,7 +114,7 @@ void main() {
       'free 2',
       'free 3',
     ]);
-    // 灰度小图按 1 ÷ 曝光拉平
+    // The small gray images are evened out by 1 ÷ exposure.
     expect(native.gains, [0.25, 1.0, 4.0]);
     expect(alignCalls, 1);
     expect(native.matrices, [shifted, identity, identity]);
@@ -125,13 +126,14 @@ void main() {
     expect(temps(), isEmpty);
     expect(native.alive, isEmpty);
     expect(native.cancels.single.disposed, isTrue);
-    // 写结果的时候，临时文件夹里记着它占的名字和写完之前用的名字
+    // While the result is written, the temp folder records the name it reserved and the name used
+    // until it is finished.
     final photo = p.join(dir.path, 'photos', 'a_HDR');
     expect(native.notes.keys.single, startsWith(RawMergeJob.kTempPrefix));
     final text = '$photo.dng\n$photo.part.dng\n';
     final locked = FakeRawMergeNative.lockedNote(utf8.encode(text).length);
     expect(native.notes.values.single, Platform.isWindows ? locked : text);
-    // 进度只往前走，到 1 为止；跑完了不能再取消
+    // Progress only goes forward, up to 1. A finished job can no longer be canceled.
     expect(values, orderedEquals([...values]..sort()));
     expect(j.progress.value.value, 1);
     expect(j.progress.value.cancellable, isFalse);
@@ -205,9 +207,9 @@ void main() {
     test('内存的估计：解一张的峰值加上已经解好的几张的小图，和合成时的，取大的', () {
       const pixels = _w * _h;
       const small = pixels * 3 ~/ 4 + (12 << 20);
-      // 张数少：解码时最高
+      // Few photos: the peak is while decoding.
       expect(RawMergeJob.estimateBytes(_w, _h, 3, 4), pixels * 16 + 2 * small);
-      // 线程多：合成时最高
+      // Many threads: the peak is while merging.
       expect(RawMergeJob.estimateBytes(_w, _h, 9, 64), 9 * small + 64 * 256 * _w * (8 + 4 * 9) + (64 << 20));
       expect(RawMergeJob.estimateBytes(_w, _h, 5, 4) - RawMergeJob.estimateBytes(_w, _h, 4, 4), small);
     });
@@ -296,7 +298,7 @@ void main() {
       expect(File('$photo.dng').readAsBytesSync(), [7, 7, 7]);
       expect(photos(), ['a_HDR.dng']);
       expect(temps(), isEmpty);
-      // 再合一次：排到下一个名字
+      // Merging again takes the next name.
       final output = await job(['a.dng', 'b.dng']).run();
       expect(p.basename(output!.file.path), 'a_HDR_1.dng');
       expect(File('$photo.dng').readAsBytesSync(), [7, 7, 7]);
@@ -306,7 +308,8 @@ void main() {
       File('$photo.dng').createSync();
       File('$photo.part.dng').writeAsBytesSync([5, 5]);
       File(p.join(dir.path, 'photos', 'keep.dng')).createSync();
-      // 第二行没写完；写完之前用的名字不是照占着的名字来的；不是两行
+      // The second line is incomplete; the name used until it is finished does not derive from the
+      // reserved one; there are not two lines.
       note('a${RawMergeJob.kNoteSuffix}').writeAsStringSync('$photo.dng\n$photo.part.dn');
       note('b${RawMergeJob.kNoteSuffix}').writeAsStringSync('$photo.dng\n${p.join(dir.path, 'photos', 'keep.dng')}\n');
       note('c${RawMergeJob.kNoteSuffix}').writeAsStringSync('$photo.dng\n');
@@ -420,7 +423,7 @@ void main() {
   });
 
   group('曝光都一样', () {
-    // 1/100 s f/2.8 和 1/50 s f/4 差 2 %
+    // 1/100 s f/2.8 and 1/50 s f/4 differ by 2 %.
     void same() {
       native.infos['a.dng'] = FakeRawMergeNative.info(iso: 100, shutter: 1 / 100, aperture: 2.8);
       native.infos['b.dng'] = FakeRawMergeNative.info(iso: 100, shutter: 1 / 50, aperture: 4);

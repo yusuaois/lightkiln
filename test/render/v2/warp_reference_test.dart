@@ -1,13 +1,23 @@
-// `geometry_warp.frag` 的取样对 Dart 里的参照（设备套件的 alignment 组）：输出像素足迹里每轴 uTaps 个点（1 或 2）的循环、
-// 每个点在输入层上的双线性插值、点的平均。别的测试只量了位置（对齐矩阵、crop 契约）或者比同一台设备上的两次渲染；
-// 2304FPN6DC 的 GPU 编译器会把一种合法的循环算错、不报错（docs/plan/spikes/S13.md），同一台设备上两条路错得一样时比不出来。
+// Sampling of `geometry_warp.frag` against a reference in Dart: the loop over uTaps points per axis
+// (1 or 2) in the footprint of an output pixel, bilinear interpolation of each point on the input
+// layer, and their mean. Also runs on devices (alignment group of the device suite).
 //
-// 走产品的绑定（`runGeometryWarp`），抖动关掉；参照按 shader 逐句用 double 算，uniform 先舍入成 float32。几何是拉直 + 透视
-// （矩阵有第三行，要除以 w），没有镜头；输入是逐纹素的随机值，取样点、点数、权重任何一处不对，都有大量像素差出几十级
-// （每条用例另算一个「点数不对」的参照，确认它与真参照差得开）。
-//   图像模式：shader 自己量化到 8 位，输出离取整之前的参照不超过 0.5 + [_eps] 级；
-//   覆盖率模式：GPU 把浮点输出转成 8 位（开发机的 Windows GPU 在小数到 0.6225 时仍可能舍掉），余量再加 [_unormSlack]。
-// 每条打印一行 `WARPREF|{json}`。
+// Other tests measure only positions or compare two renders on the same device. Some mobile GPU
+// compilers silently miscompile a kind of valid loop, and a device that is wrong in the same way on
+// both paths passes those.
+//
+// Uses the bindings of the app (`runGeometryWarp`) without dithering. The reference follows the
+// shader statement by statement in double, with uniforms rounded to float32. The geometry is
+// straighten + perspective without a lens, so the matrix has a third row and a division by w. The
+// input has a random value per texel, so a wrong position, point count or weight gives many pixels
+// that are off by tens of levels. Every case also computes a reference with the wrong point count
+// and checks that it is clearly different.
+// - Image mode: the shader quantizes to 8 bits, so the output is within 0.5 + [_eps] levels of the
+//   reference before rounding.
+// - Coverage mode: the GPU converts the float output to 8 bits, which may not round to nearest
+//   exactly, so [_unormSlack] is added.
+//
+// Each case prints a line `WARPREF|{json}`.
 
 import 'dart:async';
 import 'dart:convert';
@@ -27,10 +37,10 @@ import 'package:e4pix/render/graph/v2/warp_pass.dart';
 
 import '../../helpers/render_helpers.dart';
 
-/// float32 的运算与 double 的参照之间的余量（级）
+/// Slack between float32 arithmetic and the double reference, in levels.
 const double _eps = 0.02;
 
-/// GPU 把浮点输出转成 8 位时在取整边界两侧的余量（级）
+/// Slack around rounding boundaries when the GPU converts float output to 8 bits, in levels.
 const double _unormSlack = 0.13;
 
 double _f32(double v) => (Float32List(1)..[0] = v)[0];
@@ -46,7 +56,8 @@ Future<Uint8List> _bytes(ui.Image image) async {
   return bd!.buffer.asUint8List();
 }
 
-/// `geometry_warp.frag` 在没有镜头、没有色差和暗角时的 Dart 版（逐句对应；输入纹理就是整层）
+/// Dart version of `geometry_warp.frag` without lens, chromatic aberration and vignetting,
+/// statement by statement. The input texture is the whole layer.
 final class _WarpRef {
   final List<double> m;
   final double frameLeft, frameTop, scaleX, scaleY, clampW, clampH;
@@ -68,7 +79,7 @@ final class _WarpRef {
 
   double _t(int x, int y, int c) => tex[(y * texW + x) * 4 + c] / 255.0;
 
-  /// `sampleLayer`：C 坐标 (cx, cy) 处通道 [c] 的双线性插值
+  /// Bilinear interpolation of channel [c] at C position ([cx], [cy]), like `sampleLayer`.
   double sample(double cx, double cy, int c) {
     final tw = math.max(texW, 1).toDouble(), th = math.max(texH, 1).toDouble();
     final px = ((cx - frameLeft) * scaleX).clamp(0.5, tw - 0.5), py = ((cy - frameTop) * scaleY).clamp(0.5, th - 0.5);
@@ -80,7 +91,10 @@ final class _WarpRef {
     return mix(mix(_t(x0, y0, c), _t(x1, y0, c), fx), mix(_t(x0, y1, c), _t(x1, y1, c), fx), fy);
   }
 
-  /// 输出层像素 (x, y) 在通道 [c] 上取整之前的值（0..1）。[taps]：每轴的点数；[coverage]：覆盖率模式（读 alpha，不钳到源图）
+  /// Value of channel [c] of output pixel ([x], [y]) before rounding, in 0..1.
+  ///
+  /// [taps] is the number of points per axis. With [coverage] it reads alpha and does not clamp to
+  /// the source.
   double value(int x, int y, int c, {required int taps, required bool coverage}) {
     final invN = taps == 2 ? 0.5 : 1.0;
     var sum = 0.0;
@@ -116,7 +130,8 @@ void main() {
     ),
   );
 
-  /// 层 [layer] 的随机纹素：图像是不透明的随机颜色，覆盖率是预乘白色的随机值
+  /// Random texels of [layer]: opaque random colors for an image, random premultiplied white for a
+  /// coverage.
   Uint8List texels(RasterFrame layer, {required bool coverage, required int seed}) {
     final r = math.Random(seed);
     final px = Uint8List(layer.width * layer.height * 4);

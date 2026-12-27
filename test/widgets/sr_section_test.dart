@@ -1,4 +1,5 @@
-// 超分面板：开着超分就自己加载模型，照片本来就开着的也一样；没加载成时写出来，点「重试」再试
+// Super-resolution panel: it loads the model itself when super-resolution is on, also for a photo
+// that already had it on. When loading fails, it says so and has a button to try again.
 import 'dart:async';
 
 import 'package:easy_localization/easy_localization.dart';
@@ -15,7 +16,7 @@ import '../helpers/translations.dart';
 void main() {
   setUp(() => loadTranslations('zh-CN'));
 
-  /// 面板要过几次模型；每次的结果由测试给
+  /// How often the panel asked for the model. The test supplies each result.
   late List<Completer<bool>> loads;
   late SrService sr;
   late ValueNotifier<AdjustmentParams> params;

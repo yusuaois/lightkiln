@@ -1,4 +1,5 @@
-// 改画笔的大小、硬度时画面上的提示：谁触发、写什么、画在哪里；没有历史源时画一下的那一句
+// The hint on the picture while the brush size or hardness changes: what triggers it, what it says
+// and where it is drawn. Also the message for a click without a history source.
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
@@ -29,7 +30,7 @@ const _local = NodeId('l_a');
 const _noSource = '请先在「历史记录」中设置画笔源';
 const _gone = Duration(milliseconds: 1600);
 
-/// 右键拖动只在电脑上有，测试里默认的平台是安卓
+/// Only desktops have the drag with the right button, and the default platform in tests is Android.
 const _desktop = TargetPlatformVariant({TargetPlatform.windows});
 
 class _Viewport extends FakeViewport {
@@ -68,7 +69,7 @@ void main() {
     await h.tester.pump();
   }
 
-  /// 拖面板里叫 [label] 的滑块（[kind]：手指还是鼠标）
+  /// Drags the slider called [label] in the panel. [kind] is a finger or the mouse.
   Future<void> slide(DevelopHarness h, String label, {PointerDeviceKind kind = PointerDeviceKind.touch}) async {
     final slider = find.descendant(
       of: find.byWidgetPredicate((w) => w is MiniSlider && w.label == label || w is DevelopSliderTile && w.label == label),
@@ -88,7 +89,7 @@ void main() {
 
   final hudFinder = find.byType(BrushHud);
 
-  /// 提示里的字；没有、透明时为 null
+  /// The text in the hint, or null if there is none or it is transparent.
   String? text(DevelopHarness h) {
     final fade = find.descendant(of: hudFinder, matching: find.byType(FadeTransition)).evaluate();
     if (fade.isEmpty || (fade.single.widget as FadeTransition).opacity.value == 0) return null;
@@ -99,7 +100,7 @@ void main() {
     find.descendant(of: hudFinder, matching: find.byType(DecoratedBox)).first,
   );
 
-  /// 一个圈在屏幕上的外包
+  /// The bounding box of a ring on screen.
   Rect onScreen(DevelopHarness h, Finder overlay, BrushTip tip) {
     final box = h.tester.renderObject<RenderBox>(overlay);
     return Rect.fromPoints(box.localToGlobal(tip.bounds.topLeft), box.localToGlobal(tip.bounds.bottomRight));
@@ -107,7 +108,8 @@ void main() {
 
   Finder overlayOf() => find.byWidgetPredicate((w) => w is LocalMaskOverlay || w is RetouchOverlay);
 
-  /// 画面上的圈：overlay 光标的（十字不算）和提示画的
+  /// The rings on the picture: those of the overlay cursor (crosses do not count) and those drawn
+  /// by the hint.
   List<Rect> rings(DevelopHarness h) {
     final out = <Rect>[];
     for (final e in find.byType(CustomPaint).evaluate()) {
@@ -131,7 +133,7 @@ void main() {
     return g;
   }
 
-  /// 画一笔（鼠标、手指）
+  /// Paints a stroke with a mouse or a finger.
   Future<void> paint(DevelopHarness h, TestGesture g, Offset from) async {
     await g.down(from);
     for (var i = 0; i < 5; i++) {
@@ -248,12 +250,12 @@ void main() {
       await key(h, _larger);
       expect(rings(h).single.center, offsetMoreOrLessEquals(end, epsilon: 0.01));
       expect(label(h).center.dx, closeTo(end.dx, 0.6));
-      // 提示跟着圈走
+      // The hint follows the ring.
       await g.moveTo(end + const Offset(50, 30));
       await tester.pump();
       expect(rings(h), hasLength(1));
       expect(label(h).center.dx, closeTo(end.dx + 50, 0.6));
-      // 圈没了：提示留在原处
+      // The ring is gone and the hint stays where it was.
       final at = label(h);
       await g.removePointer();
       await tester.pump();
@@ -270,7 +272,7 @@ void main() {
         expect(photo.top, greaterThan(h.rect.top + 60), reason: '这个窗口里照片上下有黑边');
         final from = photo.topCenter + const Offset(0, 40);
         final g = await mouseAt(h, from);
-        // 画出去又回来，在照片里松开：圈留着
+        // Painted out and back, and released inside the photo: the ring stays.
         await g.down(from);
         for (final d in const [Offset(10, 0), Offset(10, -60), Offset(20, 40)]) {
           await g.moveTo(from + d);
@@ -279,7 +281,7 @@ void main() {
         await g.up();
         await tester.pump();
         expect(h.c.read(activeBrushProvider).current!.cursor, isNotNull);
-        // 在黑边上松开
+        // Released on the black bar.
         await g.moveTo(from);
         await g.down(from);
         for (final d in const [Offset(10, 0), Offset(10, -60)]) {
@@ -345,7 +347,8 @@ void main() {
       await slide(h, '大小');
       expect(rings(h), hasLength(1));
       expect(rings(h).single.center, offsetMoreOrLessEquals(h.rect.center, epsilon: 0.01));
-      // 提示还在的时候鼠标进来：圈是鼠标那里的，数字跟过去
+      // The mouse enters while the hint is still there: the ring is the one at the mouse, and the
+      // number moves there.
       final g = await mouseAt(h, h.rect.center - const Offset(120, 60));
       expect(text(h), isNotNull);
       expect(rings(h), hasLength(1));
@@ -385,7 +388,7 @@ void main() {
     expect(rings(h).single.center, offsetMoreOrLessEquals(h.rect.center, epsilon: 0.01), reason: '画面动了，圈还在正中');
     await key(h, _larger);
     expect(rings(h).single.center, offsetMoreOrLessEquals(h.rect.center, epsilon: 0.01));
-    // 拖到最上面：正中是照片上方的黑边
+    // Dragged to the top: the black bar above the photo is in the center.
     tc.value = at(-v.width, 0);
     await tester.pump();
     final photo = tester.getRect(overlayOf());
@@ -419,7 +422,7 @@ void main() {
 
   testWidgets('值没有变的那些帧，提示下面的几层不重建、不重画', (tester) async {
     final h = await open(tester, DevelopTool.local);
-    // 刚打开时排着的那些定时器先走完
+    // Let the timers that were scheduled at the start run out first.
     await h.finish();
     for (final hover in [false, true]) {
       final g = hover ? await mouseAt(h, h.rect.center) : null;
@@ -468,7 +471,7 @@ void main() {
         final p = h.rect.center + const Offset(60, 30);
         void says(bool yes) => expect(text(h), yes ? _noSource : null);
 
-        // 点一下：抬起才说
+        // A tap: the message comes only on release.
         final tap = await tester.startGesture(p);
         await tester.pump(const Duration(milliseconds: 30));
         says(false);
@@ -483,7 +486,7 @@ void main() {
         await tester.pump(const Duration(milliseconds: 300));
         says(false);
 
-        // 拖过阈值就说，位置在落点
+        // The message comes once the drag passes the threshold, at the pointer down position.
         final drag = await tester.startGesture(p);
         for (var i = 0; i < 5; i++) {
           await drag.moveBy(const Offset(12, 0));
@@ -495,7 +498,7 @@ void main() {
         await h.finish();
         says(false);
 
-        // 双指缩放
+        // Pinch zoom.
         final one = await tester.startGesture(p, pointer: 21);
         await tester.pump(const Duration(milliseconds: 16));
         final two = await tester.startGesture(p + const Offset(80, 0), pointer: 22);
@@ -516,7 +519,7 @@ void main() {
         expect((now.history.length, now.index), (before.history.length, before.index));
         expect(FakeViewport.of(h.c).strokes, isEmpty);
 
-        // 有源
+        // With a source.
         h.c.read(documentProvider.notifier).apply((d) => d.copyWith(develop: d.develop.copyWith(exposure: 0.3)));
         await h.settle();
         h.c.read(historyPanelProvider.notifier).selectBrushSource(0);

@@ -1,4 +1,5 @@
-// 插上相机时的提示：等一串「设备有变化」停下来再看一次，每个型号只说一次，不合适的时候不看
+// The prompt when a camera is plugged in: a burst of device changes leads to one look once it
+// settles, each model is announced once, and nothing is looked up at a bad moment.
 import 'package:e4pix/services/camera/camera_arrivals.dart';
 import 'package:e4pix/services/camera/camera_controller.dart';
 import 'package:flutter/services.dart';

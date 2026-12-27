@@ -1,4 +1,5 @@
-// 界面文字：代码里写成字面量的键两份翻译里都有，两份翻译的键一样。缺了的，界面上显示的是键名
+// UI text: every key written as a literal in the code is in both translations, and both have the
+// same keys. The UI shows the key itself when it is missing.
 
 import 'dart:convert';
 import 'dart:io';
@@ -22,7 +23,7 @@ void main() {
   });
 
   test("lib/ 里 tr('…') 用到的键都有", () {
-    // 前面不是名字的一部分；引号里有 $ 的是拼出来的，不查
+    // Not preceded by part of a name. Keys with $ in the quotes are composed and are not checked.
     final call = RegExp(r'''(?<![\w$])tr\(\s*(['"])([^'"$]+)\1''');
     final missing = <String>[];
     var found = 0;
@@ -38,7 +39,7 @@ void main() {
     expect(missing, isEmpty);
   });
 
-  // 这两处拿枚举的名字当键，上面那条扫不到
+  // These two use enum names as keys, which the case above cannot find.
   for (final lang in ['zh-CN', 'en-US']) {
     test('工具和 HSL 各色的名字都有翻译：$lang', () {
       loadTranslations(lang);

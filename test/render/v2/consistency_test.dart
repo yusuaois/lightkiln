@@ -1,17 +1,20 @@
-// 新管线的「预览与导出一致」（§3.1.6 ①②③，阈值按 §3.5.10）。Windows / Android 设备上也跑：
+// Consistency of preview and export. Also runs on Windows and Android:
 //   flutter run test/render/v2/consistency_test.dart -d windows
-//   flutter run test/render/v2/consistency_test.dart -d <android 设备>
+//   flutter run test/render/v2/consistency_test.dart -d <android device>
 //
-// ① 结构：同一份文档在 viewport / export / thumbnail / histogram / colorPicker / aiInput 下的清单除 LOD
-//    外完全相同；真正执行的节点与清单相同；截断点只截掉末尾。缺一个 shader 时整次渲染以
-//    ShaderNotReady 失败（不跳过 pass）。①②③ 都带上两份恢复历史画面的样例文档（historyRestoreDocs）。
-// ② 同 LOD：同一份源图（含去马赛克质量）、同一文档、同一 LOD，export 与 viewport 的 8-bit 像素
-//    |Δ| ≤ 1 的占比 ≥ 99.99%、max |Δ| ≤ 2。渲染节点只用 none / low 采样（architecture test），
-//    所以 Android（Impeller）上也应当成立（S8 里只有 FilterQuality.high 的裁剪 pass 不满足）。
-// ③ 跨 LOD：viewport 在 LOD k（1..3）的结果 vs export L0 按 2^k 盒式降采样。关掉颗粒、锐化、
-//    降噪时：亮度 PSNR ≥ 38 dB；ΔE00 均值 ≤ 1.0、p99 ≤ 5.0；相位相关的位移 ≤ 0.25 个 LOD 像素
-//    （裁剪框只在 L0 取整，§3.5.10 第 1 条）。打开它们时比统计量：降噪的噪声量 ±20%、边缘陡度 ±10%；
-//    锐化（半径按 LOD 缩放）、颗粒（L0 噪声场的足迹平均）的噪声量和边缘陡度 ±10%。
+// - Structure: the manifests of one document for viewport, export, thumbnail, histogram,
+//   colorPicker and aiInput are identical except for the LOD, the executed nodes match the
+//   manifest, and a tap only cuts off the end. A missing shader fails the whole render with
+//   ShaderNotReady and does not skip a pass. All tests here include the two sample documents with
+//   history restore (historyRestoreDocs).
+// - Same LOD: with the same source (including demosaic quality), document and LOD, 8-bit pixels of
+//   export and viewport have |Δ| ≤ 1 in ≥ 99.99% and max |Δ| ≤ 2. Render nodes sample only with
+//   none / low, so this holds on Impeller too.
+// - Across LODs: the viewport at LOD k (1..3) against the L0 export after box downsampling by 2^k.
+//   Without grain, sharpen and denoise: luma PSNR ≥ 38 dB, ΔE00 mean ≤ 1.0 and p99 ≤ 5.0, phase
+//   correlation shift ≤ 0.25 LOD pixels (the crop is rounded only at L0). With them, statistics are
+//   compared: noise within ±20% and edge steepness within ±10% for denoise, both within ±10% for
+//   sharpen (radius scaled by LOD) and grain (footprint average of the L0 noise field).
 
 import 'dart:math' as math;
 import 'dart:ui' as ui;
@@ -56,7 +59,7 @@ void main() {
   late ui.Image noisyImage;
   late CanonicalSource source;
   final docs = sampleDocs(kW, kH);
-  // 加上带恢复历史画面的两份
+  // Add the two documents with history restore.
   final all = {...docs, ...historyRestoreDocs(kW, kH)};
 
   setUpAll(() async {
@@ -64,7 +67,8 @@ void main() {
     image = await photoLikeSource(kW, kH);
     noisyImage = await photoLikeSource(kW, kH, sensorNoise: 8);
     source = CanonicalSource(image, sourceOf(kW, kH));
-    // 样例文档里带 refine 的那一份按打开的边缘感知来测（产品里关着）
+    // Test the sample document that uses refine with edge-aware refinement on. The app keeps it
+    // off.
     DocGraphBuilder.debugEdgeRefine = true;
   });
 
@@ -117,7 +121,7 @@ void main() {
         for (final d in docs.values)
           for (final n in DocRenderExecutor.plan(d, DocPurpose.viewport).nodes) n.kind,
       };
-      // 样例文档里没有恢复历史画面：另加一个
+      // The sample documents have no history restore: add one.
       expect(kinds, DocNodeKind.values.toSet().difference({DocNodeKind.historyApply}));
       final everything = docs['everything']!;
       final restore = LocalAdjustment(
@@ -157,7 +161,7 @@ void main() {
       expect(full.sublist(0, g.length), g);
       expect(g.last.kind, DocNodeKind.retouchSegment);
       expect(g.any((n) => n.kind == DocNodeKind.geometryWarp), isFalse);
-      // 恢复历史画面的蒙版显示同样只截掉末尾
+      // The mask view of a history restore also only cuts off the end.
       for (final name in ['restore', 'nested']) {
         final d = all[name]!;
         final f = DocRenderExecutor.plan(d, DocPurpose.viewport).nodes;
@@ -177,7 +181,7 @@ void main() {
           reason: id.asset,
         );
       }
-      // 用不到的 shader 缺失不影响
+      // A missing shader that is not used does not matter.
       final r = await render(docs['neutral']!, DocPurpose.viewport, lod: 2, registry: shaders.without({ShaderId.retouchHeal}));
       r.dispose();
     });
@@ -222,14 +226,16 @@ void main() {
       return (ref, out);
     }
 
-    /// LOD k 的结果与 L0 盒式降采样裁到公共尺寸（LOD k 是 ceil，降采样是 floor）
+    /// Crops the result at LOD k and the box-downsampled L0 result to a common size (LOD k rounds
+    /// up, downsampling rounds down).
     (Rgba8, Rgba8) pair(Rgba8 ref, Rgba8 lod, int k) {
       final down = boxDownsample(ref, 1 << k);
       final w = math.min(down.w, lod.w), h = math.min(down.h, lod.h);
       return (down.crop(0, 0, w, h), lod.crop(0, 0, w, h));
     }
 
-    // 带恢复历史画面的两份开着锐化（快照里还有降噪），在这张源图上同样满足这几条
+    // The two documents with history restore sharpen (and their snapshots denoise), and still meet
+    // these limits on this source.
     for (final name in [...crossLodDocs, 'restore', 'nested']) {
       test('$name：PSNR ≥ 38 dB，ΔE00 均值 ≤ 1.0、p99 ≤ 5.0，位移 ≤ 0.25 LOD 像素', () async {
         final (ref, lods) = await ladder(all[name]!);
@@ -253,7 +259,8 @@ void main() {
 
     for (final (name, noiseTol, edgeTol) in [('denoise', 0.20, 0.10), ('sharpen', 0.10, 0.10), ('grain', 0.10, 0.10)]) {
       test('$name：噪声量 ±${(noiseTol * 100).round()}%、边缘陡度 ±${(edgeTol * 100).round()}%', () async {
-        // 降噪在有逐像素噪声的源图上量（S8 用真实 RAW）；带限的纹理在粗 LOD 下本来就会被当成噪声
+        // Measure denoise on a source with per-pixel noise. On coarse LODs, band-limited texture
+        // looks like noise and would be removed.
         final src = name == 'denoise' ? CanonicalSource(noisyImage, sourceOf(kW, kH)) : null;
         final (ref, lods) = await ladder(docs[name]!, src: src);
         for (var i = 0; i < lods.length; i++) {

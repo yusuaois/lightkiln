@@ -1,8 +1,13 @@
-// 快照的传递闭包（`EditDocument.snapshotClosure`）和带局部调整的快照子文档（`snapshotDocumentWithLocals`）：
-// - 闭包：两层嵌套（历史记录画笔 → 恢复历史画面）、引用缺失的跳过、读不懂的原样带上不往下找、手造的环不死循环；
-// - 子文档：内容（快照的 develop / 修饰层 / 局部调整，这份文档的源图和几何，只带比它早的、读得懂的快照），嵌套的引用
-//   不早于所在快照时在子文档里是缺失；记忆（同一组对象再取是同一个对象，换了几何、快照表是新的）；
-// - 带闭包的文档 sidecar 往返：闭包里的快照与源快照共用的笔画写成引用，读回来内容相同、引用都能用。
+// The transitive closure of snapshots (`EditDocument.snapshotClosure`) and the sub-document of a
+// snapshot with its local adjustments (`snapshotDocumentWithLocals`).
+//
+// - Closure: two levels of nesting (history brush → history restore), missing references skipped,
+//   unknown entries kept without following them, no endless loop on a cycle.
+// - Sub-document: develop, retouch layers and local adjustments of the snapshot; source and
+//   geometry of the document; only known snapshots older than this one. The same objects return the
+//   same sub-document.
+// - Sidecar round trip of a document with a closure: strokes that several snapshots share are
+//   written as references and read back equal.
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -20,7 +25,7 @@ final _src = sourceOf(600, 400);
 
 Stroke _s(String id, double x) => strokeOf(id, [Vec2(x, 100), Vec2(x + 50, 120)]);
 
-/// 一笔历史记录画笔，源是快照 [snap]
+/// A history brush stroke whose source is snapshot [snap].
 RetouchStroke _h1(String id, String snap, {double x = 100}) => RetouchStroke(
   stroke: _s(id, x),
   toolId: 'history',
@@ -28,7 +33,7 @@ RetouchStroke _h1(String id, String snap, {double x = 100}) => RetouchStroke(
   data: HistoryToolData(snapshotId: NodeId(snap)),
 );
 
-/// 恢复历史画面，快照 [snap]
+/// A history restore adjustment with snapshot [snap].
 LocalAdjustment _h2(String id, String snap, {double x = 300}) => LocalAdjustment(
   id: NodeId(id),
   components: [
@@ -82,7 +87,7 @@ void main() {
       final b = _snap(2, locals: [_h2('l_b', 'h_a')]);
       final doc = EditDocument(source: _src, snapshots: {_a: a, _b: b});
       expect(doc.snapshotClosure(_snap(10, locals: [_h2('l_1', 'h_b'), _h2('l_2', 'h_b')])).keys, [_b, _a]);
-      // 从环里的一个出发：它自己也被引用到
+      // Starting from a member of the cycle includes that member too, since it is referenced.
       expect(doc.snapshotClosure(a).keys, [_b, _a]);
     });
 
@@ -118,7 +123,8 @@ void main() {
       expect(identical(sub.locals, snap.locals), isTrue);
       expect(sub.snapshots.keys, [earlyId]);
       expect(sub.snapshots, d.snapshotDocument(snapId)!.snapshots);
-      // 嵌套的引用：早于所在快照的能用；不早于的（h_late）和快照自己在子文档里是缺失
+      // A nested reference works when it is older than the snapshot. A later one (h_late) and the
+      // snapshot itself are missing in the sub-document.
       expect(sub.snapshotRefStatus(earlyId), SnapshotRefStatus.ok);
       expect(sub.snapshotRefStatus(lateId), SnapshotRefStatus.missing);
       expect(sub.snapshotRefStatus(snapId), SnapshotRefStatus.missing);
@@ -130,17 +136,19 @@ void main() {
       final d = doc();
       final a = d.snapshotDocumentWithLocals(snapId)!;
       expect(identical(d.snapshotDocumentWithLocals(snapId), a), isTrue);
-      // 改别的（develop、局部调整）：几何、源图、快照表还是那几个对象
+      // Edits elsewhere (develop, local adjustments) keep the objects for geometry, source and
+      // snapshots.
       final edited = d.copyWith(develop: const DevelopParams(exposure: 2), locals: const []);
       expect(identical(edited.snapshotDocumentWithLocals(snapId), a), isTrue);
-      // 换了几何（例如用途去掉裁剪）：新的，几何跟着
+      // A new geometry, such as one without the crop, gives a new sub-document with that geometry.
       final cropped = d.copyWith(geometry: geometry.copyWith(crop: const CropBox(x: 0.1, y: 0.1, width: 0.5, height: 0.5)));
       final b = cropped.snapshotDocumentWithLocals(snapId)!;
       expect(identical(b, a), isFalse);
       expect(identical(b.geometry, cropped.geometry), isTrue);
       expect(identical(cropped.snapshotDocumentWithLocals(snapId), b), isTrue);
       expect(identical(d.snapshotDocumentWithLocals(snapId), a), isTrue, reason: '原来那一组还记着');
-      // 快照表换了（更早的快照被改过，例如污点修复的写回）：新的，带的是新的那一份
+      // A new snapshot map, in which an older snapshot was rewritten by a spot heal write-back,
+      // gives a new sub-document with the new version.
       final early2 = early.withRetouch(_layer('r_new', [_h1('s_9', 'h_x')]));
       final rewritten = d.copyWith(snapshots: {...d.snapshots, earlyId: early2});
       final c = rewritten.snapshotDocumentWithLocals(snapId)!;
@@ -150,7 +158,8 @@ void main() {
   });
 
   test('带闭包的文档 sidecar 往返：闭包里的快照与源快照共用的笔画写成引用，读回来内容相同、引用都能用', () {
-    // 那条历史的文档：一笔历史记录画笔（源 h_x）、一个局部调整；h_x 里有同一个局部调整（同一笔）
+    // The document of that history entry: a history brush stroke (source h_x) and a local
+    // adjustment. h_x has the same adjustment with the same stroke.
     final shared = localOf('l_shared', [
       BrushComponent(id: const NodeId('c_shared'), strokes: [_s('s_shared', 200)]),
     ], {'exposure': 0.5});
@@ -171,7 +180,8 @@ void main() {
     );
     final referenced = entry.snapshotClosure(source);
     expect(referenced.keys, [hx]);
-    // 当前文档在另一条分支上（没有 h_x）：第一笔把源快照和闭包一起写进去
+    // The current document is on another branch without h_x. The first stroke brings in the source
+    // snapshot with its closure.
     final current = EditDocument(
       source: _src,
       retouch: _layer('r_2', [_h1('s_new', 'h_src', x: 400)]),
@@ -180,7 +190,7 @@ void main() {
     final bytes = encodeV2Bytes(SidecarV2(document: current, writer: kTestWriter));
     final snaps = (jsonDecode(utf8.decode(bytes)) as Map<String, dynamic>)['document']['snapshots'] as Map;
     expect(snaps.keys, ['h_src', 'h_x']);
-    // h_x 里那一笔在前面的 h_src 里内联写过：写成引用
+    // The stroke in h_x was already written inline in h_src, so it is a reference.
     final inX = snaps['h_x']['locals'][0]['components'][0]['strokes'][0] as Map;
     expect(inX.keys.toList(), ['ref', 'fp']);
     final back = decodeV2Bytes(bytes).document;

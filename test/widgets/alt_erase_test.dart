@@ -1,4 +1,6 @@
-// 按住 Alt 画是擦除：这一笔从头到尾不变，面板上的开关不动；要新建一项的擦除什么都不做；光标上的减号
+// Painting with Alt held erases. The stroke keeps its mode from start to end, and the switch in the
+// panel does not change. Erasing does nothing when it would create a new item. The cursor shows a
+// minus sign.
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -23,7 +25,7 @@ class _Viewport extends FakeViewport {
   void detachBase() {}
 }
 
-/// 选中的项里原来就有的一笔（没有可擦的时候擦除不收）
+/// A stroke already in the selected item, since erasing is refused when there is nothing to erase.
 final _old = Stroke(
   id: const NodeId('s_old'),
   points: StrokePoints.fromVecs(const [Vec2(100, 100), Vec2(300, 100)]),
@@ -58,14 +60,14 @@ void main() {
 
   FakeViewport viewport(DevelopHarness h) => FakeViewport.of(h.c);
   DocumentState doc(DevelopHarness h) => h.c.read(documentProvider);
-  /// 画上去的（不算 [_old]）
+  /// The painted strokes, without [_old].
   List<StrokeMode> modes(DevelopHarness h, [NodeId id = _local]) => [
     for (final b in doc(h).doc!.localById(id)!.components.whereType<BrushComponent>())
       for (final s in b.strokes)
         if (s.id != _old.id) s.mode,
   ];
 
-  /// 鼠标画一笔；[midway]：画到一半时做的事
+  /// Paints a stroke with the mouse. [midway] runs in the middle of it.
   Future<void> paint(DevelopHarness h, {Future<void> Function()? midway}) async {
     final g = await h.tester.startGesture(h.rect.center - const Offset(40, 0), kind: PointerDeviceKind.mouse);
     for (var i = 0; i < 6; i++) {
@@ -180,7 +182,8 @@ void main() {
   });
 
   group('要新建一项的擦除什么都不做', () {
-    /// Alt、面板上选着擦除各画一笔：文档、历史、选中项不变，也没有笔迹。松开之后画得上
+    /// One stroke with Alt and one with erase chosen in the panel: document, history and selection
+    /// are unchanged, and there is no trace. Painting works after Alt is released.
     Future<void> expectNothing(DevelopHarness h, {required int locals}) async {
       final before = doc(h), selected = h.c.read(selectedLocalIdProvider), strokes = viewport(h).strokes.length;
       void same(String why) {

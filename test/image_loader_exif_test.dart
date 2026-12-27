@@ -1,7 +1,7 @@
-// 标准图的 EXIF 方向元数据（spike S4 的 B2）：以前 `_tryReadExif` 先用 `decodeJpg` 完整解码，
-// package:image 把方向烘焙进像素并清掉 Orientation，所以 `RawMetadata.orientation` 永远是 1。
-// 现在用 `decodeJpgExif` 只读 EXIF 段，读到文件里的原值；只记录，不改变规范空间的定义
-// （标准图的 C 就是 `ui.instantiateImageCodec` 解出的网格，JPEG 已经按方向摆正）。
+// EXIF orientation of standard photos. `decodeJpgExif` reads only the EXIF segment and returns the
+// value in the file, whereas `decodeJpg` applies the orientation to the pixels and clears the tag.
+// The value is only recorded. C of a standard photo stays the grid decoded by
+// `ui.instantiateImageCodec`, which is already upright for a JPEG.
 
 import 'dart:convert';
 import 'dart:io';
@@ -18,13 +18,15 @@ import 'helpers/damage.dart';
 
 Uint8List _bytes(String name) => base64Decode(orientationFixtures[name]!);
 
-/// 只有文件头和一段 EXIF 的 JPEG。[tiff] 从 TIFF 头（`II*\0`）开始
+/// A JPEG with only the file header and one EXIF segment. [tiff] starts at the TIFF header
+/// (`II*\0`).
 Uint8List _jpegWith(List<int> tiff, {List<int> before = const []}) => Uint8List.fromList([
   0xFF, 0xD8, ...before, 0xFF, 0xE1, (tiff.length + 8) >> 8, (tiff.length + 8) & 0xFF, //
   ...'Exif'.codeUnits, 0, 0, ...tiff, 0xFF, 0xD9,
 ]);
 
-/// 小端的 TIFF：第一张目录在第 8 个字节，只有 Orientation；第二张在它后面，是空的
+/// A little-endian TIFF. The first directory, at byte 8, has only Orientation. The second follows
+/// it and is empty.
 Uint8List _tiff({required int orientation, required int firstNext, required int secondNext}) {
   final out = ByteData(32);
   out.setUint32(0, 0x002A4949, Endian.little);
@@ -96,7 +98,7 @@ void main() {
     final path = '${dir.path}${Platform.pathSeparator}o6.jpg';
     await File(path).writeAsBytes(_bytes('o6.jpg'));
     final (image, meta) = await ImageLoader.decodeFull(path);
-    // 存储像素 48×32，Orientation 6：解码后 32×48
+    // Stored as 48×32 with orientation 6, decoded as 32×48.
     expect((image.width, image.height), (32, 48));
     expect((meta.s0Width, meta.s0Height), (32, 48));
     expect(meta.exifOrientation, 6);

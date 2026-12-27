@@ -1,18 +1,19 @@
-// test/geometry/crop_contract_port_test.dart 里渲染相关用例的 v2 移植版本（§3.2.11，阶段 5b 验收）：
-// 同样的问题，改由新管线回答——标注存在规范空间 C，经 DocRenderExecutor（geometry_warp）渲染。
+// Crop contract, rendered: annotations are stored in canonical space C and rendered by
+// DocRenderExecutor (geometry_warp).
+// - Pixel brush: screen click → ViewTransform → GeometryChain.toCanonical → retouch stroke (clone)
+//   → viewport render. The dab lands on the click (≤ 1 px), and the forward mapping of the preview
+//   returns to it. Covers orientations 0–3 × straighten {0°, 7.5°}, plus one case each with lens
+//   and perspective.
+// - Seed of SAM and smart region: the content clicked on screen is the content the seed points at
+//   on the canonical guide (samGuide).
+// - Raster selection: a half-resolution raster component in C covers the same content in the output
+//   after the coverage warp.
+// - Combined: a click on object A (fake segmenter) gives a mask that covers A and not the decoy B
+//   at the mirrored place.
+// - Half pixel: a raster of a single column stays a single column of value 255 in the output at
+//   180°.
 //
-//   - 像素画笔：屏幕点击 → ViewTransform → GeometryChain.toCanonical → 修饰笔画（仿制）→ viewport
-//     渲染，dab 落在点击处（≤ 1 px），预览的正向映射回到点击处。方向 0–3 × 拉直 {0°, 7.5°}，另有
-//     镜头、透视各一组（旧文件只有方向和拉直）；
-//   - SAM / 智能选区的种子：屏幕上点到的内容 = 种子在规范 guide（samGuide）上指向的内容；
-//   - 选区栅格：半分辨率的 C 栅格组件经 coverage warp 后覆盖输出中同一块内容；
-//   - 组合效应：在物体 A 上点一下（假分割器），蒙版覆盖 A，不覆盖对称位置的诱饵 B；
-//   - 半像素：180° 下单列栅格在输出里仍是单列、值为 255。
-//
-// 旧文件的「契约」组已由 chain_contract_test / warp_contract_test 覆盖；「笔画进行中的 overlay」组在
-// 新管线里失去对象（overlay 不再渲染内容，阶段 7 由「实时 = 最终」取代）。
-//
-// 源图用对齐矩阵的 240×160 坐标图（旧文件是 120×80），内容坐标相应 ×2。
+// The source is the 240×160 coordinate image of the alignment matrix.
 
 import 'dart:math' as math;
 import 'dart:typed_data';
@@ -62,13 +63,13 @@ _Geo _orient(
   ),
 );
 
-/// 方向 0–3 × 拉直 {0°, 7.5°}
+/// Orientation 0–3 × straighten {0°, 7.5°}.
 final _orientConfigs = [
   for (var q = 0; q < 4; q++)
     for (final st in [0.0, 7.5]) _orient(q, st),
 ];
 
-/// 另加镜头、透视各一组（阶段 2 失败过的方向 1 / 3）
+/// One case each with lens and perspective, at orientations 1 and 3.
 final _extraConfigs = [_orient(1, 7.5, lens: _barrel, tag: ' 桶形'), _orient(3, 7.5, persp: _keystone, tag: ' 梯形')];
 
 const _clicks = [ui.Offset(0.25, 0.30), ui.Offset(0.70, 0.62)];
@@ -111,7 +112,7 @@ void main() {
     }
   }
 
-  /// 每个输出像素显示的 C 坐标（亚像素解码）
+  /// C coordinates shown by every output pixel, decoded to subpixel precision.
   Future<Vec2 Function(int x, int y)> shownOf(EditDocument doc, int w) async {
     final at = await renderShown(shaders, images, doc);
     return (x, y) => at(y * w + x);
@@ -129,9 +130,10 @@ void main() {
         for (final click in _clicks) {
           final screen = view.outputNormToDisplay(click);
           final c = chain.toCanonical(view.displayToOutput(screen))!;
-          // 预览：落笔点的正向映射回到点击处
+          // Preview: the forward mapping of the landing point returns to the click.
           final preview = view.outputToDisplay(chain.toOutput(c)!);
-          // 仿制：取样偏移指向图像中心，源与目标都在坐标图的线性区里，差值 = 偏移 × 覆盖率
+          // Clone: the offset points toward the image center, so source and target both lie in the
+          // linear region of the coordinate image and the difference is offset × coverage.
           final off = (const Vec2(kAlignW / 2, kAlignH / 2) - c) * 0.4;
           final doc = plain.copyWith(
             retouch: RetouchStack(
@@ -192,7 +194,8 @@ void main() {
         gr.dispose();
         final bad = <String>[];
         for (final click in _clicks) {
-          // 点在输出像素中心：显示的内容就是这个像素解码出的坐标
+          // Click on the center of an output pixel, which shows exactly the coordinates decoded
+          // there.
           final o = view.displayToOutput(view.outputNormToDisplay(click));
           final ox = o.x.floor(), oy = o.y.floor();
           final center = Vec2(ox + 0.5, oy + 0.5);
@@ -211,7 +214,7 @@ void main() {
       test('选区栅格经 coverage warp 后覆盖输出中同一块内容（$g）', () async {
         final chain = GeometryChain.of(kAlignSource, g.geometry.params);
         final out = chain.outputSize;
-        // 半分辨率的 C 栅格：C 像素 [20, 80)×[16, 60)
+        // Half-resolution raster in C, covering C pixels [20, 80)×[16, 60).
         const bw = kAlignW ~/ 2, bh = kAlignH ~/ 2;
         bool inSel(double x, double y) => x >= 20 && x < 80 && y >= 16 && y < 60;
         final frame = RasterFrame.covering(kAlignW * 1.0, kAlignH * 1.0, bw, bh);
@@ -250,7 +253,7 @@ void main() {
         final view = _viewOf(chain);
         final out = chain.outputSize;
         final plain = EditDocument(source: kAlignSource, geometry: g.geometry);
-        // 用户在屏幕上点 A 的竖条中部
+        // The user clicks the middle of the vertical bar of A on screen.
         final screen = view.outputToDisplay(chain.toOutput(const Vec2(47.5, 60.5))!);
         final seed = chain.toCanonical(view.displayToOutput(screen))!;
         final seedOn = inA(seed.x, seed.y) ? 'A' : (inB(seed.x, seed.y) ? 'B' : '背景');
@@ -299,11 +302,11 @@ void main() {
       );
       final cov = await rgba(doc, DocPurpose.maskView, mask: const NodeId('l'));
       const y = kAlignH ~/ 2;
-      // C 列 40 → 输出列 240 − 1 − 40 = 199
+      // C column 40 → output column 240 − 1 − 40 = 199.
       final row = [for (var x = 197; x <= 201; x++) cov[(y * kAlignW + x) * 4 + 3]];
-      // 每个值允许差 ±1 / 255：GPU 双线性采样的定点子纹素精度——取样点正好在纹素中心、浮点坐标有
-      // 极小的负误差时，邻居分到 1/256 的权重（2304FPN6DC 上是 [0, 1, 254, 0, 0]）。真正的半像素
-      // 错误会把这一列分成两半（约 128 / 127），仍然通不过
+      // Allow ±1 / 255 per value: GPU bilinear sampling has fixed-point subtexel precision, so a
+      // neighbor gets a weight of 1/256 when the coordinate is slightly below the texel center. A
+      // real half-pixel error would split the column into about 128 / 127 and still fail.
       const want = [0, 0, 255, 0, 0];
       for (var i = 0; i < want.length; i++) {
         expect((row[i] - want[i]).abs(), lessThanOrEqualTo(1), reason: '输出列 197..201 的覆盖率：$row');

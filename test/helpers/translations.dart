@@ -7,7 +7,7 @@ import 'package:easy_localization/src/localization.dart';
 import 'package:easy_localization/src/translations.dart';
 import 'package:flutter/widgets.dart';
 
-/// 用真的翻译文件（不加载时 `tr` 返回键名）
+/// Loads the real translations. Without them `tr` returns the key.
 void loadTranslations(String lang) {
   final json = File('assets/translations/$lang.json').readAsStringSync();
   Localization.load(

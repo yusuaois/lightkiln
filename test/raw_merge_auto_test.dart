@@ -1,4 +1,5 @@
-// 合成 HDR 的「自动设置」：几种造出来的直方图，按算出来的滑块值显影之后，三个分位落在该落的地方
+// "Auto" of the HDR merge: after developing synthetic histograms with the computed sliders, three
+// percentiles land where they should.
 import 'dart:math' as math;
 
 import 'package:flutter_test/flutter_test.dart';
@@ -7,7 +8,8 @@ import 'package:e4pix/core/document/document.dart';
 import 'package:e4pix/render/tone_curve.dart';
 import 'package:e4pix/services/hdr/raw_merge_auto.dart';
 
-/// log2 亮度是几个正态分布拼起来的：每一个占多少、中心在哪、多宽。第 i 格（1–192）是 −16 + (i − 1) / 8 起的 1/8 档
+/// The log2 luminance is a sum of normal distributions, each with a share, a center and a spread.
+/// Bin i (1–192) covers 1/8 stop from −16 + (i − 1) / 8.
 List<int> _scene(List<(double share, double center, double spread)> parts) {
   final out = List.filled(194, 0);
   for (var i = 0; i < 194; i++) {
@@ -22,7 +24,7 @@ List<int> _scene(List<(double share, double center, double spread)> parts) {
   return out;
 }
 
-/// 从暗往亮数到 [share] 处那一格中间的 log2 亮度
+/// log2 luminance at the middle of the bin where [share] is reached, counted from dark to light.
 double _at(List<int> histogram, double share) {
   var left = share * histogram.reduce((a, b) => a + b);
   for (final (i, n) in histogram.indexed) {
@@ -32,7 +34,7 @@ double _at(List<int> histogram, double share) {
   return 8;
 }
 
-/// 照 [d] 显影之后的感知亮度（宽范围照片的高光滑块）
+/// Perceptual luminance after developing with [d] (highlights slider of a wide-range photo).
 double _shown(double log2, DevelopParams d) {
   final v = ToneParams(shadows: d.shadows / 100).map(encodePerceptual(math.pow(2, log2 + d.exposure).toDouble()));
   if (v <= 0.4) return v;
@@ -40,7 +42,7 @@ double _shown(double log2, DevelopParams d) {
 }
 
 void main() {
-  /// 动了的只有这三样，都在范围里
+  /// Only these three are changed, and all are in range.
   DevelopParams auto(List<int> histogram, {double baselineExposure = 0}) {
     final d = rawMergeAuto(histogram, baselineExposure: baselineExposure);
     expect(d, DevelopParams(exposure: d.exposure, highlights: d.highlights, shadows: d.shadows));
@@ -74,7 +76,7 @@ void main() {
     expect(d.highlights, -100);
     expect(d.shadows, inExclusiveRange(0, 60));
     expect(_shown(_at(h, 0.01), d), closeTo(0.1, 0.01));
-    // 天空的中间没有过曝
+    // The middle of the sky is not clipped.
     expect(_shown(1.5, d), lessThan(1));
   });
 
@@ -90,7 +92,7 @@ void main() {
     final d = auto(h);
     expect(d.exposure, inExclusiveRange(-1, 0));
     expect(_shown(_at(h, 0.99), d), greaterThan(0.9));
-    // 亮处没有过曝的：曝光不往下调
+    // Nothing bright is clipped, so exposure is not lowered.
     expect(auto(_scene([(1, -1.2, 0.2)])).exposure, 0);
   });
 

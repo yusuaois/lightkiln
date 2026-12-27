@@ -1,5 +1,6 @@
-// 等完再写的（读镜头数据库、读 LUT、选文件、对话框）：等的时候照片换了，不写到换上来的那张上，自己选了文件的说一句；
-// 没有换的照常写
+// Actions that write after waiting (reading the lens database or a LUT, choosing a file, a dialog).
+// When the photo changes meanwhile, nothing is written to the new one, and if the user chose a
+// file, a message says so. Without a change they write as usual.
 import 'dart:async';
 import 'dart:io';
 import 'dart:ui' as ui;
@@ -43,7 +44,7 @@ const _lens = '''
   </lens>
 </lensdatabase>''';
 
-/// 画面还停在 [path] 上：文档换了，图没有跟着换
+/// The picture still shows [path]: the document has changed and the image has not.
 class _Image extends ImageNotifier {
   _Image(this.path, this.image);
   final String path;
@@ -77,7 +78,8 @@ void main() {
   late TestLut lut;
   late String support, a, b;
 
-  /// 要读镜头库的、要应用数据目录的（LUT 库）等到它完成；选文件的窗口开着，到 [picked] 给出文件
+  /// What needs the lens database or the app data folder (LUT library) waits until it completes.
+  /// The file picker stays open until [picked] gives a file.
   late Completer<void> gate;
   late Completer<String> picked;
 
@@ -129,7 +131,8 @@ void main() {
     ui.decodeImageFromPixels(Uint8List(4 * 3 * 4), 4, 3, ui.PixelFormat.rgba8888, pixels.complete);
     final image = await pixels.future;
     addTearDown(image.dispose);
-    // 不 dispose：ThumbnailRenderer 的 onDispose 里读 state，Riverpod 在调试模式下不允许
+    // Not disposed: the onDispose of ThumbnailRenderer reads state, which Riverpod does not allow
+    // in debug mode.
     c = ProviderContainer(
       overrides: [
         activeSourceInfoProvider.overrideWith((ref) => ref.watch(activeShotPathProvider) == null ? null : _grid),
@@ -138,7 +141,8 @@ void main() {
     );
     c.listen(documentProvider, (_, _) {});
     await c.read(shotsNotifierProvider.notifier).addFiles([a, b]);
-    // 两张照片里是同一个局部调整（批量同步过的就是这样）：写错了照片，在那里也找得到它
+    // Both photos have the same local adjustment, as after a batch sync, so a write to the wrong
+    // photo would find it there too.
     for (final path in [b, a]) {
       c.read(activeShotPathProvider.notifier).set(path);
       c.read(documentProvider.notifier).apply(
@@ -155,7 +159,8 @@ void main() {
     }
     await c.read(lutLibraryNotifierProvider.future);
     await c.read(imageNotifierProvider.future);
-    // Riverpod 在这个区里排的刷新：测试的假时钟区里等不到它
+    // Refreshes that Riverpod queued in this zone. The fake clock zone of the test cannot wait for
+    // them.
     await pumpEventQueue();
   });
 
@@ -173,7 +178,7 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  /// 真的读文件，和假时钟区里接着往下走，轮流来
+  /// Real file reads take turns with the work that continues in the fake clock zone.
   Future<void> drain(WidgetTester tester) async {
     for (var i = 0; i < 20; i++) {
       await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 3)));
@@ -181,7 +186,8 @@ void main() {
     }
   }
 
-  /// 等 [done] 成立。真的读写文件要多久说不准，最多等十秒（真实时间）
+  /// Waits until [done] holds. Real file access takes an unknown time, so wait up to ten seconds of
+  /// real time.
   Future<void> wait(WidgetTester tester, bool Function() done) async {
     final sw = Stopwatch()..start();
     while (!done() && sw.elapsed < const Duration(seconds: 10)) {
@@ -190,7 +196,7 @@ void main() {
     }
   }
 
-  /// 两张照片的 [read]
+  /// [read] of both photos.
   (T, T) both<T>(T Function(EditDocument doc) read) {
     final shots = c.read(shotsNotifierProvider.notifier);
     return (read(shots.shotByPath(a)!.document!), read(shots.shotByPath(b)!.document!));
@@ -199,7 +205,8 @@ void main() {
   for (final switches in [true, false]) {
     final when = switches ? '照片换了' : '没有换';
 
-    /// 已经开始了。等着的时候（换照片），再放行。放行之后要真的读写文件的给 [done]：等到它成立，再走一段
+    /// It has started. Changes the photo while it waits and then lets it go on. Pass [done] when
+    /// real file access follows: waits until it holds and then runs a bit longer.
     Future<void> then(WidgetTester tester, FutureOr<void> Function() go, {bool Function()? done}) async {
       await drain(tester);
       if (switches) switchPhoto();
@@ -209,7 +216,7 @@ void main() {
       await drain(tester);
     }
 
-    /// 没有套用的那一句出来了
+    /// The message that nothing was applied is shown.
     bool told() => find.text(_changed).evaluate().isNotEmpty;
 
     testWidgets('镜头「自动」，$when', (tester) async {

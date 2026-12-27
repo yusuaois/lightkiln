@@ -1,5 +1,7 @@
-// 「颜色范围」的面板：加上就开着取样，点一下照片多一个颜色；取的颜色一格一格列着，能去掉；「范围」一条滑块。
-// 真的开发页、真的手势识别；预览区是替身：答什么、什么时候答由测试定
+// The panel of the color range. Sampling is on as soon as it is added, and a click on the photo
+// adds a color. The sampled colors are listed as swatches that can be removed, and the range is one
+// slider. Uses the real develop screen and real gesture recognition. The preview area is a fake:
+// the test decides what it answers and when.
 import 'dart:async';
 
 import 'package:flutter/gestures.dart';
@@ -51,7 +53,8 @@ LocalAdjustment _local(List<MaskComponent> components) =>
 void main() {
   setUp(() => loadTranslations('zh-CN'));
 
-  /// 开发页开在局部调整页；有局部调整时选中 [_id]，[select] 是选中的组件
+  /// Opens the develop screen on the local adjustments page. With local adjustments, [_id] is
+  /// selected, and [select] is the selected component.
   Future<DevelopHarness> open(
     WidgetTester tester,
     List<LocalAdjustment> locals, {
@@ -89,7 +92,7 @@ void main() {
   const full = '最多 4 个颜色，移除后可继续选取';
   const picking = '点击照片选取颜色';
 
-  /// 面板上的「取样」
+  /// Taps the sampling button in the panel.
   Future<void> tapChip(DevelopHarness h) async {
     await h.tester.ensureVisible(chip());
     await h.tester.pump();
@@ -97,13 +100,13 @@ void main() {
     await h.settle();
   }
 
-  /// 照片上的位置（0–1）在屏幕上的点
+  /// The point on screen for a position on the photo (0–1).
   Offset on(DevelopHarness h, double fx, double fy) {
     final r = h.tester.getRect(find.byType(LocalMaskOverlay));
     return r.topLeft + Offset(r.width * fx, r.height * fy);
   }
 
-  /// 点一下照片
+  /// Clicks on the photo.
   Future<void> click(DevelopHarness h, [double fx = 0.5, double fy = 0.5]) async {
     final g = await h.tester.createGesture(kind: PointerDeviceKind.mouse);
     await g.down(on(h, fx, fy));
@@ -113,14 +116,14 @@ void main() {
     await h.settle();
   }
 
-  /// 「取样」开着时点一下照片，读到 [rgb]
+  /// Clicks on the photo while sampling is on, which reads [rgb].
   Future<void> pick(DevelopHarness h, List<double> rgb) async {
     viewport(h).sampleColor = (r: rgb[0], g: rgb[1], b: rgb[2]);
     await tapChip(h);
     await click(h);
   }
 
-  /// 读数由测试来答：每问一次多一个
+  /// The test answers the readouts. Each request adds one entry.
   List<Completer<_Rgb?>> hold(DevelopHarness h) {
     final pending = <Completer<_Rgb?>>[];
     viewport(h).sampleAnswer = (_) {
@@ -130,7 +133,7 @@ void main() {
     return pending;
   }
 
-  /// 「加组件」菜单里点「颜色范围」
+  /// Taps the color range in the menu that adds a component.
   Future<void> addFromMenu(DevelopHarness h) async {
     final menu = find.byTooltip('添加组件', skipOffstage: false);
     await h.tester.ensureVisible(menu);
@@ -246,7 +249,7 @@ void main() {
     expect(find.byIcon(Icons.palette_outlined, skipOffstage: false).evaluate().length, greaterThan(palettes));
     expect(said(picking), findsOneWidget);
 
-    // 点一下照片就有了第一个颜色
+    // A click on the photo gives the first color.
     viewport(h).sampleColor = (r: 0.2, g: 0.4, b: 0.6);
     await click(h);
     expect((st(h).doc!.locals.single.components.single as ColorRangeComponent).samples, [
@@ -302,7 +305,7 @@ void main() {
     expect(said(some), findsNothing);
     expect(removes(), findsNWidgets(4));
     expect(sampling(h), isNull);
-    // 色块就是取的颜色
+    // The swatches show the sampled colors.
     final swatches = tester
         .widgetList<Container>(
           find.byWidgetPredicate(
@@ -367,7 +370,7 @@ void main() {
           ),
         );
     await h.settle();
-    // 取样还开着，但已经取满了：说的是「满了」
+    // Sampling is still on but all colors are taken, so the note says that it is full.
     expect(sampling(h), isNotNull);
     expect(said(full), findsOneWidget);
     expect(said(picking), findsNothing);
@@ -415,7 +418,7 @@ void main() {
     await h.settle();
     expect(st(h).doc, same(docB));
 
-    // 删掉组件
+    // Delete the component.
     await tapChip(h);
     pending = hold(h);
     await click(h);
@@ -428,7 +431,7 @@ void main() {
     await h.settle();
     expect(st(h).doc, same(after));
 
-    // 从菜单加一个，等读数时撤销掉
+    // Add one from the menu and undo it while waiting for the readout.
     await addFromMenu(h);
     expect(sampling(h), isNotNull);
     pending = hold(h);
@@ -567,11 +570,11 @@ void main() {
         final p = e.renderObject! as RenderParagraph;
         expect(p.didExceedMaxLines, isFalse, reason: '按钮上的字没有被截掉：${p.text.toPlainText()}');
       }
-      // 四个颜色排在一行里
+      // Four colors fit in one row.
       final tooltip = lang == 'zh-CN' ? '移除此颜色' : 'Remove Color';
       final xs = find.byTooltip(tooltip, skipOffstage: false);
       expect(xs, findsNWidgets(4));
-      // 量的是能点到的那一块（手机上比画出来的 ✕ 大一圈）
+      // Measures the area that can be tapped, which on a phone is larger than the ✕ drawn.
       final hit = find.ancestor(of: xs, matching: find.byType(IconButton, skipOffstage: false));
       expect(hit, findsNWidgets(4));
       final rects = [for (var i = 0; i < 4; i++) tester.getRect(hit.at(i))];

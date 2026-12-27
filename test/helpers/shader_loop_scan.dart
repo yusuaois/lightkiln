@@ -1,13 +1,16 @@
-// 扫描 .frag 的循环体里「拿循环偏移的对称函数当条件」的分支（architecture test 用）。
+// Finds branches inside the loops of a .frag whose condition is a symmetric function of the loop
+// offset.
 //
-// 2304FPN6DC（Adreno 740）的 GPU 编译器会把内层循环里「`abs(d)` / `max(d, -d)` / `d * d` 与 uniform 比较来决定这次迭代
-// 做不做」的分支算错，`continue` 和 `if { }` 都一样，不报错（docs/plan/spikes/S13.md）。这里从源码上拦：`for` 的循环体里，
-// `if` 的条件同时含 `abs(` / `max(` / 自乘，和循环变量或者由它算出来的局部变量。
+// The GPU compiler of some phones miscompiles an inner loop that decides whether an iteration runs
+// by comparing `abs(d)`, `max(d, -d)` or `d * d` with a uniform, silently, both with `continue` and
+// with `if { }`. This scan reports every `if` in a `for` body whose condition contains `abs(`,
+// `max(` or a self-product together with the loop variable or a local variable derived from it.
 //
-// 不是 GLSL 的编译器：按记号看，不跟进函数调用（把这样的条件包进一个函数里查不出来），与常量比的也一并报。
+// It works on tokens and is not a GLSL compiler: it does not follow function calls, so it misses a
+// condition wrapped in a function, and it also reports comparisons with constants.
 import 'dart:io';
 
-/// 一处违例
+/// One violation.
 class LoopBranch {
   final String asset;
   final int line;
@@ -21,14 +24,14 @@ class LoopBranch {
 List<LoopBranch> scanLoopBranchesIn(String asset) => scanLoopBranches(asset, File(asset).readAsStringSync());
 
 String _stripComments(String src) {
-  // 保留换行（行号不变）
+  // Keep line breaks so that line numbers stay valid.
   final block = RegExp(r'/\*[\s\S]*?\*/');
   var s = src.replaceAllMapped(block, (m) => m.group(0)!.replaceAll(RegExp(r'[^\n]'), ' '));
   s = s.replaceAllMapped(RegExp(r'//[^\n]*'), (m) => ' ' * m.group(0)!.length);
   return s;
 }
 
-/// [open] 处的括号（`(` 或 `{`）对应的另一半的位置；没有时为 -1
+/// Position of the bracket that matches the one at [open] (`(` or `{`), or -1.
 int _matching(String s, int open) {
   final a = s[open], b = a == '(' ? ')' : '}';
   var depth = 0;
@@ -69,7 +72,7 @@ List<LoopBranch> scanLoopBranches(String asset, String source) {
     if (bodyClose < 0) continue;
     final body = s.substring(bodyOpen, bodyClose + 1);
 
-    // 由循环变量算出来的局部变量（不分先后，到不动点）
+    // Local variables derived from the loop variable, in any order, up to a fixed point.
     final derived = <String>{v};
     for (var grew = true; grew;) {
       grew = false;

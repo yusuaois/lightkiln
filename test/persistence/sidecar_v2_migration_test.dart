@@ -1,10 +1,12 @@
-// v1 → v2 迁移（阶段 5a，§3.2.9 ④ 的 M1、M3–M6；M2 视觉对比要等 5b 的新渲染器）。
+// Migration from v1 to v2, on 28 handwritten v1 fixtures (test/fixtures/sidecar_v1/, source
+// 1200×800). sidecar_v2_io_test.dart covers the parts that go through files (backup, unknown
+// entries, failed reads).
 //
-// 输入是 S8 的 28 个手写 v1 fixtures（test/fixtures/sidecar_v1/，源图 1200×800）。
-// 经文件读写的部分（M3 备份、M4 写回、读失败的分类）在 sidecar_v2_io_test.dart。
-// 除了 ④ 表里的几项，还逐类检查「保留 v1 管线实际渲染出的位置」：渐变的等值线、局部画笔的点
-// 和半径、像素 marks（含镜头）、lensCorrected 栅格的重采样，都与 v1 管线（按 v1 几何参数构建的
-// GeometryChain，阶段 3 起与真实渲染器契约对齐）给出的位置比较。M6 另外直接对照 v1 黄金样本。
+// The migration must keep the positions that the v1 pipeline rendered. Isolines of gradients,
+// points and radii of the local brush, pixel marks (with a lens) and the resampling of
+// lensCorrected rasters are compared with the positions of the v1 pipeline, taken from a
+// GeometryChain built from the v1 geometry parameters. One group compares with the v1 golden
+// samples directly.
 
 import 'dart:convert';
 import 'dart:io';
@@ -24,7 +26,8 @@ import 'package:e4pix/persistence/sidecar_envelope.dart';
 
 import '../helpers/sidecar_v2_helpers.dart';
 
-/// v1 的线性渐变 t（输出 uv 空间，`develop_mask.frag` 的 maskAlphaLinear 去掉 smoothstep）
+/// t of a linear gradient in v1, in output uv space (maskAlphaLinear of `develop_mask.frag` without
+/// the smoothstep).
 double _v1LinearT(Map m, Vec2 uv) {
   final s = Vec2((m['startX'] as num).toDouble(), (m['startY'] as num).toDouble());
   final e = Vec2((m['endX'] as num).toDouble(), (m['endY'] as num).toDouble());
@@ -32,7 +35,7 @@ double _v1LinearT(Map m, Vec2 uv) {
   return (uv - s).dot(d) / d.dot(d);
 }
 
-/// v1 的径向渐变 d（`maskAlphaRadial` 的二次型）
+/// d of a radial gradient in v1 (the quadratic form of `maskAlphaRadial`).
 double _v1RadialD(Map m, Vec2 uv) {
   final c = Vec2((m['centerX'] as num).toDouble(), (m['centerY'] as num).toDouble());
   final th = (m['rotation'] as num).toDouble();
@@ -43,7 +46,7 @@ double _v1RadialD(Map m, Vec2 uv) {
   return lx * lx / (rx * rx) + ly * ly / (ry * ry);
 }
 
-/// v2 的求值（§3.1.3 D2 表：在输出空间求值，锚点经 GeometryChain 前向映射）
+/// Evaluation in v2: in output space, with the anchors mapped forward by GeometryChain.
 double _v2LinearT(LinearGradientComponent g, GeometryChain chain, Vec2 px) {
   final s = chain.toOutput(g.start)!, e = chain.toOutput(g.end)!;
   final d = e - s;
@@ -61,8 +64,9 @@ double _v2RadialD(RadialGradientComponent g, GeometryChain chain, Vec2 px) {
   return lx * lx / (rx * rx) + ly * ly / (ry * ry);
 }
 
-/// 独立推一遍迁移对 v1 GPU 路径笔尖的换算（见 `_blurredTip`）：σ = 0.5·r·(1 − h)，
-/// R' = r + 1.88σ，h' = (r − 1.88σ) / R'；σ ≤ 0.5 px 时是硬边圆
+/// Independent derivation of how the migration converts the tip of the v1 GPU path (see
+/// `_blurredTip`): σ = 0.5·r·(1 − h), R' = r + 1.88σ, h' = (r − 1.88σ) / R'. With σ ≤ 0.5 px it is
+/// a hard circle.
 (double, double) _v1BlurredTip(double r, double h) {
   final sigma = 0.5 * r * (1 - h);
   if (sigma <= 0.5) return (r, 1.0);
@@ -70,7 +74,8 @@ double _v2RadialD(RadialGradientComponent g, GeometryChain chain, Vec2 px) {
   return (r + half, (r - half) / (r + half));
 }
 
-/// v1 一笔（[marks] 里 createdAt 为 [createdAt] 的连续 marks）相邻 target 间距的中位数（S6 像素，1200×800）
+/// Median distance between neighboring targets of one v1 stroke (consecutive [marks] with this
+/// [createdAt]), in S6 pixels of the 1200×800 image.
 double? _medianMarkSpacing(List marks, Object? createdAt) {
   final pts = [
     for (final m in marks)
@@ -82,7 +87,7 @@ double? _medianMarkSpacing(List marks, Object? createdAt) {
   return d[d.length ~/ 2];
 }
 
-/// v2 的笔尖衰减（§3.1.7：全系统只有这一条）
+/// Falloff of the v2 brush tip.
 double _v2Tip(double d, double radius, double hardness) {
   final a = radius * hardness;
   if (d <= a) return 1;
@@ -91,7 +96,8 @@ double _v2Tip(double d, double radius, double hardness) {
   return 1 - t * t * (3 - 2 * t);
 }
 
-/// 标准正态分布函数（误差函数的有理逼近，误差 < 1.5e-7）
+/// Standard normal distribution function, from a rational approximation of the error function
+/// (error < 1.5e-7).
 double _phi(double x) {
   final z = x.abs() / math.sqrt2;
   final t = 1 / (1 + 0.3275911 * z);
@@ -123,11 +129,12 @@ void main() {
         final f2 = decodeV2Bytes(bytes1);
         final bytes2 = encodeV2Bytes(f2);
         expect(bytes2, bytes1);
-        // 模型往返：decode(encode(doc)) == doc，指纹相同
+        // Model round trip: decode(encode(doc)) == doc, with the same fingerprint.
         final f3 = decodeV2Bytes(bytes2);
         expect(f3.document, f2.document);
         expect(f3.document.fp, f2.document.fp);
-        // 迁移的直接产物（模型）与解码结果相同；迁移是确定性的
+        // The model returned by the migration equals the decoded one, and the migration is
+        // deterministic.
         final model = migrateFixtureModel(name);
         expect(model.document, f2.document);
         expect(SidecarV2Codec.toBytes(migrateFixture(name)), bytes1);
@@ -137,7 +144,7 @@ void main() {
     }
   });
 
-  // ── 迁移内容：逐类检查 ──
+  // ---- Migrated content, kind by kind ----
   group('迁移内容', () {
     test('全局参数、几何、星级旗标原样复制；v1 orientation → quarterTurns', () {
       final f = migrateFixtureModel('global_tone');
@@ -182,7 +189,7 @@ void main() {
     });
 
     test('全局黑色取反（v1「正 = 压暗」→ v2「正 = 提亮」，Lightroom 方向）；局部黑色不变', () {
-      // global_tone：v1 黑色 −15（v1 里是提亮暗部）→ v2 +15
+      // global_tone: v1 blacks of −15, which lightens the shadows in v1 → +15 in v2.
       final v1 = v1FixtureJson('global_tone')['params'] as Map;
       expect(v1['blacks'], -15.0);
       expect(migrateFixtureModel('global_tone').document.develop.blacks, 15.0);
@@ -207,7 +214,7 @@ void main() {
       expect(doc.locals.single.isPlaceholder, isFalse, reason: '${doc.locals.single.unparsed}');
       final local = doc.locals.single.effect as ParamsEffect;
       expect(local.params.valueOf('blacks', neutral: 0), 25.0);
-      // 0 和缺省仍是 0（不写成 −0.0）
+      // 0 and a missing value stay 0 and are not written as −0.0.
       for (final g in [0, null]) {
         final b = V1ToV2.toModel(withBlacks(g, 0), kFixtureSource, const {}).document.develop.blacks;
         expect(b, 0.0);
@@ -275,11 +282,12 @@ void main() {
           expect(s.points.length, pts.length);
           for (var i = 0; i < pts.length; i++) {
             final want = Vec2((pts[i][0] as num) * ow, (pts[i][1] as num) * oh);
-            // float32 存储：1200 px 量级的舍入约 6e-5 px
+            // Stored as float32: rounding of about 6e-5 px at 1200 px.
             expect(chain.toOutput(s.points[i])!.distanceTo(want), lessThan(2e-3));
           }
           final sim = chain.similarityAt(s.points[s.points.length ~/ 2])!;
-          // 纯笔画的 v1 蒙版走 GPU 路径（模糊的圆）：笔尖按 v2 的衰减曲线换算
+          // A v1 mask with only strokes used the GPU path (blurred circles), so the tip is
+          // converted to the v2 falloff curve.
           final (rWant, hWant) = _v1BlurredTip((v['radius'] as num) * ow, (v['hardness'] as num).toDouble());
           expect(s.radius * sim.scale, closeTo(rWant, 1e-6));
           expect(s.hardness, closeTo(hWant, 1e-12));
@@ -296,12 +304,13 @@ void main() {
         final sigma = 0.5 * r * (1 - h);
         final (rr, hh) = _v1BlurredTip(r, h);
         expect(_v2Tip(r, rr, hh), closeTo(0.5, 1e-12));
-        // v1 的边缘（r ≫ σ 时）≈ Φ((r − d) / σ)
+        // The v1 edge is about Φ((r − d) / σ) when r ≫ σ.
         for (var d = r - 2 * sigma; d <= r + 2 * sigma; d += sigma / 8) {
           expect(_v2Tip(d, rr, hh), closeTo(_phi((r - d) / sigma), 0.04), reason: 'h $h, d $d');
         }
       }
-      // 仿制 / 修复 / 历史画笔（shader 里是 smoothstep(h·r, r)）按整笔累积换算，0.5 等值线比单个 mark 靠外
+      // Clone, heal and history brush (smoothstep(h·r, r) in the shader) are converted for the
+      // accumulated stroke, whose 0.5 isoline lies farther out than that of one mark.
       final clone = migrateFixtureModel('pixel_clone').document.retouch.layers.single.strokes.first as RetouchStroke;
       final v1Marks = ((v1FixtureJson('pixel_clone')['params'] as Map)['brushMarks'] as Map)['spot_removal'] as List;
       final v1 = v1Marks[0] as Map;
@@ -310,14 +319,15 @@ void main() {
       expect(clone.stroke.radius, closeTo(rWant, 1e-9));
       expect(clone.stroke.hardness, closeTo(hWant, 1e-9));
       expect(rWant * (1 + hWant) / 2, greaterThan(r1200 * (1 + h1) / 2 + 0.5));
-      // CPU 路径（有 autoMask 或栅格基底）的笔尖也不换算
+      // The tip of the CPU path (autoMask or a raster base) is not converted either.
       final auto = migrateFixtureModel('local_brush_automask').document.locals.single;
       final v1Auto = ((v1FixtureJson('local_brush_automask')['params'] as Map)['locals'] as List)[0]['mask']['strokes'][0] as Map;
       expect((auto.components.first as BrushComponent).strokes.single.hardness, v1Auto['hardness']);
     });
 
     test('减淡 / 海绵的一笔：v2 笔尖与 v1 一串模糊圆累积后的横截面 0.5 位置、斜率相同，端点缩进', () {
-      // 独立推一遍 v1：半径 r 的圆经 σ 的高斯模糊，直接在 0.25 px 的网格上做二维积分
+      // Independent derivation of v1: a circle of radius r with a Gaussian blur of σ, integrated in
+      // two dimensions on a 0.25 px grid.
       for (final (r, h, spacing) in [(20.0, 0.6, 3.0), (30.0, 0.4, 4.5), (12.0, 0.8, 1.8)]) {
         final sigma = 0.5 * r * (1 - h);
         final reach = r + 7 * sigma;
@@ -361,7 +371,7 @@ void main() {
           }
         }
         final slope = (acc(d50 - 0.2) - acc(d50 + 0.2)) / 0.4;
-        // 端点：最后一个 mark 外沿笔画方向的 0.5 位置（只有一侧有 mark）
+        // End: the 0.5 position beyond the last mark along the stroke, with marks on one side only.
         var e50 = 0.0;
         for (var x = 0.0; x < reach; x += 0.01) {
           var keep = 1.0;
@@ -380,10 +390,11 @@ void main() {
         expect(d50, greaterThan(r + 0.1 * sigma), reason: '$why（累积应当让 0.5 等值线外扩）');
         expect((mid - d50).abs(), lessThan(0.25), reason: why);
         expect(v2Slope / slope, inInclusiveRange(0.9, 1.1), reason: why);
-        // v2 的圆头（半径 = 中点）从缩进后的端点算起，落在 v1 端点的 0.5 位置
+        // The round cap of v2 (radius = midpoint), drawn from the trimmed end, reaches the 0.5
+        // position of the v1 end.
         expect((mid - trim - e50).abs(), lessThan(0.3), reason: why);
       }
-      // 只有一个 mark：就是单个模糊圆的换算，不缩进
+      // A single mark is converted as one blurred circle, without trimming.
       final (r1, h1, t1) = v1EffectStrokeTip(20, 0.6, null);
       expect(t1, 0);
       final (rw, hw) = _v1BlurredTip(20, 0.6);
@@ -392,9 +403,10 @@ void main() {
     });
 
     test('仿制 / 修复 / 历史画笔的一笔：v2 笔尖与 v1 一串 smoothstep mark 累积后的横截面 0.5 位置、斜率相同，端点缩进', () {
-      // 独立推一遍 v1（spot_remove.frag / healing.frag / history_brush.frag）：每个 mark
-      // mix(color, 源, 1 − smoothstep(h·r, r, d))，同一笔的偏移相同，原图权重 ∏(1 − gᵢ)。
-      // 间距取 v1 的 0.15·r；16 个相位、两侧各 40 个 mark
+      // Independent derivation of v1 (spot_remove.frag, healing.frag, history_brush.frag): each
+      // mark is mix(color, source, 1 − smoothstep(h·r, r, d)) with the same offset along the
+      // stroke, so the original has the weight ∏(1 − gᵢ). The spacing is 0.15·r as in v1, with 16
+      // phases and 40 marks on either side.
       double g(double rho, double r, double h) {
         if (h >= 0.999) return rho < r ? 1 : 0;
         if (rho <= h * r) return 1;
@@ -446,11 +458,12 @@ void main() {
         expect(v2Slope / slope, inInclusiveRange(0.85, 1.15), reason: why);
         expect((mid - trim - e50).abs(), lessThan(0.2), reason: why);
       }
-      // 硬边（step，不抗锯齿）：0.5 等值线仍在 r 附近，h' = 1，不缩进
+      // A hard edge (step, no antialiasing) keeps the 0.5 isoline near r, with h' = 1 and no
+      // trimming.
       final (rh, hh, th) = v1StampStrokeTip(30, 1.0, 4.5);
       expect(rh, closeTo(30, 0.3));
       expect((hh, th), (1.0, 0.0));
-      // 只有一个 mark：原样
+      // A single mark is unchanged.
       expect(v1StampStrokeTip(30, 0.8, null), (30.0, 0.8, 0.0));
     });
 
@@ -469,7 +482,8 @@ void main() {
       ]);
       expect(auto.components.every((c) => c.op == MaskOp.add), isTrue);
 
-      // 只有画笔：第一个组件里直接放擦除笔画（擦的就是它之前的全部覆盖率）
+      // Strokes only: the erasing ones go directly into the first component, where they erase all
+      // coverage before them.
       final brush = migrateFixtureModel('local_brush').document.locals.single;
       final only = brush.components.single as BrushComponent;
       expect(only.strokes.map((s) => s.mode).toList(), [
@@ -483,7 +497,8 @@ void main() {
         final json = v1FixtureJson(name);
         final doc = migrateFixtureModel(name).document;
         final chain = doc.chain;
-        // v1 的每一笔（同一画笔里 createdAt 相同的连续 marks）按 createdAt 排序
+        // Every v1 stroke (consecutive marks of a brush with the same createdAt), sorted by
+        // createdAt.
         final marks = (json['params'] as Map)['brushMarks'] as Map;
         final v1Targets = <String, List<List<double>>>{};
         for (final id in ['spot_removal', 'healing', 'spot_heal', 'history_brush']) {
@@ -507,15 +522,16 @@ void main() {
           ];
           final got = [for (final p in s.points.points) chain.toOutput(p)!];
           if (rs.toolId == 'spotHeal' || want.length < 3) {
-            // 不缩进的笔画：点一一对应
+            // Strokes without trimming: the points match one by one.
             expect(got.length, want.length, reason: '$name ${keys[k]}');
             for (var i = 0; i < want.length; i++) {
               expect(got[i].distanceTo(want[i]), lessThan(5e-3), reason: '$name ${keys[k]} #$i');
             }
             continue;
           }
-          // 仿制 / 修复 / 历史画笔两端按整笔累积缩进（v1StampStrokeTip）：中间的点是 v1 点的连续一段，
-          // 两个端点落在 v1 折线上，缩进量不超过 v1 半径的一半
+          // Clone, heal and history brush are trimmed at both ends for the accumulated stroke
+          // (v1StampStrokeTip): the points in between are a run of the v1 points, both ends lie on
+          // the v1 polyline, and the trim is at most half the v1 radius.
           double toLine(Vec2 p) {
             var best = double.infinity;
             for (var i = 0; i + 1 < want.length; i++) {
@@ -564,7 +580,8 @@ void main() {
         from: GeoSpace.canonical,
         to: GeoSpace.lensCorrected,
       )!;
-      // S6 里的半径按整笔累积换算（v1StampStrokeTip），再除以镜头局部尺度
+      // The radius in S6 is converted for the accumulated stroke (v1StampStrokeTip) and then
+      // divided by the local scale of the lens.
       final marks = ((json['params'] as Map)['brushMarks'] as Map)['spot_removal'] as List;
       final (rWant, _, _) = v1StampStrokeTip(
         (first['radius'] as num) * 1200.0,
@@ -577,7 +594,7 @@ void main() {
 
     test('污点修复：autoSource = pending；历史画笔：snapshotId = null（快照缺失）', () {
       final spot = migrateFixtureModel('pixel_spot_heal').document.retouch.layers.single;
-      // 两次单击（各自的 createdAt）+ 一笔
+      // Two clicks, each with its own createdAt, and one stroke.
       expect(spot.strokes, hasLength(3));
       for (final s in spot.strokes.cast<RetouchStroke>()) {
         expect((s.toolId, s.data), ('spotHeal', SpotHealData.pending));
@@ -591,16 +608,16 @@ void main() {
     test('减淡 / 加深：按 (模式, 范围, 强度) 分组成局部调整，范围组件 + 中灰等效 EV；海绵 → 饱和度', () {
       final db = migrateFixtureModel('pixel_dodge_burn').document.locals;
       expect([for (final l in db) l.presetId], ['dodge', 'burn', 'dodge']);
-      // 第一组：两笔 dodge / midtones / 0.5
+      // First group: two strokes of dodge / midtones / 0.5.
       final first = db[0];
       expect((first.components[0] as BrushComponent).strokes, hasLength(2));
       final range = first.components[1] as LuminanceRangeComponent;
       expect((range.op, range.curve), (MaskOp.intersect, const LumPresetCurve(LumPreset.midtones)));
       double lin(double c) => c <= 0.04045 ? c / 12.92 : math.pow((c + 0.055) / 1.055, 2.4).toDouble();
       double ev(LocalAdjustment l) => (l.effect as ParamsEffect).params.values['exposure']!;
-      // 中灰：dodge 0.5 + 0.5·s，s = 0.5·0.7
+      // Middle gray: dodge gives 0.5 + 0.5·s with s = 0.5 · 0.7.
       expect(math.pow(2, ev(first)) * lin(0.5), closeTo(lin(0.5 + 0.5 * 0.35), 1e-12));
-      // burn / shadows / 0.4：0.5·(1 − 0.28)
+      // burn / shadows / 0.4: 0.5 · (1 − 0.28).
       expect(math.pow(2, ev(db[1])) * lin(0.5), closeTo(lin(0.5 * 0.72), 1e-12));
       expect((db[1].components[1] as LuminanceRangeComponent).curve, const LumPresetCurve(LumPreset.shadows));
       expect(ev(db[2]), greaterThan(0));
@@ -626,7 +643,7 @@ void main() {
       final r = doc.locals.single.components.single as RasterComponent;
       expect(r.provenance!.guideTap, 'v1:lensCorrected');
       final chain = doc.chain;
-      // fixture 的栅格：S6 里 A = [180, 270) × [150, 420) ∪ [180, 420) × [340, 420)
+      // Raster of the fixture: in S6, A = [180, 270) × [150, 420) ∪ [180, 420) × [340, 420).
       bool inA(Vec2 q) =>
           (q.x >= 180 && q.x < 270 && q.y >= 150 && q.y < 420) ||
           (q.x >= 180 && q.x < 420 && q.y >= 340 && q.y < 420);
@@ -645,10 +662,10 @@ void main() {
         }
       }
       expect(checked, greaterThan(20000));
-      // 资产 id 是新栅格的内容哈希，与 v1 的不同
+      // The asset id is the content hash of the new raster and differs from the v1 id.
       final v1Id = (v1FixtureJson('local_sam_lenscorrected')['assets'] as Map).keys.single;
       expect(r.asset.id, isNot(v1Id));
-      // source 空间的栅格不重采样：资产不变
+      // A raster in source space is not resampled and keeps its asset.
       final src = migrateFixtureModel('local_sam_source').document.locals.single.components.first as RasterComponent;
       expect(src.asset.id, v1Id);
       expect(src.frame.extent, const Rect.fromLTWH(0, 0, 1200, 800));
@@ -689,12 +706,13 @@ void main() {
     expect(u.type, UnknownComponent.v1RasterNotSaved);
     expect(u.enabled, isFalse);
 
-    // 资产缺失的栅格：写成 v2 的栅格组件占位（资产找回来后能解出），引用原样保留
+    // A raster whose asset is missing becomes a placeholder for a v2 raster component. It can be
+    // decoded once the asset is found again, and its reference is kept verbatim.
     final missing = f.document.locals[0].components.single as UnknownComponent;
     expect((missing.type, missing.missingAsset), ('raster', true));
     expect(missing.raw['asset'], 'a_00000000000000000000000000000000');
 
-    // 往返之后标记还在
+    // The mark is still there after a round trip.
     final again = decodeV2Bytes(encodeV2Bytes(f)).document;
     final u2 = again.locals[1].components.single as UnknownComponent;
     expect(u2.type, UnknownComponent.v1RasterNotSaved);
@@ -705,8 +723,10 @@ void main() {
   // ── M6 ──
   group('M6 旧数据的渲染位置 = v1 黄金样本里的渲染位置', () {
     test('orientation = 1（90° + 拉直 7.5° + 偏心裁剪）的像素 marks', () {
-      // pixel_rot90 与 geom_rot90_straighten_crop 的几何相同，黄金样本的差就是 v1 管线渲染出的 marks。
-      // 这份 fixture 的两笔仿制几乎都被裁剪框裁掉（只剩第二笔边缘的一条），看得见的主要是减淡那一笔
+      // pixel_rot90 has the same geometry as geom_rot90_straighten_crop, so the difference of their
+      // golden samples is what the v1 pipeline rendered for the marks. The crop removes nearly all
+      // of the two clone strokes (only a strip of the second remains), and mostly the dodge stroke
+      // is visible.
       final doc = migrateFixtureModel('pixel_rot90').document;
       expect(doc.geometry.orient.quarterTurns, 1);
       _goldenFootprintCheck('pixel_rot90', 'geom_rot90_straighten_crop', doc, mirrorControl: true);
@@ -718,7 +738,8 @@ void main() {
           name,
           'pixel_history_no_snapshot',
           migrateFixtureModel(name).document,
-          // 修复画笔保留目标的颜色和亮度，平坦区域的 dab 中心几乎不变
+          // The healing brush keeps the color and brightness of the target, so the center of a dab
+          // hardly changes in flat areas.
           centersMustChange: name != 'pixel_healing',
         );
       });
@@ -737,9 +758,11 @@ void main() {
 
 }
 
-/// 把迁移后的笔画（修饰层 + 局部调整的画笔组件）经新链画成输出里的圆，与两张黄金样本的差比较：
-/// 变化的像素几乎全部在圆里；画面里的每个 dab 中心处都确实被 v1 改过；反例不满足：
-/// [mirrorControl] 时是 v1 的 90° 缺陷形态（落在关于中心对称的位置），否则是整体下移 3 个半径
+/// Draws the migrated strokes (retouch layers and brush components) through the new chain as
+/// circles in the output and compares them with the difference of two golden samples. Nearly all
+/// changed pixels lie inside the circles, and v1 did change the center of every dab in the picture.
+/// A counterexample must fail: with [mirrorControl] the positions mirrored through the center, as
+/// v1 misplaced them at 90°, otherwise everything moved down by 3 radii.
 void _goldenFootprintCheck(
   String withName,
   String withoutName,

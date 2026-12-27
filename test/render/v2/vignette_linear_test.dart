@@ -1,8 +1,8 @@
-// 镜头暗角补偿在线性光里做（shader 审计 E4）
+// Lens vignetting correction works in linear light.
 //
-// Lensfun 的暗角模型 Cd = Cs·(1 + k1 r² + k2 r⁴ + k3 r⁶) 描述的是线性光。以前 geometry_warp.frag
-// 直接除 sRGB 编码值，线性增益多了约 2.2 次方：多项式 0.7 的边角应当提亮 ×1.43，实际 ×2.1–2.2。
-// 这里用平坦的灰图，逐像素与 Dart 按线性光算出的期望比。
+// The Lensfun model Cd = Cs·(1 + k1 r² + k2 r⁴ + k3 r⁶) describes linear light. Dividing sRGB
+// encoded values instead would apply the gain to a power of about 2.2. Renders a flat gray image
+// and compares every pixel with the expected value from linear light in Dart.
 
 import 'dart:async';
 import 'dart:math' as math;
@@ -79,7 +79,8 @@ void main() {
           if (d > worst) worst = d;
         }
       }
-      // 多项式确实在变（边角与中心差得足够多，旧算法会差很多级）
+      // The polynomial varies enough between center and corners to tell correction of encoded
+      // values apart.
       expect(maxP - minP, greaterThan(0.2));
       expect(worst, lessThanOrEqualTo(1.5), reason: '与线性光的期望最多差 $worst 级');
     });

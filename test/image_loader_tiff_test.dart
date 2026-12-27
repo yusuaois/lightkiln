@@ -1,13 +1,11 @@
-// TIFF 在 Android 上用 package:image 回退解码（S4「顺带发现」B1）
+// TIFF falls back to package:image on Android, where Flutter cannot decode it (`Invalid image
+// data`). Flutter on Windows decodes TIFF without applying the EXIF orientation.
+// debugDefaultTargetPlatformOverride sends flutter_tester down the Android path. The orientation
+// fixtures (stored as 48×32: top left red, top right green, bottom left blue, bottom right white,
+// orientation 1–8) must come out unrotated and, on Windows, byte-identical to Flutter's own result.
 //
-// Flutter 在 Android 上解不了 TIFF（`Invalid image data`），在 Windows 上能解、不应用 EXIF
-// 方向（S4 ①）。ImageLoader 在 Android 上改用 package:image。这里用
-// debugDefaultTargetPlatformOverride 让 flutter_tester 走 Android 的分支：S4 的方向夹具
-// （存储 48×32，左上红、右上绿、左下蓝、右下白；Orientation 1–8）都应当原样、不旋转，
-// 并且在 Windows 上与 Flutter 自己解出的像素逐字节相同。
-//
-// 设备上运行：flutter run test/image_loader_tiff_test.dart -d <设备>（不用覆盖平台，
-// 走的就是真实的 Android 分支）
+// On a device: flutter run test/image_loader_tiff_test.dart -d <device>. No override is needed
+// there, it takes the real Android path.
 
 import 'dart:async';
 import 'dart:convert';
@@ -32,7 +30,7 @@ Future<Uint8List> _rgba(ui.Image image) async => (await image.toByteData(
   format: ui.ImageByteFormat.rawRgba,
 ))!.buffer.asUint8List();
 
-/// 「宽x高:四个象限中心的颜色」
+/// Returns "width x height:colors at the centers of the four quadrants".
 Future<String> _layout(ui.Image image) async {
   final px = await _rgba(image);
   final w = image.width, h = image.height;
@@ -57,7 +55,8 @@ Future<String> _layout(ui.Image image) async {
   return '${w}x$h:${at(1, 1)}${at(3, 1)}${at(1, 3)}${at(3, 3)}';
 }
 
-/// 小端的 TIFF：一张目录，后面跟着唯一一条数据 [strip]。[tags] 是（标签，值），[next] 是目录末尾指向的下一张
+/// A little-endian TIFF: one directory followed by its only strip [strip]. [tags] are (tag, value)
+/// pairs, and [next] is the offset of the next directory.
 Uint8List _tiff(List<(int, int)> tags, Uint8List strip, {int next = 0}) {
   final all = [...tags, (273, 0), (279, strip.length)]..sort((a, b) => a.$1.compareTo(b.$1));
   final head = 8 + 2 + 12 * all.length + 4;
@@ -75,14 +74,15 @@ Uint8List _tiff(List<(int, int)> tags, Uint8List strip, {int next = 0}) {
   return Uint8List.fromList([...out.buffer.asUint8List(), ...strip]);
 }
 
-/// 8 位 RGB
+/// 8-bit RGB.
 List<(int, int)> _rgb(int width, int height, {int compression = 1, int samples = 3, int? rows}) => [
   (256, width), (257, height), (258, 8), (259, compression), (262, 2), (277, samples), //
   (278, rows ?? height),
 ];
 
-/// 在「Android」上解码（平台覆盖只在这次调用期间生效）。[fallbacks] 是这期间应当走
-/// package:image 的次数：Windows 上两条路径解出的像素相同，只看结果分不出走了哪条
+/// Decodes on "Android": the platform override lasts only for this call. [fallbacks] is how often
+/// package:image should be used, because on Windows both paths give the same pixels and the result
+/// does not tell which one ran.
 Future<T> _onAndroid<T>(Future<T> Function() body, {int fallbacks = 1}) async {
   final before = ImageLoader.debugTiffFallbackCount;
   debugDefaultTargetPlatformOverride = TargetPlatform.android;
@@ -114,7 +114,7 @@ void main() {
       );
       expect(await _layout(image), unrotated);
 
-      // flutter_tester 在 Windows 上能用 Flutter 自己解 TIFF：两条路径逐字节相同
+      // flutter_tester on Windows can decode TIFF itself. Both paths must be byte-identical.
       if (Platform.isWindows) {
         final codec = await ui.instantiateImageCodec(_bytes(name));
         final flutter = (await codec.getNextFrame()).image;
@@ -134,7 +134,7 @@ void main() {
 
     final (full, meta) = await _onAndroid(() => ImageLoader.decodeFull(path));
     expect(await _layout(full), unrotated);
-    // TIFF 没有经 EXIF 读到方向；S0 是解出的网格（不按 EXIF 摆正）
+    // The orientation of a TIFF is not read from EXIF. S0 is the decoded grid, not turned upright.
     expect(meta.exifOrientation, isNull);
     expect((meta.s0Width, meta.s0Height), (full.width, full.height));
     full.dispose();
@@ -245,7 +245,7 @@ void main() {
   });
 
   tearDownAll(() {
-    // 设备上（flutter run）跑完就退出
+    // Exit when done on a device (flutter run).
     if (!Platform.environment.containsKey('FLUTTER_TEST')) {
       Future.delayed(const Duration(seconds: 2), () => exit(0));
     }

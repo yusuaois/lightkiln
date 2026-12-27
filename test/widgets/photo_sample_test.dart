@@ -1,5 +1,6 @@
-// 在照片上取样（明亮度范围）：点「取样」，再点一下照片，取那里的亮度。
-// 真的开发页、真的手势识别；预览区是替身：记下问的是哪一点，答什么、什么时候答由测试定
+// Sampling on the photo for the luminance range: tap the sampling button and then the photo, and it
+// takes the luminance there. Uses the real develop screen and real gesture recognition. The preview
+// area is a fake that records the requested point, and the test decides what it answers and when.
 import 'dart:async';
 
 import 'package:flutter/gestures.dart';
@@ -41,13 +42,14 @@ final _old = Stroke(
   flow: 1,
 );
 
-/// 渐变横在照片中间：起点在左四分之一、终点在右四分之一
+/// The gradient lies across the middle of the photo, from a quarter on the left to a quarter on the
+/// right.
 const _gradient = LinearGradientComponent(id: _gradId, start: Vec2(1500, 2000), end: Vec2(4500, 2000));
 
 LuminanceRangeComponent _range([LumCurve curve = _mid, NodeId id = _lum]) =>
     LuminanceRangeComponent(id: id, op: MaskOp.intersect, curve: curve);
 
-/// 有画笔的局部调整
+/// A local adjustment with a brush.
 LocalAdjustment _painted([LumCurve curve = _mid, NodeId id = _id]) => LocalAdjustment(
   id: id,
   components: [
@@ -57,7 +59,7 @@ LocalAdjustment _painted([LumCurve curve = _mid, NodeId id = _id]) => LocalAdjus
   effect: ParamsEffect(LocalParamValues(const {'exposure': 1})),
 );
 
-/// 没有画笔的：渐变和明亮度范围
+/// One without a brush: a gradient and a luminance range.
 LocalAdjustment _graded([LumCurve curve = _mid, NodeId id = _id]) => LocalAdjustment(
   id: id,
   components: [_gradient, _range(curve)],
@@ -67,7 +69,8 @@ LocalAdjustment _graded([LumCurve curve = _mid, NodeId id = _id]) => LocalAdjust
 void main() {
   setUp(() => loadTranslations('zh-CN'));
 
-  /// 开发页开在局部调整页，选中 [_id] 和它的明亮度范围
+  /// Opens the develop screen on the local adjustments page and selects [_id] and its luminance
+  /// range.
   Future<DevelopHarness> open(WidgetTester tester, List<LocalAdjustment> locals) async {
     final h = await DevelopHarness.pump(tester, viewport: _Viewport.new);
     h.c.read(documentProvider.notifier).applyLoaded(EditDocument(source: h.source, locals: locals));
@@ -92,7 +95,7 @@ void main() {
   Finder chip() => find.widgetWithText(PillChip, '取样', skipOffstage: false);
   bool lit(WidgetTester tester) => tester.widget<PillChip>(chip()).isActive;
 
-  /// 面板上的「取样」
+  /// Taps the sampling button in the panel.
   Future<void> tapChip(DevelopHarness h) async {
     await h.tester.ensureVisible(chip());
     await h.tester.pump();
@@ -100,14 +103,14 @@ void main() {
     await h.settle();
   }
 
-  /// 照片在屏幕上占的那一块；[fx]、[fy] 是照片上的位置（0–1）
+  /// The area of the photo on screen. [fx] and [fy] are a position on the photo (0–1).
   Rect photo(DevelopHarness h) => h.tester.getRect(find.byType(LocalMaskOverlay));
   Offset on(DevelopHarness h, double fx, double fy) {
     final r = photo(h);
     return r.topLeft + Offset(r.width * fx, r.height * fy);
   }
 
-  /// 屏幕上的点在 L0 输出空间里
+  /// A point on screen in L0 output space.
   Offset l0(DevelopHarness h, Offset screen) => (screen - photo(h).topLeft) * (h.source.width / photo(h).width);
   void expectAsked(DevelopHarness h, Offset asked, Offset screen) =>
       expect((asked - l0(h, screen)).distance, lessThan(0.5), reason: '问的是 $asked，抬起处是 ${l0(h, screen)}');
@@ -118,7 +121,7 @@ void main() {
       .whereType<LocalMaskOverlayPainter>()
       .single;
 
-  /// 点一下
+  /// A tap.
   Future<void> click(
     DevelopHarness h,
     Offset at, {
@@ -133,7 +136,7 @@ void main() {
     await h.settle();
   }
 
-  /// 按下、拖一段（[steps] 次、每次 [step]）；还没抬起
+  /// Presses and drags ([steps] times by [step]) without releasing.
   Future<TestGesture> press(
     DevelopHarness h,
     Offset at, {
@@ -152,7 +155,7 @@ void main() {
     return g;
   }
 
-  /// 读数由测试来答：每问一次多一个
+  /// The test answers the readouts. Each request adds one entry.
   List<Completer<_Rgb?>> hold(DevelopHarness h) {
     final pending = <Completer<_Rgb?>>[];
     viewport(h).sampleAnswer = (_) {
@@ -169,7 +172,7 @@ void main() {
       expect(sampledLumRange(1), const LumCustomCurve(lo: 0.9, hi: 1, feather: 0.10));
       expect(sampledLumRange(0), const LumCustomCurve(lo: 0, hi: 0.10, feather: 0.10));
       expect(sampledLumRange(0.5), const LumCustomCurve(lo: 0.4, hi: 0.6, feather: 0.10));
-      // 越界的读数收住
+      // Readouts out of range are clamped.
       expect(sampledLumRange(1.2), sampledLumRange(1));
       expect(sampledLumRange(-0.2), sampledLumRange(0));
       for (var i = 0; i <= 1000; i++) {
@@ -240,7 +243,7 @@ void main() {
     expect(painted(h), 1, reason: '没有多出笔画');
     expect(starts(h), 0, reason: '预览区没有收到落笔');
     expect(h.c.read(fullscreenPreviewProvider), isFalse);
-    // 回到画笔：圈，再点就是一笔
+    // Back to the brush: a ring, and the next press is a stroke.
     expect(painter(tester).cursorStyle, LocalCursorStyle.brushRing);
     expect(viewport(h).armed, isNotNull);
     expect(h.c.read(activeBrushProvider).current, isNotNull);
@@ -301,7 +304,8 @@ void main() {
     expect(painter(tester).cursorStyle, LocalCursorStyle.crosshair);
     expect(painter(tester).cursor, isNotNull);
 
-    // 从渐变的起点按下、拖开：手柄不动，取在抬起的地方
+    // Press at the start of the gradient and drag away: the handle does not move, and the sample is
+    // taken at the release.
     viewport(h).sampleColor = _gray(0.2);
     final before = st(h).history.length;
     final end = on(h, 0.4, 0.8);
@@ -323,7 +327,7 @@ void main() {
     expect(h.c.read(fullscreenPreviewProvider), isFalse);
     expect(sampling(h), isNull);
 
-    // 平常的样子：点空处取消选中
+    // Normal behavior: a tap on an empty spot deselects.
     await mouse.moveTo(on(h, 0.5, 0.1));
     await mouse.down(on(h, 0.5, 0.1));
     await tester.pump(const Duration(milliseconds: 30));
@@ -434,7 +438,7 @@ void main() {
     expect(viewport(h).samples, isEmpty);
     expect(sampling(h), _target);
 
-    // 取消先到、离开随后
+    // The cancel comes first, then the app is left.
     final c = await press(h, on(h, 0.5, 0.5), steps: 4, pointer: 5);
     await c.cancel();
     await tester.pump(const Duration(milliseconds: 40));
@@ -473,7 +477,7 @@ void main() {
     final h = await open(tester, [_painted()]);
     final before = st(h).history.length;
 
-    // 前一处先回来
+    // The earlier one returns first.
     await tapChip(h);
     var pending = hold(h);
     await click(h, on(h, 0.3, 0.3));
@@ -495,7 +499,7 @@ void main() {
     expect(st(h).history, hasLength(before + 1));
     expect(sampling(h), isNull);
 
-    // 后一处先回来
+    // The later one returns first.
     await tapChip(h);
     pending = hold(h);
     await click(h, on(h, 0.3, 0.3));
@@ -565,7 +569,7 @@ void main() {
     h.c.read(selectedComponentIdProvider.notifier).set(_lum);
     await h.settle();
     expect(st(h).path, h.b);
-    // 在新的一张上又开了同一个组件的取样
+    // Sampling is switched on again for the same component on the new photo.
     sampler(h).toggle(_id, _lum);
     await h.settle();
     final docB = st(h).doc, historyB = st(h).history.length;
@@ -575,7 +579,7 @@ void main() {
     expect(st(h).history, hasLength(historyB));
     expect(sampling(h), _target);
 
-    // 删掉组件
+    // Delete the component.
     pending = hold(h);
     await click(h, on(h, 0.6, 0.6));
     expect(pending, hasLength(1));
@@ -747,7 +751,7 @@ void main() {
       await tester.pump();
     }
 
-    /// 按住 Alt 用右键横着拖一段
+    /// Drags sideways with the right button while Alt is held.
     Future<void> altDrag() async {
       await mouse.moveTo(on(h, 0.5, 0.5));
       await tester.pump();
@@ -780,7 +784,7 @@ void main() {
     expect(sampling(h), _target);
     expect(painted(h), 1);
 
-    // 关了之后这些都照常
+    // All of these work again once it is off.
     await tapChip(h);
     await mouse.moveTo(on(h, 0.5, 0.5));
     await tester.pump();
@@ -796,12 +800,13 @@ void main() {
   testWidgets('一根手指还拖着渐变的手柄时点了「取样」：这一次拖动照常做完，一条历史，之后才是十字', (tester) async {
     final h = await open(tester, [_graded()]);
     final before = st(h).history.length;
-    // 渐变的终点
+    // The end of the gradient.
     final from = on(h, 0.75, 0.5);
     final g = await press(h, from, steps: 5, step: const Offset(0, 12));
     final moved = (local(h).componentById(_gradId)! as LinearGradientComponent).end;
     expect(moved.y, greaterThan(2000 + 100), reason: '手柄在跟着走');
-    // 拖着的时候（另一只手）选回明亮度范围、点「取样」
+    // During the drag, the other hand selects the luminance range again and taps the sampling
+    // button.
     h.c.read(selectedComponentIdProvider.notifier).set(_lum);
     await h.settle();
     sampler(h).toggle(_id, _lum);
@@ -821,7 +826,7 @@ void main() {
     expect(sampling(h), _target);
     expect(curveOf(h), _mid);
 
-    // 之后是十字：同一个地方按下不再拖手柄
+    // Now it is a cross: a press at the same place no longer drags the handle.
     final at = on(h, 0.75, 0.5) + const Offset(0, 120);
     final again = await press(h, at, steps: 4, step: const Offset(0, -12));
     expect(painter(tester).cursorStyle, LocalCursorStyle.crosshair);
@@ -912,7 +917,7 @@ void main() {
         final stroke = await press(h, on(h, 0.3, y), pointer: 20 + i, steps: 8);
         await stroke.up();
         await h.settle();
-        // 原来就有一笔
+        // One stroke was there before.
         expect((local(h, _other).components.first as BrushComponent).strokes, hasLength(i + 2));
       }
       await h.finish();

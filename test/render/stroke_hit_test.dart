@@ -1,5 +1,7 @@
-// 点一下照片算点中哪一笔（`strokesAt` / `strokesAtOutput` / `cycleStrokeHit`）：到折线的距离对那里的半径，
-// 盖住的在前、后画的先，只是靠近的在后、近的先；同一处再点换下一笔。
+// Hit testing of strokes (`strokesAt`, `strokesAtOutput`, `cycleStrokeHit`): compares the distance
+// to the polyline with the radius there. Strokes that cover the point come first, the latest first;
+// strokes that are only near come after them, the nearest first. Tapping the same place again moves
+// on to the next stroke.
 import 'dart:math' as math;
 
 import 'package:flutter_test/flutter_test.dart';
@@ -61,7 +63,7 @@ void main() {
         pressure: map,
         pressure01: const [0, 1],
       );
-      // 压力 0 的一头半径 4，压力 1 的一头 20，正中 12
+      // Radius 4 at pressure 0, 20 at pressure 1, 12 in the middle.
       expect(strokeGap(s, const Vec2(100, 110)), closeTo(6, 1e-9));
       expect(strokeGap(s, const Vec2(200, 110)), closeTo(-10, 1e-9));
       expect(strokeGap(s, const Vec2(150, 110)), closeTo(-2, 1e-9));
@@ -125,7 +127,8 @@ void main() {
           _stroke('alsoFar', const [Vec2(100, 123), Vec2(300, 123)], radius: 10),
         ]),
       ]);
-      // 这一点在 under 里面，离 near 的边 1，离 far、alsoFar 的边 3
+      // The point lies inside `under`, 1 from the edge of `near` and 3 from the edges of `far` and
+      // `alsoFar`.
       final hits = strokesAt(l, const Vec2(200, 110), tolerance: 4);
       expect(_ids(hits), ['under', 'near', 'alsoFar', 'far']);
       expect(hits.map((h) => h.covers), [true, false, false, false]);
@@ -158,7 +161,7 @@ void main() {
       final computed = debugStrokeGapsComputed - before;
       expect(computed, lessThanOrEqualTo(touching));
       expect(computed, lessThan(30));
-      // 和逐笔算的一样
+      // Same result as testing every stroke.
       final brute = [
         for (final s in strokes)
           if (strokeGap(s, at)! <= 4) s.id.value,
@@ -198,7 +201,7 @@ void main() {
     });
 
     test('透视下容差按那一处的局部尺度换到 C', () {
-      // 上边收窄：上半边的局部尺度和下半边不同
+      // The top edge is narrower, so the local scale differs between the upper and lower half.
       final chain = GeometryChain.of(
         src,
         const GeometryParams(
@@ -209,7 +212,7 @@ void main() {
         final c = chain.toCanonical(out)!;
         final scale = chain.similarityAt(c)!.scale;
         expect(scale, isNot(closeTo(1, 0.05)), reason: '这一处的尺度应当和 1 差得开：$scale');
-        // 这一点正下方一条很细的横线，离它 d 个 C 像素
+        // A very thin horizontal line [d] C pixels below the point.
         LocalAdjustment below(double d) => _local([
           _brush('c', [_stroke('s', [Vec2(c.x - 50, c.y + d), Vec2(c.x + 50, c.y + d)], radius: 0.01)]),
         ]);

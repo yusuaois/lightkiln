@@ -1,16 +1,22 @@
-// PreviewArea 里 viewKey 的接线（阶段 6 审查的收尾：上一轮第 2 项的 bug 出在接线上——视图状态跟着哪个键走）
+// How viewKey is wired inside PreviewArea, that is, which key the view state follows.
 //
-// `preview_zoom_view_test.dart` 测的是 `PreviewZoomView` 自己：给它什么 viewKey、它怎么办。这里测的是
-// **PreviewArea 给它的是什么**：`imageNotifierProvider` 的状态 → `_PreviewContent`（以 `ObjectKey(uiImage)` 为键，
-// 换一个 uiImage 对象整个重建）→ `_buildCroppedPreview` 里 `viewKey = ('view', 照片路径, 输出宽, 输出高)` →
-// `PreviewZoomView`。经过真的 PreviewArea、真的文档状态、真的手势（鼠标滚轮放大）：
-//   - 放大到 3× → 同一张照片换一个新的 uiImage 对象（PPG → AHD、像素挂上）：缩放和平移保持，两个 provider 与
-//     控制器一致；
-//   - 换成另一张照片：复位成适应窗口，provider 是新值；
-//   - 提交裁剪（输出尺寸变了，控件没有重建）：复位。
+// `preview_zoom_view_test.dart` tests what `PreviewZoomView` does with a given viewKey. This file
+// tests what PreviewArea gives it: the state of `imageNotifierProvider` → `_PreviewContent` (keyed
+// by `ObjectKey(uiImage)`, so a new uiImage object rebuilds all of it) → the viewKey in
+// `_buildCroppedPreview`, made of the photo path, output width and output height →
+// `PreviewZoomView`.
 //
-// 替身只有不属于这条接线的东西：图像状态（不解码，直接给 `DecodedImageState`）、主预览的渲染
-// （`ViewportRenderNotifier` 换成不画的：这里看的是视图的变换，不是像素）、shader 注册表（空的：没有东西要画）。
+// With the real PreviewArea, the real document state and real gestures (zoom with the mouse wheel):
+// - After zooming in to 3×, the same photo gets a new uiImage object (PPG → AHD, pixels attached):
+//   zoom and pan are kept, and both providers agree with the controller.
+// - Another photo: resets to fit, and the providers have the new values.
+// - A crop is committed (the output size changes without a rebuild of the widget): resets.
+//
+// Only what does not belong to this wiring is a fake:
+// - the image state, a `DecodedImageState` without decoding
+// - the main preview render, a `ViewportRenderNotifier` that draws nothing, since only the view
+//   transform matters here
+// - the shader registry, which is empty
 import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
@@ -33,7 +39,7 @@ import 'package:e4pix/widgets/preview/preview_area.dart';
 
 const _grid = SourceInfo(800, 600);
 
-/// 预览区的大小（视口）；画面 800 × 600 按 contain 摆进去是 400 × 300
+/// The size of the preview area (viewport). An 800×600 picture fits into it as 400×300.
 const _viewport = Size(400, 400);
 
 class _Image extends ImageNotifier {
@@ -46,7 +52,8 @@ class _Image extends ImageNotifier {
   void show(DecodedImageState s) => state = AsyncData(s);
 }
 
-/// 不画的主预览：挂上 / 卸下照常被调用，状态一直是空的
+/// A main preview that draws nothing. Attaching and detaching are called as usual, and the state is
+/// always empty.
 class _NoRender extends ViewportRenderNotifier {
   @override
   ViewportRenderState build() => const ViewportRenderState();
@@ -103,7 +110,7 @@ void main() {
     isPreliminary: preliminary,
   );
 
-  /// 导入两张图、选中第一张，把 PreviewArea 摆出来，显示第一张
+  /// Imports two images, selects the first, lays out PreviewArea and shows the first.
   Future<(String, String)> start(WidgetTester tester) async {
     final a = p.join(dir.path, 'a.jpg'), b = p.join(dir.path, 'b.jpg');
     final first = await newImage(tester);
@@ -150,14 +157,14 @@ void main() {
   double zoom() => c.read(zoomScaleProvider);
   Matrix4 published() => c.read(viewportTransformProvider);
 
-  /// 屏幕上与 provider 里是同一个变换
+  /// The transform on screen and the one in the providers are the same.
   void expectConsistent(WidgetTester tester, String where) {
     final m = controller(tester);
     expect(published(), m, reason: '$where：viewportTransformProvider 与控制器不一致');
     expect(zoom(), closeTo(m.getMaxScaleOnAxis(), 1e-9), reason: '$where：zoomScaleProvider 与控制器不一致');
   }
 
-  /// 鼠标滚轮在 [at]（视口坐标）处放大 [factor] 倍
+  /// Zooms by [factor] with the mouse wheel at [at] (viewport coordinates).
   Future<void> zoomAt(WidgetTester tester, Offset at, double factor) async {
     final pointer = TestPointer(7, PointerDeviceKind.mouse);
     await tester.sendEventToBinding(pointer.hover(at));
@@ -175,7 +182,8 @@ void main() {
     expect(zoomed.getTranslation().x, lessThan(-100), reason: '放大的中心不在左上角：有平移');
     expectConsistent(tester, '放大之后');
 
-    // 同一张照片、新的 uiImage 对象：_PreviewContent 的键变了，PreviewZoomView 整个重建
+    // The same photo with a new uiImage object: the key of _PreviewContent changes, and
+    // PreviewZoomView is rebuilt.
     final before = zoomViewState(tester);
     images.show(decoded(a, await newImage(tester)));
     await settle(tester);
@@ -184,13 +192,13 @@ void main() {
     expectConsistent(tester, '同一张照片换图之后');
     expect(viewKey(tester), ('view', a, 800.0, 600.0), reason: '还是同一个画面');
 
-    // 再换一次（像素挂上之后又换成 AHD）：仍然保持
+    // Another change (AHD after the pixels were attached): still kept.
     images.show(decoded(a, await newImage(tester)));
     await settle(tester);
     expect(controller(tester), zoomed);
     expectConsistent(tester, '第二次换图之后');
 
-    // 另一张照片
+    // Another photo.
     c.read(selectShotProvider)(c.read(shotsNotifierProvider.notifier).shotByPath(b)!);
     c.read(documentProvider.notifier).applyLoaded(const EditDocument(source: _grid));
     images.show(decoded(b, await newImage(tester)));
@@ -201,7 +209,8 @@ void main() {
     expectConsistent(tester, '换照片之后');
     expect(viewKey(tester), ('view', b, 800.0, 600.0));
 
-    // 换回第一张：也是「换了照片」，不把以前的 3× 找回来
+    // Back to the first photo. That is a change of the photo too, so the earlier 3× does not come
+    // back.
     c.read(selectShotProvider)(c.read(shotsNotifierProvider.notifier).shotByPath(a)!);
     images.show(decoded(a, await newImage(tester)));
     await settle(tester);
@@ -216,7 +225,8 @@ void main() {
     expect(zoom(), closeTo(3, 1e-6));
     final before = zoomViewState(tester);
 
-    // 提交裁剪 = 文档的裁剪框变了（commitCrop 写进文档的就是这个）：输出从 800 × 600 变成 400 × 600
+    // Committing a crop changes the crop frame of the document, which is what commitCrop writes.
+    // The output goes from 800×600 to 400×600.
     c.read(documentProvider.notifier).apply(
       (d) => d.copyWith(geometry: d.geometry.copyWith(crop: const CropBox(x: 0.25, y: 0, width: 0.5, height: 1))),
     );
@@ -227,7 +237,8 @@ void main() {
     expectConsistent(tester, '提交裁剪之后');
     expect(viewKey(tester), ('view', a, 400.0, 600.0));
 
-    // 裁剪之后的画面上放大，再换图（AHD）：保持的是裁剪之后的这个变换
+    // Zooms in on the cropped picture and then changes the image (AHD). What is kept is the
+    // transform from after the crop.
     await zoomAt(tester, const Offset(200, 200), 2);
     final zoomed = controller(tester).clone();
     expect(zoomed.getMaxScaleOnAxis(), closeTo(2, 1e-6));
@@ -236,7 +247,7 @@ void main() {
     expect(controller(tester), zoomed);
     expectConsistent(tester, '裁剪之后换图');
 
-    // 撤销裁剪：输出尺寸变回去，也是另一个画面
+    // Undoing the crop returns to the previous output size, which is another picture too.
     c.read(documentProvider.notifier).undo();
     await settle(tester);
     expect(controller(tester), Matrix4.identity(), reason: '撤销裁剪：输出尺寸变回去，也是另一个画面');
@@ -246,7 +257,8 @@ void main() {
   });
 }
 
-/// 走完重建之后的几拍：provider 的更新、PreviewZoomView 延后一拍的发布、PreviewArea 推到微任务里的尺寸
+/// Runs the pumps after a rebuild: provider updates, the publishing that PreviewZoomView delays by
+/// one frame, and the size that PreviewArea sets in a microtask.
 Future<void> settle(WidgetTester tester) async {
   for (var i = 0; i < 4; i++) {
     await tester.pump(const Duration(milliseconds: 40));

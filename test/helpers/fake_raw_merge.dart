@@ -1,4 +1,4 @@
-// 假的 RAW 合成原生层
+// Fake native layer for the RAW merge.
 import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
@@ -24,8 +24,10 @@ class FakeRawMergeCancel implements RawMergeCancel {
   void dispose() => disposed = true;
 }
 
-/// 假的原生层：记下每一次调用；解码真的建一个临时文件、[free] 真的删；[held] 里的那一步要等放行（取消时以
-/// [RawDecodeCancelled] 结束，和真的一样）
+/// Fake native layer that records every call.
+///
+/// Decoding creates a real temporary file and [free] deletes it. A step listed in [held] waits to
+/// be released; when cancelled it ends with [RawDecodeCancelled], like the real one.
 class FakeRawMergeNative implements RawMergeNative {
   final log = <String>[];
   final infos = <String, RawMergeInfo>{};
@@ -35,13 +37,14 @@ class FakeRawMergeNative implements RawMergeNative {
   final cancels = <FakeRawMergeCancel>[];
   final gains = <double>[];
 
-  /// 合成那一步开始时，临时文件夹里记着结果写到哪里的小文件（名字 → 内容）
+  /// Small files in the temporary folder that record where the result is written, as they are when
+  /// the merge step starts (name → content).
   final notes = <String, String>{};
   List<List<double>?>? matrices;
   int? freeTemp, freeOutput;
   var exposure = const [4.0, 1.0, 0.25];
 
-  /// 合成回的结果里的这几样
+  /// Values of the merge result.
   var histogram = List.filled(194, 1);
   var deghostDropped = false;
   double baselineExposure = 2;
@@ -168,7 +171,8 @@ class FakeRawMergeNative implements RawMergeNative {
     );
   }
 
-  /// 小文件里写的东西。Windows 上锁着的文件别的句柄读不了：只说得出它锁着、有多长
+  /// Content of the small file. On Windows another handle cannot read a locked file, so only the
+  /// fact that it is locked and its length are reported.
   static String _noteText(File note) {
     try {
       return note.readAsStringSync();

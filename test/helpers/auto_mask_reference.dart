@@ -1,8 +1,11 @@
-// 带颜色门的笔画覆盖率（dab_coverage_gated.frag）的 Dart 参照：float64，逐像素、逐块照 shader 的定义算，
-// 在 shader 落进 8 位的地方（每块之后的 fRun、aRun）同样量化。[gated] 为假时门恒为 1，就是 dab_coverage.frag。
+// Dart reference for the coverage of a stroke with a color gate (dab_coverage_gated.frag): float64,
+// pixel by pixel and chunk by chunk as the shader defines it, quantized where the shader writes 8
+// bits (fRun and aRun after every chunk). With [gated] false the gate is always 1, which gives
+// dab_coverage.frag.
 //
-// 折线、分块用产品的 [StrokePolyline]（相距太近的点的合并、每块 32 个点），参照色用产品的 [strokeRefColors]；
-// 笔尖曲线、沉积的积分、门、块之间的合成在这里另写一遍。
+// The polyline and its chunks come from the product's [StrokePolyline] (points too close together
+// are merged, 32 points per chunk) and the reference colors from [strokeRefColors]. The tip curve,
+// the deposit integral, the gate and the compositing of chunks are written again here.
 import 'dart:math' as math;
 import 'dart:typed_data';
 
@@ -10,7 +13,8 @@ import 'package:e4pix/core/document/stroke.dart';
 import 'package:e4pix/core/geometry/raster_frame.dart';
 import 'package:e4pix/render/raster/stroke_rasterizer.dart';
 
-/// 一个像素上的结果：到算过的最后一块为止的 fRun、aRun（k / 255）和画进空白画布的 alpha（0..1，不透明度 · c）
+/// Result at one pixel: fRun and aRun (k / 255) up to the last chunk evaluated, and the alpha drawn
+/// into an empty canvas (0..1, opacity · c).
 typedef AutoMaskRefValue = ({double fRun, double aRun, double alpha});
 
 final class AutoMaskReference {
@@ -18,10 +22,12 @@ final class AutoMaskReference {
   final double hardness, opacity, tolerance;
   final bool gated;
 
-  /// 每个点（这一笔原来的点）的参照色，各 3 个字节
+  /// Reference color of every original point of the stroke, 3 bytes each.
   final Uint8List refs;
 
-  /// 规范层里 [guideLeft]、[guideTop] 起、宽 [guideWidth] 的一块（RGBA8）；规范层在画布上的范围是 [layer]（左、上、右、下）
+  /// A block of the canonical layer (RGBA8) that starts at [guideLeft], [guideTop] and is
+  /// [guideWidth] wide. [layer] is the extent of the canonical layer on the canvas (left, top,
+  /// right, bottom).
   final Uint8List guide;
   final int guideLeft, guideTop, guideWidth;
   final (int, int, int, int) layer;
@@ -78,7 +84,7 @@ final class AutoMaskReference {
         hw;
   }
 
-  /// 线段 a→b 上 ∫ f(d(p, ·)) ds
+  /// ∫ f(d(p, ·)) ds over the segment a→b.
   static double _segment(double px, double py, double ax, double ay, double bx, double by, (double, double) io) {
     final abx = bx - ax, aby = by - ay;
     final len = math.sqrt(abx * abx + aby * aby);
@@ -98,7 +104,7 @@ final class AutoMaskReference {
     return _ring(math.max(u0, -aOut), math.min(u1, aOut), h, io);
   }
 
-  /// 画布像素 (x, y) 在规范层里的颜色（层外的取边上的纹素）
+  /// Color of canvas pixel (x, y) in the canonical layer. Outside the layer the edge texel is used.
   (double, double, double) pixelColor(int x, int y) {
     final cx = x.clamp(layer.$1, layer.$3 - 1), cy = y.clamp(layer.$2, layer.$4 - 1);
     final o = ((cy - guideTop) * guideWidth + (cx - guideLeft)) * 4;
@@ -122,8 +128,10 @@ final class AutoMaskReference {
   static (double, double, double) _mid((double, double, double) a, (double, double, double) b) =>
       ((a.$1 + b.$1) * 0.5, (a.$2 + b.$2) * 0.5, (a.$3 + b.$3) * 0.5);
 
-  /// 像素 (x, y) 上、按顺序算完 [chunks]（[StrokePolyline.chunkAt] 的序号；不给 = 全部）之后的值。
-  /// [from]：前面几组已经算到的 (fRun, aRun)
+  /// Value at pixel (x, y) after evaluating [chunks] in order (indices of [StrokePolyline.chunkAt];
+  /// all of them when null).
+  ///
+  /// [from] is the (fRun, aRun) reached by earlier groups.
   AutoMaskRefValue at(int x, int y, {Iterable<int>? chunks, (double, double) from = (0, 0)}) {
     final px = x + 0.5, py = y + 0.5;
     final last = line.length - 1;
@@ -160,7 +168,7 @@ final class AutoMaskReference {
         }
         for (var i = start; i < end - 1; i++) {
           final ax = line.x[i], ay = line.y[i], bx = line.x[i + 1], by = line.y[i + 1];
-          // 这一段够不着的像素：笔尖值和沉积都恰好是 0
+          // Pixels this segment cannot reach: tip value and deposit are both exactly 0.
           final reach = math.max(line.r[i], line.r[i + 1]) + aa;
           if (px < math.min(ax, bx) - reach || px > math.max(ax, bx) + reach || py < math.min(ay, by) - reach || py > math.max(ay, by) + reach) {
             continue;

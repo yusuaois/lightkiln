@@ -1,10 +1,16 @@
-// 恢复历史画面进图的规则（DocGraphBuilder.localApplies / _placeLocals）：
-// - HistoryApply 紧跟在这个局部调整的 MaskCompose 之后（与 LocalApply 同一处），在局部调整的列表里按顺序；
-//   截断点 localsApplied = 锐化之前的全部节点；用途 historyRestoreSource 截到那里；
-// - 快照的状态：能用（ok）才进图；不存在、读不懂的不进图；在快照的子文档里，嵌套的引用不早于所在快照时是缺失，不进图；
-// - 节点的指纹随快照 id、快照和更早的快照的内容、局部调整的数量、反相变，组件、名字、当前的调色都不改变它；
-// - 蒙版显示照旧有它的蒙版节点、没有 HistoryApply；界面判「中性」的那一处把生效的恢复历史画面当成不中性。
-// 纯 Dart：只看清单，不执行
+// Rules for history restore in the graph (DocGraphBuilder.localApplies / _placeLocals), in pure
+// Dart: only the manifest is checked, nothing runs.
+// - HistoryApply comes right after the MaskCompose of its local adjustment, in the place of
+//   LocalApply, in the order of the list. The tap localsApplied keeps all nodes before sharpen, and
+//   the purpose historyRestoreSource cuts there.
+// - Only a usable snapshot (ok) enters the graph, not a missing or unreadable one. In the
+//   sub-document of a snapshot, a nested reference that is not older than the snapshot counts as
+//   missing.
+// - The node's fingerprint changes with the snapshot id, the content of the snapshot and of earlier
+//   ones, and the amount and invert of the local adjustment, but not with its components or name or
+//   the current develop parameters.
+// - The mask view keeps its mask nodes and has no HistoryApply. The UI does not treat an active
+//   history restore as neutral.
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:e4pix/core/document/document.dart';
@@ -40,7 +46,8 @@ HistorySnapshot _snap(int day, {List<LocalAdjustment> locals = const [], double 
   locals: locals,
 );
 
-/// 参数局部调整 A、恢复历史画面 B、参数局部调整 C；锐化开着
+/// Parametric local adjustment A, history restore B, parametric local adjustment C, with sharpen
+/// on.
 EditDocument _doc({LocalAdjustment? b, Map<NodeId, Snapshot>? snapshots, bool sharpen = true}) => EditDocument(
   source: sourceOf(600, 400),
   develop: DevelopParams(exposure: 0.2, sharpenAmount: sharpen ? 30 : 0),
@@ -139,7 +146,7 @@ void main() {
       expect(fp(_doc(b: _restore('l_b', other), snapshots: snaps)), isNot(f0));
       expect(fp(_doc(b: _restore('l_b', _snapId, amount: 0.5), snapshots: snaps)), isNot(f0));
       expect(fp(_doc(b: _restore('l_b', _snapId, invert: true), snapshots: snaps)), isNot(f0));
-      // 快照的调色、修饰层、局部调整
+      // Develop, retouch layers and local adjustments of the snapshot.
       HistorySnapshot edited({DevelopParams? develop, RetouchStack? retouch, List<LocalAdjustment>? locals}) =>
           HistorySnapshot(
             label: snap.label,
@@ -155,14 +162,15 @@ void main() {
         fp(_doc(b: base, snapshots: {...snaps, _snapId: edited(locals: [localOf('l_s', [_brush('c_s')], {'exposure': 1})])})),
         isNot(f0),
       );
-      // 快照里一笔污点修复写回：同一个 id 下快照换了内容
+      // A spot heal inside the snapshot writes its offset back: the snapshot under the same id has
+      // new content.
       final written = d.withSpotHealOffset(spot.id, const Vec2(40, 0));
       expect(written.snapshots[_snapId], isNot(same(snap)));
       expect(fp(written), isNot(f0));
-      // 更早的快照变、多出一个更早的
+      // An earlier snapshot changes, and one more earlier snapshot is added.
       expect(fp(_doc(b: base, snapshots: {...snaps, early: _snap(3, exposure: 1)})), isNot(f0));
       expect(fp(_doc(b: base, snapshots: {...snaps, const NodeId('h_early2'): _snap(2)})), isNot(f0));
-      // 不变的
+      // Changes that keep the fingerprint.
       expect(fp(_doc(b: base.copyWith(components: [_brush('c_other', x: 250)]), snapshots: snaps)), f0);
       expect(fp(_doc(b: base.copyWith(name: '别的名字'), snapshots: snaps)), f0);
       expect(fp(d.copyWith(develop: d.develop.copyWith(exposure: 1.5))), f0);

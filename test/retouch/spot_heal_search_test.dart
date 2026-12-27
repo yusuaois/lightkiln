@@ -1,10 +1,13 @@
-// 污点修复的自动选源（§3.5.16 决定 C；5c 手测 C4：长笔画的自动选源质量）：
-// ① 斜的长笔画就近选源（紧挨着的平行位置）。以前要求源和目标的外包框不重叠，斜笔画的外包框很大，
-//    只能选很远的地方（实测左塔尖那一笔选到 1050 px 外的天线和树梢）；
-// ② 源连同它外一圈的内半圈（修复用外一圈求源的膜 M_S）不压在目标的笔画上：否则 S + M_T − M_S
-//    会把瑕疵反着带进来（淡斑旁边是平的天空时最明显；渲染出来不能有鬼影）；
-// ③ 源笔画内部的纹理比目标外一圈强得多时扣分：外一圈相似、内部却有一根枝条的位置不选；
-// ④ 确定：同样的输入总选同一个偏移。
+// Automatic source choice of the spot heal brush.
+//
+// - A long slanted stroke takes a source close by, at a parallel position. Its bounding box is
+//   large, so requiring disjoint boxes would allow only distant sources.
+// - The source together with the inner half of the ring around it (which the heal uses to solve the
+//   membrane M_S of the source) does not cover the target stroke. Otherwise S + M_T − M_S would
+//   bring the blemish back inverted, most visibly for a faint spot in an even sky.
+// - A source whose inside has much stronger texture than the ring of the target gets a penalty. A
+//   place with a similar ring but a twig inside is not chosen.
+// - The choice is deterministic: the same input always gives the same offset.
 import 'dart:async';
 import 'dart:math' as math;
 import 'dart:typed_data';
@@ -24,7 +27,7 @@ import 'package:e4pix/retouch/spot_heal_search.dart';
 import '../helpers/doc_v2_samples.dart';
 import '../helpers/render_helpers.dart';
 
-/// [w]×[h] 的 RGBA：[f] 给出灰度
+/// RGBA of [w]×[h] with the gray level given by [f].
 Uint8List _gray(int w, int h, double Function(int x, int y) f) {
   final px = Uint8List(w * h * 4);
   for (var y = 0; y < h; y++) {
@@ -40,13 +43,13 @@ Uint8List _gray(int w, int h, double Function(int x, int y) f) {
   return px;
 }
 
-/// 确定性的细噪声（±a）
+/// Deterministic fine noise (±a).
 double _noise(int x, int y, double a) {
   final h = math.sin(x * 12.9898 + y * 78.233) * 43758.5453;
   return (h - h.floorToDouble() - 0.5) * 2 * a;
 }
 
-/// 点到折线的距离
+/// Distance from a point to a polyline.
 double _dist(Vec2 p, List<Vec2> line) {
   if (line.length == 1) return (p - line.first).length;
   var best = double.infinity;
@@ -59,7 +62,7 @@ double _dist(Vec2 p, List<Vec2> line) {
   return best;
 }
 
-/// 平移 [o] 后的折线与原折线的最近距离（逐点采样）
+/// Smallest distance between the polyline shifted by [o] and the original, sampled point by point.
 double _gap(List<Vec2> line, Vec2 o) {
   var best = double.infinity;
   for (var i = 0; i + 1 < line.length; i++) {
@@ -77,12 +80,13 @@ void main() {
   final frame = RasterFrame.covering(w.toDouble(), h.toDouble(), w, h);
 
   test('① 斜的长笔画就近选源；② 源连同外一圈不压在目标笔画上', () {
-    // 平缓的渐变 + 均匀的细噪声：哪里的统计都一样，最好的源就是近处的
+    // A gentle gradient with even fine noise: the statistics are the same everywhere, so the best
+    // source is close by.
     final rgba = _gray(w, h, (x, y) => 120 + 0.05 * y + _noise(x, y, 6));
     final line = const [Vec2(120, 120), Vec2(480, 480)];
     final s = strokeOf('s', line, radius: 12, hardness: 0.6);
     final o = searchSpotHealOffset(rgba: rgba, frame: frame, stroke: s)!;
-    // 以前外包框不能重叠：|dx| 或 |dy| ≥ 外包框（约 390 px）
+    // Disjoint bounding boxes would need |dx| or |dy| ≥ about 390 px.
     expect(o.length, lessThan(8 * s.radius), reason: '偏移 $o');
     expect(_gap(line, o), greaterThanOrEqualTo(2 * s.radius + 0.5 * healHalo(s) - 2), reason: '偏移 $o');
   });
@@ -99,7 +103,8 @@ void main() {
   });
 
   test('② 淡斑旁边是平的天空：渲染出来没有反着的鬼影', () async {
-    // 天空：平缓的渐变；淡斑：比周围暗 10，半径 7；污点修复一笔点在淡斑上（半径 12）
+    // Sky: a gentle gradient. Spot: 10 darker than its surroundings, radius 7. One spot heal click
+    // on it with radius 12.
     const sw = 320, sh = 240;
     const spot = Vec2(160, 120);
     double sky(int x, int y) => 150 + 0.1 * x + 0.05 * y;
@@ -131,7 +136,8 @@ void main() {
       ),
     );
     final shaders = await loadShaderRegistry();
-    // 没有源点的一笔在渲染里是跳过的（阶段 7c）：先搜出源点（界面上由 SpotHealResolver 做、写回文档）
+    // A stroke without a source is skipped when rendering, so find the source first. In the app
+    // SpotHealResolver does this and writes it back to the document.
     final res = await DocRenderExecutor(shaders).resolvePendingSpotHeals(doc, CanonicalSource(image, src));
     expect(res.notFound, isEmpty);
     final r = await DocRenderExecutor(shaders).render(
@@ -151,13 +157,14 @@ void main() {
         worst = math.max(worst, (px[(y * sw + x) * 4] - sky(x, y)).abs());
       }
     }
-    // 淡斑去掉了（原来差 10），也没有反着变亮的鬼影
+    // The spot, which differed by 10, is gone, without a brighter inverted ghost.
     expect(worst, lessThanOrEqualTo(3), reason: '修复区域离天空最多差 $worst');
   });
 
   test('③ 外一圈相似、内部有一根枝条的位置不选', () {
-    // 到处是粗糙的纹理，只有目标右边一条水平的平滑带（像一条天空）；带里离目标最近的位置有一根
-    // 比笔画还短的暗枝条：在那里取源时外一圈是平滑的（和目标外一圈相似），内部却有枝条
+    // Rough texture everywhere except for a smooth horizontal band to the right of the target, like
+    // a strip of sky. The place in the band closest to the target has a dark twig shorter than the
+    // stroke: there the ring is smooth, like that of the target, but the inside has the twig.
     const at = Vec2(300, 300);
     const r = 12.0;
     final branchX = at.x + 36;
@@ -168,7 +175,7 @@ void main() {
     });
     final s = strokeOf('s', const [at], radius: r, hardness: 0.6);
     final o = searchSpotHealOffset(rgba: rgba, frame: frame, stroke: s)!;
-    // 源笔画核心（半径 r）里不能有枝条
+    // The core of the source stroke (radius r) must not contain the twig.
     final src = at + o;
     final hits = (src.x - branchX).abs() < r + 2 && (src.y - at.y).abs() < r + r * 0.8;
     expect(hits, isFalse, reason: '源 $src 压在枝条上');

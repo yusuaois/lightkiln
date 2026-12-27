@@ -1,9 +1,21 @@
-// 「一次拖动只属于一张照片」的随机测试：照片列表、文档、历史、编辑文件的读写、调度器都是真的；「解码完成」、尺寸的探测由测试给。
+// Random test that a drag belongs to one photo. The photo list, the document, the history, reading
+// and writing edit files and the scheduler are real. The test supplies the end of decoding and the
+// probed size.
 //
-// 每个种子随机地走一串：选照片、解码完、按下 / 拖 / 松开滑块、拖曲线（自己开事务的那一种，有时两根手指）、点一下、撤销、重做、点历史、
-// 重新读取、批量同步、来新照片（有时是同名的 RAW）、开关裁剪。旁边用一份只有规矩的模型走同样的一串，每一步之后比：
-// 每张照片的调整、当前照片的整条历史和位置、当前是哪一张。走完、都写完之后，磁盘上的编辑和内存里的一样。
-// 种子固定，失败时写出种子和走过的每一步。要走得更久：--dart-define=DRAG_SEEDS=… --dart-define=DRAG_STEPS=…
+// Each seed walks through a random sequence:
+// - choose a photo, finish decoding, reload, sync a batch, receive a new photo (sometimes the RAW
+//   with the same name)
+// - press, drag or release a slider, drag a curve (which opens its own transaction, sometimes with
+//   two fingers), tap
+// - undo, redo, click on a history step, switch the crop on or off
+//
+// A model that contains only the rules walks through the same sequence. After each step the two are
+// compared: the adjustments of every photo, the whole history and position of the current photo,
+// and which photo is current. At the end, when everything is written, the edits on disk equal those
+// in memory.
+//
+// The seeds are fixed, and a failure prints the seed and all steps. For a longer walk:
+// --dart-define=DRAG_SEEDS=… --dart-define=DRAG_STEPS=…
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
@@ -47,39 +59,42 @@ void main() {
   }
 }
 
-/// 一张照片在模型里的样子
+/// A photo in the model.
 class _Photo {
-  /// 历史，第一条是打开时的；null = 还没有文档
+  /// The history, whose first entry is the state when opened. Null means that there is no document
+  /// yet.
   List<DevelopParams>? history;
   int index = 0;
 
-  /// 列表里的（写回过的）；null = 还没有写回过
+  /// The adjustments in the list (written back). Null means never written back.
   DevelopParams? saved;
 
-  /// 现在的这一条历史就是列表里的那一份。重新读取之后不是，切走再回来历史从头开始
+  /// Whether the current history entry is the one in the list. It is not after a reload, and then
+  /// the history starts over when the photo is opened again.
   bool attached = true;
 
   DevelopParams? get now => history?[index];
 }
 
-/// 手上的拖动
+/// A drag in progress.
 class _Drag {
   _Drag(this.photo, {required this.curve});
 
-  /// 按下时的照片
+  /// The photo at the press.
   final String? photo;
   final bool curve;
 
-  /// 曲线的事务编号
+  /// The transaction number of the curve.
   int? tx;
 
-  /// 滑块那一页在按下时的整份参数：面板写的是它，不是现在的文档
+  /// All parameters of the slider page at the press. The panel writes these and not the current
+  /// document.
   DevelopParams? panel;
 
-  /// 还作数吗：换了照片、撤销了、重新读取了，就不作数了
+  /// Whether it still counts. It no longer does after a change of the photo, an undo or a reload.
   bool alive = true;
 
-  /// 事务里现在的值；null = 还没有拖过
+  /// The current value in the transaction, or null before the first move.
   DevelopParams? value;
 }
 
@@ -92,12 +107,13 @@ class _Walk {
   final model = <String, _Photo>{};
   _Drag? drag;
 
-  /// 又按下了一条曲线之后，先按着的那几根手指：还在动、还没松，但都不作数了
+  /// Fingers that were down before another curve was pressed. They still move and are not released,
+  /// but no longer count.
   final older = <_Drag>[];
   String? active;
   bool cropping = false;
 
-  /// 手按着时来的、等着切过去的
+  /// The photo that arrived while a finger was down and waits to be shown.
   String? waiting;
   bool keepsHistory = true;
 
@@ -164,7 +180,7 @@ class _Walk {
     }
   }
 
-  // ── 照片 ──
+  // ---- Photos ----
 
   String _photo(String name, {required bool raw}) {
     final path = (File(p.join(dir.path, '$name.${raw ? 'nef' : 'jpg'}'))..writeAsBytesSync([0, 1, 2, 3])).path;
@@ -184,9 +200,9 @@ class _Walk {
     return path;
   }
 
-  // ── 模型 ──
+  // Model.
 
-  /// 记一条历史
+  /// Adds a history step.
   void _record(_Photo photo, DevelopParams next) {
     if (photo.now == next) return;
     photo.history = [...photo.history!.take(photo.index + 1), next];
@@ -196,11 +212,13 @@ class _Walk {
       ..attached = true;
   }
 
-  /// 事务结束：还作数、拖过，就在按下时的那张上记一条
+  /// The transaction ends. If it still counts and was moved, it adds a step to the photo at the
+  /// press.
   void _commit() {
     final d = drag;
     if (d == null || !d.alive) return;
-    // 曲线的事务结束就没有了；滑块松手之前还能再开一个
+    // The transaction of a curve is gone when it ends. A slider can open another one before the
+    // release.
     if (d.curve) d.alive = false;
     if (d.value case final value?) _record(model[d.photo]!, value);
     d.value = null;
@@ -212,14 +230,14 @@ class _Walk {
     drag?.alive = false;
     if (active != null && !keepsHistory && !synced.contains(active)) current?.history = null;
     active = next;
-    // 没有写回过的、重新读取过的，回来时历史从头开始
+    // For a photo that was never written back or was reloaded, the history starts over on return.
     if (current case final photo? when photo.saved == null || !photo.attached) photo.history = null;
     waiting = null;
     cropping = false;
     _opened();
   }
 
-  /// 当前这张知道尺寸了、有文档了
+  /// The current photo has a size and a document now.
   void _opened() {
     final photo = current;
     if (photo == null || photo.history != null) return;
@@ -233,7 +251,7 @@ class _Walk {
 
   bool get held => drag != null || older.isNotEmpty;
 
-  /// 来了 [path]：切不切过去
+  /// [path] arrived: decides whether to show it.
   void _arrived(String path, {bool replacesActive = false}) {
     if (active == null || replacesActive) return _switched(path);
     if (path == active || cropping) return;
@@ -250,9 +268,9 @@ class _Walk {
     if (path != null && model.containsKey(path) && !cropping) _switched(path);
   }
 
-  // ── 一步 ──
+  // ---- One step ----
 
-  /// 松开一根手指，回它还作不作数
+  /// Releases a finger and returns whether it still counts.
   bool _release() {
     final d = older.isNotEmpty && (drag == null || chance(50)) ? older.removeAt(random.nextInt(older.length)) : drag!;
     final alive = d.alive;
@@ -270,7 +288,7 @@ class _Walk {
     return alive;
   }
 
-  /// 按下一条曲线
+  /// Presses on a curve.
   void _press() {
     final tx = docs.begin(labelKeys: const ['curve']);
     scheduler.handleDragBegan();
@@ -291,7 +309,7 @@ class _Walk {
       case < 14:
         final path = pick(paths);
         if (path != active && chance(30)) c.read(_decoding.notifier).start(path);
-        // 没有文档的照片解码完之前不能改
+        // A photo without a document cannot be changed before it is decoded.
         _switched(path);
         c.read(selectShotProvider)(shots.shotByPath(path)!);
         return '选 ${p.basename(path)}';
@@ -308,7 +326,7 @@ class _Walk {
         _press();
         return '按下曲线${drag!.tx == null ? '，不能改' : ''}';
       case < 31 when drag?.curve ?? older.isNotEmpty:
-        // 又一根手指按下另一条曲线：前一根拖到这里为止
+        // Another finger presses another curve, so the drag of the previous one ends here.
         if (drag case final d?) {
           _commit();
           d.alive = false;
@@ -318,7 +336,8 @@ class _Walk {
         return '再按下一条曲线';
       case < 58 when held:
         final d = older.isNotEmpty && (drag == null || chance(40)) ? pick(older) : drag!;
-        // 一半写按下时的整份参数加这一项（面板），一半只改这一项
+        // Half of the time it writes all parameters from the press plus this one, as a panel does,
+        // and otherwise only this one.
         final base = !d.curve && d.panel != null && chance(50) ? d.panel : null;
         final next = _bump(base ?? d.value ?? photo?.now ?? DevelopParams.neutral);
         if (d.curve) {
@@ -342,7 +361,8 @@ class _Walk {
         docs.redo();
         return '重做';
       case < 81 when photo?.history != null:
-        // 点历史面板里的一条：提交之后按那一条的位置跳
+        // Clicks on a step in the history panel. It commits first and then jumps to the position of
+        // that step.
         final i = random.nextInt(photo!.history!.length);
         _commit();
         _jumped(photo, i);
@@ -398,12 +418,12 @@ class _Walk {
     final next = v == null ? null : DevelopParams.neutral.copyWith(exposure: v);
     photo.saved = next;
     if (path == active) {
-      // 手上那一下丢掉，载入的算一条历史
+      // The current drag is dropped, and loading counts as one history step.
       drag
         ?..value = null
         ..alive = false;
       if (photo.history == null) {
-        // 还没解码完，尺寸以前见过的话现在就有文档
+        // Not decoded yet, but with a size seen before it has a document now.
         if (SourceProbe.peek(path) != null || next != null) {
           photo
             ..history = [next ?? DevelopParams.neutral]
@@ -450,7 +470,7 @@ class _Walk {
     return '批量同步 ${targets.map(p.basename)}';
   }
 
-  /// 批量同步过的：关着「保留编辑历史」也留着历史
+  /// Photos from a batch sync. They keep their history even when keeping the edit history is off.
   final synced = <String>{};
 
   Future<String> _newShot() async {
@@ -465,7 +485,8 @@ class _Walk {
         for (final other in paths)
           if (RawFormats.isStandard(other) && RawFormats.baseKey(other) == RawFormats.baseKey(path)) other,
     };
-    // 手按着时它要等到松手才回来：不等它，等它进了列表就接着走
+    // With a finger down it returns only after the release, so do not wait for it. Go on once it is
+    // in the list.
     shots.onNewShot(File(path)).ignore();
     for (var i = 0; i < 200 && !paths.contains(path); i++) {
       await Future<void>.delayed(const Duration(milliseconds: 1));
@@ -479,7 +500,7 @@ class _Walk {
     return '新照片 ${p.basename(path)}${replaces.isEmpty ? '' : '（顶掉 ${replaces.map(p.basename)}）'}';
   }
 
-  // ── 查 ──
+  // ---- Checks ----
 
   Never _fail(String what) => fail('种子 $seed：$what\n  ${log.join('\n  ')}');
 

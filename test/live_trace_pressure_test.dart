@@ -1,9 +1,12 @@
-// 逐点宽度的笔迹（压力控制大小的一笔在真实结果出不来的帧里画的折线，`LiveTracePainter.outlineOf`）。
-//   ① 一条从轻到重的直线：每一处的宽度 = 直径 × 那一点的倍率，两头是圆的；
-//   ② 一次填充：中线上没有洞，自己和自己交叉的地方不比别处深；
-//   ③ 修饰工具的笔迹（带颜色）：外缘有一圈更实的边；擦除：只有轮廓，中间是空的；
-//   ④ `LiveTrace.scaleOf`：只有压力控制大小的笔画有倍率，等于这一笔的映射在各点压力处的值；
-//   ⑤ 没有倍率的笔迹照旧是等宽的折线。
+// Trace with a width per point: the polyline drawn for a stroke with size pressure in frames
+// without a real result (`LiveTracePainter.outlineOf`).
+//
+// - Width anywhere = diameter × the factor of that point, with round ends.
+// - Filled once: no holes on the center line, and crossings are no darker than the rest.
+// - Traces of retouch tools (colored) have a more solid rim. An erasing trace is only an outline.
+// - `LiveTrace.scaleOf`: only strokes with size pressure have factors, equal to the stroke's
+//   mapping at the pressure of each point.
+// - Without factors the trace is a polyline of constant width.
 
 import 'dart:typed_data';
 import 'dart:ui' as ui;
@@ -31,13 +34,14 @@ Future<Uint8List> _paint(LiveTrace t) async {
 
 int _alpha(Uint8List px, int x, int y) => px[(y * _w + x) * 4 + 3];
 
-/// 第 x 列有颜色的像素数（笔迹在这一列的宽度）
+/// Number of colored pixels in column x, the width of the trace there.
 int _height(Uint8List px, int x) => [for (var y = 0; y < _h; y++) _alpha(px, x, y)].where((a) => a > 40).length;
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  // y = 50 的横线，x 从 30 到 210，每 2 px 一个点；倍率从 0.2 线性到 1
+  // A line at y = 50 from x = 30 to 210 with a point every 2 px. The factor rises linearly from 0.2
+  // to 1.
   final line = [for (var i = 0; i <= 90; i++) Offset(30.0 + 2 * i, 50)];
   final ramp = [for (var i = 0; i <= 90; i++) 0.2 + 0.8 * i / 90];
 
@@ -47,12 +51,12 @@ void main() {
       final x = 30 + 2 * i;
       expect(_height(px, x), closeTo(40 * ramp[i], 2.5), reason: 'x = $x');
     }
-    // 两头的圆：起点左边伸出半径 4，终点右边伸出半径 20
+    // Round ends: the start extends by radius 4 to the left, the end by radius 20 to the right.
     expect(_alpha(px, 30 - 3, 50), greaterThan(40));
     expect(_alpha(px, 30 - 6, 50), 0);
     expect(_alpha(px, 210 + 18, 50), greaterThan(40));
     expect(_alpha(px, 210 + 22, 50), 0);
-    // 不超出最宽处的半径
+    // Never wider than the widest point.
     expect(_height(px, 120), lessThan(40));
   });
 
@@ -62,7 +66,7 @@ void main() {
     for (var x = 30; x <= 210; x++) {
       expect(_alpha(px, x, 50), closeTo(a, 1.5), reason: '中线 x = $x');
     }
-    // 来回走、再斜着穿过去
+    // Back and forth, then diagonally across.
     final pts = [
       for (var i = 0; i <= 40; i++) Offset(40.0 + 4 * i, 40),
       for (var i = 0; i <= 40; i++) Offset(200.0 - 4 * i, 60),
@@ -83,7 +87,8 @@ void main() {
   test('③ 修饰工具的笔迹外缘有一圈更实的边；擦除只有轮廓', () async {
     const color = Color.fromARGB(64, 40, 120, 230);
     final px = await _paint(LiveTrace(line, 40, scale: ramp, color: color));
-    // 最宽处（x = 200，半径 19.1）：中线是淡的填充，上缘那一行整个在边里（边宽 1.5），是更实的
+    // At the widest place (x = 200, radius 19.1) the center line has the light fill. The top row
+    // lies entirely in the rim, 1.5 wide, and is more solid.
     final r = (40 * ramp[85] / 2).floor();
     expect(_alpha(px, 200, 50), closeTo(64, 2));
     expect(_alpha(px, 200, 50 - r), greaterThan(150));

@@ -1,4 +1,5 @@
-// 滑块的读数。双击数值复位：回到默认值；说不上默认值的不做事
+// The value of a slider. A double tap on it resets to the default, and does nothing where there is
+// no default.
 import 'package:e4pix/core/document/document.dart';
 import 'package:e4pix/core/models/v1_document_interop.dart';
 import 'package:e4pix/core/registry/local_params.dart';
@@ -16,7 +17,7 @@ import '../helpers/develop_harness.dart';
 import '../helpers/doc_v2_samples.dart';
 
 void main() {
-  /// 双击 [tile] 里的数值
+  /// Double-taps the value in [tile].
   Future<void> doubleTapValue(WidgetTester tester, Finder tile) async {
     final value = find.descendant(of: tile, matching: find.byType(Text)).last;
     await tester.tap(value);
@@ -27,7 +28,7 @@ void main() {
 
   Finder tile(String label) => find.byWidgetPredicate((w) => w is DevelopSliderTile && w.label == label);
 
-  /// 填充从轨道的哪里起（0 = 最左）
+  /// Where the fill of the track starts (0 = far left).
   double fillFrom(WidgetTester tester, Finder tile) =>
       (tester.widget<SliderTheme>(find.descendant(of: tile, matching: find.byType(SliderTheme))).data.trackShape!
               as NeutralTrackShape)

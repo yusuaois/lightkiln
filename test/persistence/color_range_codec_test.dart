@@ -1,4 +1,5 @@
-// 颜色范围组件的编解码：往返、读不了的变成占位并原样写回、不认识这种类型的版本读到的样子
+// Codec of the color range component: round trips, unreadable data kept as a placeholder and
+// written back verbatim, and what a version without this type reads.
 
 import 'dart:convert';
 
@@ -98,7 +99,7 @@ void main() {
     expect(unknowns, isEmpty);
     expect(f.document.locals.single.components.single, isA<ColorRangeComponent>());
     expect(jsonDecode(utf8.decode(encodeV2Bytes(f))), j);
-    // 改了别的字段，读不懂的键跟着走
+    // Unknown keys stay when another field is edited.
     final edited = f.document.updateLocal(
       const NodeId('l_color'),
       (l) => l.updateComponent(_id, (c) => (c as ColorRangeComponent).copyWith(range: 0.8)),
@@ -168,8 +169,8 @@ void main() {
   });
 
   test('不认识这种类型的版本读到的：一个不认识的组件，写回逐字节相同', () {
-    // 旧版本的类型表里没有 colorRange：它走的就是「不认识的类型」这条路。这里把类型名换成表里没有的，
-    // 别的一个字不动
+    // Older versions have no colorRange in their type table and take the path for unknown types.
+    // Here only the type name is replaced with one that is not in the table.
     final j = _json(_file(const ColorRangeComponent(id: _id, samples: [[0.2031, 0.4375, 0.7422]], range: 0.3)));
     _component(j)['type'] = 'colorRange2';
     final unknowns = <String>[];
@@ -183,7 +184,7 @@ void main() {
 
   test('相等和指纹：颜色、范围、距离各改一处都不相等，指纹也变', () {
     const a = ColorRangeComponent(id: _id, samples: [[0.1, 0.2, 0.3], [0.4, 0.5, 0.6]], range: 0.4);
-    // 另建的一份：列表不是同一个对象
+    // Another instance, with a list that is not the same object.
     final same = ColorRangeComponent(id: _id, samples: [for (final s in a.samples) [...s]], range: a.range);
     expect(identical(same.samples, a.samples), isFalse);
     expect(same, a);
@@ -214,7 +215,8 @@ void main() {
       effect: ParamsEffect(LocalParamValues(const {})),
     );
     expect(localDefaultNameKey(plain([c])), 'localColorRangeName');
-    // 前面有别的认识的组件时照旧按第一个；明亮度范围不算
+    // With another known component before it, the first one gives the name as usual. A luminance
+    // range does not count.
     expect(localDefaultNameKey(plain([const BrushComponent(id: NodeId('c_b')), c])), 'localBrushName');
     expect(
       localDefaultNameKey(

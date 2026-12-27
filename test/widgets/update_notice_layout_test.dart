@@ -1,4 +1,6 @@
-// 首页下方的更新提示：矮的画面上不盖住导入按钮，放不下时能滚到；放得下时它出现、收起，导入按钮不动
+// The update notice at the bottom of the home page. On a low screen it does not cover the import
+// button and can be scrolled to when it does not fit. When it fits, the import button does not move
+// as it appears and closes.
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -149,7 +151,7 @@ void main() {
     final title = tester.getRect(find.textContaining('发现新版本').first);
     final line = tester.getRect(find.textContaining('更新内容').first);
     final dialog = find.byType(ChangelogDialog);
-    // 首页上还等着看是不是双击：过了那一会儿才算点了一下
+    // The start page waits for a possible second tap, so one tap counts only after that time.
     Future<void> tap(Offset at) async {
       await tester.tapAt(at);
       await tester.pump(const Duration(milliseconds: 400));

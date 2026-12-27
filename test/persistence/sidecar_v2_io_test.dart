@@ -1,8 +1,10 @@
-// v2 sidecar 的读写（阶段 5a）：§3.5.9 在 v1 上已经实现的保证，在 v2 上保持不变——
-// 读到的指纹跟着写入走，磁盘上的文件与读到时不一致就不写也不删；读不出来的原文件不覆盖、不删除；
-// 只有全默认时才删除；放弃损坏的文件只改名读失败时的那一份。另有阶段 2 的基础设施用例
-// （原子写、旁路资产、只读目录）在 v2 上的版本，以及 Q8 的源图尺寸核对；v1 文件的读取和第一次
-// 写入（§3.2.9 ④ 的 M3 备份、M4 写回）。
+// Reading and writing v2 sidecars. The fingerprint taken when reading goes along with the write:
+// when the file on disk differs from what was read, it is neither written nor deleted. An
+// unreadable file is never overwritten or deleted. A file is deleted only when everything is at its
+// default. Discarding a damaged file renames only the version that failed to read.
+//
+// Also atomic writes, side assets, read-only folders, the check of the source size, reading v1
+// files and the first write over one, with its backup and unknown entries.
 
 import 'dart:convert';
 import 'dart:io';
@@ -217,7 +219,8 @@ void main() {
       ];
       expect(got, want);
 
-      // 去掉栅格（星级还在，所以是写入而不是删除）：旁路文件和目录都清理掉
+      // Without the rasters (the rating remains, so this is a write, not a deletion) the side files
+      // and the folder are removed.
       final w2 = await write(
         r.file.copyWith(rating: 1, document: r.file.document.copyWith(locals: const [])),
         w.fingerprint,
@@ -229,7 +232,7 @@ void main() {
     test('全默认：编辑文件删掉了、旁路的资产清理不掉：算删掉了', () async {
       final w = await write(_noiseFile(2), SidecarFingerprint.absent) as SidecarWritten;
       final assets = Directory(AssetStore(sidecar.path).dirPath);
-      // 清理不掉：Windows 上里面的文件正被打开着，别处是只读的文件夹
+      // Make the removal fail: a file open on Windows, a read-only folder elsewhere.
       final Future<void> Function()? restore;
       if (Platform.isWindows) {
         restore = (await (assets.listSync().first as File).open()).close;
@@ -257,7 +260,7 @@ void main() {
       for (var i = 0; i < 200; i++) {
         expect(moveFolder(card, away), isTrue);
         final reading = SidecarV2Io.read(raw, source: kSampleSource);
-        // 接上的那一刻落在读的不同地方
+        // Make it come back at different points of the read.
         for (var k = 0; k < i % 4; k++) {
           await Future<void>.delayed(Duration.zero);
         }
@@ -291,7 +294,7 @@ void main() {
         as SidecarV2Loaded;
     expect(r.sourceMismatch, isTrue);
     expect(r.file.document.source, kSampleSource);
-    // 只有解码器 / 去马赛克不同：不算不匹配（网格相同）
+    // Only the decoder or demosaicing differs: no mismatch, since the grid is the same.
     final ppg = await SidecarV2Io.read(
       raw,
       source: kSampleSource.copyWith(decoder: const SourceDecoder.libraw('0.22.0', Demosaic.ppg)),
@@ -305,7 +308,7 @@ void main() {
     final r = await read() as SidecarV2Loaded;
     expect((r.file.rating, r.file.flag), (2, ShotFlag.reject));
   });
-  // ── v1 文件（§3.2.9 ④ 里经文件读写的部分）──
+  // ---- v1 files ----
   group('v1 文件', () {
     group('M3 备份', () {
     late Directory dir;
@@ -323,7 +326,7 @@ void main() {
         expect(read, isA<SidecarV2Loaded>());
         read as SidecarV2Loaded;
         expect((read.fileVersion, read.migrated), (1, true));
-        // 读取只在内存里迁移：原文件不动，也没有 .bak
+        // Reading migrates only in memory: the original stays and there is no .bak.
         expect(File(sidecar).readAsBytesSync(), original);
         final bak = File('$sidecar.v1.bak');
         expect(bak.existsSync(), isFalse);
@@ -429,15 +432,16 @@ void main() {
       expect(jsonEncode(unknownMarks['dodge_burn']), jsonEncode(overlay));
       expect(jsonEncode(doc['v1UnknownParams']), jsonEncode({'futureParam': (v1['params'] as Map)['futureParam']}));
       expect(jsonEncode(written['futureTopLevel']), jsonEncode(v1['futureTopLevel']));
-      // 读不懂的 v1 蒙版、整项读不懂的 v1 局部调整：原样包在占位里
+      // An unreadable v1 mask and a completely unreadable v1 local adjustment are wrapped verbatim
+      // in placeholders.
       final locals = doc['locals'] as List;
       expect(jsonEncode(locals[2]['components'][0]['mask']), jsonEncode({'type': 'colorRange', 'hue': 0.3, 'width': 0.1}));
       expect(jsonEncode(locals[3]['v1Local']), jsonEncode(((v1['params'] as Map)['locals'] as List)[2]));
-      // 缺 createdAt 的 marks 照常迁移（排在最前）
+      // Marks without createdAt are migrated as usual and come first.
       final retouch = (read.file.document.retouch.layers.single.strokes.single as RetouchStroke);
       expect(retouch.stroke.points.length, (marks['spot_removal'] as List).length);
 
-      // 再读、再写：v2 → v2 逐字节不变
+      // Read and write again: v2 → v2 is byte-identical.
       final again = await SidecarV2Io.read(raw, source: kFixtureSource) as SidecarV2Loaded;
       final before = File(SidecarV2Io.sidecarPath(raw)).readAsBytesSync();
       await SidecarV2Io.write(raw, again.file, expected: again.fingerprint, writer: kTestWriter);
@@ -463,7 +467,7 @@ void main() {
 
 }
 
-/// [n] 个 1100² 噪声栅格（几乎不可压缩，每个 ≈ 1.2MB PNG）
+/// [n] noise rasters of 1100², nearly incompressible (about 1.2 MB each as PNG).
 SidecarV2 _noiseFile(int n) {
   final rnd = math.Random(7);
   final locals = <LocalAdjustment>[];

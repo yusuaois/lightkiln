@@ -1,22 +1,36 @@
-// 预览区的调度（阶段 6 子步骤 h）：优先级和让路（RenderScheduler）、基层（整图预览）的 LOD 和推迟、预加载、
-// 连续修改时画面按顺序换上去。tile 本身的显示规则在 viewport_render_state_test.dart，随机序列在
-// render/v2/schedule_random_test.dart。
+// Scheduling of the preview area: priorities and yielding (RenderScheduler), LOD and delay of the
+// base layer (preview), preloading, and the order in which pictures change during continuous edits.
+// For the rules of showing tiles see viewport_render_state_test.dart, for random sequences
+// render/v2/schedule_random_test.dart.
 //
-// ① RenderScheduler：低优先级的任务在检查点等高优先级的结束；交互期间预加载取消、按帧限量的积压上限调小；空闲的判断。
-// ② 基层：挂上之后先出草稿再出正式的一帧，并通知 overlay；LOD = 预览质量的那一层与「不低于屏幕上的物理像素」里
-//    更细的；拖动中按拖动的边长；预览质量「低」不按屏幕补。
-// ③ 视口被 tile 盖住时改文档：tile 先换上去（shownDoc 是新文档），基层推迟到空闲才画；缩小回去（基层重新看得见）
-//    时马上画。主预览不在画面上时输出的几何变了：旧的基层放掉，回来先出新的。
-// ④ 预加载：可见的都清晰、空闲之后，视口外一圈的 tile 进缓存（预加载的优先级）、不上屏；平移过去直接从缓存显示，
-//    不重新渲染，显示过的变成普通条目；交互期间不做。前进方向那一侧先、多一排。
-// ⑤ 连续的修改（上一笔还没渲染完就来下一笔）：中间的状态也换得上去，画面显示的文档按提交的顺序前进——不会
-//    等到全部停下才一起出现。
-// ⑥ 拖滑块途中 tile 粗一层（Android 上默认开）：改了参数才降；整批到齐才换层，视口一直被盖着；拖动中的 tile ≡
-//    那一层的冷渲染；松手后回到原来的层、≡ 冷渲染；粗一层就是基层时不降。
-// ⑦ 预加载按实测的 tile 耗时自动关：预加载每画完一侧量一次；超过上限就停、之后不画视口外那一圈，隔一阵再画
-//    一侧重新量；补画新 tile 的批只记下来备查，不进估计。
-// ⑧ 整层放不进一张纹理的照片（很宽的；宽照片一个像素占两个纹素，早一半）：基层退到放得下的那一层，看得见的
-//    tile 照样到齐。
+// - RenderScheduler: a task waits at its checkpoints for those with higher priority. During an
+//   interaction preloading is canceled and the limit of the per-frame backlog is lower. Detection
+//   of the idle state.
+// - Base layer: after it is attached it gives a draft, then the real frame, and tells the overlay.
+//   Its LOD is the finer of the level of the preview quality and the one that covers the physical
+//   pixels of the screen. During a drag it follows the dragging edge. The preview quality "low"
+//   does not match the screen.
+// - The document changes while tiles cover the viewport: the tiles change first (shownDoc is the
+//   new document), and the base layer waits until idle, or is drawn at once when zooming out makes
+//   it visible. When the output geometry changes while the preview is not on screen, the old base
+//   layer is dropped and a new one drawn on return.
+// - Preloading: when everything visible is sharp and the app is idle, the ring of tiles around the
+//   viewport goes to the cache at preload priority, not to the screen. A pan shows them from the
+//   cache without a render, and once shown they are normal entries. Nothing is preloaded during an
+//   interaction. The side of the movement comes first, with one more row.
+// - Continuous edits (the next stroke comes before the previous one is rendered): intermediate
+//   states reach the screen too, and the document shown advances in the order of the commits,
+//   instead of everything appearing when they stop.
+// - Coarser tiles during a slider drag (the default on Android): only once parameters change. The
+//   level changes only when the batch is complete, so the viewport stays covered. Tiles of the drag
+//   equal the cold render of their level, and after the release the original level is back and
+//   equals the cold render. Nothing is coarser when the next level is the base layer.
+// - Preloading switches itself off by the measured time per tile, taken after each side. Above the
+//   limit it stops drawing the ring and measures one side again after a while. Batches that add
+//   newly visible tiles are recorded but not part of the estimate.
+// - Photos with a level too large for one texture (very wide ones; wide-range photos at half that
+//   size, since a pixel takes two texels): the base layer falls back to a level that fits, and the
+//   visible tiles are complete as usual.
 import 'dart:async';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
@@ -50,10 +64,11 @@ import 'helpers/wide_samples.dart';
 
 const int _w = 480, _h = 320;
 
-/// 显示尺寸：缩放 1 时画面占 120×80 个物理像素上下（基层 LOD 2 正好够），放大 2 倍要 LOD 1，4 倍要 LOD 0
+/// Display size: at zoom 1 the picture takes about 120×80 physical pixels (just enough for the base
+/// at LOD 2), 2× needs LOD 1 and 4× LOD 0.
 const _display = Size(40, 80 / 3);
 
-/// 等到 [ok] 为真；超时返回 false
+/// Waits until [ok] is true. Returns false on a timeout.
 Future<bool> until(bool Function() ok, {int timeoutMs = 20000}) async {
   final sw = Stopwatch()..start();
   while (!ok()) {
@@ -80,8 +95,9 @@ void main() {
     ViewportRenderNotifier.debugWarmup = true;
     image.dispose();
   });
-  // ①–⑤ 按「不降层、视口外那一圈一直画」跑（主机的软件光栅化画一个 tile 就超过自动关的上限；降层在 Android
-  // 上默认开）；⑥ ⑦ 自己打开
+  // Most cases run without coarser tiles and with the ring always drawn, since on the host the
+  // software rasterizer needs more time per tile than the limit that switches preloading off, and
+  // coarser tiles are the default on Android. The cases for these two turn them on.
   setUp(() {
     ViewportRenderNotifier.dragCoarserTiles = false;
     ViewportRenderNotifier.prefetchMaxTileMs = double.infinity;
@@ -114,7 +130,8 @@ void main() {
 
   EditDocument exposed(EditDocument d, double v) => d.copyWith(develop: d.develop.copyWith(exposure: v));
 
-  /// 选中输出 LOD [lod] 的缩放。随测试环境的 DPR 不同（主机 3.0、手机 2.75、Windows 的 GPU 上 1.25），不能写死
+  /// The zoom that selects output LOD [lod]. It depends on the DPR of the test environment (3.0 on
+  /// the host, others on phones and Windows), so it cannot be a constant.
   double zoomFor(ViewportHarness h, EditDocument d, int lod) {
     for (var z = 1.0; z < 64; z *= 1.19) {
       if (h.displayLod(d, z) == lod) return z;
@@ -151,7 +168,7 @@ void main() {
       expect(prefetchWoke, isTrue);
       expect(prefetch.pause(), isNull);
       prefetch.end();
-      prefetch.end(); // 多调一次没有关系
+      prefetch.end(); // An extra call does no harm.
       expect(s.debugActiveTasks, 0);
       expect(s.debugWaiting, 0);
     });
@@ -168,7 +185,7 @@ void main() {
       await Future<void>.delayed(Duration.zero);
       expect(woke, isTrue, reason: '什么都没有换上的一批结束：等着的马上接着做');
       expect(preview.pause(), isNull);
-      // 之前结束的任务留下的宽限不受它影响
+      // It does not affect the grace period left by tasks that ended before.
       final again = s.begin(RenderLane.visible)..end();
       expect(preview.pause(), isNotNull, reason: '有东西要上屏的一批刚结束：照旧等');
       s.begin(RenderLane.visible).end(presents: false);
@@ -218,15 +235,17 @@ void main() {
       expect(s.idleFor(const Duration(milliseconds: 40)), isFalse, reason: '刚结束：还没空闲够久');
       await Future<void>.delayed(const Duration(milliseconds: 60));
       expect(s.idleFor(const Duration(milliseconds: 40)), isTrue);
-      // 后台的渲染不算「忙」
+      // Background renders do not count as busy.
       final b = s.begin(RenderLane.background);
       expect(s.idleFor(const Duration(milliseconds: 40)), isTrue);
       b.end();
     });
 
     test('宽限期、空闲按单调时钟算：与系统时间无关（第 14 项 b）', () async {
-      // 原来这两处用 DateTime.now()：系统时间往回调一小时，「到这一刻之前都让着」就成立一小时，等着的直方图、
-      // 预加载一直不恢复；「上一次忙到现在」是负的，一直不算空闲。这里把单调时钟换成假的，看调度器只认它
+      // With DateTime.now(), setting the system time back by an hour would extend the grace period
+      // by an hour, so that histograms and preloading stay paused, and the time since the last work
+      // would be negative and never count as idle. Replace the monotonic clock by a fake one to see
+      // that the scheduler uses only it.
       var now = const Duration(seconds: 100);
       debugMonotonicNow = () => now;
       addTearDown(() => debugMonotonicNow = null);
@@ -237,17 +256,18 @@ void main() {
       final background = s.begin(RenderLane.background);
       expect(background.pause(), isNotNull, reason: '可见的在画');
       visible.end();
-      // 刚结束：宽限期里还等着
+      // Just ended: still waits during the grace period.
       expect(background.pause(), isNotNull, reason: '显示它的那一帧先走');
       expect(s.idleFor(RenderScheduler.kIdleBeforePrefetch), isFalse);
-      // 过了宽限期（只动单调时钟；系统时间这时怎么变都不相干）
+      // The grace period is over. Only the monotonic clock has moved, and the system time does not
+      // matter.
       now += RenderScheduler.kPresentGrace + const Duration(milliseconds: 1);
       expect(background.pause(), isNull, reason: '宽限期按单调时钟过去了');
       background.end();
       expect(s.idleFor(RenderScheduler.kIdleBeforePrefetch), isFalse, reason: '离上一次忙还不到 500 ms');
       now += RenderScheduler.kIdleBeforePrefetch;
       expect(s.idleFor(RenderScheduler.kIdleBeforePrefetch), isTrue);
-      // 时钟不动：一直不算过了宽限期（不看 DateTime）
+      // The clock stands still, so the grace period never ends (DateTime is not used).
       final v2 = s.begin(RenderLane.visible);
       final b2 = s.begin(RenderLane.background);
       v2.end();
@@ -259,9 +279,11 @@ void main() {
     });
 
     test('宽限期正好在判断的那一刻到头：判成「要等」的任务一定有人叫醒（时钟在两次读之间走过了点）', () async {
-      // 调度器先看「还在宽限期里，要等」，再算「定时器还要多久」。两处各读一次时钟的话，宽限期在这两次读之间到头时，
-      // 前一次判成要等、后一次算出来已经过了点而不设定时器：等着的任务没有人叫醒，之后没有别的任务结束就一直停着
-      // （随机测试里撞到过：基层、会话的备料停在检查点上，调度器里没有更高一档的任务）。时钟换成每读一次走 2 µs 的
+      // The scheduler checks whether the grace period is still running and then computes how long
+      // the timer needs. If each read the clock on its own and the grace period ended in between,
+      // the first would say "wait" and the second would set no timer, since the time has passed.
+      // The waiting task would then never be woken unless another task ended. Use a clock that
+      // advances 2 µs per read.
       var now = const Duration(seconds: 100);
       var step = Duration.zero;
       debugMonotonicNow = () {
@@ -272,12 +294,12 @@ void main() {
       addTearDown(() => debugMonotonicNow = null);
       const us = Duration(microseconds: 1);
 
-      // ① 问「要不要等」的那一刻（`pause`）
+      // At the moment of asking whether to wait (`pause`).
       final s = RenderScheduler();
       final visible = s.begin(RenderLane.visible);
       final preview = s.begin(RenderLane.preview);
-      visible.end(); // 宽限期到 now + kPresentGrace
-      now += RenderScheduler.kPresentGrace - us; // 离到头还差 1 µs
+      visible.end(); // the grace period ends at now + kPresentGrace
+      now += RenderScheduler.kPresentGrace - us; // 1 µs before the end
       step = us * 2;
       final wait = preview.pause();
       expect(wait, isNotNull, reason: '还在宽限期里：要等');
@@ -301,18 +323,19 @@ void main() {
       };
       addTearDown(() => debugMonotonicNow = null);
       const us = Duration(microseconds: 1);
-      // 定时器到点叫醒的那一刻（`_wake`）：定时器是按延长之前的时刻设的
+      // At the moment when the timer fires (`_wake`). It was set for the end before the extension.
       final s2 = RenderScheduler();
       final v1 = s2.begin(RenderLane.visible);
       final p1 = s2.begin(RenderLane.preview), p2 = s2.begin(RenderLane.preview);
       v1.end();
-      final w1 = p1.pause(), w2 = p2.pause(); // 定时器按这一刻的宽限期设下
+      final w1 = p1.pause(), w2 = p2.pause(); // the timer is set for the grace period at this moment
       expect(w1 != null && w2 != null, isTrue);
       final v2 = s2.begin(RenderLane.visible);
       now += const Duration(microseconds: 1500);
       final extended = now + RenderScheduler.kPresentGrace;
-      v2.end(); // 宽限期延长 1.5 ms
-      // 真的定时器大约 41 ms 之后到点；那时假的时钟正好在延长后的宽限期到头前 1 µs，每读一次走 2 µs
+      v2.end(); // extends the grace period by 1.5 ms
+      // The real timer fires after about 41 ms. The fake clock is then 1 µs before the end of the
+      // extended grace period and advances 2 µs per read.
       now = extended - us;
       step = us * 2;
       var woke2 = 0;
@@ -343,7 +366,7 @@ void main() {
       unawaited(background.turn().then((_) => turned = true));
       await Future<void>.delayed(Duration.zero);
       expect(turned, isFalse, reason: '整图预览在画');
-      // 整图预览结束的同时可见的一批开始了：接着等
+      // A visible batch starts when the preview ends: keep waiting.
       final visible = s.begin(RenderLane.visible);
       preview.end();
       await Future<void>.delayed(Duration.zero);
@@ -356,7 +379,8 @@ void main() {
       background.end();
       prefetch.end();
       expect(s.debugActiveTasks, 0);
-      // 前面问过一次的那个预加载的等待：后台的刚结束，过了这一小段才放
+      // The preloading task that asked before: the background level has just ended, so it is
+      // released a little later.
       await Future<void>.delayed(RenderScheduler.kPresentGrace + const Duration(milliseconds: 20));
       expect(s.debugWaiting, 0);
     });
@@ -379,14 +403,16 @@ void main() {
       expect((h.state.base!.width, h.state.base!.height), (120, 80), reason: '预览边长 130：LOD 2');
       await h.expectShowsCurrent('第一帧');
 
-      // 拖动中按拖动的边长（70 → LOD 3）
+      // The dragging edge applies during a drag (70 → LOD 3).
       expect(h.notifier.baseLodFor(doc, dragging: false), 2);
       expect(h.notifier.baseLodFor(doc, dragging: true), 3);
 
-      // 画面在屏幕上占的物理像素比这一层多：按屏幕补（更细的一层）
+      // The picture has more physical pixels on screen than this level, so it matches the screen
+      // with a finer one.
       c.read(previewEdgesProvider.notifier).set((idle: 130, dragging: 70, matchScreen: true));
-      // 屏幕上要 180×120 个物理像素（LOD 2 是 120×80，不够；LOD 1 是 240×160，够）：显示尺寸按这台设备的 DPR 取
-      // （主机测试 3.0，手机 2.75，Windows 1.25——写死 90×60 时 Windows 上只要 112 个像素，LOD 2 就够了）
+      // The screen needs 180×120 physical pixels: LOD 2 has 120×80, which is not enough, and LOD 1
+      // has 240×160. Derive the display size from the DPR of this device, since a fixed size would
+      // need too few pixels at a low DPR.
       final big = Size(180 / h.dpr, 120 / h.dpr);
       c.read(hiResDisplaySizeProvider.notifier).set(big);
       final need = (big.width * h.dpr, big.height * h.dpr);
@@ -398,7 +424,7 @@ void main() {
       expect(h.state.base!.width, (_w / (1 << lod)).ceil());
       expect(h.notifier.baseLodFor(doc, dragging: true), 3, reason: '拖动中可以临时粗几层');
 
-      // 预览质量「低」：用户要的省电档，不按屏幕补
+      // Preview quality "low" saves power on purpose and does not match the screen.
       c.read(previewEdgesProvider.notifier).set((idle: 130, dragging: 70, matchScreen: false));
       expect(h.notifier.baseLodFor(doc, dragging: false), 2);
       await h.quiet(what: '低质量');
@@ -412,11 +438,12 @@ void main() {
       final before = h.state.base;
       expect(before, isNotNull);
       h.notifier.detachBase();
-      // 不在画面上：只是调色，基层留着（回来时顶一下）
+      // Off screen with only a change of the adjustments: the base layer is kept to bridge the
+      // return.
       h.setDoc(exposed(doc, 0.4));
       await h.quiet();
       expect(identical(h.state.base, before), isTrue, reason: '不在画面上：不画');
-      // 裁剪：画幅变了，旧的基层不能拉伸到新的画幅里
+      // Crop: the frame has changed, and the old base layer must not be stretched into it.
       final cropped = doc.copyWith(
         geometry: doc.geometry.copyWith(crop: const CropBox(x: 0.1, y: 0.1, width: 0.5, height: 0.8)),
       );
@@ -430,9 +457,10 @@ void main() {
   });
 
   test('② 补：从解码缓存取回的 RAW（像素后到）：细一层的源图在像素到了之后预热', () async {
-    // 阶段 6 审查的收尾，第 11 项。RAW 的源图是「缩小图（金字塔的第 m 层）+ 全尺寸的像素」；第一帧正式的基层出来
-    // 之后空闲时预热细一层（m − 1）。从解码缓存取回来的图开始时没有像素，预热什么都做不了——原来这时就记下
-    // 「这张图预热过了」，像素之后挂到同一张图上，再也不重试
+    // The source of a RAW is a reduced image (level m of the pyramid) plus the full-size pixels.
+    // After the first real frame of the base layer, the next finer level (m − 1) is warmed up when
+    // idle. An image from the decode cache has no pixels at first, so nothing can be warmed up. It
+    // must not count as done then, since the pixels are attached to the same image later.
     const fw = 960, fh = 640;
     final info = sourceOf(fw, fh);
     final full = await photoLikeSource(fw, fh);
@@ -440,7 +468,7 @@ void main() {
     full.dispose();
     final px = SourcePixels.copyOf(bytes, fw, fh);
     final shaders = await loadShaderRegistry();
-    // 界面上拿着的是第 2 层（240×160）：细一层是第 1 层
+    // The UI holds level 2 (240×160), so the next finer level is 1.
     final level = await pyramidLevelFromPixels(shaders, px, 2);
     SourcePixels.attach(level, null);
     addTearDown(() {
@@ -456,8 +484,8 @@ void main() {
     await h.quiet(what: '没有像素时的第一帧');
     expect(h.state.base, isNotNull);
 
-    // 像素到了：挂在同一张图上（app 里这时 hiResSourceProvider 变了，基层再核对一遍；这里用另一个会让基层
-    // 重来的入口代替）
+    // The pixels arrive, attached to the same image. In the app hiResSourceProvider changes then,
+    // and the base layer checks again. Here another way makes it run again.
     SourcePixels.attach(level, px);
     h.container.read(previewEdgesProvider.notifier).set((idle: 2400, dragging: 800, matchScreen: true));
     await h.quiet(what: '像素挂上之后');
@@ -488,7 +516,8 @@ void main() {
       expect(identical(h.state.baseDoc, p2), isTrue, reason: '空闲了：基层补上');
       await h.expectShowsCurrent('空闲之后');
 
-      // 改完马上缩小：基层重新看得见，不等空闲
+      // Zoom out right after the change: the base layer is visible again and does not wait for idle
+      // time.
       h.setDoc(p3);
       await Future<void>.delayed(const Duration(milliseconds: 30));
       final sw2 = Stopwatch()..start();
@@ -529,7 +558,7 @@ void main() {
       }
       expect(cache.prioritiesOf(CacheKind.finalTile), contains(CachePriority.prefetch));
 
-      // 平移一个 tile 的距离：新露出来的都在那一圈里，直接从缓存显示
+      // Pan by one tile: what becomes visible is all in the ring and is shown from the cache.
       final puts = cache.putsOf(CacheKind.finalTile);
       final step = 64 / layer.bounds.width;
       h.view(4, Offset(0.5 + step, 0.5));
@@ -539,7 +568,7 @@ void main() {
       expect(now.difference(visible.toSet()).difference(ring), isEmpty, reason: '新露出来的都预加载过');
       expect(cache.putsOf(CacheKind.finalTile), puts, reason: '没有重新渲染');
       await h.expectShowsCurrent('平移到预加载过的地方');
-      // 显示过了：按普通条目淘汰（没显示过的预加载条目先走）
+      // Shown before, so evicted like normal entries, after preloaded ones that were never shown.
       final shownKeys = await DocRenderExecutor(h.shaders).tileKeys(req(h, doc, lod), now);
       for (final id in now) {
         expect(cache.contains(CacheKind.finalTile, shownKeys[id]!), isTrue);
@@ -562,7 +591,8 @@ void main() {
       expect(h.notifier.debugPrefetchArms - arms, 1, reason: '被盖住的基层画完又安排了一次预加载');
       expect(h.notifier.debugPrefetched, isNot(-1), reason: '预加载没有做');
       await h.expectShowsCurrent('改了曝光');
-      // 基层看得见的时候（缩小到适应窗口再改）照旧：它画完之后安排
+      // With the base layer visible (a change after zooming out to fit), it is scheduled after the
+      // base layer as usual.
       h.view(1);
       await h.quiet(what: '缩小');
       final arms1 = h.notifier.debugPrefetchArms;
@@ -587,18 +617,18 @@ void main() {
     });
 
     test('一圈按侧分批：前进方向那一侧排在最前、多一排；单 tile 的层没有', () {
-      final layer = TileLayer.output(const Size2i(640, 640), 0); // 10×10 个 64 的 tile
+      final layer = TileLayer.output(const Size2i(640, 640), 0); // 10×10 tiles of 64
       List<TileId> t(Iterable<(int, int)> cells) => [for (final c in cells) TileId(TileSpace.output, 0, c.$1, c.$2)];
       final visible = t([(4, 4), (5, 4), (4, 5), (5, 5)]);
       final still = prefetchStrips(layer, visible, Offset.zero);
       final all = still.expand((s) => s).toSet();
       expect(all.length, 12, reason: '2×2 外面一圈是 12 个');
       expect(all.every((id) => id.ix >= 3 && id.ix <= 6 && id.iy >= 3 && id.iy <= 6), isTrue);
-      // 往右平移：右边那一列先，而且是两列
+      // Pan to the right: the column on the right comes first, and there are two.
       final right = prefetchStrips(layer, visible, const Offset(10, 0));
       expect(right.first.map((id) => id.ix).toSet(), {6, 7});
       expect(right.first.map((id) => id.iy).toSet(), {4, 5});
-      // 靠着层的边：外面没有 tile 的那一侧不出现
+      // At the edge of the level: a side without tiles outside does not appear.
       final corner = prefetchStrips(layer, t([(0, 0)]), Offset.zero).expand((s) => s).toSet();
       expect(corner, t([(1, 0), (0, 1), (1, 1)]).toSet());
       expect(prefetchStrips(TileLayer.output(const Size2i(90, 60), 0), t([(0, 0)]), Offset.zero), isEmpty);
@@ -612,7 +642,8 @@ void main() {
 
     setUpAll(() async {
       big = await photoLikeSource(bw, bh, sensorNoise: 2);
-      // 渲染一个 tile 层要几百毫秒的文档：镜头 + 栅格局部调整（与「复用旧参数」的回归用例同一种组合）
+      // A document that needs hundreds of milliseconds per tile level: lens correction plus a local
+      // adjustment with a raster.
       const mw = 512, mh = 384;
       final mask = Uint8List(mw * mh);
       for (var y = 0; y < mh; y++) {
@@ -668,11 +699,13 @@ void main() {
     );
 
     test('整批替换进行中视口变了：画完一个 tile 之后就让位（按帧限量开着、整批一起交的时候也是）', () async {
-      // 替换画面上过时 tile 的一批是整批一起交的；按帧限量开着时（Impeller）执行器把画好的 tile 留到最后才交给
-      // onTile。原来「画过至少一个 tile 之后让位」数的是 onTile 的次数：这样的一批里它一直是 0，视口变了也要把
-      // 旧视口的 tile 全部画完（阶段 6 审查的收尾，第 8 项 a）。主机上把按帧限量强制打开
+      // A batch that replaces outdated tiles is handed over as a whole, and with the per-frame
+      // limit on (Impeller) the executor keeps finished tiles until the end before calling onTile.
+      // Counting onTile calls for "yield after at least one tile" would give 0 for such a batch,
+      // and all tiles of the old viewport would be drawn. Force the per-frame limit on for the
+      // host.
       GpuPacer.debugEnabled = true;
-      ViewportRenderNotifier.debugPrefetch = false; // 只看可见的那一批往缓存里放了什么
+      ViewportRenderNotifier.debugPrefetch = false; // only the visible batch puts something in the cache
       addTearDown(() {
         GpuPacer.debugEnabled = null;
         ViewportRenderNotifier.debugPrefetch = true;
@@ -689,17 +722,18 @@ void main() {
         markTestSkipped('这个环境里一屏只有 ${old.length} 个 tile（DPR 低）：量不到「画到一半」');
         return;
       }
-      // 把渲染拖长，改一次文档：整批替换
+      // Slow down rendering and change the document: the whole batch is replaced.
       final next = exposed(doc, 0.3);
       DocRenderExecutor.debugStepDelay = () => Future<void>.delayed(const Duration(milliseconds: 10));
       final before = cache.putsOf(CacheKind.finalTile);
       h.setDoc(next);
       expect(await until(() => cache.putsOf(CacheKind.finalTile) > before), isTrue, reason: '这一批画完了第一个 tile');
-      // 平移到另一处：旧视口的 tile 不再需要，这一批应当在下一个检查点结束
+      // Pan elsewhere: the tiles of the old viewport are not needed, so the batch must end at the
+      // next checkpoint.
       h.view(z0, const Offset(0.7, 0.7));
       await h.quiet(what: '平移之后');
       DocRenderExecutor.debugStepDelay = null;
-      // 旧视口里、新视口看不见的 tile 有几个被画出来放进了缓存
+      // How many tiles that are only in the old viewport were drawn and put in the cache.
       final now = h.visible(next, 0).toSet();
       final keys = DocRenderExecutor(h.shaders).debugKeys(
         DocRenderRequest(
@@ -720,7 +754,8 @@ void main() {
     test('上一笔还没渲染完就来下一笔：中间的状态也换得上去，按提交的顺序', () async {
       TileLayer.debugTileEdge = null;
       TileLayer.debugSingleTileMaxEdge = null;
-      // 基层 LOD 2（400×300），放大到 LOD 0：整层一个 tile（1600×1200）
+      // Base layer at LOD 2 (400×300), zoomed in to LOD 0, where the whole level is one tile
+      // (1600×1200).
       final h = await ViewportHarness.create(image: big, display: const Size(100, 75), idleEdge: 400, draggingEdge: 200);
       addTearDown(h.dispose);
       final docs = [for (var i = 0; i <= 4; i++) withClones(i)];
@@ -733,7 +768,7 @@ void main() {
       await h.quiet(what: '放大', timeoutMs: 180000);
       expect(h.state.complete, isTrue);
 
-      // 一个 tile 层渲染一次要多久（GPU 后端上画得快：拖长）
+      // Time to render a tile level once, slowed down because GPU backends are fast.
       addTearDown(() => DocRenderExecutor.debugStepDelay = null);
       final renderMs = await slowRendersTo(
         120,
@@ -741,14 +776,15 @@ void main() {
       );
       expect(renderMs, greaterThanOrEqualTo(120), reason: '渲染太快（$renderMs ms），测不到');
 
-      // 画面显示过哪些文档（按出现的顺序）
+      // Documents shown on screen, in order.
       final shown = <int>[];
       final sub = h.container.listen(viewportRenderProvider.select((s) => s.shownDoc), (_, next) {
         final i = docs.indexWhere((d) => identical(d, next));
         if (i >= 0 && (shown.isEmpty || shown.last != i)) shown.add(i);
       });
       addTearDown(sub.close);
-      // 连画四笔，间隔是渲染时间的一半：每一笔都落在上一笔的渲染中间
+      // Four strokes in a row, half a render apart, so that each one comes in the middle of the
+      // render of the previous one.
       for (var i = 1; i <= 4; i++) {
         h.setDoc(docs[i]);
         await Future<void>.delayed(Duration(milliseconds: renderMs ~/ 2));
@@ -767,7 +803,7 @@ void main() {
   group('⑥ 拖滑块途中 tile 粗一层', () {
     setUp(() => ViewportRenderNotifier.dragCoarserTiles = true);
 
-    /// 视口是不是被 [st] 里某一层的 tile 盖满
+    /// Whether the tiles of one level in [st] cover the viewport completely.
     bool covered(ViewportHarness h, ViewportRenderState st, EditDocument d) =>
         [0, 1].any((lod) => h.visible(d, lod).every(st.tiles.containsKey));
 
@@ -782,20 +818,20 @@ void main() {
       expect(h.state.complete, isTrue);
       expect(h.state.levels, {0});
       final fine = h.visible(doc, 0), coarse = h.visible(doc, 1);
-      // 视口很小的时候（DPR 低的环境）两层可见的 tile 可以一样多
+      // In a very small viewport (low DPR) both levels can have the same number of visible tiles.
       expect(coarse.length, lessThanOrEqualTo(fine.length), reason: '粗一层的 tile 不会更多');
 
       final seen = <ViewportRenderState>[];
       final sub = h.container.listen(viewportRenderProvider, (_, next) => seen.add(next));
       addTearDown(sub.close);
 
-      // 按下滑块、还没有改参数：什么都不变
+      // The slider is held without a change of parameters: nothing changes.
       h.setDragging(true);
       await Future<void>.delayed(const Duration(milliseconds: 150));
       expect(h.state.levels, {0}, reason: '还没有改参数：不降');
       expect(h.state.complete, isTrue);
 
-      // 拖动：连着改几次
+      // Drag: several changes in a row.
       EditDocument? last;
       for (var i = 1; i <= 5; i++) {
         last = exposed(doc, 0.1 * i);
@@ -807,12 +843,14 @@ void main() {
       expect(h.state.tiles.keys.toSet(), coarse.toSet());
       for (final st in seen) {
         expect(covered(h, st, doc), isTrue, reason: '换层的途中视口不能露出基层：${st.tiles.keys}');
-        // 两层同时在画面上的时候只能是一瞬间的中间状态；新的一层没有到齐之前不放旧的
+        // Both levels are on screen together only for a moment. The old one is not released before
+        // the new one is complete.
         if (st.levels.length == 1 && st.levels.single == 1) {
           expect(coarse.every(st.tiles.containsKey), isTrue, reason: '粗一层整批到齐才换');
         }
       }
-      // 拖动途中的 tile ≡ 粗一层按拖动途中的请求冷渲染
+      // Tiles of the drag equal the cold render of the coarser level with the request used while
+      // dragging.
       final coldCoarse = await h.coldTiles(last!, 1, coarse, transient: true);
       for (final id in coarse) {
         expect(
@@ -822,7 +860,8 @@ void main() {
         );
       }
 
-      // 松手：先不算清晰，原来那一层整批到齐再换回来
+      // Release: it does not count as sharp yet, and the original level comes back when its batch
+      // is complete.
       seen.clear();
       final released = exposed(doc, 0.55);
       h.setDoc(released);
@@ -841,7 +880,7 @@ void main() {
     test('粗一层就是基层时不降；关掉开关时不降', () async {
       final h = await harness();
       h.setDoc(doc);
-      // 放大到 LOD 1：再粗一层就是基层（LOD 2）
+      // Zoom in to LOD 1: the next coarser level is the base layer (LOD 2).
       h.view(zoomFor(h, doc, 1));
       await h.quiet(what: '放大 2 倍');
       expect(h.state.levels, {1});
@@ -870,7 +909,9 @@ void main() {
     test('空闲时把粗一层的中间结果备好：拖动的每一步都不再算 warp 和蒙版；备好的不重备', () async {
       final h = await harness();
       final cache = h.container.read(renderCacheProvider);
-      // 蒙版不随曝光变的文档（带明亮度范围组件的局部调整读调色之后的图，它的蒙版每一步本来就要重算）
+      // A document whose masks do not depend on the exposure. A local adjustment with a luminance
+      // range component reads the image after the adjustments, so its mask has to be computed in
+      // every step anyway.
       final doc = sampleDocs(_w, _h)['locals']!;
       final plain = doc.copyWith(
         locals: [
@@ -884,8 +925,9 @@ void main() {
       await h.quiet(what: '放大，空闲');
       final coarse = h.visible(plain, 1);
       expect(h.notifier.debugCoarsePrewarm.tiles, coarse.length, reason: '粗一层可见的 tile 都备了');
-      // 粗一层的 warp 结果、组件在输出空间的覆盖率都在缓存里了（按拖动途中的请求的键）。6i 起缓存里放的是
-      // 每个带纹理的组件的覆盖率（`covO:`），蒙版本身不再是一张图
+      // The warp results of the coarser level and the coverage of the components in output space
+      // are in the cache, under the keys of the request used while dragging. The cache holds the
+      // coverage of each textured component (`covO:`), not the mask itself.
       final keys = DocRenderExecutor(h.shaders).debugKeys(
         DocRenderRequest(
           document: plain,
@@ -903,7 +945,8 @@ void main() {
         if (e.key.startsWith('covO:')) expect(cache.contains(CacheKind.mask, e.value), isTrue, reason: e.key);
       }
 
-      // 拖动：每一步只有调色之后的 pass，warp 的结果和蒙版一个都不用再放
+      // Drag: every step has only the passes after the adjustments, and no warp result or mask is
+      // stored again.
       final warped = cache.putsOf(CacheKind.warped), mask = cache.putsOf(CacheKind.mask);
       h.setDragging(true);
       EditDocument? last;
@@ -944,7 +987,8 @@ void main() {
       expect(await until(() => identical(h.state.shownDoc, last)), isTrue);
       expect(h.state.levels, {1});
       expect(ex.debugSnapshotRects, rects, reason: '拖动中快照的画面都从缓存取');
-      // 松手：细一层到齐时还没有空闲下来（预加载的一圈不存快照的画面，它之后会再算）
+      // Release: the finer level is complete before the app is idle (the preloaded ring does not
+      // store the picture of the snapshot and computes it again later).
       h.setDoc(exposed(d, 0.55));
       h.setDragging(false);
       expect(await until(() => h.state.complete && h.state.levels.length == 1 && h.state.levels.contains(0)), isTrue);
@@ -954,8 +998,10 @@ void main() {
     });
 
     test('备粗一层是客人（第 10 项 a）：缓存满的时候不挤掉不在画的组件的覆盖率，不提升预加载的条目', () async {
-      // 执行器层面：一份带两个画笔局部调整的文档，先正式画一遍 LOD 0（缓存里有两个组件的覆盖率），把预算收到
-      // 刚好放满，再按拖动途中的请求备 LOD 1 的中间结果
+      // On the level of the executor: a document with two brush adjustments renders LOD 0 normally,
+      // which leaves the coverage of both components in the cache. Then limit the budget to exactly
+      // that size and prepare the intermediate results of LOD 1 with the request used while
+      // dragging.
       final h = await harness();
       final base = sampleDocs(_w, _h)['locals']!;
       final brushes = [for (final l in base.locals) if (l.components.any((c) => c is BrushComponent)) l];
@@ -985,7 +1031,7 @@ void main() {
             ? TileCache(availableMemory: () => null)
             : TileCache(budgetBytes: budget, availableMemory: () => null);
         addTearDown(cache.clear);
-        // 一个预加载档的条目（空闲时预热的细一层源图就是这一档）
+        // An entry at preload priority, like the finer source level that is warmed up when idle.
         final rec = ui.PictureRecorder();
         ui.Canvas(rec).drawPaint(ui.Paint()..color = const ui.Color(0xFF336699));
         final pic = rec.endRecording();
@@ -1000,7 +1046,7 @@ void main() {
         return cache;
       }
 
-      // 量出放满是多少，再用这么大的预算重来一遍：缓存是满的
+      // Measure the full size and repeat with a budget of that size, so that the cache is full.
       final probe = await filled(null);
       final cache = await filled(probe.bytes + 1024);
       final coverage = cache.countOf(CacheKind.coverage);
@@ -1017,7 +1063,8 @@ void main() {
     });
 
     test('备粗一层时已经在缓存里的 tile 算刚用过：缓存满的时候给别的 tile 放东西不先挤掉它们', () async {
-      // 执行器层面：先备 LOD 1 的前一半 tile，再正式画一遍 LOD 0（比它们新），把预算收到刚好放满，然后备 LOD 1 的全部
+      // On the level of the executor: prepare the first half of the LOD 1 tiles, then render LOD 0
+      // normally, which is newer. Limit the budget to exactly that size and prepare all of LOD 1.
       final h = await harness();
       final base = sampleDocs(_w, _h)['locals']!;
       final d = base.copyWith(
@@ -1073,7 +1120,8 @@ void main() {
       h.view(zoomFor(h, d, 0));
       await h.quiet(what: '放大、选中、空闲');
       expect(cache.countOf(CacheKind.coverage), greaterThan(0));
-      // 拖动：粗一层的中间结果已经备好，这一段里不该再有人光栅化覆盖率
+      // Drag: the intermediate results of the coarser level are prepared, so nothing must rasterize
+      // coverage in this time.
       final puts = cache.putsOf(CacheKind.coverage);
       h.setDragging(true);
       EditDocument? last;
@@ -1130,7 +1178,7 @@ void main() {
       h.view(zoomFor(h, doc, 0));
       await h.quiet(what: '放大');
       addTearDown(() => DocRenderExecutor.debugStepDelay = null);
-      // 把渲染拖长，松手落在粗一层那一批的中途
+      // Slow down rendering, so that the release comes in the middle of the coarser batch.
       DocRenderExecutor.debugStepDelay = () => Future<void>.delayed(const Duration(milliseconds: 30));
       h.setDragging(true);
       final d1 = exposed(doc, 0.3);
@@ -1145,16 +1193,22 @@ void main() {
       await h.expectShowsCurrent('中途松手');
     });
 
-    // ── 松手落在粗一层那一批的最后一个检查点之后（阶段 6 审查的收尾，第 7 项）──
+    // ---- Released after the last checkpoint of a coarser batch ----
     //
-    // 粗一层的一批靠 isCancelled（`coarse && !_coarse`）在松手时结束，但 isCancelled 只在检查点上问。松手落在最后
-    // 一个检查点之后时这一批正常返回：原来照样把粗一层的 tile 换上去（松手之后闪回粗一层）、再报「已清晰」；
-    // 接下来细的一批出错时，这些粗的 tile 就一直留在画面上。两种落法：
-    //   - 整批命中缓存（拖回一个画过的值）：这一批没有任何检查点；
-    //   - 最后一个 tile 画完之后、交出来之前（真机上等 GPU 做完的那一段，`GpuPacer.whenDone`）：用钩子落进去。
+    // A coarser batch ends at the release through isCancelled (`coarse && !_coarse`), which is only
+    // asked at checkpoints. When the release comes after the last one, the batch returns normally.
+    // Its tiles must not reach the screen or be reported as sharp, or the picture would flash back
+    // to the coarser level and stay there if the finer batch failed.
+    //
+    // Two ways to get there:
+    // - The whole batch hits the cache (dragged back to a value drawn before), so it has no
+    //   checkpoints.
+    // - Between the end of the last tile and the handover, where a device waits for the GPU
+    //   (`GpuPacer.whenDone`). A hook puts the release there.
 
-    /// 松手之后的状态 [seen]：不能再有新的粗一层（LOD 1）的 tile 上屏（[before]：松手那一刻画面上的图），
-    /// 画面上有粗一层的 tile 时不算清晰
+    /// States [seen] after the release must not bring new tiles of the coarser level (LOD 1) to the
+    /// screen, where [before] are the images on screen at the release. While coarser tiles are on
+    /// screen it does not count as sharp.
     void expectNoCoarseAfterRelease(List<ViewportRenderState> seen, Set<ui.Image> before) {
       for (final st in seen) {
         for (final e in st.tiles.entries) {
@@ -1179,14 +1233,16 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 60));
       h.setDoc(d2);
       expect(await until(() => identical(h.state.shownDoc, d2)), isTrue);
-      // 过了拖动途中 33 ms 的节流：下一次修改马上到调度那里
+      // Past the 33 ms throttle of the drag, so that the next change reaches the scheduling at
+      // once.
       await Future<void>.delayed(const Duration(milliseconds: 60));
 
       final before = Set<ui.Image>.identity()..addAll(h.state.tiles.values);
       final seen = <ViewportRenderState>[];
       final sub = h.container.listen(viewportRenderProvider, (_, next) => seen.add(next));
       addTearDown(sub.close);
-      // 拖回 d1（它粗一层的 tile 都在缓存里：这一批一个检查点都没有），同一刻松手
+      // Drag back to d1, whose coarser tiles are all in the cache so that the batch has no
+      // checkpoint, and release at the same moment.
       h.setDoc(d1);
       h.setDragging(false);
       await h.quiet(what: '松手之后');
@@ -1209,7 +1265,8 @@ void main() {
       final seen = <ViewportRenderState>[];
       final sub = h.container.listen(viewportRenderProvider, (_, next) => seen.add(next));
       addTearDown(sub.close);
-      // 粗一层的那一批画完最后一个 tile、还没交出来时松手；接下来细的一批让它出错
+      // Release when the coarser batch has drawn its last tile but not handed it over, then make
+      // the finer batch fail.
       var armed = true, released = false;
       DocRenderExecutor.debugAfterLastTile = () async {
         if (!armed) return;
@@ -1222,12 +1279,12 @@ void main() {
       final d1 = exposed(doc, 0.3);
       h.setDoc(d1);
       expect(await until(() => released), isTrue, reason: '粗一层的那一批画到了最后');
-      // 细的一批出错：画面上内容过时的 tile 不能留着（原来留下的是刚换上去的粗一层，还报着「已清晰」）
+      // The finer batch failed: outdated tiles must not stay on screen.
       expect(await until(() => h.state.tiles.isEmpty), isTrue, reason: '画面上的 tile：${h.state.tiles.keys}，complete = ${h.state.complete}');
       expect(h.state.complete, isFalse);
       expectNoCoarseAfterRelease(seen, before);
 
-      // 恢复：下一次修改照常画出来
+      // Recovery: the next change is drawn as usual.
       DocRenderExecutor.debugStepDelay = null;
       h.setDoc(exposed(doc, 0.5));
       await h.quiet(what: '恢复之后');
@@ -1240,8 +1297,8 @@ void main() {
     final probeDefault = ViewportRenderNotifier.ringProbeInterval;
     tearDown(() => ViewportRenderNotifier.ringProbeInterval = probeDefault);
 
-    /// 一侧的记账：画出来 [rendered] 个，一共用了 [ms]，第一个画完时 [firstMs]，最后一个画完的画完时 [lastMs]
-    /// （不给 = 结束时：没有画到一半的 tile）
+    /// Record of one side: [rendered] tiles in [ms], the first one done at [firstMs] and the last
+    /// finished one at [lastMs]. Without the latter it is the end, with no tile left half drawn.
     TileBatchStats stats({required int rendered, required int ms, int? firstMs, int? lastMs}) => TileBatchStats()
       ..rendered = rendered
       ..renderTime = Duration(milliseconds: ms)
@@ -1249,28 +1306,33 @@ void main() {
       ..lastTileTime = firstMs == null ? null : Duration(milliseconds: lastMs ?? ms);
 
     test('被打断的一侧怎么估：准备的时间摊到整侧上，不压在头一个 tile 上', () {
-      // 还在准备（覆盖率）就被打断：用掉的时间摊到整侧
+      // Interrupted during the preparation (coverage): the time used is spread over the whole side.
       expect(stats(rendered: 0, ms: 300).estimatedMsPerTile(6), closeTo(50, 0.01));
-      // 刚画完头一个（准备 270 + 一个 tile 60）：分不出准备和单个 tile，仍按下界
+      // Only the first tile is done (270 of preparation + 60): preparation and tile cannot be told
+      // apart, so the lower bound still applies.
       expect(stats(rendered: 1, ms: 330, firstMs: 330).estimatedMsPerTile(6), closeTo(55, 0.01));
-      // 画完三个：后面每个 60，准备 240 摊到 6 个上 → 100（按「用掉的 ÷ 画完的」是 140，超过 120 的上限）
+      // Three are done: each later one takes 60, and the preparation of 240 is spread over 6 → 100.
+      // Time used ÷ tiles done would give 140, above the limit of 120.
       expect(stats(rendered: 3, ms: 420, firstMs: 300).estimatedMsPerTile(6), closeTo(100, 0.01));
-      // 真的贵的文档（准备 700，每个 70）：画完两个时就估得出超过上限
+      // A really expensive document (700 of preparation, 70 per tile): two tiles are enough to
+      // estimate more than the limit.
       expect(stats(rendered: 2, ms: 840, firstMs: 770).estimatedMsPerTile(6), greaterThan(120));
-      // 画完了的一侧：两种算法相同
+      // A finished side: both ways give the same.
       final done = stats(rendered: 6, ms: 600, firstMs: 300);
       expect(done.estimatedMsPerTile(6), closeTo(done.msPerTile!, 0.01));
 
-      // 时间不落在 tile 的边界上（阶段 6 审查的收尾，第 9 项 a）：7 个 tile、准备 230、每个 70，画到第 3 个的
-      // 65 ms 时被打断。正在画的那一个已经花掉的 65 ms 不算进「后面每个的耗时」：实际平均 102.9
-      // （原来估成 158.6，超过 120 的上限，把那一圈关掉）
+      // The time does not fall on the end of a tile: 7 tiles, 230 of preparation, 70 each,
+      // interrupted after 65 ms of the third. Those 65 ms are not part of the time per later tile.
+      // The real mean is 102.9; counting them would give 158.6, above the limit of 120, and switch
+      // the ring off.
       expect(stats(rendered: 2, ms: 435, firstMs: 300, lastMs: 370).estimatedMsPerTile(7), closeTo(720 / 7, 0.01));
-      // 正在画的那一个已经比别的慢得多：按它已经花掉的算
+      // The tile in progress is already much slower than the others: count the time it has used.
       expect(
         stats(rendered: 2, ms: 670, firstMs: 300, lastMs: 370).estimatedMsPerTile(7),
         closeTo((370 + 300 + 4 * 70) / 7, 0.01),
       );
-      // 只画了一部分就正常结束的一侧（其余的在缓存里）：没有「正在画的那一个」
+      // A side that ends normally with only some tiles drawn (the others are cached) has no tile in
+      // progress.
       expect(
         stats(rendered: 2, ms: 372, firstMs: 300, lastMs: 370).estimatedMsPerTile(7, interrupted: false),
         closeTo((370 + 5 * 70) / 7, 0.01),
@@ -1282,27 +1344,33 @@ void main() {
       ({double? value, bool counted}) after(double? old, TileBatchStats s, {required bool interrupted, int total = 7}) =>
           ViewportRenderNotifier.ringEstimateAfter(old, s, total, interrupted: interrupted, limit: limit);
 
-      // 便宜的文档：一侧 7 个 tile，准备 230 ms，每个 70 ms（平均 102.9，低于上限 120）
-      // a. 被打断，时间不在 tile 的边界上：推算不超过上限，不算数
+      // A cheap document has 7 tiles per side, 230 ms of preparation and 70 ms per tile (mean
+      // 102.9, below the limit of 120).
+      //
+      // Interrupted in the middle of a tile: the estimate is below the limit, so it does not count.
       final a = after(null, stats(rendered: 2, ms: 435, firstMs: 300, lastMs: 370), interrupted: true);
       expect(a, (value: null, counted: false));
-      // b. 这一侧只剩一个没缓存的 tile：准备 + 一个 tile = 300 ms 不能全算在这一个头上（原来记成 300）
+      // Only one tile of this side is not cached: preparation + one tile = 300 ms must not be
+      // charged to that tile alone.
       final b1 = stats(rendered: 1, ms: 300, firstMs: 300);
       expect(after(null, b1, interrupted: false), (value: null, counted: false));
       expect(after(60, b1, interrupted: false).value, 60, reason: '已有的估计不动');
-      //    剩两个：分得出准备和单个 tile，量到的就是整侧的平均
+      // Two are left: preparation and tile can be told apart, and the measurement is the mean of
+      // the whole side.
       final b2 = after(null, stats(rendered: 2, ms: 372, firstMs: 300, lastMs: 370), interrupted: false);
       expect(b2.counted, isTrue);
       expect(b2.value, closeTo(720 / 7, 0.01));
-      //    缓存不收了、画了两个就停：同上
+      // The cache accepts nothing more, and it stops after two tiles: the same.
       expect(after(null, stats(rendered: 2, ms: 372, firstMs: 300, lastMs: 370), interrupted: false).value, lessThan(limit));
-      // c. 还在准备就被打断：便宜的不算数
+      // Interrupted during the preparation: a cheap one does not count.
       expect(after(null, stats(rendered: 0, ms: 200), interrupted: true), (value: null, counted: false));
-      // d. 全在缓存里的一侧：什么都没量到，估计和「量过没有」都不变
+      // A side entirely in the cache: nothing is measured, and neither the estimate nor "has been
+      // measured" changes.
       expect(after(300, TileBatchStats(), interrupted: false), (value: 300.0, counted: false));
       expect(after(null, TileBatchStats(), interrupted: false), (value: null, counted: false));
 
-      // 贵的文档（准备 300 ms，每个 tile 125 ms）：画完的、被打断的、光是准备就很久的，都量得出超过上限
+      // An expensive document (300 ms of preparation, 125 ms per tile) is found to exceed the limit
+      // when finished, when interrupted, and when the preparation alone takes long.
       final full = after(null, stats(rendered: 7, ms: 1175, firstMs: 425), interrupted: false);
       expect(full.counted, isTrue);
       expect(full.value, greaterThan(limit));
@@ -1312,7 +1380,8 @@ void main() {
       final prep = after(null, stats(rendered: 0, ms: 2000), interrupted: true);
       expect(prep.counted, isTrue, reason: '准备 2 s 摊到 7 个 tile 上已经超过上限：在准备阶段被打断也要记');
       expect(prep.value, closeTo(2000 / 7, 0.01));
-      // 被打断的贵的一侧不会被之前便宜的估计冲淡；量得准的便宜的一侧与旧的各占一半
+      // An expensive side that was interrupted is not diluted by an earlier cheap estimate. A
+      // reliable cheap side and the old value count half each.
       expect(after(60, stats(rendered: 2, ms: 600, firstMs: 425, lastMs: 550), interrupted: true).value, greaterThan(limit));
       expect(
         after(300, stats(rendered: 7, ms: 720, firstMs: 300), interrupted: false).value,
@@ -1326,7 +1395,7 @@ void main() {
       final h = await harness();
       final n = h.notifier;
       int rings() => n.debugTileCosts.where((c) => c.from == 'ring').length;
-      // 上限设成 0：第一侧量到的耗时就超过它，剩下的几侧不画
+      // With a limit of 0, the first side exceeds it and the others are not drawn.
       ViewportRenderNotifier.prefetchMaxTileMs = 0;
       h.setDoc(doc);
       final z0 = zoomFor(h, doc, 0);
@@ -1334,8 +1403,9 @@ void main() {
       await h.quiet(what: '放大');
       expect(rings(), 1);
       expect(n.debugRingSkipped, isTrue);
-      // 到了重新量的时候，视口几乎没动：排在最前的还是刚才画过的那一侧，全在缓存里。原来探测的机会被它用掉
-      // （什么都量不到，「上一次量的时刻」也不刷新）：那一圈一直关着
+      // It is time to measure again, with the viewport nearly unchanged: the first side is the one
+      // just drawn, entirely in the cache. If it used up the attempt, nothing would be measured,
+      // the time of the last measurement would not change, and the ring would stay off.
       ViewportRenderNotifier.ringProbeInterval = Duration.zero;
       h.view(z0, const Offset(0.4004, 0.5));
       await h.quiet(what: '重新量');
@@ -1344,10 +1414,11 @@ void main() {
     });
 
     test('在准备阶段（规范层的区域）就被取消的一批：用掉的时间照样留下', () async {
-      // 一批的准备（规划、规范层的区域、修饰层的补丁、合用的覆盖率）原来在计时之外：在这一段被取消的批什么都
-      // 不留，很贵的文档里每一侧都在准备阶段被打断时，预加载永远量不到它有多贵（第 9 项 c）
+      // The preparation of a batch covers the plan, the region of the canonical layer, retouch
+      // patches and shared coverage. If a batch canceled in this part recorded nothing, preloading
+      // could never learn how expensive a document is whose every side is interrupted there.
       final h = await harness();
-      final d = sampleDocs(_w, _h)['retouch']!; // 有几笔修饰：准备里有检查点
+      final d = sampleDocs(_w, _h)['retouch']!; // has some retouch strokes, so the preparation has checkpoints
       final cache = TileCache(availableMemory: () => null);
       addTearDown(cache.clear);
       final ex = DocRenderExecutor(h.shaders, cache: cache);
@@ -1362,7 +1433,7 @@ void main() {
             source: CanonicalSource(h.image, d.source),
             outputLod: 0,
             prefetch: true,
-            // 第二个检查点上取消：还在准备
+            // Cancel at the second checkpoint, during the preparation.
             isCancelled: () => ++asked >= 2,
           ),
           layer.tiles,
@@ -1389,7 +1460,8 @@ void main() {
 
       ViewportRenderNotifier.debugPrefetch = false;
       addTearDown(() => ViewportRenderNotifier.debugPrefetch = true);
-      // 平移到没有预加载过的地方（补画的批）：记下来，但不进估计
+      // Pan to an area that was not preloaded (a batch that adds tiles): recorded, but not part of
+      // the estimate.
       final before = n.prefetchTileMs;
       var count = n.debugTileCosts.length;
       h.view(z0, const Offset(0.75, 0.75));
@@ -1397,7 +1469,8 @@ void main() {
       expect(n.debugTileCosts.length, greaterThan(count));
       expect(n.debugTileCosts.last.from, 'fill');
       expect(n.prefetchTileMs, before, reason: '补画的批不进预加载的估计');
-      // 改一次曝光（替换画面上的 tile）、拖动途中的批：不记
+      // A change of the exposure (replaces the tiles on screen) and batches of a drag are not
+      // recorded.
       count = n.debugTileCosts.length;
       h.setDoc(exposed(doc, 0.3));
       await h.quiet(what: '改曝光');
@@ -1415,7 +1488,7 @@ void main() {
       final cache = h.container.read(renderCacheProvider);
       final n = h.notifier;
       int rings() => n.debugTileCosts.where((c) => c.from == 'ring').length;
-      // 上限设成 0：第一侧量到的耗时就超过它
+      // With a limit of 0, the first side exceeds it.
       ViewportRenderNotifier.prefetchMaxTileMs = 0;
       h.setDoc(doc);
       final z0 = zoomFor(h, doc, 0);
@@ -1431,14 +1504,15 @@ void main() {
       expect(n.debugPrefetched, strips.first.length);
       expect(n.debugRingSkipped, isTrue, reason: '太贵：剩下的几侧不画');
 
-      // 平移（之后又空闲）：已经知道太贵，一侧也不画
+      // Pan and wait until idle: known to be too expensive, so no side is drawn.
       h.view(z0, const Offset(0.6, 0.5));
       await h.quiet(what: '平移');
       expect(rings(), 1);
       expect(n.debugPrefetched, 0);
       expect(n.debugRingSkipped, isTrue);
 
-      // 到了重新量的时候：再画一侧（仍然太贵，剩下的不画）
+      // Time to measure again: draws one more side, which is still too expensive, and leaves out
+      // the others.
       ViewportRenderNotifier.ringProbeInterval = Duration.zero;
       h.view(z0, const Offset(0.5, 0.6));
       await h.quiet(what: '重新量');
@@ -1446,7 +1520,7 @@ void main() {
       expect(n.debugRingSkipped, isTrue);
       ViewportRenderNotifier.ringProbeInterval = probeDefault;
 
-      // 上限放开，平移：画一整圈
+      // Lift the limit and pan: draws the whole ring.
       ViewportRenderNotifier.prefetchMaxTileMs = double.infinity;
       h.view(z0, const Offset(0.4, 0.4));
       await h.quiet(what: '放开上限');
@@ -1460,7 +1534,7 @@ void main() {
   group('⑧ 整层放不进一张纹理', () {
     for (final wide in [false, true]) {
       test(wide ? '宽照片' : '普通照片', () async {
-        // 源图的区域按 512 对齐：两格放得下，整层放不下
+        // Source regions are aligned to 512: two cells fit in a texture, the whole level does not.
         const w = 1100, h = 160;
         TileLayer.debugTileEdge = 256;
         TileLayer.debugSingleTileMaxEdge = 512;

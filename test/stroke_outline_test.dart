@@ -1,5 +1,7 @@
-// 选中的笔画的轮廓（StrokeOutlinePainter）：贴着笔的外沿，里面白、外面黑，线宽在屏幕上固定，笔里面是空的。
-// 形状和渲染出来的这一笔（硬度 1，覆盖率过半的地方）逐处比
+// Outline of the selected stroke (StrokeOutlinePainter): along the outer edge of the stroke, white
+// inside and black outside, with a fixed width on screen and nothing inside the stroke. Its shape
+// is compared everywhere with the rendered stroke (hardness 1, where the coverage is above one
+// half).
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
@@ -18,7 +20,7 @@ import 'helpers/render_helpers.dart';
 const _w = 480, _h = 320;
 const _source = SourceInfo(_w, _h);
 
-/// 一张 RGBA 图
+/// An RGBA image.
 class _Pixels {
   final Uint8List px;
   final int w, h;
@@ -35,8 +37,8 @@ class _Pixels {
   }
 }
 
-/// 轮廓画在显示大小是输出 [zoom] 分之一的画布上，再放大 [zoom] 倍：一个像素就是屏幕上的一个逻辑像素。
-/// [margin]：四边多留这么宽
+/// Draws the outline on a canvas whose display size is 1/[zoom] of the output and scales it up by
+/// [zoom], so that one pixel is one logical pixel on screen. [margin] is added on all four sides.
 Future<_Pixels> _outline(Stroke s, GeometryChain chain, {double zoom = 1, int margin = 0}) {
   final out = chain.outputSize, rec = ui.PictureRecorder();
   final canvas = ui.Canvas(rec)
@@ -69,13 +71,13 @@ Stroke _stroke(
   ),
 );
 
-/// 自己和自己交叉的一笔（横着的 8 字）
+/// A stroke that crosses itself (a horizontal figure eight).
 List<Vec2> _loop({double cx = 240, double cy = 160, double rx = 130, double ry = 80, int n = 160}) => [
   for (var i = 0; i < n; i++)
     Vec2(cx + rx * math.sin(i * 2.2 * math.pi / n), cy + ry * math.sin(i * 4.4 * math.pi / n)),
 ];
 
-/// 带尖角的折线，点很稀
+/// A polyline with sharp corners and few points.
 const _zigzag = [Vec2(60, 60), Vec2(400, 90), Vec2(90, 150), Vec2(420, 260), Vec2(60, 270)];
 
 const _pen = PressureMapping(size: true, minSize: 0.1);
@@ -92,7 +94,7 @@ void main() {
     final chain = GeometryChain.of(_source, GeometryParams.identity);
     for (final zoom in [0.5, 1.0, 4.0]) {
       final p = await _outline(s, chain, zoom: zoom);
-      // 上沿在 y = 140、下沿在 y = 180
+      // The top edge is at y = 140, the bottom edge at y = 180.
       for (final (edge, out) in [(140, -1), (180, 1)]) {
         double sum(bool Function(int x, int y) where, int Function(int x, int y) of) {
           var t = 0.0;
@@ -156,7 +158,8 @@ void main() {
     late StrokeRasterizer raster;
     setUpAll(() async => raster = StrokeRasterizer(await loadShaderRegistry()));
 
-    /// 渲染出来的这一笔按几何换到输出：(x, y) 那里盖没盖住，在照片外面时为 null
+    /// The rendered stroke mapped to the output by the geometry: whether (x, y) is covered, or null
+    /// outside the photo.
     final canonical = <Stroke, _Pixels>{};
     Future<bool? Function(double x, double y)> rendered(Stroke s, GeometryChain chain) async {
       const k = 4;
@@ -180,7 +183,7 @@ void main() {
         orient: OrientGeometry(quarterTurns: 1, straighten: 5, flipH: true),
         crop: CropBox(x: 0.1, y: 0.05, width: 0.8, height: 0.9),
       ),
-      // 顶上一条在地平线外面
+      // A strip at the top is beyond the horizon.
       '有一截没有像的透视': const GeometryParams(
         perspective: PerspectiveGeometry([Vec2(0.4, 0.3), Vec2(0.6, 0.3), Vec2(1, 1), Vec2(0, 1)]),
       ),
@@ -213,12 +216,12 @@ void main() {
           final w = p.w, h = p.h;
           final ring = [for (var i = 0; i < w * h; i++) p.px[i * 4 + 3] > 64];
           final center = [for (var i = 0; i < w * h; i++) covered(i % w + 0.5, i ~/ w + 0.5)];
-          // 一个像素里取 9 处：有没有盖住的、没盖住的、照片外面的
+          // Take 9 positions in a pixel: some covered, some not, some outside the photo.
           final parts = <int, Set<bool?>>{};
           Set<bool?> inside(int i) => parts[i] ??= {
             for (var j = 0; j < 9; j++) covered(i % w + (j % 3 + 0.5) / 3, i ~/ w + (j ~/ 3 + 0.5) / 3),
           };
-          // 离 (x, y) 不超过 [r] 的像素里有没有
+          // Whether [test] holds for a pixel within [r] of (x, y).
           bool near(int x, int y, double r, bool Function(int i) test) {
             for (var dy = -r.ceil(); dy <= r.ceil(); dy++) {
               for (var dx = -r.ceil(); dx <= r.ceil(); dx++) {

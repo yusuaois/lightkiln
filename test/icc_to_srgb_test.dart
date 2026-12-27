@@ -1,4 +1,5 @@
-// 照片自带的颜色配置：从四种格式里读出来、换算成 sRGB 的数、认不出的和写坏的都当没有
+// Embedded color profiles: read from four file formats, converted to sRGB values, and treated as
+// absent when unknown or damaged.
 
 import 'dart:convert';
 import 'dart:io';
@@ -15,7 +16,7 @@ const _colors = [
   [250, 240, 235],
 ];
 
-/// 只有配置的 JPEG
+/// A JPEG with nothing but the profile.
 Uint8List _file(Uint8List icc) => Uint8List.fromList([0xFF, 0xD8, ...app2(icc), 0xFF, 0xDA, 0, 2]);
 
 List<List<int>> _convert(Uint8List icc, List<List<int>> colors) {
@@ -35,7 +36,7 @@ void _near(List<List<int>> actual, List<List<int>> expected) {
 }
 
 void main() {
-  // 应当的数是 lcms2 算的（相对比色，没有黑点补偿）
+  // Expected values computed with lcms2 (relative colorimetric, no black point compensation).
   test('Display P3、Adobe RGB、ProPhoto RGB 换算成 sRGB', () {
     _near(_convert(p3, _colors), const [
       [61, 162, 105], [213, 115, 42], [255, 0, 0], [0, 255, 0], [27, 40, 208], [128, 128, 128], [13, 8, 21], //
@@ -95,7 +96,7 @@ void main() {
       _near(_convert(icc(p3Primaries, curve), _colors), plain);
     }
 
-    // 没有曲线就是线性光
+    // Without a curve the values are linear light.
     final linear = [...'curv'.codeUnits, ...List.filled(8, 0)];
     expect(
       _convert(icc(srgbPrimaries, linear), [
@@ -108,7 +109,7 @@ void main() {
   });
 
   test('para 的偏移：低处是一条直线或者一个常数', () {
-    // (x)² + 0.25 从 0.5 起，下面是 0.25
+    // x² + 0.25 from 0.5 on, 0.25 below.
     final out = _convert(icc(srgbPrimaries, para(2, [2, 1, -0.5, 0.25])), [
       [0, 0, 0],
       [127, 127, 127],
@@ -125,7 +126,7 @@ void main() {
     final opaque = _convert(p3, [
       [90, 160, 110],
     ]).single;
-    // (90, 160, 110) 不透明度 153 / 255：预乘之后是 × 0.6
+    // (90, 160, 110) with alpha 153 / 255: premultiplied, that is × 0.6.
     final half = _convert(p3, [
       [54, 96, 66, 153],
     ]).single;
@@ -153,7 +154,7 @@ void main() {
         expect(IccToSrgb.of(_file(icc(srgbPrimaries, curve))), isNull);
       }
       expect(IccToSrgb.of(_file(icc(const [], srgbCurve, space: 'GRAY'))), isNull);
-      // 曲线差一点、原色差一点就要换算
+      // A slightly different curve or primary does need a conversion.
       expect(IccToSrgb.of(_file(icc(srgbPrimaries, gamma(2.2)))), isNotNull);
       const mix = [0, 0, 0, 0.005, 0.005, 0.005, -0.005, -0.005, -0.005];
       final shifted = [for (var i = 0; i < 9; i++) srgbPrimaries[i] + mix[i] * srgbPrimaries[i % 3]];

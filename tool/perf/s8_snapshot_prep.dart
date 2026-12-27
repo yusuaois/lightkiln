@@ -1,9 +1,16 @@
-// 快照子文档冷算一遍（`"snapshotPrep": true` 时代替原来的场景）：当前文档清晰地显示着、缓存是热的时候，用视口的
-// 执行器和缓存把快照子文档（synthetic_doc.dart 的 snapshotSubDocument）在可见区域上渲染一遍——适应窗口是基层的
-// render()，1:1 是可见的 tile（renderTiles，整批一起交）。每次记到 GPU 做完的时间（最后读回一个像素）、缓存里按
-// 种类多出来的条目和字节、开始时已在缓存里的条目被挤掉多少。快照 a / b / c 各 3 次，每次之前等视口和调度器都空闲。
-// `"snapshotPrepCold": "0,500"`（默认）：这些 N 上另用一个新的执行器和空的缓存把当前文档、快照 a / b 的子文档在
-// 同一个视图、同一组 tile 上各冷算 3 次（量完清空），作对照。
+// Cold render of the snapshot child document (`"snapshotPrep": true`, instead of the usual
+// scenarios).
+//
+// The current document is shown sharp and the cache is warm. With the executor and cache of the
+// viewport it renders the snapshot child document (`snapshotSubDocument` of synthetic_doc.dart) in
+// the visible area: in fit view `render()` of the base, at 1:1 the visible tiles in one batch
+// (`renderTiles`). Each render records the time until the GPU is done (a pixel is read back), the
+// entries and bytes added by kind, and how many of the earlier entries are evicted. Snapshots a / b
+// / c run 3 times each, always from an idle viewport and scheduler.
+//
+// `"snapshotPrepCold": "0,500"` (default): for these N it also computes the current document and
+// the child documents of snapshots a / b cold 3 times each, in the same view and tiles, with a new
+// executor and an empty cache, for comparison.
 part of 's8_perf_main.dart';
 
 final bool _snapshotPrep = (_cfg['snapshotPrep'] as bool?) ?? false;
@@ -12,7 +19,7 @@ final Set<String> _snapshotPrepCold = ((_cfg['snapshotPrepCold'] as String?) ?? 
     .where((e) => e.isNotEmpty)
     .toSet();
 
-/// 缓存里现在的条目：缓存自己的图（按对象认）→ 种类、名义字节数
+/// Current entries of the cache: image of the cache (by identity) → kind and nominal bytes.
 Map<ui.Image, (CacheKind, int)> _cacheEntries(TileCache cache) {
   final m = Map<ui.Image, (CacheKind, int)>.identity();
   // ignore: invalid_use_of_visible_for_testing_member
@@ -39,7 +46,8 @@ Map<String, int> _countDelta(Map<CacheKind, int> now, Map<CacheKind, int> before
     if ((now[k] ?? 0) != (before[k] ?? 0)) k.name: (now[k] ?? 0) - (before[k] ?? 0),
 };
 
-/// 读回 [image] 左上角一个像素：Impeller 上 toImage 提交完就返回，读回才等到 GPU 做完
+/// Reads back the top left pixel of [image]. On Impeller toImage returns on submission, and only a
+/// readback waits for the GPU.
 Future<void> _readOnePixel(ui.Image image) async {
   final rec = ui.PictureRecorder();
   ui.Canvas(rec).drawImageRect(image, const Rect.fromLTWH(0, 0, 1, 1), const Rect.fromLTWH(0, 0, 1, 1), Paint());
@@ -53,7 +61,8 @@ Future<void> _readOnePixel(ui.Image image) async {
   }
 }
 
-/// 视口和调度器都没有在做的事；最多等 [timeoutMs]。返回等了多久（ms），没等到为 null
+/// Waits at most [timeoutMs] until viewport and scheduler are idle. Returns the wait in ms, or null
+/// on timeout.
 Future<int?> _waitRenderIdle({int timeoutMs = 30000}) {
   final vpn = c.read(viewportRenderProvider.notifier);
   final sched = c.read(renderSchedulerProvider);
@@ -61,7 +70,8 @@ Future<int?> _waitRenderIdle({int timeoutMs = 30000}) {
   return waitFor(() => vpn.debugIdle && sched.debugActiveTasks == 0, timeoutMs: timeoutMs);
 }
 
-/// 用 [ex] 把 [doc] 在输出层 [lod] 上渲染一遍：[tiles] 为 null 时是整层，否则是这些 tile
+/// Renders [doc] with [ex] at output layer [lod], as a whole layer when [tiles] is null, otherwise
+/// these tiles.
 Future<Map<String, Object?>> _renderOnce(
   DocRenderExecutor ex,
   EditDocument doc,
@@ -124,13 +134,15 @@ Future<void> runSnapshotPrep(String label) async {
   final (tc, vp) = viewer;
   final vpn = c.read(viewportRenderProvider.notifier);
   final cache = c.read(renderCacheProvider);
-  // 快照的渲染放进缓存的条目：之后的视图里不算作当前文档的
+  // Entries that rendering a snapshot puts into the cache; later views do not count them as those
+  // of the current document.
   final ours = Set<ui.Image>.identity();
   for (final (vi, view) in [(0, 'fit'), (1, '1to1')]) {
     final tv = _now();
     tc.value = view == 'fit' ? Matrix4.identity() : _zoomAbout(vp, _oneToOne());
     await frames(2);
-    // 适应窗口时没有 tile（基层就是画面）；1:1 时等可见的 tile 都是当前内容
+    // Fit view has no tiles, as the base is the picture; at 1:1 wait until all visible tiles are up
+    // to date.
     final sharp = await waitFor(
       view == 'fit' ? () => c.read(viewportRenderProvider).tiles.isEmpty : _hiResReady,
       timeoutMs: 120000,
@@ -253,7 +265,8 @@ Future<void> runSnapshotPrep(String label) async {
       }
     }
     if (!_snapshotPrepCold.contains(label)) continue;
-    // 对照：新的执行器、空的缓存（同样的预算），当前文档和快照 a / b 的子文档各冷算 3 次
+    // For comparison: a new executor and an empty cache of the same budget; the current document
+    // and the child documents of snapshots a / b run cold 3 times each.
     for (final what in ['cur', 'a', 'b']) {
       for (var r = 0; r < 3; r++) {
         final d = switch (what) {

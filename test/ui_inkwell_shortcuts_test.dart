@@ -1,4 +1,5 @@
-// Windows 上用鼠标点过面板里的控件之后，主界面的快捷键（↓ / ↑ 换图、数字键评分、`\` 对比）照旧到 DevelopScreen 那一层
+// On Windows, after a click on a control in a panel, the shortcuts of the main screen (↓ / ↑ to
+// change photos, digits for the rating, `\` to compare) still reach DevelopScreen.
 import 'package:e4pix/core/keybindings/app_action.dart';
 import 'package:e4pix/core/keybindings/keybinding_service.dart';
 import 'package:e4pix/core/theme/app_theme.dart';
@@ -21,7 +22,7 @@ void main() {
         body: Focus(
           focusNode: screenNode,
           autofocus: true,
-          // 和 DevelopScreen 一样：Scaffold 外面一层 Focus 处理快捷键
+          // Like DevelopScreen: a Focus outside the Scaffold handles the shortcuts.
           onKeyEvent: (node, e) {
             final a = keys.actionFor(e.logicalKey);
             if (a == null) return KeyEventResult.ignored;

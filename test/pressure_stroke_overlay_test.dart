@@ -1,15 +1,22 @@
-// 压感的选项怎样进到一笔里（局部调整的 overlay、修饰工具的 overlay；预览区换成只记调用的替身）。
-//   ① 笔落下的一笔写落笔时的选项（大小、流量、曲线、两个最小值），涂抹中交给预览区的每个版本带着同一份映射；
-//      手指、鼠标的笔画是 none、点里的压力是 1；
-//   ② 两个开关都关：笔的笔画也是 none（点里照样是原始压力）；
-//   ③ 改了选项之后新画的一笔用新的，已经画的那一笔不变；
-//   ④ Windows 上笔落下那个事件的压力不可信：第一个点用第一个 move 的压力，落下时不交点，交出去的各个版本是提交的
-//      那一笔的前缀；点一下、没有 move：提交一个点、压力 1；
-//   ⑤ 修饰工具：仿制大小、流量都用；污点修复只用大小；Windows 上笔点一下同样提交一个点；
-//   ⑥ 修复和污点修复一样只用大小：笔落下的修复笔画、涂抹中交给预览区的每个版本都不带流量；只开着流量时是 none；
-//   ⑦ 恢复历史画面的画笔与局部画笔一样：大小、流量都用，新建的那一笔也带着；手指、鼠标的是 none、压力 1。
+// How the pressure options get into a stroke (overlays of local adjustments and of the retouch
+// tools, with a stand-in for the preview area that only records calls).
 //
-// 显示坐标 × 2 = C 坐标（没有几何）。
+// - A pen stroke records the options at the pointer down (size, flow, curve, both minima), and
+//   every version sent to the preview area while painting has the same mapping. Finger and mouse
+//   strokes have none, with a pressure of 1 in the points.
+// - With both switches off, pen strokes have none too, but the points keep the raw pressure.
+// - After a change of the options new strokes use the new ones, and existing strokes are unchanged.
+// - On Windows the pressure of the pen-down event is unreliable. The first point takes the pressure
+//   of the first move, no point is sent at the down event, and every version sent is a prefix of
+//   the committed stroke. A tap without a move commits one point with pressure 1.
+// - Retouch tools: clone uses size and flow, spot heal only the size. On Windows a pen tap also
+//   commits one point.
+// - Heal uses only the size, like spot heal: neither the stroke nor any version sent while painting
+//   has flow. With only flow on it has none.
+// - The brush of a history restore works like the local brush: it uses size and flow, also in the
+//   first stroke that creates the item. Finger and mouse strokes have none and pressure 1.
+//
+// Display coordinates × 2 = C coordinates (no geometry).
 
 import 'dart:io';
 
@@ -117,7 +124,8 @@ void main() {
   List<Stroke> strokes() =>
       c.read(documentProvider).doc!.localById(_localId)!.components.whereType<BrushComponent>().expand((b) => b.strokes).toList();
 
-  /// 一笔：落下（压力 [downPressure]），每个 [pressures] 一个 move（各移 12 px），抬起。带压力的事件直接派发
+  /// A stroke: down (with [downPressure]), one move of 12 px per item of [pressures], up. Events
+  /// with pressure are dispatched directly.
   Future<void> stroke(
     WidgetTester tester, {
     required int pointer,
@@ -173,7 +181,7 @@ void main() {
       expect(u.id, pen.id);
     }
     expect(live.committed!.pressure, bothMap);
-    // 局部画笔界面上的流量照旧是每笔的上限
+    // The flow in the local brush panel is still the upper limit of each stroke.
     expect((pen.flow, pen.opacity), (1.0, c.read(brushSettingsProvider).flow));
 
     await stroke(tester, pointer: 4, kind: PointerDeviceKind.touch, at: const Offset(100, 60));
@@ -223,7 +231,7 @@ void main() {
       await tester.pumpWidget(_host(c, const LocalMaskOverlay(imageDisplaySize: _size)));
       await tester.pump();
 
-      // 落下的压力 0.9 是假的（引擎给的是旋转角）
+      // The down pressure of 0.9 is wrong: the engine reports the rotation.
       await stroke(tester, pointer: 3, downPressure: 0.9, pressures: const [0.3, 0.5, 0.7]);
       final s = strokes().single;
       expect(s.points.pressure, [77, 77, 128, 179]);
@@ -238,7 +246,7 @@ void main() {
       }
       expect(vp.log.where((e) => e != 'arm' && e != 'arm:null'), ['start', 'update', 'update', 'update', 'commit']);
 
-      // 点一下
+      // A tap.
       vp.log.clear();
       await stroke(tester, pointer: 4, downPressure: 0.9, pressures: const [], at: const Offset(200, 60));
       final dot = strokes().last;
@@ -249,7 +257,7 @@ void main() {
       expect(vp.log.where((e) => e != 'arm' && e != 'arm:null'), ['start', 'update', 'commit']);
       expect(vp.strokes.last.updates.single.points.length, 1);
 
-      // 手指、鼠标在 Windows 上照旧：落下就是第一个点
+      // Fingers and the mouse on Windows: the first point is at the down event, as elsewhere.
       await stroke(tester, pointer: 5, kind: PointerDeviceKind.mouse, pressures: const [0.3, 0.3], at: const Offset(100, 240));
       expect(strokes().last.points.length, 3);
       expect(vp.strokes.last.updates.map((u) => u.points.length), [1, 2, 3]);
@@ -291,7 +299,7 @@ void main() {
     expect(spot.toolId, 'spotHeal');
     expect(spot.stroke.pressure, const PressureMapping(size: true, curve: 'gamma:0.5', minSize: 0.2));
 
-    // 手指画的修饰笔画不写选项
+    // Retouch strokes painted with a finger record no options.
     tool.value = RetouchToolKind.clone;
     await tester.pump();
     await tester.pump();

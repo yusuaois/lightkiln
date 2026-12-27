@@ -1,11 +1,13 @@
-// 锐化 / 降噪的核与参数（lib/render/graph/v2/detail_kernels.dart，shader 审计 Q7 / Q8，阶段 6 子步骤 e）。纯 Dart。
-//
-// - 离散高斯：归一化、方差 = σ²、σ → 0 时退化成 [σ²/2, 1 − σ², σ²/2]；
-// - 锐化核的频率响应单调（没有旁瓣）：USM 的增益 1 + A·(1 − H(ω)) 随频率单调不减。旧核（3×3 的 [1, 2, 1] / 4 按半径 r 拉开）
-//   的响应是 H(ω) = (1 + cos rω) / 2，r > 1 时在 ω = π / r 处为 0、之后又回升到 1（r = 2.6 时 0.19 周 / 像素处增益 1 + A，
-//   0.38 周 / 像素处回到 1），这就是审计说的旁瓣：纹理上出现双边 / 摩尔纹；
-// - 粗 LOD 上降噪核的 σ 按白噪声的方差对齐（lodMatchedSigma）；
-// - 降噪的低分辨率因子、halo。
+// Kernels and parameters of sharpen and denoise (lib/render/graph/v2/detail_kernels.dart), in pure
+// Dart.
+// - Discrete Gaussian: normalized, variance = σ², tends to [σ²/2, 1 − σ², σ²/2] for σ → 0.
+// - The frequency response of the sharpen kernel is monotonic, without side lobes: the USM gain 1 +
+//   A·(1 − H(ω)) never decreases with frequency. A 3×3 [1, 2, 1] / 4 kernel spread by the radius r
+//   has H(ω) = (1 + cos rω) / 2, which for r > 1 reaches 0 at ω = π / r and rises again. Such a
+//   side lobe causes double edges and moiré on textures.
+// - On coarse LODs the σ of the denoise kernel is matched by white-noise variance
+//   (lodMatchedSigma).
+// - Low-resolution factor and halo of denoise.
 
 import 'dart:math' as math;
 
@@ -98,7 +100,7 @@ void main() {
       for (final s in [0.8, 1.5, 2.0, 3.0]) {
         for (final n in [2, 4, 8]) {
           final sk = lodMatchedSigma(s, n.toDouble());
-          // 细层：离散高斯 ⊛ n 点盒子
+          // Finer level: discrete Gaussian ⊛ n-point box.
           final g = fullKernel(discreteGaussianHalf(s, (4 * s).ceil() + 1));
           final h = List<double>.filled(g.length + n - 1, 0);
           for (var i = 0; i < g.length; i++) {
@@ -108,7 +110,8 @@ void main() {
           }
           final coarse = sumSq(fullKernel(discreteGaussianHalf(sk, (4 * sk).ceil() + 1))) / n;
           expect(coarse, closeTo(sumSq(h), 1e-6), reason: 'σ = $s，缩小 $n 倍');
-          // 比直接除以 n 宽（盒式缩小把细层的高频噪声折叠进来）
+          // Wider than dividing by n, because box downsampling folds high-frequency noise of the
+          // finer level into the result.
           expect(sk, greaterThan(s / n));
         }
       }
@@ -118,10 +121,10 @@ void main() {
     test('低分辨率因子：k ≤ 2 时一个低分辨率像素都是 L0 的 4×4', () {
       const n = DocDenoiseNode(luma: 0.5, color: 0.5);
       expect([for (final l in [1.0, 2.0, 4.0, 8.0, 16.0]) DenoisePlan.of(n, l).factor], [4, 2, 1, 1, 1]);
-      // 规范层的尺寸取整带来的非 2 的幂
+      // Factors that are not a power of 2 come from rounding the size of the canonical layer.
       expect(DenoisePlan.of(n, 6024 / 3013).factor, 2);
       expect(DenoisePlan.of(n, 6025 / 6024).factor, 4);
-      // k ≤ 2 时颜色核相同
+      // The chroma kernel is the same for k ≤ 2.
       final k0 = DenoisePlan.of(n, 1), k1 = DenoisePlan.of(n, 2), k2 = DenoisePlan.of(n, 4);
       expect(k1.chromaKernel, k0.chromaKernel);
       expect(k2.chromaKernel, k0.chromaKernel);

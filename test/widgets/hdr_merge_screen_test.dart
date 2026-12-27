@@ -1,4 +1,5 @@
-// 多选几张做 HDR 合成：存好的加进列表；做不了时说明原因，不留文件
+// HDR merge of a multi-selection: the saved result is added to the list; when it cannot be done, it
+// gives the reason and leaves no file.
 import 'dart:io';
 
 import 'package:e4pix/core/geometry/source_info.dart';
@@ -13,8 +14,9 @@ import '../helpers/develop_harness.dart';
 import '../helpers/hdr_scenes.dart';
 
 void main() {
-  /// 选中 [paths] 点「合成 HDR」，等到提示 [notice] 出来；null 是没有提示，对话框收起就算完。[answer]：中间会问要不要
-  /// 继续，点写着它的那个按钮。[probe]：不解码就知道的尺寸
+  /// Selects [paths], taps the merge button and waits for the message [notice]. Null means no
+  /// message, and the dialog closing ends it. [answer]: it asks whether to continue, and the button
+  /// with this text is tapped. [probe]: the size known without decoding.
   Future<void> merge(
     WidgetTester tester,
     DevelopHarness h,
@@ -27,7 +29,7 @@ void main() {
     selection.toggleMode();
     selection.selectAll(paths);
     await h.settle();
-    // 开着的那张按替身的尺寸记过：忘掉
+    // The open photo was recorded with the size of the fake, so forget it.
     SourceProbe.debugClear();
     SourceProbe.debugOverride = (path) async => probe?.call(path);
     await tester.tap(find.byIcon(Icons.hdr_on));
@@ -47,7 +49,7 @@ void main() {
     const w = 160, h0 = 120;
     final h = await DevelopHarness.pump(tester);
     final dir = p.dirname(h.a);
-    // 另一个地方拍的
+    // Taken at another place.
     final stranger = texture(w, h0, toScene: translation(5000, 9000), gain: 0.45);
     for (final (name, second, answer) in [
       ('x', texture(w, h0, gain: 0.45), null),
@@ -65,7 +67,7 @@ void main() {
       final stopped = answer == 'cancel';
       await merge(tester, h, paths, stopped ? null : 'hdrMergeComplete', answer: answer);
       if (!stopped) await h.until(() => listed(h).contains('${name}_HDR.png'));
-      // 合好了自己退出多选；没合的还选着那几张
+      // A finished merge leaves multi-select. Without one, the photos stay selected.
       final selection = h.c.read(exportSelectionNotifierProvider);
       expect(selection.multiSelectMode, stopped);
       expect(selection.selectedPaths, stopped ? paths.toSet() : isEmpty);

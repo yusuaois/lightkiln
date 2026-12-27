@@ -1,29 +1,21 @@
-// 架构测试（第一版，阶段 3）：扫描 lib/ 的源码，在几何模块（lib/core/geometry/）之外
-// 禁止手写坐标换算。见 docs 草稿 §3.1.3「禁止的写法」。
+// Scans the source of lib/ and the shaders for patterns that are not allowed:
 //
-// 1. 像素中心只在 RasterFrame / pixelCenter 里写：其他地方不允许出现「± 0.5」的算式；
-// 2. 不允许用 canvas.rotate / Matrix4.rotateZ 旋转图像内容（Canvas 矩阵从 GeometryChain 取）；
-// 3. 旧的换算函数（CropParams.inverseMap / outputToSourceNorm / forwardToOutputNorm、
-//    screenToSourceNorm、canvasApplyCrop、drawSourceImageCropped）随旧管线删除（5c 收尾），
-//    lib/ 里不允许再出现；单应求解只在几何模块。
-// 4. 渲染图（阶段 4）：shader 只从 ShaderRegistry 取，develop uniform 只在一处写；
-//    pubspec.yaml 的 `flutter: shaders:` 与 ShaderId.all 一一对应；每个 shader 声明的 float
-//    uniform 个数与 .frag 一致（引擎的 uniform 缓冲不清零，注册表按这个数整块写 0，见 S1）。
+// 1. Pixel centers and coordinate conversions are written only in the geometry module
+//    (lib/core/geometry/): no `± 0.5` arithmetic, no canvas.rotate / Matrix4.rotateZ on image
+//    content, no homography solver and none of the removed conversion functions elsewhere.
+// 2. Shaders come only from ShaderRegistry, and the develop uniforms are written in one place. The
+//    `flutter: shaders:` list in pubspec.yaml matches ShaderId.all, and every shader registers as
+//    many float uniforms as its .frag declares: the engine does not clear the uniform buffer, so
+//    the registry zeroes that many.
+// 3. Every field the document codec writes either changes the content fingerprint or is listed in
+//    renderIrrelevant (see helpers/codec_field_audit.dart).
+// 4. Render nodes sample only with FilterQuality.none or low. The inverse geometry exists only in
+//    geometry_warp.frag. Shaders are bound by name.
+// 5. Render nodes use neither advanced blend modes nor saveLayer, which are slow on Impeller.
+//    Compositing happens in shaders; the canvas uses only Porter-Duff modes.
 //
-// 5. 文档模型 v2（阶段 5a）：编解码器写出的每个字段，要么参与内容指纹，要么列在
-//    renderIrrelevant 里（逐字段改动后比较指纹，见 helpers/codec_field_audit.dart）。
-//
-// 6. 新管线（阶段 5b）：渲染节点只用 FilterQuality.none / low 采样（§3.5.10）；几何逆只在
-//    geometry_warp.frag 里（它的牛顿次数与 Dart 的 kWarpNewtonIterations 相同）；shader 按名字
-//    绑定，shaderUniformNames 与 .frag 的声明逐一对应（develop / denoise / sharpen 从 shader 审计 S3 起
-//    也按名字，表里是全部 shader）。
-//
-// 7. 阶段 6 子步骤 b：渲染节点不用高级混合（lighten / darken / screen / multiply / …）和 saveLayer。
-//    Impeller 上高级混合每次 draw 0.9–3.9 ms、每个 saveLayer 约 6 ms（S10）；需要的合成在 shader
-//    里做，画布上只用 Porter-Duff 混合（srcOver / dstOut / src / plus …）。
-//
-// 现有的例外列在白名单里，按文件记数量：新增文件或数量变多时失败；数量变少时也失败，
-// 提示把白名单收紧（白名单只能逐步变小）。
+// Existing exceptions are listed per file with a count. A new file or a higher count fails, and so
+// does a lower count, so the lists only shrink.
 
 import 'dart:io';
 
@@ -43,128 +35,137 @@ import 'helpers/shader_loop_scan.dart';
 
 const _geometryDir = 'lib/core/geometry/';
 
-/// 「± 0.5」算式：前面是操作数（标识符、右括号、右方括号），后面不是更多数字
+/// `± 0.5` arithmetic: an operand before it (identifier, closing parenthesis or bracket) and no
+/// further digits after it.
 final _halfPixel = RegExp(r'[\w)\]]\s*[+-]\s*0\.5(?![\d])');
 
-/// 旋转图像内容
+/// Rotates image content.
 final _rotate = RegExp(r'\bcanvas\.rotate\(|\.rotateZ\(');
 
-/// 旧换算函数：调用或定义
+/// Calls or definitions of the removed conversion functions.
 final _shimCall = RegExp(
   r'\b(inverseMap|outputToSourceNorm|outputToSourceOffset|forwardToOutputNorm|'
   r'screenToSourceNorm|sourceToScreenNorm|sourceRadiusToScreen|canvasApplyCrop|'
   r'drawSourceImageCropped)\(',
 );
 
-/// 单应求解
+/// Homography solvers.
 final _homography = RegExp(r'\b(solveHomography|computeInverseHomography8x8)\(');
 
-/// 「± 0.5」白名单（阶段 3 时的存量）
+/// Files that may contain `± 0.5`, with the count.
 const _halfPixelAllowed = <String, int>{
-  // SAM 输入缩放、mask 回采样里的像素中心（阶段 5b 改走 samGuide + RasterFrame）
+  // Pixel centers when scaling the SAM input and sampling the mask back.
   'lib/services/local/sam_session.dart': 8,
-  // HDR 合成（与编辑几何无关的独立工具）
+  // HDR merge, which is independent of the edit geometry.
   'lib/services/hdr/hdr_fusion_service.dart': 2,
-  // 直方图柱宽补缝（UI 绘制，不是坐标换算）
+  // Closes the gaps between histogram bars. Drawing, not a coordinate conversion.
   'lib/widgets/develop/histogram_panel.dart': 2,
-  // AI 调色提示词文本里的「+0.5 EV」（字符串，不是代码）
+  // "+0.5 EV" in the text of the prompt.
   'lib/services/ai/ai_color_service.dart': 1,
 };
 
-/// 旋转白名单
+/// Files that may rotate, with the count.
 const _rotateAllowed = <String, int>{
-  // 裁剪旋钮上的角度指示线（UI 图标，不是图像内容）
+  // The angle marks on the crop dial, not image content.
   'lib/widgets/preview/crop_overlay.dart': 1,
 };
 
-/// 旧换算函数只允许出现在定义它们的 shim 文件里（5c 收尾时连同 shim 一起删除，现在一个都不允许）
+/// Files that may contain the removed conversion functions: none.
 const _shimFiles = <String>{};
 
-/// 单应求解只允许在几何模块（旧管线 shader 矩阵的 shim 随旧管线删除）
+/// Files outside the geometry module that may solve a homography: none.
 const _homographyFiles = <String>{};
 
-/// 加载 / 创建 shader：只在注册表里
+/// Loading or creating a shader, allowed only in the registry.
 final _shaderCreation = RegExp(r'\bFragmentProgram\.fromAsset\(|\.fragmentShader\(\)');
 const _shaderCreationFiles = {'lib/render/graph/shader_registry.dart'};
 
-/// develop.frag 的 uniform 只在一处写：定义 `applyDocDevelopUniforms` 的文件和唯一的调用者
-/// （新管线的 develop 节点）。这条规则原来守的是旧管线的 `applyDevelopUniforms`（只许 develop_uniforms
-/// 和旧 develop 节点调用），旧函数在 5c 收尾时删除，规则迁到新函数上（§3.5.18）：白名单里的
-/// doc_executor.dart 是新函数的调用者，对应原来的旧 develop 节点，不是新增的例外
+/// Writes the uniforms of develop.frag. Allowed only in the file that defines
+/// `applyDocDevelopUniforms` and in its one caller, the develop node.
 final _developUniforms = RegExp(r'\bapplyDocDevelopUniforms\(');
 const _developUniformFiles = {
   'lib/render/develop_uniforms.dart',
   'lib/render/graph/v2/doc_executor.dart',
 };
 
-/// 渲染节点的采样档位（§3.5.10）：medium / high 在 Skia 和 Impeller 上语义不同，Impeller 上 high
-/// 让同一次渲染不可重复。Flutter 的 paintImage 不写就是 medium。扫描 lib/render/ 和 lib/retouch/
+/// Filter qualities that render nodes may not use, in lib/render/ and lib/retouch/. Medium and high
+/// mean different things in Skia and Impeller, and high makes a render on Impeller unrepeatable.
+/// Flutter's paintImage defaults to medium.
 final _highFilter = RegExp(r'FilterQuality\.(medium|high)\b|\bpaintImage\(');
 const _filterScanDirs = ['lib/render/', 'lib/retouch/'];
 const _highFilterAllowed = <String, int>{
-  // 导出阶段的水印 / 边框合成：不属于渲染图，在 SR 之后把最终图缩放进边框；背景图和两千像素宽的 Logo 照预览的画法
+  // Watermark and frame of an export: not part of the render graph. Scales the final image into the
+  // frame, and draws the background and the large logo the way the preview does.
   'lib/render/export/watermark_exporter.dart': 3,
 };
 
-/// 高级混合和 saveLayer（阶段 6 子步骤 b，S10）。扫描 lib/render/ 和 lib/retouch/。
-/// 高级混合 = Porter-Duff 之外的混合模式：Impeller 上要先把目标读成纹理，在 shader 里混合
+/// Advanced blend modes (all but Porter-Duff) and saveLayer, in lib/render/ and lib/retouch/. For
+/// an advanced mode Impeller first reads the target back as a texture and blends in a shader.
 final _slowCompositing = RegExp(
   r'\bsaveLayer\(|BlendMode\.(lighten|darken|screen|multiply|overlay|colorDodge|colorBurn|hardLight|'
   r'softLight|difference|exclusion|hue|saturation|color|luminosity)\b',
 );
 const _slowCompositingAllowed = <String, int>{
-  // 导出阶段的水印背景模糊：不属于渲染图，每次导出一次
+  // Blurred watermark background, drawn once per export.
   'lib/render/export/watermark_exporter.dart': 1,
 };
 
-/// 几何逆：只有 geometry_warp.frag 可以有镜头多项式 / 单应逆的 uniform
+/// Uniforms of the inverse geometry (lens polynomial, inverse homography). Only geometry_warp.frag
+/// may have them.
 final _geometryInverseShader = RegExp(r'\b(uK1|uInvHomography|uRowW|NEWTON_ITERATIONS)\b');
 const _geometryInverseShaders = {
   'assets/shaders/core/geometry_warp.frag',
 };
 
-/// shader 里「两个操作数都只来自 uniform」的除法里允许留着的（阶段 6 审查的收尾，第 13 项；扫描见
-/// helpers/shader_division_scan.dart）：键是那一行代码，值是为什么可以留。别的一律在 Dart 里算好
-/// （`lib/render/float32.dart`：两个变量相除用 `f32Div`，除以字面常量用 `f32DivByConst`）当 uniform 传进去——
-/// GPU 上的除法不是精确舍入的，主机的软件光栅化器又把「除以常量」编译成「乘以倒数」：留在 shader 里，各个后端
-/// 算出来的不是同一个数
+/// Divisions in shaders that may stay although both operands come only from uniforms (scan:
+/// helpers/shader_division_scan.dart). Key: the line of code. Value: why it may stay.
+///
+/// All others are computed in Dart and passed as uniforms (`lib/render/float32.dart`: `f32Div` for
+/// two variables, `f32DivByConst` for a literal divisor). GPU division may not round correctly, and
+/// the software rasterizer on the host compiles a division by a constant to a multiplication by the
+/// reciprocal, so the backends would disagree.
 const _uniformDivisionAllowed = <String, Map<String, String>>{
   'assets/shaders/develop.frag': {
-    // 颗粒的格子尺寸随输出高度缩放：参考高度 ÷ 1000（字面常量）。挪到 Dart 的两种算法都量过，各在一台设备上超过
-    // 「像照片的源图上 0.5% 的像素」的界限，所以留在 shader 里，等决定：按精确舍入的商（f32Div），Windows GPU 上
-    // 带颗粒的照片 0.95% 的像素差 1 级（手机 0.12%），主机上也有像素变；按乘以倒数（f32DivByConst，主机上不变），
-    // 手机上 0.52%（Windows 0.05%）。两台 GPU 对「除以常量」的做法不一样，没有一个数能同时对上它们
+    // Grain cell size, scaled with the output height (reference height / 1000). Neither way of
+    // computing it in Dart matches both the phone and the Windows GPU, which divide by a constant
+    // differently, so grain would change visibly on one of them.
     'float cellPx = max(uGrainSize * sizeRatio * CELL * (max(uGrainRefHeight, 1.0) / REF), 0.5);':
         '挪到 Dart 的两种算法各在一台设备上超过界限（Windows 0.95% / 手机 0.52% 的像素差 1 级），没有改',
   },
   'assets/shaders/raster/dab_coverage.frag': {
-    // 线段的方向（归一化）。一次 draw 有 8 块 × 32 个点，每段的方向再占一个 vec2 就是 512 个 float，
-    // 加上现有的 1360 个超过 uniform 块的上限（1552）。差一个末位的后果也不放大：它只乘「像素到线段端点」
-    // 的偏移（至多是一组线段的外包），与 io.x / io.y 比较的两处，被比较的函数在分界上是连续的
+    // Direction of a segment, normalized. One draw has 8 chunks of 32 points; a vec2 for the
+    // direction of every segment would exceed the size limit of the uniform block. An error in the
+    // last bit is not amplified: it only scales the offset from the pixel to the segment's end, and
+    // the functions compared with io.x and io.y are continuous at the boundary.
     'vec2 dir = ab / len;': '方向放不进 uniform 块；误差不乘层的坐标',
-    // 读 uPrev 的纹理坐标的钳位范围（半个纹素）。uPrev 按最近邻读、与画布 1:1：坐标落在纹素中心，
-    // 离纹素的边半个纹素；除法差一个末位是 size·2^-24 个纹素（size ≤ 16384：不到千分之一）
+    // Clamps the texture coordinates that read uPrev to half a texel from its edge. uPrev is read
+    // nearest-neighbor at 1:1, so the coordinates lie on texel centers and an error in the last bit
+    // is far smaller than the half texel to the edge.
     'vec2 uv = clamp((p - uPrevRect.xy) / size, 0.5 / size, 1.0 - 0.5 / size);': '只做最近邻取样的纹理坐标',
   },
-  // 带颜色门的那一份是 dab_coverage.frag 加上门：这两行与它相同，理由相同
+  // dab_coverage.frag plus the color gate: the same two lines, for the same reasons.
   'assets/shaders/raster/dab_coverage_gated.frag': {
     'vec2 dir = ab / len;': '方向放不进 uniform 块；误差不乘层的坐标',
     'vec2 uv = clamp((p - uPrevRect.xy) / size, 0.5 / size, 1.0 - 0.5 / size);': '只做最近邻取样的纹理坐标',
   },
 };
 
-/// 等动画停下来再跑的任务。Riverpod 总留着一个等下一帧的回调，在 Flutter 看来动画一直没停：优先级低于动画的任务
-/// 永远轮不到，应用闲着也不停地去问
+/// Tasks that wait until no animation is running. Riverpod always keeps a next-frame callback
+/// registered, which Flutter counts as a running animation: a task with a priority below animation
+/// never runs, and the idle app polls for it forever.
 final _idleTask = RegExp(r'\bscheduleTask\(');
 
-/// 读系统时间
+/// Reads the system time.
 final _wallClock = RegExp(r'\bDateTime\.(now|timestamp)\(\)');
 
-/// lib/ 里读系统时间（`DateTime.now()`）的每一处：只能当**时间戳**用——写进文件、放进 id / 文件名、在界面上显示
-/// 「几点」「多久以前」。量「过了多久」「到没到点」（节流、防抖、宽限期、超时）一律用 `lib/utils/monotonic.dart`
-/// 的 `monotonicNow()`：系统时间会被改（用户调时间、换时区、NTP 往回校），按它记的「上一次是什么时候」在时间
-/// 往回调之后一直成立（阶段 6 审查的收尾：调度器的宽限期、缓存的内存读数、拖动时的节流、缩略图的节流都出过
-/// 这个毛病）。键是那一行里的一段代码，值是它的用途；新加的 `DateTime.now()` 要么换成单调时钟，要么列进来
+/// Every read of the system time (`DateTime.now()`) in lib/. It may only serve as a timestamp:
+/// written to a file, used in an id or a file name, or shown as a time or an age.
+///
+/// Elapsed time (throttle, debounce, grace period, timeout) is measured with `monotonicNow()` from
+/// `lib/utils/monotonic.dart`. The system time can be set back, and a comparison with an earlier
+/// reading then stays true for too long.
+///
+/// Key: a piece of the line. Value: what it is used for.
 const _wallClockAllowed = <String, Map<String, String>>{
   'lib/core/document/node_id.dart': {
     '(now ?? DateTime.now()).millisecondsSinceEpoch': '新建对象的 id 里的时间戳',
@@ -234,10 +235,10 @@ const _wallClockAllowed = <String, Map<String, String>>{
   },
 };
 
-/// 不参与渲染的能力探针 shader（S1），只给 test/shader_capability_test.dart 用
+/// Capability probes that take no part in rendering. Used only by test/shader_capability_test.dart.
 const _probeShaders = {'assets/shaders/probe/shader_capability_probe.frag'};
 
-/// pubspec.yaml 里 `flutter: shaders:` 列表
+/// Entries of the `flutter: shaders:` list in pubspec.yaml.
 Set<String> _pubspecShaders() {
   final lines = File('pubspec.yaml').readAsLinesSync();
   final start = lines.indexWhere((l) => l.trim() == 'shaders:');
@@ -250,7 +251,7 @@ Set<String> _pubspecShaders() {
   return out;
 }
 
-/// .frag 里声明的全部 uniform 名（含 sampler）
+/// Names of all uniforms declared in a .frag, samplers included.
 List<String> _declaredUniformNames(String asset) {
   final decl = RegExp(r'^\s*uniform\s+\w+\s+(\w+)\s*(?:\[\d+\])?\s*;');
   return [
@@ -259,7 +260,7 @@ List<String> _declaredUniformNames(String asset) {
   ];
 }
 
-/// .frag 里声明的 float uniform 个数（数组按元素展开，sampler 不算）
+/// Number of float uniforms declared in a .frag. Arrays count per element, samplers do not count.
 int _declaredFloats(String asset) {
   const sizes = {
     'float': 1,
@@ -282,7 +283,7 @@ int _declaredFloats(String asset) {
   return n;
 }
 
-/// 去掉注释后的源码行（块注释内的行整行忽略）
+/// Source lines without comments. Lines inside a block comment are dropped whole.
 List<String> _codeLines(String src) {
   final out = <String>[];
   var inBlock = false;
@@ -304,8 +305,8 @@ List<String> _codeLines(String src) {
   return out;
 }
 
-/// [withLine]：每一处给出整行代码（去掉首尾空白），不只是匹配到的那一段。[everywhere]：几何模块也扫
-/// （默认跳过：前几条规则管的是「几何模块之外」）
+/// [withLine] returns the whole trimmed line of each hit instead of only the match. [everywhere]
+/// scans the geometry module too, which is skipped by default.
 Map<String, List<String>> _scan(
   RegExp re, {
   List<String>? onlyDirs,
@@ -331,7 +332,7 @@ Map<String, List<String>> _scan(
   return hits;
 }
 
-/// 白名单按数量核对：多了失败，少了提示收紧
+/// Compares the hits with the allowed counts. Both more and fewer are reported.
 List<String> _checkCounts(
   Map<String, List<String>> hits,
   Map<String, int> allowed,
@@ -439,10 +440,10 @@ void main() {
       isEmpty,
       reason: '没有找到被解码器原样接受的改动：\n${r.unverifiable.join('\n')}',
     );
-    // renderIrrelevant 里的每一项都真的出现在编码里（没有过时的条目）
+    // Every entry of renderIrrelevant occurs in the encoding, so none is outdated.
     final missing = renderIrrelevantEntries().difference(r.changed.keys.toSet());
     expect(missing, isEmpty, reason: '编码里没有这些键：$missing');
-    // 每种对象都被检查到了，字段数不是空的
+    // Every kind of object has been checked, with at least one field.
     expect(r.changed.keys.map((e) => e.$1).toSet(), {
       FpKind.document, FpKind.local, FpKind.component, FpKind.stroke,
       FpKind.retouchStroke, FpKind.retouchLayer, FpKind.snapshot,
@@ -471,12 +472,14 @@ void main() {
         int.parse(RegExp('uniform vec4 $name\\[(\\d+)\\];').firstMatch(frag)!.group(1)!);
     expect(constant('MAX_CHUNKS'), kStrokeChunksPerDraw);
     expect(constant('CHUNK_PTS'), kStrokeChunkPoints);
-    // 每块自己存 32 个点、8 组
+    // Each chunk stores 32 points in 8 groups.
     expect(array('uPts'), kStrokeChunksPerDraw * kStrokeChunkPoints);
     expect(array('uGroups'), kStrokeChunksPerDraw * constant('CHUNK_GROUPS'));
     expect(array('uChunkBox'), kStrokeChunksPerDraw);
     expect(array('uChunk'), kStrokeChunksPerDraw);
-    // 带颜色门的那一份：一次 draw 的块数有自己的常量，别的布局与 dab_coverage.frag 相同；参照色每块 8 个 vec4、多一个不读的
+    // The version with the color gate has its own number of chunks per draw and otherwise the
+    // layout of dab_coverage.frag. Each chunk has 8 vec4 of reference colors, plus one that is
+    // never read.
     final gated = File('assets/shaders/raster/dab_coverage_gated.frag').readAsStringSync();
     int gc(String name) => int.parse(RegExp('const int $name = (\\d+);').firstMatch(gated)!.group(1)!);
     int ga(String name) => int.parse(RegExp('uniform vec4 $name\\[(\\d+)\\];').firstMatch(gated)!.group(1)!);
@@ -487,7 +490,8 @@ void main() {
     expect(ga('uChunkBox'), kStrokeGatedChunksPerDraw);
     expect(ga('uChunk'), kStrokeGatedChunksPerDraw);
     expect(ga('uRefs'), kStrokeGatedChunksPerDraw * gc('CHUNK_GROUPS') + 1);
-    // impellerc 对 runtime stage（Vulkan）的 uniform 缓冲有 6208 字节的上限，超过时编译失败
+    // impellerc limits the uniform buffer of a runtime stage on Vulkan to 6208 bytes. Compilation
+    // fails above that.
     for (final id in ShaderId.all) {
       expect(id.floatCount * 4, lessThanOrEqualTo(6208), reason: id.asset);
     }
@@ -520,8 +524,9 @@ void main() {
   });
 
   test('sampler 按声明顺序的下标绑定：shaderSamplerNames 与 .frag 的 sampler 声明顺序相同', () {
-    // dart:ui 的 getImageSampler(name) 在 Impeller（Vulkan）上给出的下标不是声明顺序，引擎却按声明
-    // 顺序绑定（named_uniforms.dart 的说明），所以下标只能来自这张表，lib/ 里不能用 getImageSampler
+    // On Impeller (Vulkan), getImageSampler(name) of dart:ui does not return the declaration index,
+    // although the engine binds by it (see named_uniforms.dart). The index may come only from this
+    // table, so lib/ must not use getImageSampler.
     expect(shaderSamplerNames.keys.toSet(), {...ShaderId.v2, ...ShaderId.wide});
     final sampler = RegExp(r'^\s*uniform\s+sampler2D\s+(\w+)\s*;');
     for (final e in shaderSamplerNames.entries) {
@@ -589,7 +594,7 @@ void main() {
     }
     final fold = block(assets.first, 'Mask fold'), distance = block(assets.first, 'Color distance');
     expect(fold, contains('const int MASK_COMPONENTS = $kMaskFoldComponents;'));
-    // 折叠里用的是那一段里的函数，自己不再写一份
+    // The fold calls the shared function and has no copy of its own.
     expect(fold, contains('colorDistance('));
     expect(fold, isNot(contains('float colorDistance(')));
     expect(distance, contains('float colorDistance('));
@@ -606,7 +611,7 @@ void main() {
       ];
       expect(cov, [for (var i = 0; i < kMaskFoldTextures; i++) 'uCov$i'], reason: asset);
     }
-    // 明亮度范围、颜色范围在折叠里求值：没有单独的 shader
+    // Luminance and color ranges are evaluated in the fold and have no shader of their own.
     expect(File('assets/shaders/mask/range_mask.frag').existsSync(), isFalse);
   });
 
@@ -629,7 +634,8 @@ void main() {
 
     final first = File(assets.first).readAsStringSync().replaceAll('\r\n', '\n');
     final ref = block(first, assets.first);
-    // 幅度：±(0.5 − 1/64) 级；三个通道同一个抖动值；哈希不用 sin
+    // Amplitude ±(0.5 − 1/64) level, one dither value for the three channels, and a hash without
+    // sin.
     expect(ref, contains('(1.0 - 1.0 / 32.0)'));
     expect(ref, contains('float ditherNoise(vec2 pixel)'));
     expect(ref, isNot(contains('sin(')));
@@ -637,11 +643,13 @@ void main() {
       final src = File(asset).readAsStringSync().replaceAll('\r\n', '\n');
       expect(block(src, asset), ref, reason: asset);
       expect(src, contains(RegExp(r'^uniform vec4\s+uDither;', multiLine: true)), reason: asset);
-      // 写图像的那个出口经过 quantize8 / quantize8Near（公共段、宏之外用到一次）
+      // The one exit that writes the image goes through quantize8 or quantize8Near: one use outside
+      // the shared part and the macros.
       final outside = src.replaceFirst(ref, '').replaceAll(RegExp('^#define .*', multiLine: true), '');
       expect(RegExp(r'quantize8(Near)?\(').allMatches(outside).length, 1, reason: asset);
     }
-    // 别的 shader 不抖动（覆盖率、蒙版、锐化、修饰工具、16 位拆字节的中间图）
+    // No other shader dithers: coverage, masks, sharpening, retouch tools, intermediates that hold
+    // 16 bits in two bytes.
     for (final id in ShaderId.v2) {
       if (assets.contains(id.asset)) continue;
       expect(File(id.asset).readAsStringSync(), isNot(contains('ditherNoise(')), reason: id.asset);
@@ -649,13 +657,15 @@ void main() {
   });
 
   test('渲染缓存的键是 64 位的内容键，不用 Object.hash（阶段 6 子步骤 g）', () {
-    // Dart 的 Object.hash 只有 29 位：缓存里条目多，撞上就是静默显示错的内容。键一律经 contentKey /
-    // retouchKey（FNV-1a 64 位）。这几个文件里的 Object.hash 只能出现在 hashCode 里（Map / Set 用）
+    // Object.hash has only 29 bits in Dart. With many cache entries, a collision would silently
+    // show the wrong content. All keys go through contentKey or retouchKey (64-bit FNV-1a). In
+    // these files Object.hash may occur only in hashCode, for Map and Set.
     const files = [
       'lib/render/tiles/tile_key.dart',
       'lib/render/tiles/tile_cache.dart',
       'lib/retouch/retouch_plan.dart',
-      // 执行器放进缓存的键都来自 TileKeyer / RetouchPlan / contentKey，不直接拿节点的 fp（Object.hash）当键
+      // The keys the executor puts in the cache come from TileKeyer, RetouchPlan or contentKey,
+      // never from a node's fp, which is an Object.hash.
       'lib/render/graph/v2/doc_executor.dart',
     ];
     final bad = <String>[];
@@ -669,14 +679,16 @@ void main() {
       }
     }
     expect(bad, isEmpty, reason: bad.join('\n'));
-    // 字段审计在 test/render/v2/tile_key_test.dart：用的是和上面指纹审计同一套遍历
+    // test/render/v2/tile_key_test.dart checks the cache keys field by field, with the same
+    // traversal as the fingerprint check above.
     final audit = File('test/render/v2/tile_key_test.dart').readAsStringSync();
     expect(audit.contains('auditCodecFields('), isTrue);
   });
 
   test('shader 里没有只依赖 uniform 的除法：在 Dart 里算好传进去（阶段 6 审查的收尾，第 13 项）', () {
-    // GPU 上的 a / b 不是精确舍入的（手机的 Adreno、开发机的 Windows GPU 上像 a·rcp(b)）；主机的软件光栅化器
-    // 是精确的，所以主机上的渲染测试测不到，只能在这里从源码上拦
+    // Division on a GPU may not round correctly: phone and desktop GPUs compute a · rcp(b). The
+    // software rasterizer on the host rounds correctly, so render tests there cannot catch this.
+    // Only the source can be checked.
     final bad = <String>[];
     final used = <String>{};
     final files = Directory('assets/shaders').listSync(recursive: true).whereType<File>();
@@ -741,20 +753,21 @@ void main() {
     expect(
       [for (final d in scanUniformDivisions('x.frag', src)) d.code],
       [
-        'float ratio(float a, float b) { return a / b; }', // 参数：所有调用处都只传 uniform
-        'vec2 scale = uSize / K;', // uniform ÷ 常量
-        'float t = (float(i) + 0.5) / n;', // 循环下标 ÷ 由 uniform 算出来的量
-        'c += K / a;', // 这个 a 是外面一层的（只依赖 uniform），不是循环里读纹理的那个
+        'float ratio(float a, float b) { return a / b; }', // Parameters: every call passes only uniforms.
+        'vec2 scale = uSize / K;', // Uniform / constant.
+        'float t = (float(i) + 0.5) / n;', // Loop index / value computed from uniforms.
+        'c += K / a;', // This `a` is the outer one, which depends only on uniforms, not the one that reads a texture in the loop.
         'd /= K;', // /=
-        'float g = (uA * 2.0) / safe(uSize.y) * fc.y;', // 商只依赖 uniform，之后才乘逐像素的量
+        'float g = (uA * 2.0) / safe(uSize.y) * fc.y;', // The quotient depends only on uniforms and is multiplied by a per-pixel value afterwards.
       ],
-      // 不报的：常量 ÷ 常量（1.0 / K）；逐像素 ÷ uniform（fc / uSize、a / uA、c /= uA、fc.x * uA / uSize.x、
-      // perPixel 里的 q.x / s）
+      // Not reported: constant / constant (1.0 / K) and per-pixel / uniform (fc / uSize, a / uA, c
+      // /= uA, fc.x * uA / uSize.x, q.x / s in perPixel).
     );
   });
 
   test('shader 的循环体里不拿循环偏移的 abs / max / 自乘当分支的条件', () {
-    // 2304FPN6DC 的 GPU 编译器会把这种分支算错、不报错；窗口用「从 0 数、break 结束」或者对偏移的两个比较来限定
+    // The GPU compiler of some Adreno phones gets such a branch wrong without an error. Count from
+    // 0 and leave with break, or compare the offset with both limits.
     final bad = <String>[];
     final files = Directory('assets/shaders').listSync(recursive: true).whereType<File>();
     for (final f in files) {
@@ -796,12 +809,13 @@ void main() {
     expect(
       [for (final b in scanLoopBranches('x.frag', src)) b.code],
       [
-        'if (abs(float(j)) > uR)', // 循环变量本身
-        'if (max(d, -d) > uR)', // 由循环变量算出来的局部变量
-        'if (d * d > uR * uR)', // 自乘
-        'if (abs(d) <= uR)', // 包住循环体的 if 也一样
+        'if (abs(float(j)) > uR)', // The loop variable itself.
+        'if (max(d, -d) > uR)', // A local computed from the loop variable.
+        'if (d * d > uR * uR)', // A square.
+        'if (abs(d) <= uR)', // An if around the whole loop body counts too.
       ],
-      // 不报的：两个比较、单向比较配 break、条件里的 abs 与循环变量无关、abs / max 只当权重、循环外面的
+      // Not reported: two comparisons, a one-sided comparison with break, abs in a condition
+      // without the loop variable, abs or max used only as a weight, and code outside loops.
     );
   });
 
@@ -837,7 +851,7 @@ void main() {
           if (!used.contains('${e.key}: $key')) '${e.key}: $key',
     ];
     expect(stale, isEmpty, reason: '白名单里这些已经不存在，删掉：\n${stale.join('\n')}');
-    // 单调时钟自己不读系统时间
+    // The monotonic clock itself does not read the system time.
     expect(File('lib/utils/monotonic.dart').readAsStringSync(), contains('Stopwatch()'));
     expect(hits.keys, isNot(contains('lib/utils/monotonic.dart')));
   });

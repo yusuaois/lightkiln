@@ -1,4 +1,5 @@
-// 画笔的快捷键：[ 变小、] 变大，加按 Shift 改硬度；哪些时候有用、AltGr 打出来的方括号
+// Brush shortcuts: [ makes it smaller, ] larger, and with Shift they change the hardness. Covers
+// when they work and square brackets typed with AltGr.
 import 'dart:convert';
 
 import 'package:flutter/gestures.dart';
@@ -48,7 +49,8 @@ void main() {
     return h;
   }
 
-  /// 按一下 [k]（[repeats]：按住不放又来的次数）；返回按下的那一下有没有处理
+  /// Presses [k] once, with [repeats] repeated key downs while it is held. Returns whether the
+  /// press was handled.
   Future<bool> press(
     DevelopHarness h,
     LogicalKeyboardKey k, {
@@ -133,7 +135,8 @@ void main() {
     await tester.pump();
     for (final (key, end) in [(_larger, kBrushRadiusMax), (_smaller, kBrushRadiusMin)]) {
       var n = 0;
-      // 数字到头之前每一下都动；到头那一格里还可以再收进来一点
+      // Every press changes the number until it reaches the end. The last step may still move a
+      // little within that number.
       while (size(h) != formatBrushSize(end)) {
         final before = size(h);
         expect(await press(h, key), isTrue);
@@ -145,7 +148,7 @@ void main() {
       expect(await press(h, key, repeats: 1), isTrue, reason: '到头了也算处理了');
       expect(brush(h).radius, end);
     }
-    // 没碰到两端时，变大一下再变小一下回到原来的数
+    // Away from the ends, one step larger and one step smaller return to the original value.
     for (final r in [0.0031, 0.0045, 0.0052, kBrushRadiusDefault, 0.0871, 0.12]) {
       for (final (there, back) in [(_larger, _smaller), (_smaller, _larger)]) {
         brushes(h).setRadius(r);
@@ -199,7 +202,7 @@ void main() {
       await h.settle();
       expect(shown(h, k), want[k]);
     }
-    // 两端：与面板上的滑块一样是 0.2–10
+    // The ends are 0.2 and 10, the same as for the slider in the panel.
     const k = RetouchToolKind.history;
     await press(h, _larger, repeats: 40);
     expect(retouch(h, k).radius, 0.1);
@@ -400,7 +403,7 @@ void main() {
     expect(await press(h, LogicalKeyboardKey.digit8, held: [_alt], character: '['), isFalse, reason: '左 Alt 不是 AltGr');
     expect(brush(h).radius, r);
     expect(brush(h).hardness, BrushSettings.neutral.hardness);
-    // 字符就是这个键自己的：不算
+    // The character belongs to the key itself, so it does not count.
     h.c.read(shotsNotifierProvider.notifier).updateRating(h.a, 3);
     await tester.pump();
     expect(await press(h, LogicalKeyboardKey.digit0, held: [_ctrl, _altRight], character: '0'), isFalse);

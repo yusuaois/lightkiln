@@ -1,4 +1,5 @@
-// 「明亮度范围」组件的说明（5c 手测 B4）：选中这个组件时，三档预设上方有一句说明；中英文都有翻译。
+// The hint of a luminance range: selecting the component shows a sentence above the three presets,
+// translated into Chinese and English.
 import 'dart:convert';
 import 'dart:io';
 
@@ -47,7 +48,7 @@ void main() {
     }
 
     await pumpWith(lum.id);
-    // 没有加载翻译时 tr() 返回键名
+    // Without loaded translations tr() returns the key.
     expect(find.text(_key), findsOneWidget);
     await pumpWith(brush.id);
     expect(find.text(_key), findsNothing);

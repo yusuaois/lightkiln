@@ -1,13 +1,20 @@
-// `heal.frag` 推的那一步（模式 3）的 2×2 循环对 Dart 里的参照（设备套件的 retouch 组）：上一层对应的 2×2 个纹素的预乘值
-// 求平均（奇数边的最后一列 / 行钳到边上、重复读一次），平均的权重 a < 0.5 / 255 时输出 0，否则输出 (c·a', a')，
-// c = rgb / a，a' = min(1, 4a)。别的修复测试量的是性质；2304FPN6DC 的 GPU 编译器会把一种合法的循环算错、不报错
-// （docs/plan/spikes/S13.md），同一台设备上两次渲染错得一样时比不出来。
+// The 2×2 loop of the push step in `heal.frag` (mode 3) against a Dart reference (retouch group of
+// the device suite). It averages the premultiplied values of the 2×2 texels of the finer level
+// (with an odd side, the last column or row is clamped and read twice). With a mean weight a < 0.5
+// / 255 the output is 0, otherwise (c·a', a') with c = rgb / a and a' = min(1, 4a). The other heal
+// tests measure properties; some mobile GPU compilers silently miscompile a kind of valid loop,
+// which two renders on the same device cannot show.
 //
-// 绑定照 `HealToolRuntime.paint` 里推的那一步，膜用产品的同一个绑定（`HealToolRuntime.bindMembranes`：不滤波，取样点都在
-// 纹素中心，取到的恰好是纹素；双线性在 2304FPN6DC 上对边长为奇数的层在纹素中心取到的不恰好是纹素）。参照从**读回的**上一层
-// （GPU 上存的预乘字节）按 shader 逐句用 double 算。输入是随机的预乘颜色，透明度取 0、16、64、128、200、255（没有落在 0.5 / 255 门槛附近的平均）。
-// 输出由 GPU 转成 8 位（开发机的 Windows GPU 在小数到 0.6225 时仍可能舍掉）：判据是离取整之前的参照不超过
-// 0.5 + [_unormSlack] 级；另算「只取左上角那一个纹素」的参照，确认它与真参照差得开。每条打印一行 `HEALREF|{json}`。
+// Bindings follow the push step of `HealToolRuntime.paint`, with the product's own binding for the
+// membranes (`HealToolRuntime.bindMembranes`: no filtering, samples at texel centers return exactly
+// the texel; bilinear filtering does not on some devices for layers with odd sides). The reference
+// follows the shader statement by statement with double, on the finer level **read back** as
+// premultiplied bytes. The input has random premultiplied colors with alpha 0, 16, 64, 128, 200 and
+// 255, so no mean lies near the threshold of 0.5 / 255.
+//
+// The GPU converts the output to 8 bits, and some round down up to a fraction of 0.6225, so the
+// limit is 0.5 + [_unormSlack] levels from the unrounded reference. A reference that takes only the
+// top left texel must be clearly different. Each test prints a line `HEALREF|{json}`.
 
 import 'dart:async';
 import 'dart:convert';
@@ -24,7 +31,8 @@ import 'package:e4pix/retouch/heal_tool.dart';
 
 import '../../helpers/render_helpers.dart';
 
-/// GPU 把浮点输出转成 8 位时在取整边界两侧的余量（级），加上浮点运算的余量
+/// Margin in levels on both sides of a rounding boundary when the GPU converts float output to 8
+/// bits, plus a margin for floating-point arithmetic.
 const double _unormSlack = 0.13 + 0.02;
 
 Future<ui.Image> _toImage(Uint8List rgba, int w, int h) {
@@ -38,8 +46,11 @@ Future<Uint8List> _bytes(ui.Image image) async {
   return bd!.buffer.asUint8List();
 }
 
-/// 模式 3 的参照：上一层 [fine]（预乘字节，[fw]×[fh]）推到下一层的像素 (x, y)，四个通道（0..1，预乘）。
-/// [onlyFirst]：只取左上角那一个纹素（看循环少做几次能不能被发现）
+/// Reference for mode 3: pushes the finer level [fine] (premultiplied bytes, [fw]×[fh]) to pixel
+/// (x, y) of the next level; four premultiplied channels in 0..1.
+///
+/// With [onlyFirst] it takes only the top left texel, to check that a loop with too few iterations
+/// is detected.
 List<double> _push(Uint8List fine, int fw, int fh, int x, int y, {bool onlyFirst = false}) {
   final m = List<double>.filled(4, 0);
   for (var dy = 0; dy < 2; dy++) {
@@ -64,7 +75,7 @@ void main() {
   late ShaderRegistry shaders;
   setUpAll(() async => shaders = await loadShaderRegistry());
 
-  /// 随机的预乘颜色：rgb ≤ a
+  /// Random premultiplied colors: rgb ≤ a.
   Uint8List level(int w, int h, int seed) {
     const alphas = [0, 0, 16, 64, 128, 200, 255, 255];
     final r = math.Random(seed);

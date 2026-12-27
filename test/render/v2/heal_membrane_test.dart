@@ -1,13 +1,13 @@
-// 修复的颜色衔接（5c 手测 C4：修复 / 污点修复是模糊的灰色涂抹）。
+// Color of healed strokes: the membrane, which interpolates the colors around the target into the
+// stroke, comes from a push-pull pyramid. Each push step saturates the weights to 1 (a block with
+// any known pixel counts as known), so the inside follows the nearby border. With plain averages of
+// the weights, the inside of a long stroke would get its color from very coarse levels whose blocks
+// span large areas, and turn into a gray haze across regions of different colors.
 //
-// 修复里「目标周围一圈的颜色向笔画内部插值」（膜）用推拉金字塔求。以前推的每一步用覆盖权重的平均，
-// 长笔画内部的像素在很粗的层级才有权重，而那一层的块覆盖了很大一片：内部颜色几乎都是大范围的平均，
-// 跨过不同颜色的区域时成了发灰的雾。推的每一步把权重饱和到 1 以后（块里有已知像素就算已知），内部
-// 颜色跟着附近的边界走。
-//
-// 判据：深绿色的斜带（像山坡）两边是浅灰（像天空），一笔斜着沿色带走的长修复笔画，源取在色带里。
-// 笔画的外包框大部分是远处的浅灰；笔画中心的结果应当接近本地的深绿（各通道 ≤ 12 / 255），
-// 不是被外包框里大片浅灰拉亮的颜色（以前的结果就是截图里那样发灰发亮）。
+// Test: a dark green diagonal band like a hillside, with light gray like the sky on both sides, and
+// a long heal stroke along the band with its source inside the band. Most of the bounding box of
+// the stroke is distant light gray. The center of the stroke should be close to the local dark
+// green (≤ 12 / 255 per channel) and not be pulled brighter.
 import 'dart:async';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
@@ -31,7 +31,8 @@ import '../../helpers/render_helpers.dart';
 const int kW = 512, kH = 512;
 const _band = [40, 90, 45], _far = [205, 200, 190];
 
-/// 沿 y = x 半宽 70 px 的深绿带，其余浅灰；每个像素加一点确定性的纹理（±6）
+/// A dark green band along y = x with a half width of 70 px, light gray elsewhere, plus a little
+/// deterministic texture (±6) per pixel.
 Future<ui.Image> _twoTone() {
   final px = Uint8List(kW * kH * 4);
   for (var y = 0; y < kH; y++) {
@@ -73,7 +74,8 @@ void main() {
                   stroke: strokeOf('s_long', [for (var t = 90.0; t <= 422; t += 8) Vec2(t, t)], radius: 24, hardness: 0.8),
                   toolId: tool,
                   toolVersion: 1,
-                  // 源沿着色带挪一段（仍在深绿带里；横穿色带时源会把浅灰带过来，那是对的）
+                  // The source is shifted along the band and stays in the dark green. A source
+                  // across the band would correctly bring in light gray.
                   data: tool == 'heal' ? const OffsetToolData(Vec2(60, 60)) : const SpotHealData(offset: Vec2(60, 60)),
                 ),
               ],
@@ -87,7 +89,8 @@ void main() {
       final bd = await r.image.toByteData(format: ui.ImageByteFormat.rawRgba);
       r.dispose();
       final px = bd!.buffer.asUint8List();
-      // 笔画中线上（两端各留 60 px）：平均颜色接近本地的深绿
+      // On the center line of the stroke (without 60 px at both ends) the mean color is close to
+      // the local dark green.
       final m = [0.0, 0.0, 0.0];
       var n = 0;
       for (var t = 150; t <= 362; t++) {
@@ -106,11 +109,15 @@ void main() {
     });
   }
 
-  // 审计 Q10「膜存成 8 位预乘值，低权重时颜色精度下降」：§3.5.16 起推的每一步把权重饱和到 min(1, 4w)，
-  // 边界层的权重只有 0 / 1（覆盖率 > 0 就是 0），所以推出来的每一层权重也只有 0 / 1——金字塔里没有低权重的
-  // 预乘值，颜色是满精度存的（子步骤 d 据此没有改存储格式）。用软笔尖（覆盖率有大量中间值）核对。
-  // 2304FPN6DC（Impeller）上推出来的层里有 254：推的 pass 用 FilterQuality.low 在纹素中心取样，坐标换算的末位误差
-  // 让双线性混进约 1/256 的邻居。这不影响颜色精度，审计说的是 0.25–0.75 的低权重，所以判据是「没有 (0, 250) 的权重」
+  // The membrane is stored as 8-bit premultiplied values, which would lose color precision at low
+  // weights. Each push step saturates the weight to min(1, 4w) and the border level has only
+  // weights 0 / 1 (0 wherever coverage > 0), so all pushed levels have only weights 0 / 1 and
+  // colors keep full precision. Checked with a soft brush, whose coverage has many intermediate
+  // values.
+  //
+  // On some devices (Impeller) the pushed levels contain 254: the push pass samples texel centers
+  // with FilterQuality.low, and rounding in the coordinates mixes in about 1/256 of a neighbor.
+  // That does not affect color precision, so the test only forbids weights in (0, 250).
   test('Q10：推出来的每一层没有低权重（只有 0 或接近 255）', () async {
     const w = 160, h = 120;
     final image = await photoLikeSource(w, h);

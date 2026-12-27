@@ -2,7 +2,7 @@ import 'dart:typed_data';
 
 import 'package:image/image.dart' as img;
 
-/// 造颜色配置（ICC）和带着它的小图
+/// Builds ICC color profiles and small images that carry them.
 
 typedef Curve = List<int>;
 
@@ -10,13 +10,13 @@ List<int> _u16(int v) => [v >> 8 & 0xFF, v & 0xFF];
 List<int> _u32(int v) => [..._u16(v >> 16), ..._u16(v)];
 List<int> _fixed(double v) => _u32((v * 65536).round());
 
-/// 按公式的曲线，[kind] 0–4
+/// Parametric curve, [kind] 0–4.
 Curve para(int kind, List<double> p) => [...'para'.codeUnits, ..._u32(0), ..._u16(kind), 0, 0, ...p.expand(_fixed)];
 
-/// 一个伽马值
+/// Curve with a single gamma value.
 Curve gamma(double g) => [...'curv'.codeUnits, ..._u32(0), ..._u32(1), ..._u16((g * 256).round()), 0, 0];
 
-/// 一张表：[count] 级，[f] 把 0–1 变成 0–1
+/// Table curve with [count] entries, where [f] maps 0–1 to 0–1.
 Curve table(int count, double Function(double) f) => [
   ...'curv'.codeUnits, ..._u32(0), ..._u32(count), //
   for (var i = 0; i < count; i++) ..._u16((f(i / (count - 1)) * 65535).round()),
@@ -30,7 +30,7 @@ const p3Primaries = [0.51512, 0.24120, -0.00105, 0.29198, 0.69225, 0.04189, 0.15
 const adobePrimaries = [0.60974, 0.31111, 0.01947, 0.20528, 0.62567, 0.06087, 0.14919, 0.06322, 0.74457];
 const proPhotoPrimaries = [0.79767, 0.28804, 0.0, 0.13519, 0.71188, 0.0, 0.03134, 0.00009, 0.82491];
 
-/// 一份配置：[primaries] 是红、绿、蓝的 XYZ（D50）
+/// A profile. [primaries] are the XYZ values of red, green and blue (D50).
 Uint8List icc(
   List<double> primaries,
   Curve curve, {
@@ -66,7 +66,8 @@ final adobe = icc(adobePrimaries, gamma(2.19921875));
 final proPhoto = icc(proPhotoPrimaries, gamma(1.8));
 final srgb = icc(srgbPrimaries, srgbCurve);
 
-/// 一行颜色的图。[color] 每个是 3 个（或者带透明度的 4 个）数，每种颜色 [width]×8 像素
+/// One row of colors. Each entry of [colors] has 3 values, or 4 with alpha, and covers [width]×8
+/// pixels.
 img.Image swatches(List<List<int>> colors, {int width = 8}) {
   final image = img.Image(width: width * colors.length, height: 8, numChannels: colors.first.length);
   for (final p in image) {
@@ -81,13 +82,15 @@ extension on img.Pixel {
 
 Uint8List png(img.Image image, [Uint8List? icc]) => img.encodePng(_with(image, icc), filter: img.PngFilter.none);
 
-/// 不抽色度。配置放进 APP2，切成 [order] 那么多段，按 [order] 的次序写（段号从 1 数）
+/// JPEG without chroma subsampling. The profile goes into APP2, split into as many segments as
+/// [order] has entries and written in that order (segment numbers start at 1).
 Uint8List jpeg(img.Image image, [Uint8List? icc, List<int> order = const [1], int? count]) {
   final plain = img.encodeJpg(_with(image, null), quality: 100, chroma: img.JpegChroma.yuv444);
   return Uint8List.fromList([...plain.take(2), if (icc != null) ...app2(icc, order, count), ...plain.skip(2)]);
 }
 
-/// EXIF 那一段（APP1）：只写颜色空间 [colorSpace] 和互通标记 [interop]，没有给的不写
+/// Builds an EXIF segment (APP1) with only [colorSpace] and the interoperability index [interop],
+/// leaving out what is null.
 List<int> exifColor({int? colorSpace, String? interop, Endian endian = Endian.little}) {
   final entries = (colorSpace == null ? 0 : 1) + (interop == null ? 0 : 1);
   const exifAt = 26;
@@ -126,7 +129,7 @@ List<int> exifColor({int? colorSpace, String? interop, Endian endian = Endian.li
   return [0xFF, 0xE1, ..._u16(8 + block.length), ...'Exif'.codeUnits, 0, 0, ...block];
 }
 
-/// [segments] 放到 JPEG [file] 的最前面
+/// Inserts [segments] at the start of the JPEG [file].
 Uint8List withSegments(Uint8List file, List<int> segments) =>
     Uint8List.fromList([...file.take(2), ...segments, ...file.skip(2)]);
 
@@ -141,7 +144,7 @@ List<int> app2(Uint8List icc, [List<int> order = const [1], int? count]) {
   ];
 }
 
-/// 没有压缩的 8 位 TIFF
+/// Uncompressed 8-bit TIFF.
 Uint8List tiff(img.Image image, [Uint8List? icc, Endian endian = Endian.little]) {
   final n = image.numChannels;
   final pixels = image.getBytes();
@@ -178,7 +181,7 @@ Uint8List tiff(img.Image image, [Uint8List? icc, Endian endian = Endian.little])
     ..setAll(pixelsAt, pixels);
 }
 
-/// 无损的 WebP
+/// Lossless WebP.
 Uint8List webp(img.Image image, [Uint8List? icc]) {
   final plain = img.encodeWebP(_with(image, null));
   if (icc == null) return plain;

@@ -1,18 +1,24 @@
-// 实时会话在任何时刻被放弃（阶段 7b）：`LiveSession.cancel()` 是同步的，这时后台的备料（`prepare`）、一帧
-// （`update`）、晋升（`commit`）可以正停在某个 await 上。规矩：**任何时刻 cancel，安静下来之后没有活着的图句柄，
-// 进行中的那一次调用不抛异常**（`update` 交出 null，`commit` 交出空的晋升）。
+// Cancelling a live session at any moment. `LiveSession.cancel()` is synchronous, and `prepare`,
+// `update` or `commit` may be suspended at some await. The rule: **once things settle after a
+// cancel at any moment, no image handles are alive, and the call in progress does not throw**
+// (`update` returns null, `commit` returns an empty promotion).
 //
-// ① 备料途中、「还没出过帧就松手」的 commit 途中 cancel：缓存是空的（刚平移到没看过的区域），检查点、已提交的覆盖率
-//    都要现备，是真的等待；样例文档带一个栅格组件（它的资产图由执行状态留着）。带恢复历史画面的两条：源图挂着
-//    全尺寸的像素，安静下来之后没有执行状态留着它；另有几次放弃一定落在子图正在算快照的画面的检查点上。
-// ② `update` 停在 `_settle` 的另存（`detachImage`）上时 cancel：整层的目标（按格子定）、tile 的目标各一个。另存只在
-//    Skia 的 GPU 后端上是真的等待（一次读回）：主机的软件光栅化上它在定时器事件之前就完成、Impeller 上原样返回，
-//    那里这一条只是走一遍；**在 `-d windows` 上它必须真的停在 `_settle` 里**（设备套件的 live 组）。
+// - Cancel during preparation and during the commit of a stroke released before its first frame.
+//   The cache is empty, as after panning to a new area, so checkpoints and committed coverage are
+//   computed and really waited for. The sample document has a raster component, whose asset image
+//   is held by the execution. In the tests with history restore the source carries full-size
+//   pixels, which no execution may hold afterwards, and some cancels land on a checkpoint while the
+//   subgraph computes the snapshot picture.
+// - Cancel while `update` waits for `detachImage` in `_settle`, once with a whole-layer target
+//   (settled by cells) and once with tile targets. Detaching really waits (a readback) only on GPU
+//   backends of Skia. The software rasterizer of the host finishes it before timers fire and
+//   Impeller returns the image unchanged, so this only runs through there; **with `-d windows` it
+//   must really stop in `_settle`** (live group of the device suite).
+// - When the caller gives up while commit stores into the cache (isCancelled of the request, after
+//   opening another photo or closing the preview), nothing is stored. Everything that waits, such
+//   as detaching a transparent coverage, happens before storing starts, and storing has no await.
 //
-// ③ commit 往缓存里放东西的那一段：调用方在它中途不要了（换图、预览区销毁：请求的 isCancelled），就一样都不放——
-//    要等的事（另存一张透明的覆盖率）都在开始放之前做完，放的那一段不再有 await。
-//
-// 也在真机上跑：`fvm flutter run test/render/v2/live_cancel_test.dart -d <设备>`
+// Also runs on devices: `fvm flutter run test/render/v2/live_cancel_test.dart -d <device>`
 import 'dart:io' show Platform;
 import 'dart:ui' as ui;
 
@@ -38,10 +44,12 @@ import '../../helpers/viewport_harness.dart' show LiveImages;
 const _local = NodeId('l_brush'), _comp = NodeId('c_brush');
 const _restore = NodeId('l_restore'), _restoreComp = NodeId('c_restore');
 
-/// 另存（`detachImage`）在这个后端上是不是一次 `Picture.toImage`（Skia；Impeller 上原样返回）
+/// Whether detaching (`detachImage`) is a `Picture.toImage` on this backend. It is on Skia;
+/// Impeller returns the image unchanged.
 bool get _detachCounts => !ui.ImageFilter.isShaderFilterSupported;
 
-/// 另存（`detachImage`）在这个后端上是不是真的等待：Skia 的 GPU 后端（`toImageSync` 的路径、不是 flutter_tester）
+/// Whether detaching (`detachImage`) really waits on this backend: GPU backends of Skia (with
+/// `toImageSync`, not flutter_tester).
 bool get _detachWaits => !ui.ImageFilter.isShaderFilterSupported && !Platform.environment.containsKey('FLUTTER_TEST');
 
 void main() {
@@ -72,9 +80,14 @@ void main() {
     setUpAll(() async => image = await photoLikeSource(w, h));
     tearDownAll(() => image.dispose());
 
-    // 视口那样开会话：请求带着 isCancelled（`_LiveGroup.cancelled`），放弃时先置位、再 cancel。
-    // [gated]：画笔组件带颜色门（检查点里多了导向图、参照色取的那一层）。[restore]：文档里加一个恢复历史画面的局部调整，这一笔画进它的蒙版（检查点里多了快照的画面，要现算子图），
-    // 源图是一张缩小图、挂着全尺寸的像素。[subSteps]：再各放弃一次，落在子图的第几个检查点上
+    // Opens a session like the viewport does, with a request that has isCancelled
+    // (`_LiveGroup.cancelled`), set before the cancel.
+    //
+    // [gated] gives the brush component a color gate, which adds the guide and the layer with the
+    // reference colors to the checkpoint. [restore] adds a history restore whose mask the stroke
+    // paints, so the checkpoint includes the snapshot picture computed by the subgraph; the source
+    // is then a small image with full-size pixels attached. For each value in [subSteps] the
+    // session is cancelled once more at that checkpoint of the subgraph.
     Future<void> run({
       required bool viaCommit,
       required List<int> delaysMs,
@@ -149,7 +162,8 @@ void main() {
         step: 5,
         radius: 12,
       );
-      // 先开一次、画完、放弃：进程里共用的东西不算泄漏
+      // Open, paint and cancel once first, so that things shared by the process do not count as
+      // leaks.
       LiveSession.debugWaitForCoverage = true;
       final first = await ex.beginLive(rq(base), apply: apply, targets: targets());
       (await first.update(strokePrefix(stroke, 30)))?.dispose();
@@ -161,7 +175,7 @@ void main() {
       final live = LiveImages(traces: true);
       try {
         for (final (ms, nth) in [for (final ms in delaysMs) (ms, 0), for (final n in subSteps) (0, n)]) {
-          // 缓存是空的：检查点、已提交的覆盖率都要现备
+          // The cache is empty, so checkpoints and committed coverage have to be computed.
           cache.clear();
           var cancelled = false;
           final session = await ex.beginLive(
@@ -171,7 +185,8 @@ void main() {
           );
           final Future<void> busy;
           if (next) {
-            // 出过真实结果之后走出了手上那一块：在后台备下一块
+            // After a real result the stroke leaves the current region and the next one is prepared
+            // in the background.
             await session.prepare(strokePrefix(stroke, 6));
             (await session.update(strokePrefix(stroke, 6)))?.dispose();
             expect(session.realShown, isTrue);
@@ -179,15 +194,18 @@ void main() {
             LiveSession.debugWhileDrawing = (_) => Future<void>.delayed(const Duration(milliseconds: 4));
             busy = session.prepareNext(stroke);
           } else if (viaCommit) {
-            // 还没出过一帧就松手（很快的一点）：commit 里现备、现画
+            // Released before the first frame, as with a very quick tap: commit prepares and draws
+            // everything.
             busy = session.commit(strokeCommitted(strokePrefix(stroke, 40))).then((p) {
-              // 放弃之前就晋升完了的：提交后的覆盖率还在后台存回去（一块正在画的会画完、放进缓存）
+              // If the promotion finished before the cancel, the committed coverage is still being
+              // stored in the background, and a block in progress is finished and cached.
               stores.add(p.coverageStored);
               if (cancelled) expect(p.finals, isEmpty, reason: '途中被放弃的 commit 不晋升');
               p.dispose();
             });
           } else {
-            // 第一帧没备好（画面出笔迹），调用方叫它在后台备
+            // The first frame is not ready (the canvas shows the trace) and the caller asks to
+            // prepare it in the background.
             final o = await session.update(strokePrefix(stroke, 40));
             expect(o?.pending, isTrue);
             busy = session.prepare(strokePrefix(stroke, 40));
@@ -197,7 +215,8 @@ void main() {
           if (nth == 0) {
             await Future<void>.delayed(Duration(milliseconds: ms));
           } else {
-            // 子图的检查点：先报一声 `sub`，紧接着问最外层的检查点
+            // Checkpoints of the subgraph: it reports `sub` first and then asks the outermost
+            // checkpoint.
             var inSub = false, seen = 0;
             DocRenderExecutor.debugStepTrace = (_, what, _) => inSub = what == 'sub' || (inSub && what == 'step');
             DocRenderExecutor.debugStepDelay = () async {
@@ -213,7 +232,8 @@ void main() {
             expect(cancelled, isTrue, reason: '备料里没有算到子图的第 $nth 个检查点');
           }
           if (!done || nth > 0) busyAtCancel++;
-          // 放弃（第二根手指、指针取消、松手时还是笔迹、换图）
+          // Cancel, as for a second finger, a pointer cancel, a release while only the trace shows,
+          // or another photo.
           cancelled = true;
           session.cancel();
           try {
@@ -286,15 +306,19 @@ void main() {
   });
 
   group('② update 停在 _settle 的另存上、折的 pass 上时 cancel', () {
-    // 大一些：另存的读回要有可见的长度（整层 1.5 MP，按 512 的格子 3 × 2 格）
+    // Larger, so that the readback of detaching takes noticeable time (1.5 MP for the whole layer,
+    // 3 × 2 cells of 512).
     const w = 1536, h = 1024;
     late ui.Image image;
     final docs = sampleDocs(w, h);
     setUpAll(() async => image = await photoLikeSource(w, h));
     tearDownAll(() => image.dispose());
 
-    /// [whole]：整层一个目标（适应窗口：按格子定）；否则各个 tile 各一个目标（不按格子，整张另存）。
-    /// [extraTurns]：进了 `_settle` 之后再让出几轮事件循环才 cancel（落在第几次另存上）
+    /// [whole] uses one target for the whole layer, as in fit view (settled by cells); otherwise
+    /// each tile has its own target, detached as a whole.
+    ///
+    /// [extraTurns] are the turns of the event loop to yield inside `_settle` before the cancel,
+    /// which select the detach it lands on.
     Future<void> run({required bool whole, required List<int> extraTurns}) async {
       final base = docs['locals']!;
       final cache = newCache();
@@ -318,7 +342,8 @@ void main() {
       List<LiveTarget> targets() => whole
           ? [LiveTarget(layer.bounds, image: shown.image, key: shown.contentKey)]
           : [for (final id in layer.tiles) LiveTarget(layer.rectOf(id), image: tiles[id]!, key: keys[id])];
-      // 每一帧都出真实结果（没备好的在 update 里等）：这里要的是 update 走到 `_settle`
+      // Every frame gives a real result, waiting in update for what is not ready, because update
+      // has to reach `_settle`.
       LiveSession.debugWaitForCoverage = true;
       final stroke = walkStroke(
         18,
@@ -327,7 +352,8 @@ void main() {
         step: 9,
         radius: 18,
       );
-      // 先开一次、画完、放弃：检查点、已提交的覆盖率进了缓存；进程里共用的东西不算泄漏
+      // Open, paint and cancel once first: checkpoints and committed coverage enter the cache, and
+      // things shared by the process do not count as leaks.
       final first = await ex.beginLive(rq(base), apply: apply, targets: targets());
       (await first.update(strokePrefix(stroke, 30)))?.dispose();
       first.cancel();
@@ -344,7 +370,7 @@ void main() {
           );
           LiveSession.debugSettleAfter = null;
           (await session.update(strokePrefix(stroke, 10)))?.dispose();
-          // 下一帧攒够了：update 的结尾把补丁定下来（`_settle`）
+          // The next frame has enough: the end of update settles the patches (`_settle`).
           LiveSession.debugSettleAfter = 1;
           final settles0 = session.debugSettles;
           var done = false;
@@ -362,7 +388,8 @@ void main() {
             await Future<void>.delayed(Duration.zero);
           }
           if (!done && session.debugSettles > settles0) inside++;
-          // 放弃（第二根手指、指针取消、涂抹中视口变了另开会话）
+          // Cancel, as for a second finger, a pointer cancel or another session after the viewport
+          // changed.
           cancelled = true;
           session.cancel();
           await busy;
@@ -419,7 +446,7 @@ void main() {
         for (final turns in [0, 0, 1, 1, 2, 3, 5, 8]) {
           final session = await ex.beginLive(rq, apply: apply, targets: targets());
           (await session.update(strokePrefix(stroke, 200)))?.dispose();
-          // 一次来了很多点：一次 draw 装不下，当场折
+          // Many points at once do not fit into one draw and are folded right away.
           final folds = StrokeFold.debugFolds;
           var done = false;
           Object? error;
@@ -472,8 +499,10 @@ void main() {
       TileLayer.debugTileEdge = 128;
       TileLayer.debugSingleTileMaxEdge = 128;
       LiveSession.debugWaitForCoverage = true;
-      // 蒙版提示的会话、目标是各个 tile。组件已提交的只有左上角的一小笔，这一笔在右下角：中间的 tile 落笔前处处为 0、
-      // 这一笔也没有碰到——晋升时要给它们各另存一张透明的覆盖率
+      // Session for the mask hint with tile targets. The component has one small committed stroke
+      // in the top left corner and this stroke is at the bottom right, so the tiles in between are
+      // 0 before the stroke and not touched by it. The promotion has to detach a transparent
+      // coverage for each of them.
       Stroke dot(String id, double x, double y) => Stroke(
         id: NodeId(id),
         radius: 8,
@@ -487,8 +516,12 @@ void main() {
       final source = CanonicalSource(image, sourceOf(w, h));
       final layer = DocRenderExecutor.outputLayer(base, DocPurpose.maskView, 1);
 
-      /// 画完、松手。[cancelAfter]：commit 开始之后第几次另存起调用方不要了（null = 一直要）。返回：commit 途中每次
-      /// 问「还要不要」时已经另存了几次、commit 返回时调用方是不是已经不要了、缓存里多了几项、晋升出来几个目标
+      /// Paints and releases. The caller gives up from detach number [cancelAfter] after the start
+      /// of commit; null means never.
+      ///
+      /// Returns how many detaches had happened at each check for cancellation during commit,
+      /// whether the caller had given up when commit returned, how many entries the cache gained
+      /// and how many targets were promoted.
       Future<({List<int> asked, bool goneAtReturn, int added, int finals})> run(int? cancelAfter) async {
         final cache = newCache();
         final ex = DocRenderExecutor(shaders, cache: cache);
@@ -500,7 +533,8 @@ void main() {
           outputLod: 1,
           isCancelled: isCancelled,
         );
-        // 各个 tile 落笔前的图（带键）；然后清掉缓存：检查点、这个组件在输出空间的覆盖率都不在缓存里
+        // Renders the tiles before the stroke with their keys and clears the cache, so neither
+        // checkpoints nor the coverage of this component in output space are cached.
         final keys = <TileId, int>{};
         final tiles = <TileId, ui.Image>{};
         await ex.renderTiles(rq(), layer.tiles, (id, img) => tiles[id] = img, want: (id, key) {
@@ -549,13 +583,15 @@ void main() {
       expect(dry.finals, greaterThan(0));
       expect(dry.added, greaterThan(0), reason: '照常晋升时缓存里多了东西');
       if (!_detachCounts) {
-        // Impeller：另存原样返回，没有可以落进去的等待
+        // Impeller: detaching returns the image unchanged, so there is no wait to land in.
+        //
         // ignore: avoid_print
         print('[live_cancel] ③ 这个后端上另存不是等待：核对不了');
         return;
       }
-      // commit 开头问三次（把补丁定下来之前、各个目标另存成整图之后、解析完污点修复之后），之后才是放缓存的那一段：
-      // 那一段里的第一次另存（一张透明的覆盖率）起，调用方不要了
+      // Commit checks three times before it stores anything: before settling the patches, after
+      // detaching the targets as whole images and after resolving spot heals. The caller gives up
+      // from the first detach (a transparent coverage) of the storing part.
       expect(dry.asked.length, greaterThanOrEqualTo(3));
       final cut = await run(dry.asked[2] + 1);
       expect(cut.goneAtReturn, isTrue, reason: '这个场景里晋升没有另存透明的覆盖率：没有测到东西');

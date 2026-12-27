@@ -1,9 +1,15 @@
-// 触控笔模式的开关：持久化、设置页、第一次用笔的提示（StylusModeGuard）。
-//   ① 拨开关写进偏好（开关、已经提示过），重新读回来一样；读回来之前拨过的不被旧值盖掉；
-//   ② 设置页「编辑」一节的开关；
-//   ③ 第一次收到笔的事件（悬停 / 落下）：提示一次、打开、记下已经提示过；之后不再提示；手指、鼠标不算；
-//   ④ 用户在那之前拨过开关、或者偏好里已经提示过：不提示、不自动打开；
-//   ⑤ 开关在下一次落下时生效：正在画的一笔（手指的、笔的第一笔）照原来的路画完。
+// The stylus mode switch: persistence, settings page and the notice at the first use of a pen
+// (StylusModeGuard).
+//
+// - Using the switch stores its state and that the notice was shown, and both are read back the
+//   same. A change made before they are read is not overwritten by the old value.
+// - The switch in the Editing section of the settings page.
+// - The first pen event (hover or down) shows the notice once, turns the mode on and records it.
+//   Later ones do not. Fingers and the mouse do not count.
+// - When the user has used the switch before, or the preferences say that the notice was shown,
+//   there is no notice and the mode does not turn on by itself.
+// - The switch takes effect at the next pointer down. A stroke in progress (by finger, or the first
+//   one by pen) finishes the way it started.
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -18,15 +24,16 @@ import 'package:e4pix/widgets/settings/editing_tiles.dart';
 
 final _notice = find.byKey(const ValueKey('stylusModeOnNotice'));
 
-/// 偏好的读写、提示的异步都走微任务：多 pump 几次
+/// Preferences and the notice use microtasks, so pump several times.
 Future<void> _settle(WidgetTester tester) async {
   for (var i = 0; i < 5; i++) {
     await tester.pump();
   }
 }
 
-/// 根上的结构（main.dart）：MaterialApp → StylusModeGuard → 页面。页面上一块用 [StrokeInputRegion] 画的地方，
-/// penOnly 跟着开关走（局部画笔、修饰工具的 overlay 就是这样接的）
+/// The structure at the root (main.dart): MaterialApp → StylusModeGuard → page. An area of the page
+/// paints with [StrokeInputRegion] whose penOnly follows the switch, like the overlays of the local
+/// brush and the retouch tools.
 Widget _app(ProviderContainer c, List<String> log) {
   return UncontrolledProviderScope(
     container: c,
@@ -118,7 +125,7 @@ void main() {
     final log = <String>[];
     await tester.pumpWidget(_app(c, log));
     await _settle(tester);
-    // 手指、鼠标的事件不算
+    // Finger and mouse events do not count.
     final finger = await tester.startGesture(const Offset(100, 100), kind: PointerDeviceKind.touch);
     await finger.up();
     final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
@@ -138,7 +145,8 @@ void main() {
     expect(p.getBool('stylus_mode'), isTrue);
     expect(p.getBool('stylus_mode_prompted'), isTrue);
 
-    // 提示条过去之后再用笔：不再提示（进场动画做完才开始计时）
+    // A pen used after the notice is gone shows nothing more (its timer starts after the entrance
+    // animation).
     await tester.pump(const Duration(seconds: 1));
     await tester.pump(const Duration(seconds: 9));
     await tester.pumpAndSettle();
@@ -148,7 +156,8 @@ void main() {
     await pen.up();
     await _settle(tester);
     expect(_notice, findsNothing);
-    // 用户关掉之后再用笔：不再提示，开关不自己变回去
+    // A pen used after the user turned the mode off shows nothing, and the switch does not turn
+    // back on.
     await c.read(stylusModeProvider.notifier).set(false);
     await pen.moveTo(const Offset(230, 215));
     await _settle(tester);
@@ -202,7 +211,7 @@ void main() {
     addTearDown(c.dispose);
     final log = <String>[];
     await tester.pumpWidget(_app(c, log));
-    // 不等偏好读完就来笔事件
+    // A pen event comes before the preferences are read.
     final pen = await tester.startGesture(const Offset(200, 200), kind: PointerDeviceKind.stylus);
     await _settle(tester);
     expect(_notice, findsNothing);
@@ -217,7 +226,7 @@ void main() {
     final log = <String>[];
     await tester.pumpWidget(_app(c, log));
     await _settle(tester);
-    // 手指在画（已经认定）时笔第一次出现（悬停）
+    // The first pen event (hover) comes while a finger is painting a confirmed stroke.
     final finger = await tester.startGesture(const Offset(100, 300), kind: PointerDeviceKind.touch, pointer: 1);
     for (var i = 0; i < 12; i++) {
       await finger.moveBy(const Offset(4, 0));
@@ -230,7 +239,7 @@ void main() {
     await _settle(tester);
     expect(c.read(stylusModeProvider).enabled, isTrue);
     expect(_notice, findsOneWidget);
-    // 这一笔接着画到抬起：一笔，不放弃、不拆开
+    // The stroke goes on until the release: one stroke, neither given up nor split.
     for (var i = 0; i < 6; i++) {
       await finger.moveBy(const Offset(4, 0));
       await tester.pump(const Duration(milliseconds: 8));
@@ -241,7 +250,7 @@ void main() {
     expect(log.where((e) => e == 'point'), hasLength(18));
     expect(log.last, 'end');
     expect(log, isNot(contains('giveUp')));
-    // 下一次手指落下：不画
+    // The next finger down does not paint.
     final n = log.length;
     final finger2 = await tester.startGesture(const Offset(100, 400), kind: PointerDeviceKind.touch, pointer: 3);
     await finger2.moveBy(const Offset(40, 0));
@@ -252,7 +261,8 @@ void main() {
     await tester.pump(const Duration(seconds: 10));
     await tester.pumpWidget(const SizedBox());
 
-    // 笔的第一笔（笔模式还关着时落下）：落下即画，打开之后照样画完
+    // The first pen stroke starts while the mode is still off: it paints at once and is finished
+    // after the mode turns on.
     SharedPreferences.setMockInitialValues({});
     final c2 = ProviderContainer();
     addTearDown(c2.dispose);

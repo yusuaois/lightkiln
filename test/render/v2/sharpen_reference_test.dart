@@ -1,26 +1,24 @@
-// 锐化的两个 pass 逐步对 Dart 里按浮点算的参照（阶段 7a 之前的核查；设备套件的 develop 组）。
+// The two passes of sharpen step by step against a floating-point reference in Dart (develop group
+// of the device suite). `sharpen_test.dart` measures properties and `tile_seam_test` compares two
+// renders on one device; neither can detect a GPU compiler that miscompiles a valid window loop in
+// the same way everywhere. The 3×3 halo limit in `sharpen.frag` is a loop whose counter starts
+// below zero.
 //
-// 为什么要有这一组：`sharpen_test.dart` 量的是性质（只改亮度、过冲有上界、频率响应），`tile_seam_test` 比的是
-// 同一台设备上的两次渲染。2304FPN6DC（Adreno 740）的 GPU 编译器会把一种合法的窗口循环算错、不报错
-// （docs/plan/spikes/S13.md），同一台设备上两条路错得一样时那两类测试查不出来。`sharpen.frag` 的 3×3 晕边限制
-// 是产品 shader 里唯一一处计数器从负数起的循环，这里把它的结果对着参照逐个像素核对：
+// - `sharpen_blur.frag` (horizontal blur of the luma, 16 bits split into two bytes) matches the
+//   reference within 1 code (1/65535).
+// - `sharpen.frag` against a reference computed from the blur **read back** and the source: at most
+//   0.5 + [_unormSlack] levels from the unrounded value. The render of the executor matches the
+//   passes bound here bit for bit.
+// - The 3×3 loop alone, exactly: on gray noise with the halo limit L at its minimum (1e-4, far
+//   below a level) and a very large amount, a limited pixel is **exactly the integer maximum or
+//   minimum of its 3×3 neighborhood**. Each of the nine positions must be the only maximum or
+//   minimum for enough pixels, so that an iteration that is missing, extra or wrong shows up.
 //
-// ① `sharpen_blur.frag`（亮度的水平模糊，16 位拆进两个字节）≡ Dart 的参照，最多差 1 个码（65535 分之一）。
-// ② `sharpen.frag` 对「读回的 ① 的结果 + 源图」在 Dart 里算的参照：输出离参照（取整之前的值）不超过
-//    0.5 + [_unormSlack] 级——也就是只在取整边界附近才允许差 1 级；执行器走产品路径渲染出来的与这里直接绑定
-//    uniform 画出来的逐位相同。
-// ③ 3×3 的循环单独、精确地对：灰度噪声图，把晕边限制的 L 压到下限（1e-4，远小于 1 级）、数量调得很大，
-//    这时被限制的像素的输出**恰好是 3×3 邻域里灰度的整数最大值 / 最小值**——没有容差。九个位置中每一个
-//    都要在足够多的像素上是「唯一的最大 / 最小值所在」（少算、多算、算错任何一次迭代，这些像素就不对）。
-//
-// 参照用 double 算，uniform 先舍入成 float32（shader 收到的就是 float32）。① 的 16 位是 shader 自己取整的
-// （floor(v·65535 + 0.5)），float32 与 double 的差别只会让恰好落在取整边界上的值差一个码。② 的输出是连续的
-// 浮点数，由 GPU 转成 8 位：手机（Adreno 740）、平板（Adreno 730）、主机上与参照 0 个像素不同；开发机的
-// Windows GPU（ANGLE / D3D11）上约 8% 的像素差 1 级。那不是 shader 算错：用只输出已知数值的探针量过
-// （docs/plan/spikes/S13.md「7a 之前的核查」），主机和手机恰好在小数 0.5 处进位，这块 Windows GPU 上小数到
-// 0.6225 仍可能被舍掉（门槛随级变，中位数约 0.53；D3D 的规范允许 float → UNORM 有 0.6 个单位的误差）。
-// `sharpen.frag` 不自己量化，所以这里的判据是「输出离取整
-// 之前的参照值不超过 0.5 + [_unormSlack] 级」，不是一个比例。③ 里结果离整数级只有 0.03 级，没有边界，是精确的。
+// The reference uses double, with uniforms rounded to float32 as the shader gets them. The shader
+// rounds the blur to 16 bits itself (floor(v·65535 + 0.5)), so float32 matters only for values on a
+// rounding boundary. `sharpen.frag` does not quantize; the GPU converts its output to 8 bits, and
+// D3D allows an error of 0.6 units there, hence the slack. In the test of the 3×3 loop results are
+// only 0.03 levels from an integer, so it is exact.
 
 import 'dart:async';
 import 'dart:math' as math;
@@ -42,7 +40,8 @@ import '../../helpers/render_helpers.dart';
 
 double _f32(double v) => (Float32List(1)..[0] = v)[0];
 
-/// GPU 把浮点输出转成 8 位时在取整边界两侧允许的余量（级）：开发机的 Windows GPU 实测到 0.1225，别的后端是 0
+/// Margin in levels on both sides of a rounding boundary when the GPU converts float output to 8
+/// bits.
 const double _unormSlack = 0.13;
 
 Future<ui.Image> _toImage(Uint8List rgba, int w, int h) {
@@ -56,10 +55,11 @@ Future<Uint8List> _bytes(ui.Image image) async {
   return bd!.buffer.asUint8List();
 }
 
-/// 一次锐化的参数（已经是 shader 的 uniform 的含义）
+/// Parameters of one sharpen, with the meaning of the shader uniforms.
 typedef _Params = ({double gain, double radius, double masking, double haloBase, double haloRel});
 
-/// Dart 的参照：与 `sharpen_blur.frag` / `sharpen.frag` 逐句对应，整层一块（uInRect = uBlurRect = uValidRect = 整层）
+/// Dart reference that follows `sharpen_blur.frag` and `sharpen.frag` statement by statement, on
+/// the whole layer at once (uInRect = uBlurRect = uValidRect = the layer).
 final class _Ref {
   final Uint8List src;
   final int w, h;
@@ -73,12 +73,12 @@ final class _Ref {
   int _cx(int x) => x < 0 ? 0 : (x >= w ? w - 1 : x);
   int _cy(int y) => y < 0 ? 0 : (y >= h ? h - 1 : y);
 
-  /// 钳到层内之后的下标处的通道值（0..1）
+  /// Channel value (0..1) at an index clamped to the layer.
   double ch(int x, int y, int c) => src[(_cy(y) * w + _cx(x)) * 4 + c] / 255.0;
 
   double luma(int x, int y) => 0.2126 * ch(x, y, 0) + 0.7152 * ch(x, y, 1) + 0.0722 * ch(x, y, 2);
 
-  /// `sharpen_blur.frag`：每个像素的 n = round(水平模糊后的亮度 · 65535)
+  /// `sharpen_blur.frag`: n = round(horizontally blurred luma · 65535) of every pixel.
   Int32List blurCodes() {
     final out = Int32List(w * h);
     for (var y = 0; y < h; y++) {
@@ -93,7 +93,7 @@ final class _Ref {
     return out;
   }
 
-  /// `sampleLuma`：层的像素位置 (px, py) 处亮度的双线性插值
+  /// `sampleLuma`: bilinear luma at the layer position (px, py).
   double _sampleLuma(double px, double py) {
     final ux = px.clamp(0.5, math.max(w - 0.5, 0.5)) - 0.5;
     final uy = py.clamp(0.5, math.max(h - 0.5, 0.5)) - 0.5;
@@ -105,7 +105,8 @@ final class _Ref {
     return mix(mix(t00, t10, fx), mix(t01, t11, fx), fy);
   }
 
-  /// 3×3 邻域亮度的最小 / 最大值。[skip] 给出时不算那一个位置（测试自己用：看少算一次迭代会不会被发现）
+  /// Minimum and maximum luma of the 3×3 neighborhood. [skip] leaves out one position, to check
+  /// that a missing iteration is detected.
   (double, double) range3(int x, int y, {(int, int)? skip}) {
     var mn = luma(x, y), mx = mn;
     for (var dy = -1; dy <= 1; dy++) {
@@ -119,7 +120,8 @@ final class _Ref {
     return (mn, mx);
   }
 
-  /// `sharpen.frag` 在 (x, y) 处限制之前的亮度 ys（[blur] 是读回的 ① 的码）
+  /// Luma ys of `sharpen.frag` at (x, y) before the limit; [blur] has the codes read back from the
+  /// blur pass.
   double ysAt(int x, int y, Int32List blur, _Params p) {
     double fb(int yy) => blur[_cy(yy) * w + x] / 65535.0;
     var b = half[0] * fb(y);
@@ -140,7 +142,7 @@ final class _Ref {
     return yv + p.gain * detail * mask;
   }
 
-  /// `sharpen.frag` 的输出（三个通道，0..1，取整之前）
+  /// Output of `sharpen.frag`: three channels, 0..1, before rounding.
   List<double> outAt(int x, int y, Int32List blur, _Params p) {
     final yv = luma(x, y);
     var ys = ysAt(x, y, blur, p);
@@ -162,7 +164,8 @@ void main() {
   setUpAll(() async => shaders = await loadShaderRegistry());
   tearDown(() => debugSharpenHaloLimit = null);
 
-  /// 直接绑定 uniform 跑两个 pass（整层一块，与 `DocRenderExecutor._sharpen` 的绑定相同），返回两步各自的字节
+  /// Runs both passes on the whole layer with uniforms bound as in `DocRenderExecutor._sharpen`,
+  /// and returns the bytes of each step.
   Future<({Uint8List blur, Uint8List out})> runPasses(ui.Image src, _Params p) async {
     final w = src.width, h = src.height;
     final rect = TileRect(0, 0, w, h);
@@ -203,7 +206,8 @@ void main() {
   Int32List codesOf(Uint8List blurBytes) =>
       Int32List.fromList([for (var i = 0; i < blurBytes.length; i += 4) blurBytes[i] * 256 + blurBytes[i + 1]]);
 
-  /// 彩色的测试图：左边平滑渐变 + 弱噪声，中间色块（硬边），右边满幅噪声——掩蔽、梯度、晕边限制都用得上
+  /// Color test image that exercises masking, gradients and the halo limit: smooth gradient + low
+  /// noise on the left, patches with hard edges in the middle, full-range noise on the right.
   Uint8List colourSource(int w, int h) {
     final rnd = math.Random(20261124);
     final px = Uint8List(w * h * 4);
@@ -243,7 +247,7 @@ void main() {
       final got = await runPasses(src, p);
       final ref = _Ref(px, w, h, radius);
 
-      // ① 水平模糊
+      // Horizontal blur.
       final want = ref.blurCodes();
       final codes = codesOf(got.blur);
       var off1 = 0, worst = 0;
@@ -257,9 +261,9 @@ void main() {
       expect(worst, lessThanOrEqualTo(1), reason: '水平模糊对参照最多只应差在取整边界上');
       expect(off1, lessThan(w * h * 0.02));
 
-      // ② 锐化：参照从读回的 ① 的码算
+      // Sharpen, with the reference computed from the codes read back from the blur.
       var d1 = 0, changed = 0;
-      var farthest = 0.0; // 输出离取整之前的参照值最远多少级（精确取整时 ≤ 0.5）
+      var farthest = 0.0; // Largest distance in levels from the unrounded reference (≤ 0.5 with exact rounding).
       String? first;
       for (var y = 0; y < h; y++) {
         for (var x = 0; x < w; x++) {
@@ -285,7 +289,7 @@ void main() {
       expect(changed, greaterThan(w * h), reason: '锐化应当改动大部分像素（否则这一条什么都没有量）');
       expect(first, isNull, reason: '锐化的输出只应在 8 位取整的边界附近与参照差 1 级：$first');
 
-      // 产品路径（执行器）≡ 这里直接绑定的
+      // The product path (executor) matches the passes bound here.
       const info = SourceInfo(w, h);
       final r = await DocRenderExecutor(shaders).render(
         DocRenderRequest(
@@ -323,7 +327,8 @@ void main() {
       px[i * 4 + 3] = 255;
     }
     final src = await _toImage(px, w, h);
-    // L 压到下限 1e-4（0.03 级）；数量很大：几乎每个像素都被限制到邻域的最大 / 最小值上
+    // L is at its minimum 1e-4 (0.03 levels) and the amount is very large, so almost every pixel is
+    // limited to the maximum / minimum of its neighborhood.
     final p = (gain: 64.0, radius: 1.0, masking: 0.0, haloBase: 0.0, haloRel: 0.0);
     final got = await runPasses(src, p);
     src.dispose();
@@ -331,7 +336,8 @@ void main() {
     final codes = codesOf(got.blur);
 
     int gray(int x, int y) => px[(y.clamp(0, h - 1) * w + x.clamp(0, w - 1)) * 4];
-    // 每个位置（dy + 1）·3 +（dx + 1）上，「唯一的最大 / 最小值在这里、并且输出被限制到它」的像素数
+    // For each position (dy + 1)·3 + (dx + 1), the number of pixels whose only maximum / minimum is
+    // there and whose output is limited to it.
     final decidesMax = List<int>.filled(9, 0), decidesMin = List<int>.filled(9, 0);
     var hi = 0, lo = 0, between = 0, wrong = 0, worstBetween = 0;
     String? first;
@@ -363,7 +369,8 @@ void main() {
         final g = got.out[o];
         expect(got.out[o + 1], g);
         expect(got.out[o + 2], g, reason: '灰度图锐化后仍是灰度');
-        // 限制是连续的：ys 刚好在范围边上时，限制前后都取整到同一级，不需要余量之外的分类
+        // The limit is continuous: when ys is right at the edge of the range it rounds to the same
+        // level with and without the limit, so the classification needs no extra margin.
         if (ys >= mx / 255.0 - 1e-5) {
           hi++;
           if (g != mx) {
@@ -400,9 +407,10 @@ void main() {
       expect(decidesMin[k], greaterThan(300), reason: '位置 $k 很少决定最小值：这一次迭代没有被量到');
     }
 
-    // 这组数据查得出「少算一次迭代」：参照里去掉任何一个邻居，都有上百个像素的结果要变
+    // This data detects a missing iteration: leaving any neighbor out of the reference changes
+    // hundreds of pixels.
     for (var k = 0; k < 9; k++) {
-      if (k == 4) continue; // 中心是初值，循环里少算它不改变结果
+      if (k == 4) continue; // The center is the initial value, so leaving it out of the loop changes nothing.
       final skip = (k % 3 - 1, k ~/ 3 - 1);
       var moved = 0;
       for (var y = 1; y < h - 1; y++) {

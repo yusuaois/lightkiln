@@ -1,7 +1,11 @@
-// HSL 三项调整都乘以权重 smoothstep(0.02, 0.20, s) · smoothstep(0, 0.12, 彩度)：
-// - 按饱和度 s：灰色的色相没有意义，低饱和像素的色相是噪声，s ≤ 0.02 的像素三项都不动
-// - 按彩度（最大通道减最小通道）：s 在接近白、接近黑时会冲到 1，差一两级就拿到全部调整，相邻的像素会断开
-// s ≥ 0.20、彩度 ≥ 0.12 的像素拿到全部调整。
+// All three HSL adjustments are multiplied by the weight smoothstep(0.02, 0.20, s) · smoothstep(0,
+// 0.12, chroma):
+// - By saturation s: the hue of gray is meaningless and that of low-saturation pixels is noise, so
+//   pixels with s ≤ 0.02 do not change.
+// - By chroma (maximum minus minimum channel): near white and black, s jumps to 1 for a difference
+//   of a level or two, which would give full adjustment and tear neighboring pixels apart.
+//
+// Pixels with s ≥ 0.20 and chroma ≥ 0.12 get the full adjustment.
 
 import 'dart:async';
 import 'dart:typed_data';
@@ -21,8 +25,9 @@ import '../../helpers/render_helpers.dart';
 
 const _w = 256, _h = 6;
 
-/// 第 0 行：灰阶 0..255；第 1 行：饱和度 1 % 的暖灰（s ≈ 0.01，在权重 0 区）；
-/// 第 2 行：纯红 → 暗红；第 3 行：饱和度 50 % 的红；第 4 行：白 → 很淡的蓝；第 5 行：黑 → 很深的蓝
+/// Row 0: gray ramp 0..255. Row 1: warm gray with 1% saturation (s ≈ 0.01, where the weight is 0).
+/// Row 2: pure red → dark red. Row 3: red with 50% saturation. Row 4: white → very light blue. Row
+/// 5: black → very dark blue.
 Uint8List _pixels() {
   final px = Uint8List(_w * _h * 4);
   for (var x = 0; x < _w; x++) {
@@ -122,7 +127,7 @@ void main() {
     expect(brighter, _w, reason: '纯红一行全部明显变亮');
   });
 
-  /// 第 [y] 行相邻两个像素的三个通道里差得最多的
+  /// Largest difference in any channel between neighboring pixels of row [y].
   int largestStep(Rgba8 a, int y) {
     var m = 0;
     for (var x = 1; x < _w; x++) {

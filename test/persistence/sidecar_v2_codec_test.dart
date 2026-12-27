@@ -1,5 +1,5 @@
-// sidecar v2 的编解码（阶段 5a）：规范编码与往返、容错（sidecar 的 5 个用例在 v2 上的移植版本）、
-// 快照的笔画引用去重（§3.5.2）、由编解码器派生的内容指纹、retarget。
+// Codec of the v2 sidecar: canonical encoding and round trips, fault tolerance, strokes in
+// snapshots written as references, content fingerprints derived from the codec, and retarget.
 
 import 'dart:convert';
 import 'dart:ui' show Rect;
@@ -149,7 +149,7 @@ void main() {
       final j = _json(sampleFile());
       final comps = j['document']['locals'][1]['components'] as List;
       comps.insert(1, {'id': 'c_future', 'type': 'depthRange', 'v': 1, 'op': 'add', 'enabled': true, 'opacity': 1.0, 'hue': 0.3});
-      (comps[0] as Map)['v'] = 2; // linear 的新版本
+      (comps[0] as Map)['v'] = 2; // A newer version of linear.
       final unknowns = <String>[];
       final f = _decode(j, unknowns: unknowns);
       final got = f.document.locals[1].components;
@@ -160,7 +160,7 @@ void main() {
       expect(f.document.locals[0], sampleDocument().locals[0]);
       expect(unknowns, hasLength(2));
       expect(jsonDecode(utf8.decode(encodeV2Bytes(f))), j);
-      // 占位渲染时不生效
+      // A placeholder has no effect when rendering.
       expect(got[1].enabled, isFalse);
     });
 
@@ -172,7 +172,7 @@ void main() {
         ..['tool'] = 'liquify'
         ..['data'] = {'strength': 0.4};
       strokes.insert(1, liquify);
-      (strokes[2] as Map)['toolV'] = 9; // heal 的新版本
+      (strokes[2] as Map)['toolV'] = 9; // A newer version of heal.
       final f = _decode(j);
       final items = f.document.retouch.layers.single.strokes;
       expect(items.map((s) => s.runtimeType).toList(), [
@@ -186,10 +186,10 @@ void main() {
     test('③ 缺字段：只有缺字段的那一项变成占位', () {
       final j = _json(sampleFile());
       final doc = j['document'] as Map;
-      (doc['locals'][1]['components'][0] as Map).remove('end'); // 线性渐变缺终点
-      (doc['locals'][0]['components'][1]['strokes'][0] as Map).remove('radius'); // 笔画缺半径 → 整个画笔组件
-      (doc['retouch']['layers'][0]['strokes'][1] as Map).remove('data'); // 修饰笔画缺工具数据
-      (doc['locals'][2] as Map).remove('effect'); // 局部调整缺效果 → 整项占位
+      (doc['locals'][1]['components'][0] as Map).remove('end'); // The linear gradient has no end.
+      (doc['locals'][0]['components'][1]['strokes'][0] as Map).remove('radius'); // The stroke has no radius → the whole brush component.
+      (doc['retouch']['layers'][0]['strokes'][1] as Map).remove('data'); // The retouch stroke has no tool data.
+      (doc['locals'][2] as Map).remove('effect'); // The local adjustment has no effect → the whole item becomes a placeholder.
       final unknowns = <String>[];
       final f = _decode(j, unknowns: unknowns);
       final d = f.document;
@@ -202,7 +202,8 @@ void main() {
       expect(d.locals[2].isPlaceholder, isTrue);
       expect(d.locals[2].id.value, 'l_hist');
       expect(d.develop, sampleDocument().develop);
-      // 快照 1 引用了那一笔（s_a）：它读不出来，快照的引用解析不了，整个快照占位
+      // Snapshot 1 references that stroke (s_a), which cannot be read, so the whole snapshot
+      // becomes a placeholder.
       expect(d.snapshots[const NodeId('h_snap1')], isA<UnknownSnapshot>());
       expect(d.snapshots[const NodeId('h_snap2')], isA<HistorySnapshot>());
       expect(unknowns, hasLength(5));
@@ -213,7 +214,7 @@ void main() {
       final j = _json(sampleFile());
       final doc = j['document'] as Map;
       doc['locals'][1]['components'][1]['op'] = 'xor';
-      doc['locals'][1]['components'][2]['curve'] = {'lo': 0.2}; // 自定义曲线缺字段
+      doc['locals'][1]['components'][2]['curve'] = {'lo': 0.2}; // The custom curve lacks a field.
       doc['locals'][0]['components'][2]['curve'] = 'quartertones';
       doc['locals'][2]['components'][0]['strokes'][0]['mode'] = 'smudge';
       doc['retouch']['layers'][0]['strokes'][3]['data']['autoSource'] = 'magic';
@@ -240,21 +241,24 @@ void main() {
       expect(r.provenance, want.provenance);
       expect(r.asset.id, want.asset.id);
 
-      // 资产表里没有：占位（missingAsset），写回时引用原样保留
+      // Not in the asset table: a placeholder (missingAsset) whose reference is written back
+      // verbatim.
       final j = _json(f);
       final assets = j.remove('assets') as Map;
       final unknowns = <String>[];
       final miss = _decode(j, unknowns: unknowns);
       final u = miss.document.locals[0].components[0] as UnknownComponent;
       expect(u.missingAsset, isTrue);
-      // 当前文档和快照里各一个（快照里的局部调整是同一个，组件内联写出）
+      // One in the current document and one in the snapshot, which has the same local adjustment
+      // with the component inline.
       expect(unknowns, [for (final _ in [0, 1]) contains('缺失')]);
-      // 快照里的同一个局部调整也一样
+      // The same local adjustment in the snapshot too.
       final snapLocal = (miss.document.snapshots[const NodeId('h_snap1')] as HistorySnapshot).locals[0];
       expect(snapLocal.components[0], isA<UnknownComponent>());
       expect(jsonDecode(utf8.decode(encodeV2Bytes(miss))), j);
 
-      // 资产条目在、但哈希不符（被外部改过）：同样占位；条目原样带着，不当成孤儿清掉
+      // The asset entry exists but its hash differs (changed from outside): also a placeholder. The
+      // entry is kept, not cleaned up as an orphan.
       final entry = Map<String, dynamic>.from(assets.values.single as Map)..['sha256'] = 'f' * 64;
       final bad = Map<String, dynamic>.from(j)..['assets'] = {assets.keys.single: entry};
       final b = _decode(bad);
@@ -286,7 +290,7 @@ void main() {
         expect((r as Map).keys.toList(), ['ref', 'fp']);
         expect(r['fp'], matches(RegExp(r'^[0-9a-f]{16}$')));
       }
-      // 快照 2 的笔画没在别处出现过：内联
+      // The stroke of snapshot 2 occurs nowhere else, so it is inline.
       final s2 = j['document']['snapshots']['h_snap2']['locals'][0]['components'][0]['strokes'][0] as Map;
       expect(s2.containsKey('pts'), isTrue);
       expect(decodeV2Bytes(encodeV2Bytes(f)).document, f.document);
@@ -318,7 +322,7 @@ void main() {
       expect(back, f.document);
       final again = back.snapshots[const NodeId('h_snap3')]! as HistorySnapshot;
       expect(again.locals.firstWhere((l) => l.id == restore.id).effect, restore.effect);
-      // 这个快照的子文档里，嵌套的引用（更早的快照）能用
+      // In the sub-document of this snapshot, the nested reference to an older snapshot works.
       expect(back.snapshotDocumentWithLocals(const NodeId('h_snap3'))!.snapshotRefStatus(const NodeId('h_snap1')), SnapshotRefStatus.ok);
     });
 
@@ -339,8 +343,8 @@ void main() {
       final f2 = f.copyWith(document: doc2);
       final j = _json(f2);
       final snapStrokes = j['document']['snapshots']['h_snap1']['retouch']['layers'][0]['strokes'] as List;
-      expect(snapStrokes[0].containsKey('pts'), isTrue); // 删掉了：内联
-      expect(snapStrokes[1].containsKey('pts'), isTrue); // 改过：fp 不同，内联
+      expect(snapStrokes[0].containsKey('pts'), isTrue); // Deleted: inline.
+      expect(snapStrokes[1].containsKey('pts'), isTrue); // Changed: another fp, so inline.
       expect(snapStrokes[2].keys.toList(), ['ref', 'fp']);
       final back = decodeV2Bytes(encodeV2Bytes(f2));
       expect(back.document, doc2);
@@ -362,7 +366,7 @@ void main() {
         expect(d.snapshots[const NodeId('h_snap2')], isA<HistorySnapshot>());
         expect(d.locals, sampleDocument().locals);
         expect(unknowns.single, contains('h_snap1'));
-        // 引用它的 H1 笔画和 H2 局部调整渲染时禁用
+        // History brush strokes and history restores that use it are disabled when rendering.
         expect(d.snapshotRefStatus(const NodeId('h_snap1')), SnapshotRefStatus.unreadable);
         expect(jsonDecode(utf8.decode(encodeV2Bytes(f))), j);
       }
@@ -389,7 +393,7 @@ void main() {
       final d = sampleDocument();
       final base = d.fp;
       final l0 = d.locals[0];
-      // 名字、id、预设、修订号、快照标签
+      // Names, ids, preset, revision, snapshot label.
       final renamed = LocalAdjustment(
         id: const NodeId('l_other'),
         name: 'x',
@@ -405,7 +409,7 @@ void main() {
       expect(d.copyWith(revision: 99).fp, base);
       final s = sampleStroke('s_a');
       expect(s.copyWith(id: const NodeId('s_zzz')).fp, s.fp);
-      // 影响渲染的字段
+      // Fields that affect rendering.
       expect(d.copyWith(locals: [l0.copyWith(amount: 0.5), ...d.locals.skip(1)]).fp, isNot(base));
       expect(s.copyWith(hardness: 0.71).fp, isNot(s.fp));
       expect(s.copyWith(points: sampleStroke('s_a', x0: 100.5).points).fp, isNot(s.fp));
@@ -451,7 +455,7 @@ void main() {
     expect((g.center, g.rx, g.ry), (const Vec2(1250, 750), 200.0, 125.25));
     final snap = r.snapshots[const NodeId('h_snap1')] as HistorySnapshot;
     expect((snap.locals[0].components[1] as BrushComponent).strokes[0], s);
-    // develop、几何参数都是归一化的，不变
+    // develop and the geometry parameters are normalized and do not change.
     expect((r.develop, r.geometry), (d.develop, d.geometry));
   });
 }

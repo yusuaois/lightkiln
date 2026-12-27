@@ -1,4 +1,5 @@
-// 关于页的「开源许可」：点了打开许可页，里面有原生库的那几项
+// The open-source licenses on the about page: a tap opens the license page, which lists the native
+// libraries.
 import 'package:e4pix/core/theme/app_theme.dart';
 import 'package:e4pix/services/app/third_party_licenses.dart';
 import 'package:e4pix/widgets/settings/about_tiles.dart';
@@ -27,7 +28,7 @@ void main() {
     );
     await tester.tap(find.text('开源许可'));
     await tester.pump();
-    // 这一页读完之前一直有转圈的，读文件又是真的在读
+    // The page shows a spinner until everything is read, and the files are really read.
     for (var i = 0; i < 50 && find.text('LibRaw').evaluate().isEmpty; i++) {
       await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
       await tester.pump(const Duration(milliseconds: 100));

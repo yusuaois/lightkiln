@@ -1,16 +1,21 @@
-// 污点修复搜索的渲染那一段：整层那条路与按区域（`DocRenderExecutor.debugSpotWholeLayer` = true / false）在同一个
-// 进程里对照（profile 包）。
+// Compares both render paths of the spot heal search, by whole layer and by region
+// (`DocRenderExecutor.debugSpotWholeLayer` = true / false), in one process (profile build).
 //
-// - 文档：§3.2.10 的合成文档迁移成 v2——没有别的修饰、已有 100 笔仿制、500 局部 + 100 仿制（搜索只看修饰层，局部调整
-//   不进搜索的文档）；
-// - 源图：6048×4024，手里是金字塔的第 2 层（1512×1006，像照片的合成纹理），与 app 里打开 24 MP RAW 之后相同的那一层；
-// - 笔（适应窗口，笔刷是污点修复的默认 0.015 × 输出宽度 = 90.7 C px）：脚本的那一笔（横向 0.15、30 个点）、中等的
-//   一笔（横向 0.05）、点一下；另有几笔半径不同的点（frame 不同，那一块盖住 frame 的不同比例：看「只覆盖大半时要不要
-//   也走整层」）。
-// 每一种两条路交替各 [_reps] 次，每次一个新的缓存（冷），只有源图那一层先放进去（同一 frame 的第二笔起 app 里就是这样；
-// 第一笔要多算那一层，两条路相同）。另有一次带缓存再搜（同一个缓存）。
-// 打印 `SPOTWHOLE {json}` 一行一条，最后 `SPOTWHOLE DONE`。
-// 用法：fvm flutter run --profile -d <设备> tool/perf/spot_whole_probe_main.dart
+// - Documents: the synthetic documents migrated to v2, with no other retouch, 100 clone strokes, or
+//   500 local strokes + 100 clone strokes. The search only looks at retouch layers, so local
+//   adjustments are not a part of its document.
+// - Source: 6048×4024, holding level 2 of the pyramid (1512×1006, a synthetic texture like a
+//   photo), as after opening a 24 MP RAW in the app.
+// - Strokes in fit view with the default spot heal brush (0.015 × output width = 90.7 C pixels):
+//   the usual one of the scripts (0.15 of the width, 30 points), a medium one (0.05 of the width)
+//   and a tap. Some taps have another radius, so that the area covers another share of the frame.
+//
+// Both paths alternate [_reps] times per case, each with a new cache that only has the source
+// level, as in the app from the second stroke with the same frame on. Another search then runs with
+// the same cache. Prints a line `SPOTWHOLE {json}` per result and `SPOTWHOLE DONE` at the end.
+//
+//   fvm flutter run --profile -d <device> tool/perf/spot_whole_probe_main.dart
+//
 // ignore_for_file: invalid_use_of_visible_for_testing_member
 import 'dart:convert';
 import 'dart:io';
@@ -36,7 +41,7 @@ const _reps = 5;
 
 void _log(Map<String, Object?> m) => debugPrint('SPOTWHOLE ${jsonEncode(m)}');
 
-/// 像照片的合成纹理（渐变 + 三层值噪声 + 每像素噪声）
+/// Synthetic texture like a photo (gradient + three octaves of value noise + noise per pixel).
 Uint8List _texture(int w, int h, int seed) {
   final rnd = math.Random(seed);
   final px = Uint8List(w * h * 4);
@@ -84,7 +89,8 @@ EditDocument _docOf(int locals, int clones) {
   return V1ToV2.toModel({'version': 1, 'params': v1.toJson()}, const SourceInfo(_sw, _sh), const {}).document;
 }
 
-/// 文档最后加上这一笔污点修复（没有源点）：最后一个修饰层，没有时新建
+/// Adds spot heal stroke [s], without a source, to the end of the document, in the last retouch
+/// layer or a new one if there is none.
 EditDocument _withSpot(EditDocument d, RetouchStroke s) =>
     d.appendRetouchStroke(s, newLayerId: const NodeId('spot_layer'));
 
@@ -118,12 +124,13 @@ Future<void> _probe() async {
     ('c100', _docOf(0, 100)),
     ('n500c100', _docOf(500, 100)),
   ];
-  const rFit = 0.015 * _sw; // 90.7 C px：默认笔刷、适应窗口
+  const rFit = 0.015 * _sw; // 90.7 C pixels: default brush in fit view.
   final strokes = <(String, RetouchStroke)>[
     ('script', _spot(_sw / 2, _sh / 2, 0.15 * _sw, rFit, 30)),
     ('medium', _spot(_sw / 2, _sh / 2, 0.05 * _sw, rFit, 12)),
     ('dot', _spot(_sw / 2, _sh / 2, 0, rFit, 1)),
-    // frame 更细、那一块只盖住一部分的几种（半径小一些的点 / 短笔）
+    // Cases with a finer frame, where the area covers only a part of it (taps and short strokes
+    // with a smaller radius).
     ('dot_r60', _spot(_sw / 2, _sh / 2, 0, 60, 1)),
     ('short_r60', _spot(_sw / 2, _sh / 2, 300, 60, 8)),
     ('dot_r40', _spot(_sw / 2, _sh / 2, 0, 40, 1)),
@@ -136,7 +143,8 @@ Future<void> _probe() async {
       final frame = DocRenderExecutor.spotSearchFrame(doc.source, spot.stroke);
       final win = spotHealSearchWindow(frame, spot.stroke)!;
       final share = win.area / (frame.width * frame.height);
-      // 源图那一层：每次的新缓存里先放进去——在同一个缓存上先搜一次「下面没有修饰」的同一笔（只放进源图那一层）
+      // Put the source level into each new cache first, by a search with the same stroke and no
+      // retouch below on that cache.
       final empty = _withSpot(docs.first.$2, spot);
       int? firstMs;
       for (var rep = 0; rep < _reps; rep++) {
@@ -151,7 +159,7 @@ Future<void> _probe() async {
           final o = await ex.searchSpotHeal(doc, spot.id, source);
           final total = sw.elapsedMilliseconds;
           final rec = Map<String, Object?>.of(DocRenderExecutor.debugSpotSearches.last);
-          // 带缓存再搜一次
+          // Search again with the cache.
           await ex.searchSpotHeal(doc, spot.id, source);
           final again = DocRenderExecutor.debugSpotSearches.last;
           _log({
@@ -187,7 +195,7 @@ Future<void> _probe() async {
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
   runApp(const Directionality(textDirection: TextDirection.ltr, child: Center(child: Text('spot whole probe'))));
-  // 第一帧之后再碰 GPU（与 app 相同）
+  // Touch the GPU only after the first frame, as the app does.
   WidgetsBinding.instance.addPostFrameCallback((_) async {
     try {
       await _probe();

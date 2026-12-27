@@ -1,8 +1,12 @@
-// 在照片上取样：预览区读「局部调整之前的画面」上一小块的平均色（ViewportRenderNotifier.sampleDeveloped）。
+// Sampling on the photo: the preview area reads the mean color of a small patch of the picture
+// before the local adjustments (ViewportRenderNotifier.sampleDeveloped).
 //
-// 取的是看得见的那一层：放大到有 tile 时是 tile 的那一层，适应窗口时是基层；拖滑块途中 tile 粗一层时也取细的
-// 那一层。途中换了照片、预览区没了：不抛错，图都释放。
-// 一小块的平均本身、取哪几个像素、缓存里用得上什么在 render/v2/developed_sample_test.dart。
+// It samples the visible level: that of the tiles when zoomed in, otherwise the base layer. While a
+// slider drag shows coarser tiles it still uses the finer level. A photo change or the disposal of
+// the preview area meanwhile throws nothing, and all images are released.
+//
+// For the mean itself, the choice of pixels and the use of the cache see
+// render/v2/developed_sample_test.dart.
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
@@ -22,12 +26,13 @@ import 'helpers/viewport_harness.dart';
 
 const int _w = 480, _h = 320;
 
-/// 显示尺寸：缩放 1 时画面占 120×80 个物理像素上下（基层 LOD 2 正好够），放大 2 倍要 LOD 1，4 倍要 LOD 0
+/// Display size: at zoom 1 the picture covers about 120×80 physical pixels, for which base layer
+/// LOD 2 is just enough. Zoom 2 needs LOD 1 and zoom 4 needs LOD 0.
 const _display = Size(40, 80 / 3);
 
 typedef _Rgb = ({double r, double g, double b});
 
-/// 等到 [ok] 为真；超时返回 false
+/// Waits until [ok] is true. Returns false on a timeout.
 Future<bool> until(bool Function() ok, {int timeoutMs = 20000}) async {
   final sw = Stopwatch()..start();
   while (!ok()) {
@@ -75,7 +80,8 @@ void main() {
 
   EditDocument exposed(EditDocument d, double v) => d.copyWith(develop: d.develop.copyWith(exposure: v));
 
-  /// 选中输出 LOD [lod] 的缩放（随测试环境的 DPR 不同，不能写死）
+  /// The zoom that selects output LOD [lod]. It depends on the DPR of the test environment, so it
+  /// cannot be a constant.
   double zoomFor(ViewportHarness h, EditDocument d, int lod) {
     for (var z = 1.0; z < 64; z *= 1.19) {
       if (h.displayLod(d, z) == lod) return z;
@@ -83,7 +89,8 @@ void main() {
     fail('找不到选中 LOD $lod 的缩放');
   }
 
-  /// 不带缓存另算：[d] 在输出 LOD [lod] 那一层上，缩放 [zoom] 时点 [at] 周围那一小块的平均
+  /// Computed separately without a cache: the mean of the patch around [at] at [zoom], on output
+  /// LOD [lod] of [d].
   Future<_Rgb> cold(ViewportHarness h, EditDocument d, int lod, ui.Offset at, double zoom, {ui.Image? source}) async {
     final layer = DocRenderExecutor.outputLayer(d, DocPurpose.developedSample, lod);
     final side = ViewportRenderNotifier.sampleLogicalPixels * d.chain.outputSize.width / (_display.width * zoom);
@@ -125,12 +132,12 @@ void main() {
     for (final other in [0, 1]) {
       expect(fit, isNot(await cold(h, doc, other, at, 1)), reason: '用例里各层取到的数要不一样（LOD 2 / $other）');
     }
-    // 照片外面的点：最近的那个像素
+    // A point outside the photo takes the nearest pixel.
     expect(await h.notifier.sampleDeveloped(const ui.Offset(-40, 9999)), await cold(h, doc, 2, const ui.Offset(0, _h - 1), 1e9));
   });
 
   test('取到的亮度写进明亮度范围：蒙版在点的那一片是满的，在另一片是 0', () async {
-    // 左半边黑，右半边中灰
+    // The left half is black, the right half middle gray.
     final bytes = Uint8List(_w * _h * 4);
     for (var i = 0; i < _w * _h; i++) {
       final v = i % _w < _w ~/ 2 ? 0 : 128;
@@ -146,7 +153,7 @@ void main() {
     h.setDoc(docOf(before));
     await h.quiet(what: '左黑右灰');
 
-    /// 这个局部调整的蒙版（在 alpha 里）
+    /// The mask of this local adjustment, in alpha.
     Future<Uint8List> maskOf(EditDocument d) async {
       final r = await DocRenderExecutor(h.shaders).render(
         DocRenderRequest(
@@ -184,7 +191,7 @@ void main() {
   });
 
   test('取到的颜色加进颜色范围：蒙版在点的那一片是满的，在另一片是 0；再取另一片，两片都是满的', () async {
-    // 左半边红，右半边绿
+    // The left half is red, the right half green.
     final bytes = Uint8List(_w * _h * 4);
     for (var i = 0; i < _w * _h; i++) {
       bytes.setRange(i * 4, i * 4 + 4, i % _w < _w ~/ 2 ? const [200, 40, 30, 255] : const [30, 170, 50, 255]);
@@ -199,7 +206,7 @@ void main() {
     h.setDoc(docOf(none));
     await h.quiet(what: '左红右绿');
 
-    /// 这个局部调整的蒙版（在 alpha 里）
+    /// The mask of this local adjustment, in alpha.
     Future<Uint8List> maskOf(EditDocument d) async {
       final r = await DocRenderExecutor(h.shaders).render(
         DocRenderRequest(
@@ -229,7 +236,8 @@ void main() {
       }
     }
 
-    // 还没有颜色：这个局部调整不算数，画面和没有它一样
+    // Without a color the local adjustment does not count, and the picture is the same as without
+    // it.
     Future<Uint8List> pictureOf(EditDocument d) async {
       final r = await DocRenderExecutor(h.shaders).render(
         DocRenderRequest(
@@ -310,7 +318,7 @@ void main() {
   test('途中换了照片、预览区没了：不抛错，图都释放', () async {
     final a = await photoLikeSource(_w, _h, seed: 5), b = await photoLikeSource(_w, _h, seed: 9);
     addTearDown(b.dispose);
-    // 先跑一遍：进程里共用、不释放的东西不算泄漏
+    // Run once first, so that what the process shares and never frees does not count as a leak.
     final warm = await ViewportHarness.create(image: image, display: _display, idleEdge: 130, draggingEdge: 70);
     warm.setDoc(doc);
     warm.view(2);
@@ -329,7 +337,7 @@ void main() {
       h.view(z);
       await h.quiet(what: where);
       if (zoomed) {
-        // 换照片：取到一半源图换了、旧的那一张释放了
+        // Photo change: the source is replaced in the middle of sampling and the old one released.
         h.setImage(a);
         await h.quiet(what: '$where：换成 a');
         final pending = [
@@ -345,7 +353,7 @@ void main() {
         await h.quiet(what: '$where：换成 b');
         expect(await h.notifier.sampleDeveloped(at), await cold(h, doc, 0, at, z, source: b), reason: '换了照片之后照常取');
       }
-      // 预览区没了：取到一半、取之前
+      // The preview area is gone, in the middle of sampling and before it.
       final notifier = h.notifier, scheduler = h.scheduler, cache = h.container.read(renderCacheProvider);
       final pending = [notifier.sampleDeveloped(at), notifier.sampleDeveloped(const ui.Offset(400, 300))];
       await h.dispose();

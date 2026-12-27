@@ -1,18 +1,22 @@
-// 能力回归测试（spike S6）：原子写依赖的文件系统行为
+// File system behavior that atomic writes rely on. lib/persistence/atomic_file.dart writes a temp
+// file in the same folder, flushes it and renames it over the target. Check this file first after a
+// Flutter or Dart update or on a new platform.
 //
-// lib/persistence/atomic_file.dart 的做法是「同目录写 tmp → flush → rename 覆盖」。
-// 这里固定它依赖的平台行为，Flutter / Dart 升级或换平台时先看这里是否还成立：
-//   1. 同目录 rename 能直接覆盖已有文件（Windows 上不需要 ReplaceFileW）；
-//   2. Windows 上目标文件被别的句柄打开时 rename 失败（osError 5 / 32），关闭后重试成功，
-//      所以 atomic_file 要重试；POSIX 上直接成功；
-//   3. 不可写的目录里创建 tmp 失败并抛 FileSystemException，原文件不受影响；
-//   4. 并发读者只会读到完整的旧内容或新内容。
+// 1. A rename within a folder replaces an existing file (no ReplaceFileW needed on Windows).
+// 2. On Windows the rename fails while another handle has the target open (osError 5 or 32) and
+//    works once it is closed, so atomic_file retries. On POSIX it works at once.
+// 3. In a folder that is not writable, creating the temp file throws FileSystemException and the
+//    original is unaffected.
+// 4. Concurrent readers see only the complete old or new content.
 //
-// 主机上随 `flutter test` 运行。Android 上用 `flutter run` 在设备上跑：
+// Runs on the host with `flutter test`, and on Android with `flutter run`:
+//
 //   flutter run test/fs_rename_capability_test.dart -d <device> \
 //     --dart-define=E4PIX_FS_TEST_DIR=/storage/emulated/0/Download/e4pix_s6 \
 //     --dart-define=E4PIX_FS_RO_DIR=/system/etc
-// （E4PIX_FS_TEST_DIR 需要 app 有「所有文件访问权限」；E4PIX_FS_RO_DIR 是一个 app 不可写的目录）
+//
+// E4PIX_FS_TEST_DIR needs the "All files access" permission. E4PIX_FS_RO_DIR is a folder the app
+// cannot write to.
 
 import 'dart:async';
 import 'dart:io';
@@ -29,7 +33,8 @@ void main() {
 
   setUp(() async {
     if (_testDirDefine.isNotEmpty) {
-      // 不用 recursive：Android 上 /data/user/0 不可读，递归创建会在检查父目录时失败
+      // Not recursive: /data/user/0 is not readable on Android, so a recursive create would fail
+      // while checking the parents.
       final base = Directory(_testDirDefine);
       if (!await base.exists()) await base.create();
       dir = await base.createTemp('cap_');
@@ -121,7 +126,8 @@ void main() {
     for (var i = 0; i < 200; i++) {
       final tmp = File('${target.path}.tmp-$i')
         ..writeAsStringSync('${i.isEven ? 'B' : 'A'}$body', flush: true);
-      // Windows 上读者打开文件期间 rename 会失败（见上一个用例），和 atomic_file 一样重试
+      // On Windows the rename fails while a reader has the file open (see the test above). Retry as
+      // atomic_file does.
       for (var attempt = 0; ; attempt++) {
         try {
           await tmp.rename(target.path);
@@ -143,8 +149,8 @@ void main() {
   });
 }
 
-/// 读者 isolate：循环读目标文件，统计读到的不完整内容。打开失败（Windows 上 rename
-/// 的瞬间会有 sharing violation）不算不完整
+/// Reader isolate: reads the target in a loop and counts incomplete content. A failed open (a
+/// sharing violation on Windows during the rename) does not count.
 Future<void> _reader(List<Object> args) async {
   final path = args[0] as String;
   final expectedLength = args[1] as int;
@@ -160,7 +166,7 @@ Future<void> _reader(List<Object> args) async {
       reads++;
       if (s.length != expectedLength || (s[0] != 'A' && s[0] != 'B')) torn++;
     } on FileSystemException {
-      // 打开失败，下一轮再读
+      // The open failed. Try again in the next round.
     }
     await Future<void>.delayed(Duration.zero);
   }
@@ -174,9 +180,9 @@ class _ReadOnlyDir {
   _ReadOnlyDir(this.dir, this.existingContent, this.restore);
 }
 
-/// 构造一个当前进程不可写的目录：Windows 用 ACL 拒绝写入，POSIX 用 chmod 555；
-/// 也可以用 E4PIX_FS_RO_DIR 指定一个现成的只读目录（Android）。构造后先探测一次，
-/// 仍然可写（例如 root 用户）就返回 null
+/// Creates a folder this process cannot write to: an ACL that denies writes on Windows, chmod 555
+/// on POSIX, or an existing folder given in E4PIX_FS_RO_DIR (Android). Returns null when a probe
+/// shows that it is still writable, as for root.
 Future<_ReadOnlyDir?> _makeReadOnlyDir(Directory parent) async {
   if (_roDirDefine.isNotEmpty) {
     return _ReadOnlyDir(Directory(_roDirDefine), null, () async {});
@@ -189,7 +195,7 @@ Future<_ReadOnlyDir?> _makeReadOnlyDir(Directory parent) async {
   if (Platform.isWindows) {
     final user = Platform.environment['USERNAME'];
     if (user == null) return null;
-    // 拒绝「创建文件 / 写数据 / 删除子项」
+    // Deny creating files, writing data and deleting children.
     final r = await Process.run('icacls', [
       ro.path,
       '/deny',

@@ -1,11 +1,9 @@
-// 超清 tile 层只画状态里现有的 tile，不碰已经逐出（释放）的图（S8 报告 B2 的回归）
+// The tile layer draws only the tiles that are in the state now, never an evicted and disposed
+// image. ViewportRenderNotifier renders the tiles and evicts them by taking them out of the state
+// first and disposing them after the frame. The layer draws [ViewportRenderState.tiles].
 //
-// 以前 tile 层自己从整层的图里切瓦片，防抖回调里用到了已经释放的层级图（PLK110 上：
-// `Canvas.drawImageRect called with non-genuine Image`）。阶段 6 子步骤 c 起 tile 由
-// 预览区的调度（阶段 6 子步骤 h 起是 ViewportRenderNotifier）渲染，tile 层只画 [ViewportRenderState.tiles]；逐出时
-// 先从状态里拿掉、帧之后才释放。
-//
-// 真实的 HiResTileGridLayer；tile 表用一个按 ViewportRenderNotifier 的约定逐出 / 释放的替身（不跑渲染）。
+// Uses the real HiResTileGridLayer with a stand-in for the tile map that follows the same rule and
+// renders nothing.
 
 import 'dart:async';
 import 'dart:typed_data';
@@ -30,7 +28,8 @@ class _Source extends HiResSourceNotifier {
   ui.Image? build() => image;
 }
 
-/// tile 表的替身：逐出、替换都与 ViewportRenderNotifier 一样「先拿掉，帧之后释放」
+/// Stand-in for the tile map. Evicts and replaces like ViewportRenderNotifier: out of the state
+/// first, disposed after the frame.
 class _Tiles extends ViewportRenderNotifier {
   static Map<TileId, ui.Image> initial = const {};
   @override
@@ -68,7 +67,7 @@ void main() {
   final layerKey = GlobalKey();
 
   Future<void> pumpLayer(WidgetTester tester) async {
-    // 1600×1200 的输出在测试的 tile 尺寸下分成 4×3 个 tile
+    // A 1600×1200 output has 4×3 tiles of the test size.
     TileLayer.debugTileEdge = 400;
     TileLayer.debugSingleTileMaxEdge = 512;
     addTearDown(() {
@@ -84,7 +83,8 @@ void main() {
       overrides: [
         hiResSourceProvider.overrideWith(_Source.new),
         viewportRenderProvider.overrideWith(_Tiles.new),
-        // tile 层按文档的输出尺寸摆放 tile（没有文档时不画）
+        // The tile layer places tiles by the output size of the document. Without a document it
+        // draws nothing.
         renderDocumentProvider.overrideWith(
           (ref) => const EditDocument(source: SourceInfo(1600, 1200)),
         ),
@@ -111,7 +111,7 @@ void main() {
     );
   }
 
-  /// tile 层画出来的像素（400×300，RGBA）
+  /// Pixels drawn by the tile layer (400×300, RGBA).
   Future<Uint8List> shot(WidgetTester tester) async {
     final boundary = tester.renderObject<RenderRepaintBoundary>(find.byKey(layerKey));
     final bytes = await tester.runAsync(() async {
@@ -150,8 +150,8 @@ void main() {
 
   testWidgets('tile 被逐出、图已释放：不再画它', (tester) async {
     await pumpLayer(tester);
-    tiles().replace(const {}); // 参数或源图变了：全部逐出
-    await tester.pump(); // build（没有 tile），帧之后释放旧图
+    tiles().replace(const {}); // Parameters or source changed: all evicted.
+    await tester.pump(); // Build without tiles, then dispose the old images after the frame.
     await tester.pump();
     expect(tester.takeException(), isNull);
     expect(painted, findsNothing, reason: '没有 tile 时不画');

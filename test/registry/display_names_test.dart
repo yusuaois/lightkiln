@@ -1,5 +1,6 @@
-// 局部调整、修饰层的默认显示名（§3.5.11 决定 3）：名字为空时按 presetId / 组件类型给翻译键和序号，
-// 翻译键在 en-US / zh-CN 里都存在且只有一个参数位
+// Default display names of local adjustments and retouch layers. An empty name gives a translation
+// key and a number, by presetId or component type. Every key exists in en-US and zh-CN and has
+// exactly one placeholder.
 import 'dart:convert';
 import 'dart:io';
 

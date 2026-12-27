@@ -1,5 +1,6 @@
-// 触屏上滑块只认横着拖：按着它停一下再滚面板、点一下轨道，都不改数值、不进历史；电脑上照旧，点轨道就跳过去。
-// 真的主题、真的手势识别
+// On a touchscreen, sliders react only to a sideways drag. Pressing one and then scrolling the
+// panel, or tapping the track, changes no value and adds no history. On a desktop, a click on the
+// track still jumps there. Uses the real theme and real gesture recognition.
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -20,10 +21,10 @@ void main() {
   late ProviderContainer c;
   late double value;
 
-  /// 报上来的数、标志每次变成什么，按先后
+  /// The reported values and every change of the flag, in order.
   late List<Object> log;
 
-  /// 一条滑块在能上下滚的面板里，−5 … 5，轨道宽 400
+  /// A slider in a panel that scrolls vertically, −5 to 5, with a track 400 wide.
   Future<void> show(WidgetTester tester, double start) async {
     value = start;
     log = [];
@@ -71,7 +72,7 @@ void main() {
   Finder slider() => find.byType(TrackedSlider);
   double scrolled(WidgetTester tester) => tester.state<ScrollableState>(find.byType(Scrollable).first).position.pixels;
 
-  /// 轨道上离圆点很远的一点
+  /// A point on the track far from the thumb.
   Offset far(WidgetTester tester) => tester.getCenter(slider()) + const Offset(150, 0);
 
   testWidgets('触屏：按着停一下再往上滚，面板滚了，数值没动', variant: _touch, (tester) async {
@@ -116,7 +117,8 @@ void main() {
       expect(c.read(isUserDraggingSliderProvider), isTrue);
       await g.up();
       await tester.pumpAndSettle();
-      // 80 像素 ÷ 轨道 400 像素 × 10 = 2，越过起拖的那一小段最多再算上 0.5
+      // 80 pixels ÷ 400 pixels of track × 10 = 2. The part before the drag is recognized adds at
+      // most 0.5.
       expect(value, inInclusiveRange(-1.55, -0.95), reason: '$wait');
       expect((log.first, log.last), (true, false), reason: '先算开始拖，再报数值');
       expect(log.whereType<bool>(), [true, false]);

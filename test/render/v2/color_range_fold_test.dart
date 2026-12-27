@@ -1,16 +1,22 @@
-// 颜色范围组件的渲染（`lib/core/color/color_distance.dart`，shader 里「颜色的距离」那一段）。设备上也跑
-// （设备套件的 mask 组）：
-//   flutter run test/device/render_v2_device_suite.dart -d <android 设备> --dart-define=SUITE=mask
+// Rendering of color range components (`lib/core/color/color_distance.dart` and the color distance
+// block of the shaders). Also runs on devices (mask group of the device suite):
+//   flutter run test/device/render_v2_device_suite.dart -d <android device>
+//   --dart-define=SUITE=mask
 //
-// ① 蒙版 ≡ Dart 里用 double 按定义算的：两种距离，1–4 个颜色，「范围」从 0 到 1；
-// ② 几个组件叠在一起（加、减、交，不透明度，数量，反相）≡ 按定义折叠；
-// ③ 效果里用的覆盖率与蒙版显示一致；tile ≡ 整图；调过色的照片上比的是调色之后的颜色，恢复历史画面的局部调整、
-//    组件多到要分两组折叠时也一样；
-// ④ 还没有取颜色的颜色范围当成没有这个组件；
-// ⑤ 缓存：改范围、加颜色，画笔不重画、不重新 warp；结果 ≡ 冷渲染。
+// - The mask matches the definition evaluated in double, for both metrics, 1–4 colors and ranges
+//   from 0 to 1.
+// - Stacked components (add, subtract, intersect, opacity, amount, invert) match a fold by
+//   definition.
+// - The coverage used by the effect matches the mask view, and tiles match the whole image. On a
+//   developed photo the developed colors are compared, also for history restore and when there are
+//   so many components that they are folded in two groups.
+// - A color range without colors counts as if it did not exist.
+// - Cache: changing the range or adding a color neither paints nor warps the brush again, and the
+//   result matches the cold render.
 //
-// 对参照的口径：shader 用 float32 算距离，和 double 算的差一点，过渡很陡时这一点就是零点几级。所以不比「差几级」，
-// 看渲染出来的数是不是落在距离加减 [_dEps] 对应的两个值之间，两头再各让出 [_levelSlack] 级。
+// The shader computes the distance in float32, and where the transition is steep the small error
+// becomes a fraction of a level. The tests therefore check that a rendered value lies between the
+// values for distance ± [_dEps], with [_levelSlack] levels of slack at both ends.
 import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:typed_data';
@@ -34,13 +40,14 @@ import '../../helpers/render_helpers.dart';
 
 const int kW = 480, kH = 320;
 
-/// float32 算的距离和 double 算的最多差多少
+/// Largest difference between a distance computed in float32 and in double.
 const double _dEps = 2e-6;
 
-/// 四舍五入的半级，加上 GPU 把浮点转成 8 位时允许的误差
+/// Half a level for rounding, plus the error allowed when a GPU converts floats to 8 bits.
 const double _levelSlack = 0.5 + 0.13;
 
-/// 色卡上的八个颜色（0–255），取颜色就取它们：绿、天蓝、肤色、暗红、灰、近黑、近白、黄
+/// Eight colors of the chart (0–255) that are used as samples: green, sky blue, skin, dark red,
+/// gray, near black, near white, yellow.
 const _anchors = [
   (77, 140, 64),
   (89, 140, 217),
@@ -52,14 +59,14 @@ const _anchors = [
   (230, 200, 40),
 ];
 
-/// 在色卡的第 [i] 个颜色上取到的：编码值取四位小数
+/// Sample taken on color [i] of the chart: encoded values with four decimals.
 List<double> _sample(int i) {
   final (r, g, b) = _anchors[i];
   return [for (final v in [r, g, b]) (v / 255 * 1e4).round() / 1e4];
 }
 
-/// 色卡：最上面一条灰阶；中间八块，每块中心是 [_anchors] 的一个颜色，横着走越来越亮、竖着走颜色越来越偏；
-/// 再往下一条色相环；最下面是随机颜色
+/// Color chart. From top to bottom: a gray ramp; eight patches centered on the colors of
+/// [_anchors], brighter to the right and shifting in color downward; a hue ring; random colors.
 Uint8List _chart(int w, int h) {
   final rnd = math.Random(29);
   final px = Uint8List(w * h * 4);
@@ -99,12 +106,14 @@ Future<Uint8List> _bytes(ui.Image image) async {
   return bd!.buffer.asUint8List();
 }
 
-/// 一个组件在一个像素上的 x 落在哪两个数之间
+/// Interval that contains the x of a component at a pixel.
 typedef _Span = ({double lo, double hi});
 
 const _Span _one = (lo: 1, hi: 1);
 
-/// 蒙版折叠的定义（mask_compose.frag 文件头），两头分开折：加、交对 x 是增的，减是减的，三种对 c 都是增的
+/// The mask fold by definition (header of mask_compose.frag), computed separately for both ends of
+/// the interval. Add and intersect increase with x, subtract decreases, and all three increase with
+/// c.
 _Span _fold(List<(MaskOp, double, _Span)> items, double amount, bool invert) {
   var lo = 0.0, hi = 0.0;
   for (final (op, o, x) in items) {
@@ -131,7 +140,7 @@ void main() {
   late ui.Image chartImage;
   late CanonicalSource chart;
   final info = sourceOf(kW, kH);
-  // 没有调色、没有几何，LOD 0：调色之后的图就是源图
+  // Without develop and geometry, at LOD 0, the developed image is the source image.
   const plain = DevelopParams();
 
   setUpAll(() async {
@@ -179,7 +188,7 @@ void main() {
     }
   }
 
-  /// tile 与整层渲染 [whole] 不同的像素数
+  /// Number of pixels in which the tiles differ from the whole-layer render [whole].
   int differing(Uint8List whole, TileLayer layer, Map<TileId, Uint8List> t) {
     var n = 0;
     for (final e in t.entries) {
@@ -215,7 +224,7 @@ void main() {
     metric: metric,
   );
 
-  /// 处处是 1 的渐变（整张图都在终点之后）
+  /// A gradient that is 1 everywhere (the whole image lies past its end).
   const everywhere = LinearGradientComponent(
     id: NodeId('c_all'),
     op: MaskOp.add,
@@ -228,7 +237,7 @@ void main() {
     strokes: [strokeOf('s_$id', pts, radius: radius, hardness: 0.4)],
   );
 
-  /// 画面 [on]（不给就是色卡）的像素 [i] 到 [c] 里最近的颜色有多远
+  /// Distance from pixel [i] of [on] (the chart by default) to the nearest color of [c].
   double distanceAt(ColorRangeComponent c, int i, [Uint8List? on]) {
     final px = on ?? chartPx;
     final p = colorFeature(c.metric, px[i * 4] / 255, px[i * 4 + 1] / 255, px[i * 4 + 2] / 255);
@@ -245,7 +254,9 @@ void main() {
     return (lo: colorRangeSelect(d + _dEps, band), hi: colorRangeSelect(d - _dEps, band));
   }
 
-  /// 蒙版显示 [shown] 对每个像素该落在的区间 [want]；回统计（最远离区间多少级、选满 / 没选上 / 过渡的像素数）
+  /// Checks the mask view [shown] against the interval [want] of every pixel. Returns statistics:
+  /// the largest distance to the interval in levels, and the number of fully selected, unselected
+  /// and transition pixels.
   Map<String, Object> compare(String name, Uint8List shown, _Span Function(int i) want, double Function(int i) exact) {
     var outside = 0.0, farthest = 0.0, full = 0, none = 0, between = 0;
     String? first;
@@ -314,7 +325,7 @@ void main() {
           (i) => spanAt(c, i),
           (i) => colorRangeSelect(distanceAt(c, i), band),
         );
-        // 范围很小时只有和取的颜色差不了几级的像素选得上
+        // With a small range, only pixels within a few levels of the sampled color are selected.
         final few = range < 0.3 ? 0 : 300;
         expect(stats['full'] as int, greaterThan(few), reason: '用例里要有选满的像素');
         expect(stats['between'] as int, greaterThan(few), reason: '用例里要有过渡的像素');
@@ -411,7 +422,8 @@ void main() {
       expect(worst, lessThanOrEqualTo(0.04), reason: '效果里的覆盖率与蒙版显示最多差 $worst');
     });
 
-    // 调过色、前面还有一个改了画面的局部调整：这时调色之后的图既不是原图，也不是这个局部调整的输入
+    // Develop parameters plus an earlier local adjustment that changes the picture, so that the
+    // developed image is neither the source nor the input of this local adjustment.
     const develop = DevelopParams(exposure: 0.5, contrast: 20, saturation: 30);
     const l = NodeId('l');
     const snap = NodeId('h_e');
@@ -437,9 +449,11 @@ void main() {
       },
     );
 
-    /// 调色之后的图，和在它上面取了两个颜色（绿、肤色两块的中心）的颜色范围
+    /// The developed image, and a color range with two colors sampled on it (centers of the green
+    /// and skin patches).
     Future<(Uint8List, ColorRangeComponent)> pickOnDeveloped() async {
-      // 有没有局部调整生效会改调色那一步的抖动，所以拿带着局部调整的文档渲染
+      // Whether a local adjustment is active changes the dither of the develop pass, so render a
+      // document that has one.
       final developed = await render(of(const [everywhere]), purpose: DocPurpose.developedSample);
       expect(developed, isNot(chartPx));
       List<double> pick(int col, int row) {
@@ -456,15 +470,17 @@ void main() {
       return (developed, c);
     }
 
-    /// 效果 [out] 用的是蒙版显示 [shown] 的那张蒙版：选满的地方和整张图都选上时（[all]）一样，没选上的地方和没有
-    /// 这个局部调整时（[base]）一样
+    /// Checks that the effect [out] uses the mask shown in [shown]: fully selected pixels equal
+    /// those with everything selected ([all]), unselected pixels equal those without this local
+    /// adjustment ([base]).
     void expectFollows(Uint8List out, Uint8List shown, Uint8List all, Uint8List base) {
       var asAll = 0, asBase = 0;
       for (var i = 0; i < kW * kH; i++) {
         final same = shown[i * 4 + 3] == 255 ? all : (shown[i * 4 + 3] == 0 ? base : null);
         if (same == null) continue;
         for (var k = 0; k < 3; k++) {
-          // 显示成 255 的蒙版可以比 1 少一点；后面没有局部调整时前一个的输出不带抖动
+          // A mask shown as 255 can be slightly below 1, and the output of the previous local
+          // adjustment is not dithered when none follows.
           expect((out[i * 4 + k] - same[i * 4 + k]).abs(), lessThanOrEqualTo(1), reason: '(${i % kW}, ${i ~/ kW}) 通道 $k');
         }
         identical(same, all) ? asAll++ : asBase++;
@@ -493,7 +509,7 @@ void main() {
       }
       expect(apart, greaterThan(300), reason: '拿原图的颜色比，结果应当差得开');
 
-      // 效果用的也是这张图
+      // The effect uses the same image.
       expectFollows(
         await render(doc),
         shown,
@@ -517,7 +533,8 @@ void main() {
 
     test('组件多到一个 pass 折叠不完：先折叠的那一组用的也是调色之后的图', () async {
       final (_, c) = await pickOnDeveloped();
-      // 处处是 0 的渐变（整张图都在起点之前）：加上去不改蒙版，只是把组件数撑过一个 pass 的容量
+      // Gradients that are 0 everywhere (the whole image lies before their start). Adding them
+      // keeps the mask and only pushes the number of components beyond one pass.
       final comps = <MaskComponent>[
         c,
         for (var i = 0; i < kMaskFoldComponents; i++)
@@ -527,7 +544,8 @@ void main() {
       expect(groups.length, 2);
       expect(groups.first, contains(c));
       final one = of([c]), many = of(comps);
-      // 中间结果是 8 位的：蒙版最多差半级，效果跟着差不到 1 级
+      // The intermediate has 8 bits: the mask is off by at most half a level and the effect by less
+      // than 1.
       void close(Uint8List a, Uint8List b, String what) {
         for (var i = 0; i < a.length; i++) {
           if ((a[i] - b[i]).abs() > 1) fail('$what：(${(i ~/ 4) % kW}, ${(i ~/ 4) ~/ kW}) 通道 ${i % 4}，${a[i]} 对 ${b[i]}');

@@ -1,17 +1,22 @@
-// 全尺寸解码的名额（阶段 6 审查的收尾，第 6 项）
+// The slot for full-size decodes.
 //
-// 一次全尺寸解码的峰值是每像素 16 字节（6100 万像素约 1 GB）。Android 上全进程同一时刻只许有一次在解：
-// `ImageNotifier`（打开、取回像素）和导出共用一个名额（`RawDecodeSlot`）。规则（2026-11-23 的决定）：
-//   - 导出在解码时，空闲取回像素的那一次不开始；
-//   - 用户确实要用像素（`requestFullSource`）时等导出的这一次解完，不叠加；
-//   - 导出要开始时，还在进行的空闲解码取消；
-//   - 应用进后台时，不是「现在就要用」的空闲解码取消，回到前台重新计时；
-//   - 桌面不变（不限制）。
+// A full-size decode needs 16 bytes per pixel at its peak (about 1 GB for 61 megapixels). On
+// Android only one may run at a time in the whole process: `ImageNotifier` (opening, fetching
+// pixels back) and the export share one slot (`RawDecodeSlot`).
 //
-// 原生库在主机测试里没有：解码换成假的（`RawFullDecoder.debugDecode`），它数同时在解的次数。Android 的分支用
-// `RawDecodeSlot.enabled` 打开（flutter_test 里 `Platform.isAndroid` 是 false，§3.5.27 第 1 条）。
-// 真实的 ImageNotifier、真实的调度器；「导出的解码」就是导出用的那个入口（`preemptsIdle: true`），最后一个用例
-// 确认 `Exporter.exportDocument` 走的是它。
+// - While an export decodes, the idle decode that fetches pixels back does not start.
+// - When the user needs the pixels (`requestFullSource`), it waits for the decode of the export
+//   instead of running beside it.
+// - When an export wants to start, a running idle decode is canceled.
+// - When the app goes to the background, idle decodes that are not needed at once are canceled, and
+//   their timer starts again in the foreground.
+// - Desktops have no limit.
+//
+// Host tests have no native library, so the decode is faked (`RawFullDecoder.debugDecode`) and
+// counts how many run at the same time. `RawDecodeSlot.enabled` turns on the Android branch, since
+// `Platform.isAndroid` is false in flutter_test. ImageNotifier and the scheduler are real. "Decode
+// of the export" is the entry point used by the export (`preemptsIdle: true`), and the last case
+// checks that `Exporter.exportDocument` uses it.
 
 import 'dart:async';
 import 'dart:io';
@@ -36,14 +41,15 @@ import 'helpers/render_helpers.dart';
 
 const int _w = 96, _h = 64;
 
-/// 假的全尺寸解码：[ms] 毫秒后给出一幅 96×64 的像素；被取消时过 20 ms「原生侧」才返回
+/// Fake full-size decode: returns 96×64 pixels after [ms] milliseconds. After a cancel the "native
+/// side" returns 20 ms later.
 class _FakeDecoder {
   int inFlight = 0, peak = 0, started = 0, cancelled = 0, finished = 0;
   int ms = 150;
   final log = <String>[];
   final ahd = <bool>[];
 
-  /// 这一次解码以出错结束（不是取消）
+  /// This decode ends with an error, not a cancel.
   bool Function(String name, bool ahd)? fails;
 
   ({Future<RawFullDecoded> result, void Function() cancel}) call(String path, {required bool ahd}) {
@@ -116,13 +122,14 @@ void main() {
     }
   }
 
-  /// 「导出」的解码：导出用的入口，结果用完就放
+  /// Decode of an "export": the entry point of the export, with the result released after use.
   Future<void> exportDecode(String name) async {
     final r = await RawFullDecoder.decode(raw(name), ahd: true, preemptsIdle: true).result;
     r.pixels.release();
   }
 
-  /// 解码缓存里放一张 RAW 的缩小图（没有像素）：打开它时走「后台取回像素」
+  /// Puts the reduced image of a RAW, without pixels, into the decode cache, so that opening it
+  /// fetches the pixels in the background.
   Future<void> cached(String name) async {
     final done = Completer<ui.Image>();
     ui.decodeImageFromPixels(_bytes(), _w, _h, ui.PixelFormat.rgba8888, done.complete);
@@ -140,7 +147,7 @@ void main() {
   }
 
   setUpAll(() async {
-    // ImageNotifier 算缩小图要 shader
+    // ImageNotifier needs shaders for the reduced image.
     await loadShaderRegistry();
   });
 
@@ -148,7 +155,7 @@ void main() {
     SharedPreferences.setMockInitialValues({});
     fake = _FakeDecoder();
     RawFullDecoder.debugDecode = fake.call;
-    RawDecodeSlot.enabled = true; // Android 的分支
+    RawDecodeSlot.enabled = true; // The Android branch.
     upgradeRawToAhd = false;
     pixelReloadIdle = const Duration(milliseconds: 150);
     DecodedImageCache.instance.setCapacity(8);
@@ -156,7 +163,7 @@ void main() {
     c.listen(imageNotifierProvider, (_, _) {});
     await c.read(shaderRegistryProvider.future);
     addTearDown(() async {
-      // 换到「没有图」：后台的等待循环随之结束
+      // Switch to "no photo", which ends the wait loops in the background.
       await select(null);
       await until(() => fake.inFlight == 0 && notifier().debugDecodesInFlight == 0, '收尾');
       await _wait(150);
@@ -205,7 +212,7 @@ void main() {
     await select(raw('r'));
     await until(() => st()?.path == raw('r'), 'r 从解码缓存出图');
     expect(st()!.pixels, isNull);
-    // 取回像素本来在 300 ms + 空闲 150 ms 之后开始
+    // Fetching the pixels would normally start after 300 ms plus 150 ms of idle time.
     await _wait(650);
     expect(fake.started, 1, reason: '导出还在解：空闲的解码不开始（${fake.log}）');
     await export;
@@ -232,7 +239,7 @@ void main() {
   test('放大要用像素（requestFullSource）时导出在解码：等它解完就开始，不叠加，也不被导出取消', () async {
     await cached('r');
     await cached('q');
-    // 空闲永远等不到：只有「现在就要用」能让它开始
+    // Idle time never comes, so only an immediate need can start it.
     pixelReloadIdle = const Duration(seconds: 30);
     fake.ms = 500;
     final export = exportDecode('exp');
@@ -247,7 +254,8 @@ void main() {
     expect(fake.peak, 1);
     expect(fake.log, ['开始 exp.ARW', '解完 exp.ARW', '开始 r.ARW', '解完 r.ARW']);
 
-    // 反过来：现在就要用的那一次在解，导出来了——不取消它，等它解完
+    // The other way round: an export arrives while a decode that is needed at once is running. It
+    // waits instead of canceling it.
     fake.log.clear();
     await select(raw('q'));
     await until(() => st()?.path == raw('q'), 'q 出图');
@@ -289,7 +297,7 @@ void main() {
     await until(() => st()?.pixels != null, '回到前台之后取回来');
     expect(fake.started, 2);
 
-    // 现在就要用的（用户放大了）：进后台不取消
+    // Needed at once (the user zoomed in): not canceled in the background.
     fake.ms = 400;
     await select(raw('q'));
     await until(() => st()?.path == raw('q'), 'q 出图');
@@ -320,7 +328,8 @@ void main() {
       await gate.future;
       order.add('甲 结束');
     });
-    // 空闲的排在导出前面：轮到它时导出在等，它让
+    // The idle one is queued before the export. When its turn comes the export is waiting, so it
+    // gives way.
     final idle = slot.run(() async => order.add('空闲 开始'), idle: () => true);
     final export = slot.run(() async => order.add('导出 开始'), preemptsIdle: true);
     expect(slot.busy, isTrue);
@@ -332,7 +341,7 @@ void main() {
     expect(slot.busy, isFalse);
   });
 
-  // ── ImageNotifier 后台解码的几个小问题（阶段 6 审查的收尾，第 14 项 d / e / f；桌面的分支：不限名额）──
+  // ---- Background decodes of ImageNotifier, in the desktop branch without a slot limit ----
 
   test('PPG → AHD 换图：旧的缩小图上不再挂着已经放手的像素（第 14 项 d）', () async {
     RawDecodeSlot.enabled = false;
@@ -344,7 +353,7 @@ void main() {
     final ppgImage = st()!.uiImage, ppgPixels = st()!.pixels!;
     expect(st()!.demosaic, Demosaic.ppg);
     expect(identical(SourcePixels.of(ppgImage), ppgPixels), isTrue);
-    // 有一次渲染正拿着 PPG 的像素（换图的那一刻它们还没有真的释放）
+    // A render still holds the PPG pixels, so they are not really freed when the image changes.
     ppgPixels.retain();
     addTearDown(ppgPixels.release);
     await until(() => st()?.demosaic == Demosaic.ahd, '换成 AHD', ms: 8000);
@@ -362,7 +371,7 @@ void main() {
     await cached('r');
     await select(raw('r'));
     await until(() => fake.log.contains('出错 r.ARW'), 'PPG 解码出错');
-    // AHD 本来在 1.5 s 之后开始
+    // AHD would normally start after 1.5 s.
     await _wait(kAhdUpgradeDelay.inMilliseconds + 500);
     expect(fake.ahd.where((a) => a), isEmpty, reason: 'PPG 没解出来：不该再解一次 AHD（${fake.log}）');
     expect(st()!.pixels, isNull);
@@ -393,7 +402,7 @@ void main() {
       } on FileSystemException catch (_) {}
     });
     fake.ms = 300;
-    // 界面那边正在解一张（用户在等的）：导出等它
+    // The UI is decoding a photo the user waits for, so the export waits.
     unawaited(select(raw('a')));
     await until(() => fake.started == 1, 'a 开始解');
     final file = await Exporter.exportDocument(

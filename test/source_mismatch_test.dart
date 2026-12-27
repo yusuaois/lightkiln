@@ -1,6 +1,9 @@
-// 几何不匹配（Q8）：sidecar 记录的源图尺寸与这张图不一致时只读打开，不写也不删；「按比例重映射」
-// 先把原文件备份成 .v2.bak，再写入按比例换算的文档，之后正常编辑和保存。
-// 真实文件、真实调用路径：导入（addFiles）、编辑（DocumentNotifier）、改星级、remapToSource
+// Geometry mismatch: when the recorded source size differs from this photo, it opens read-only and
+// is neither written nor deleted. "Remap to this size" first backs up the original as .v2.bak and
+// then writes the scaled document, which can be edited and saved as usual.
+//
+// Real files and the real call path: import (addFiles), edit (DocumentNotifier), change the rating,
+// remapToSource.
 import 'dart:convert';
 import 'dart:io';
 
@@ -17,7 +20,7 @@ import 'package:e4pix/persistence/sidecar_envelope.dart';
 import 'package:e4pix/services/image/source_probe.dart';
 import 'package:e4pix/state/providers.dart';
 
-/// 照片现在解码出的网格（与 sidecar 记录的 602×400 不同）
+/// The grid now decoded from the photo, unlike the recorded 602×400.
 const _actual = SourceInfo(600, 400);
 const _recorded = SourceInfo(602, 400);
 
@@ -81,10 +84,10 @@ void main() {
     expect(status, isA<SidecarLoaded>());
     expect((status as SidecarLoaded).sourceMismatch, isTrue);
     expect(c.read(documentProvider).readOnly, isTrue);
-    // 显示时换算到解码出的网格（不保存）
+    // For display it is scaled to the decoded grid, without saving.
     expect(c.read(renderDocumentProvider)!.source.width, 600);
 
-    // 只读：编辑被拒绝；改星级不写
+    // Read-only: the edit is refused, and the rating is not written.
     c.read(documentProvider.notifier).apply(
       (d) => d.copyWith(develop: d.develop.copyWith(exposure: 2)),
     );
@@ -93,7 +96,7 @@ void main() {
     await c.read(sidecarSyncProvider.notifier).settle();
     expect(sidecar.readAsBytesSync(), original);
 
-    // 按比例重映射
+    // Remap to the new size.
     final remapped = await c
         .read(sidecarSyncProvider.notifier)
         .remapToSource(photo, _actual);
@@ -110,7 +113,7 @@ void main() {
     expect(g.center.x, closeTo(301 * 600 / 602, 1e-9));
     expect(c.read(documentProvider).readOnly, isFalse);
 
-    // 之后正常编辑、保存
+    // Edits and saves work as usual afterwards.
     c.read(documentProvider.notifier).apply(
       (d) => d.copyWith(develop: d.develop.copyWith(exposure: 0.5)),
     );

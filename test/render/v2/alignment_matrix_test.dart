@@ -1,33 +1,34 @@
-// 对齐矩阵完整版（§3.2.9 ①，阶段 5b 验收）：画笔、线性渐变、径向渐变、SAM、智能选区、修饰笔画
-// 与内容对齐，换几何后复测。
+// Alignment matrix: brush, linear gradient, radial gradient, SAM, smart region and retouch strokes
+// stay aligned with the content, also after the geometry changes.
 //
-// 源图 240×160，R、G 编码像素自身的坐标：从任意输出像素都能反查它显示的是哪个源像素（双线性
-// 采样下解码值 + 0.5 就是 C 坐标）。8 位只有整像素精度，另渲染两张三角波编码的细坐标图，合起来
-// 解出约 1/15 px（`renderShown`；只用整像素时，桶形 / 枕形且不拉直的配置里量化误差在物体两端各自
-// 相关，期望质心偏 0.6–0.9 px，渲染本身只差 0.1 px）。物体 A 是偏心的 L 形；诱饵 B 在 A 关于中心的
-// 对称位置，形状不同。
+// The 240×160 source encodes each pixel's own coordinates in R and G, so every output pixel tells
+// which source pixel it shows. Because 8 bits only give whole pixels, two more images with
+// triangle-wave coordinates are rendered, and together they resolve about 1/15 px (`renderShown`).
+// Object A is an off-center L shape. Decoy B lies near its point reflection through the center and
+// has a different shape.
 //
-// 几何配置：方向 4 × 翻转 4 × 拉直 {0°, 7.5°} × 裁剪框 {全幅, 偏心} × 透视 {无, 梯形} ×
-// 镜头 {无, 桶形, 枕形, 胡子形} = 512 种（§3.2.9 写的 768 算错了，组合相同）。日常跑分层抽样的
-// 96 种（镜头 × 透视 × 方向 32 组，每组轮换 3 种翻转 / 拉直 / 裁剪框）；设置 E4PIX_FULL_MATRIX=1
-// 跑全部 512 种（每晚）。
+// Geometries: 4 orientations × 4 flips × straighten {0°, 7.5°} × crop {full, off-center} ×
+// perspective {none, trapezoid} × lens {none, barrel, pincushion, mustache} = 512. The default run
+// is a stratified sample of 96: 32 groups of lens × perspective × orientation, each with 3 rotating
+// choices of flip, straighten and crop. E4PIX_FULL_MATRIX=1 runs all 512.
 //
-// 流程（每种配置 G1）：
-// 1. 通过用户路径（显示坐标 → ViewTransform → GeometryChain.toCanonical）在 A 上创建标注：
-//    一笔画笔；线性渐变的两个锚点在 A 的两个角；以 A 的中心为中心的径向渐变；在 A 上点一下 SAM 和
-//    智能选区（确定性的假分割器 =「guide 上种子所在的、内容属于 A 的连通区域」）；一笔仿制
-//    （把 B 的内容盖到 A 上）。另有一份文档带一笔与 A 无关的修饰笔画，SAM / 智能选区的 guide
-//    含修饰（§3.5.8：有修饰笔画时选区要跟随镜头变化）。
-// 2. 用 maskView / full 渲染，用坐标图逐像素检查：
-//    - 画笔、SAM、智能选区：离边界 ≥ 2 px 的样本里，覆盖率 > 0.5 与「该像素显示的内容在标注里」的
-//      一致率 ≥ 99%；覆盖率质心误差 ≤ 0.5 px；诱饵 B 上覆盖为 0；
-//    - 仿制：点击处显示的是 B 的内容（目标 + 偏移），误差 ≤ 1.5 px；
-//    - 线性渐变：t = 0.5 的等值线在输出里是直线（拟合残差 < 0.5 px），经过两个锚点前向映射后的中点；
-//    - 径向渐变：拟合出的椭圆长短轴之比等于存储值（相对误差 ≤ 2%），中心在锚点前向映射处（≤ 0.5 px）。
-// 3. 不碰标注，把几何换成 G2（镜头、方向、翻转、透视都换）后再验一次：标注跟着内容走。
-//
-// 阶段 3 的子集（annotation_alignment_test.dart）在旧管线上按每次中间量化放宽了 0.5 px；新管线
-// 只采样一次，这里用 §3.2.9 的原判据。
+// For each geometry G1:
+// 1. Create annotations on A through the user's path (display coordinates → ViewTransform →
+//    GeometryChain.toCanonical): a brush stroke, a linear gradient anchored at two corners of A, a
+//    radial gradient centered on A, a click on A for SAM and for the smart region (with a
+//    deterministic fake segmenter), and a clone stroke that copies B onto A. A second document has
+//    a retouch stroke unrelated to A, which is part of the guides of SAM and smart region.
+// 2. Render maskView or full and check every pixel with the coordinate images.
+//    - Brush, SAM, smart region: among samples at least 2 px from the border, coverage > 0.5 agrees
+//      with "the content shown is annotated" in ≥ 99%; the coverage centroid is off by ≤ 0.5 px;
+//      coverage is 0 on decoy B.
+//    - Clone: the clicked place shows the content of B (target + offset), within 1.5 px.
+//    - Linear gradient: the t = 0.5 contour is a straight line in the output (residual < 0.5 px)
+//      through the midpoint of the forward-mapped anchors.
+//    - Radial gradient: the axis ratio of the fitted ellipse equals the stored value (within 2%)
+//      and its center is at the forward-mapped anchor (≤ 0.5 px).
+// 3. Leave the annotations alone, switch to a geometry G2 with another lens, orientation, flip and
+//    perspective, and check again: annotations follow the content.
 
 import 'dart:io';
 import 'dart:math' as math;
@@ -61,7 +62,7 @@ const perspectives = <String, PerspectiveParams>{
   '梯形': PerspectiveParams(topLeftX: 0.08, topRightX: -0.08),
 };
 
-/// 裁剪框选整数像素友好的值（oriented 240×160 或 160×240 下都落在整像素）
+/// Crop boxes that land on whole pixels in both 240×160 and 160×240 oriented space.
 const crops = [CropBox.full, CropBox(x: 0.1, y: 0.05, width: 0.8, height: 0.85)];
 
 final class Config {
@@ -74,7 +75,7 @@ final class Config {
   DocumentGeometry get geometry =>
       DocumentGeometry(lens: lenses[lens]!, perspective: perspectives[persp]!, orient: orient, crop: crop);
 
-  /// G2：镜头、方向、翻转、透视都换
+  /// G2: another lens, orientation, flip and perspective.
   Config get g2 {
     final ls = lenses.keys.toList(), ps = perspectives.keys.toList();
     return Config(
@@ -107,7 +108,8 @@ List<Config> allConfigs() => [
                 Config(l, p, OrientGeometry(quarterTurns: q, flipH: fh, flipV: fv, straighten: st), c),
 ];
 
-/// 分层抽样：镜头 × 透视 × 方向 32 组，每组轮换 3 种（翻转、拉直、裁剪框）
+/// Stratified sample: 32 groups of lens × perspective × orientation, each with 3 rotating choices
+/// of flip, straighten and crop.
 List<Config> dailyConfigs() {
   final out = <Config>[];
   var g = 0;
@@ -132,7 +134,7 @@ List<Config> dailyConfigs() {
   return out;
 }
 
-/// 笔尖衰减（与 dab_coverage.frag 相同，忽略 1 px 抗锯齿）
+/// Tip falloff as in dab_coverage.frag, without the 1 px antialiasing.
 double tip(double d, double r, double h) {
   final inner = r * h;
   if (d <= inner) return 1;
@@ -152,7 +154,8 @@ double distToPolyline(Vec2 p, List<Vec2> pts) {
   return best;
 }
 
-/// 输出里覆盖率 = 0.5 的等值线点（行、列方向的线性插值交点）
+/// Points of the coverage = 0.5 contour in the output, by linear interpolation along rows and
+/// columns.
 List<Vec2> isoPoints(Uint8List cov, int w, int h) {
   double c(int x, int y) => cov[(y * w + x) * 4 + 3] / 255;
   final out = <Vec2>[];
@@ -171,7 +174,7 @@ List<Vec2> isoPoints(Uint8List cov, int w, int h) {
   return out;
 }
 
-/// 最小二乘直线（主方向），返回 (点, 单位方向, 最大残差)
+/// Least-squares line along the principal direction, as (point, unit direction, largest residual).
 (Vec2, Vec2, double) fitLine(List<Vec2> pts) {
   final m = pts.fold(Vec2.zero, (s, p) => s + p) * (1 / pts.length);
   var sxx = 0.0, sxy = 0.0, syy = 0.0;
@@ -191,8 +194,8 @@ List<Vec2> isoPoints(Uint8List cov, int w, int h) {
   return (m, dir, worst);
 }
 
-/// 二次曲线 a x² + b xy + c y² + d x + e y = 1 的最小二乘（以中心附近为原点），返回
-/// (中心, 长短轴之比 短 / 长)
+/// Least-squares conic a x² + b xy + c y² + d x + e y = 1 around an origin near the center, as
+/// (center, minor / major axis ratio).
 (Vec2, double) fitEllipse(List<Vec2> pts, Vec2 origin) {
   final rows = [
     for (final p in pts)
@@ -211,7 +214,7 @@ List<Vec2> isoPoints(Uint8List cov, int w, int h) {
       }
     }
   }
-  // 高斯消元
+  // Gaussian elimination.
   for (var col = 0; col < 5; col++) {
     var piv = col;
     for (var r = col + 1; r < 5; r++) {
@@ -240,10 +243,10 @@ List<Vec2> isoPoints(Uint8List cov, int w, int h) {
     s[i] = v / ata[i][i];
   }
   final a = s[0], b = s[1], c = s[2], d = s[3], e = s[4];
-  // 中心：∇ = 0
+  // Center: ∇ = 0.
   final det = 4 * a * c - b * b;
   final cx = (b * e - 2 * c * d) / det, cy = (b * d - 2 * a * e) / det;
-  // 二次型矩阵的特征值之比 = (短轴 / 长轴)²
+  // The ratio of the eigenvalues of the quadratic form is (minor / major)².
   final tr = a + c, dd = math.sqrt((a - c) * (a - c) + b * b);
   final l1 = (tr + dd) / 2, l2 = (tr - dd) / 2;
   return (Vec2(cx + origin.x, cy + origin.y), math.sqrt(l2 / l1));
@@ -267,7 +270,7 @@ void main() {
   Future<RasterComponent> segment(EditDocument doc, DocPurpose p, Vec2 seed, String id) =>
       fakeSegment(shaders, images.coarse, doc, p, seed, id);
 
-  /// 一处与 A、B 都无关的修饰笔画（把右上角的一块挪到左下角）
+  /// A retouch stroke unrelated to A and B: moves a patch from the top right to the bottom left.
   final unrelatedRetouch = RetouchStack(
     layers: [
       RetouchLayer(
@@ -289,7 +292,8 @@ void main() {
     ],
   );
 
-  /// 检查覆盖率与「显示的内容属于集合 f」一致（f 为 null 时用 [expected] 逐像素给期望覆盖率）
+  /// Checks that the coverage agrees with "the content shown belongs to [f]". When [f] is null,
+  /// [expected] gives the coverage per pixel.
   Future<void> checkCoverage(
     String what,
     EditDocument doc,
@@ -303,12 +307,13 @@ void main() {
     final cov = await readRgba(r.image);
     final w = r.image.width, h = r.image.height;
     r.dispose();
-    // 每个输出像素显示的 C 坐标（没有原像为 null）
+    // C coordinates shown by every output pixel, null without a preimage.
     final shown = List<Vec2?>.generate(w * h, (i) {
       final x = i % w, y = i ~/ w;
       return chain.toCanonical(Vec2(x + 0.5, y + 0.5)) == null ? null : shownAt(i);
     });
-    // 像素内的线性近似：相邻像素解码坐标的差分（一侧没有原像时用另一侧）
+    // Linear approximation within the pixel: differences between the decoded coordinates of
+    // neighbors, from the other side when one has no preimage.
     Vec2 diff(int x, int y, int dx, int dy) {
       final s = shown[y * w + x]!;
       Vec2? at(int u, int v) => (u < 0 || v < 0 || u >= w || v >= h) ? null : shown[v * w + u];
@@ -334,8 +339,9 @@ void main() {
             n++;
             if ((c > 0.5) == m) agree++;
           }
-          // 期望覆盖率 = 像素面积里显示 f 内容的比例（4×4 子采样）。只看像素中心的二值在接近轴对齐、
-          // 缩放接近 1 的几何下每条边各自按整像素量化，质心偏 0.6 px（枕形）
+          // Expected coverage: the share of the pixel area that shows content of f, with 4×4
+          // subsamples. Testing only the pixel center would quantize every edge to whole pixels
+          // when the geometry is nearly axis-aligned at a scale near 1, and shift the centroid.
           final jx = diff(x, y, 1, 0), jy = diff(x, y, 0, 1);
           var inside = 0;
           for (var a = 0; a < 4; a++) {
@@ -377,13 +383,14 @@ void main() {
         outputSize: ui.Size(out1.width * 1.0, out1.height * 1.0),
         displaySize: ui.Size(out1.width * 2.0, out1.height * 2.0),
       );
-      // 用户路径：C 里的内容点 → 显示上的点击位置 → ViewTransform → toCanonical
+      // The user's path: content point in C → click position on the display → ViewTransform →
+      // toCanonical.
       Vec2 click(Vec2 content) {
         final d = view.outputToDisplay(chain1.toOutput(content)!);
         return chain1.toCanonical(view.displayToOutput(d))!;
       }
 
-      // ① 画笔：在显示上沿 A 的竖条直线拖动，屏幕半径 10 px
+      // Brush: drag straight along the vertical bar of A on the display, screen radius 10 px.
       final d0 = view.outputToDisplay(chain1.toOutput(const Vec2(48, 36))!);
       final d1 = view.outputToDisplay(chain1.toOutput(const Vec2(48, 74))!);
       final brushPts = [
@@ -397,13 +404,13 @@ void main() {
           Stroke(id: const NodeId('s_brush'), radius: radius, hardness: 0.6, points: StrokePoints.fromVecs(brushPts)),
         ],
       );
-      // ② 线性渐变：锚点在 A 的左上角、左下角
+      // Linear gradient: anchors at the top left and bottom left corner of A.
       final lin = LinearGradientComponent(
         id: const NodeId('c_lin'),
         start: click(const Vec2(40, 30)),
         end: click(const Vec2(40, 80)),
       );
-      // ③ 径向渐变：以 A 的中心为中心（C 里的半径、角度）
+      // Radial gradient centered on A, with radii and angle in C.
       final rad = RadialGradientComponent(
         id: const NodeId('c_rad'),
         center: click(const Vec2(52, 50)),
@@ -412,7 +419,8 @@ void main() {
         rotation: 0.3,
         feather: 0.4,
       );
-      // ④ ⑤ SAM / 智能选区：在 A 上点一下；一份文档没有修饰，一份带一笔无关的修饰
+      // SAM and smart region: a click on A, in a document without retouch and in one with an
+      // unrelated retouch stroke.
       final seed = click(const Vec2(47, 55));
       final docPlain = EditDocument(source: kAlignSource, geometry: g1.geometry);
       final docRetouch = docPlain.copyWith(retouch: unrelatedRetouch);
@@ -420,7 +428,7 @@ void main() {
       final smart = await segment(docPlain, DocPurpose.smartRegionGuide, seed, 'c_smart');
       final samR = await segment(docRetouch, DocPurpose.samGuide, seed, 'c_samR');
       final smartR = await segment(docRetouch, DocPurpose.smartRegionGuide, seed, 'c_smartR');
-      // ⑥ 仿制：把 B 的中心盖到 A 横条上的点击处
+      // Clone: copy the center of B onto the clicked place on the horizontal bar of A.
       final target = click(const Vec2(66, 38));
       final clone = RetouchStack(
         layers: [
@@ -480,7 +488,8 @@ void main() {
           await checkCoverage('$id $where', d, NodeId(id), shownAt, chain, f: inA);
         }
 
-        // 线性渐变：t = 0.5 的等值线是直线，经过锚点前向映射的中点
+        // Linear gradient: the t = 0.5 contour is a straight line through the midpoint of the
+        // forward-mapped anchors.
         {
           final r = await render(doc, DocPurpose.maskView, mask: const NodeId('l_lin'));
           final cov = await readRgba(r.image);
@@ -495,7 +504,8 @@ void main() {
           expect(dist, lessThan(0.5), reason: '线性 $where：中点离等值线 $dist');
         }
 
-        // 径向渐变：长短轴之比 = 存储值，中心在前向映射处
+        // Radial gradient: the axis ratio equals the stored value and the center is at the
+        // forward-mapped place.
         {
           final r = await render(doc, DocPurpose.maskView, mask: const NodeId('l_rad'));
           final cov = await readRgba(r.image);
@@ -511,7 +521,7 @@ void main() {
           );
         }
 
-        // 仿制：点击处显示 B 的内容
+        // Clone: the clicked place shows the content of B.
         {
           final r = await render(
             EditDocument(source: kAlignSource, geometry: cfg.geometry, retouch: clone),

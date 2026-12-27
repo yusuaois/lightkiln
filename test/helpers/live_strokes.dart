@@ -1,4 +1,4 @@
-// 合成的画笔笔画，分帧喂给实时会话用（阶段 7b）：`viewport_live_stroke_test.dart`、调度和缓存的随机测试。
+// Synthetic brush strokes, fed frame by frame to a live session.
 
 import 'dart:math' as math;
 import 'dart:typed_data';
@@ -9,7 +9,7 @@ import 'package:e4pix/core/geometry/vec.dart';
 import 'package:e4pix/core/registry/registry.dart';
 import 'package:e4pix/state/providers.dart';
 
-/// 一笔的前 [n] 个点（同一个缓冲区上的视图，像采样器交出来的那样）
+/// The first [n] points of a stroke, as a view of the same buffer like the sampler hands them over.
 Stroke strokePrefix(Stroke s, int n) => s.copyWith(
   points: StrokePoints(
     xy: Float32List.sublistView(s.points.xy, 0, 2 * n),
@@ -18,7 +18,8 @@ Stroke strokePrefix(Stroke s, int n) => s.copyWith(
   ),
 );
 
-/// 提交时的那一笔：点另拷一份（`StrokeInputSampler.toStrokePoints` 也是拷贝）
+/// The stroke as committed: its points are a copy, as `StrokeInputSampler.toStrokePoints` makes one
+/// too.
 Stroke strokeCommitted(Stroke s) => s.copyWith(
   points: StrokePoints(
     xy: Float32List.fromList(s.points.xy),
@@ -27,8 +28,8 @@ Stroke strokeCommitted(Stroke s) => s.copyWith(
   ),
 );
 
-/// 合成的一笔：从 [from]（C 坐标）出发的随机游走，[points] 个点、相邻点隔 [step] 个 C 像素上下，带随机的压力，
-/// 不出 [within]
+/// Synthetic stroke: a random walk from [from] (C coordinates) with [points] points about [step] C
+/// pixels apart and random pressure, kept inside [within].
 Stroke walkStroke(
   int seed,
   Vec2 from, {
@@ -78,8 +79,9 @@ Stroke walkStroke(
   );
 }
 
-/// 把一笔作为仿制笔画（取样偏移 [offset]，C 像素）追加到最后一个修饰层，没有修饰层时新建一层（id 固定）——与
-/// `retouchLiveIntent` 给仿制的放法同一种改法
+/// Appends the stroke as a clone stroke with sampling offset [offset] (C pixels) to the last
+/// retouch layer, or to a new layer with a fixed id when there is none. Edits the document the same
+/// way as the clone placement of `retouchLiveIntent`.
 BrushStrokePlacement placeClone(Vec2 offset) => BrushStrokePlacement(
   local: null,
   labelKeys: const ['spotRemoveTitle'],
@@ -90,8 +92,9 @@ BrushStrokePlacement placeClone(Vec2 offset) => BrushStrokePlacement(
   ),
 );
 
-/// 把一笔作为修复笔画（取样偏移 [offset]，C 像素）追加到最后一个修饰层——与 `retouchLiveIntent` 给修复的放法同一种
-/// 改法（预览区那一侧另带 `LiveBrushIntent.lags`）
+/// Appends the stroke as a heal stroke with sampling offset [offset] (C pixels) to the last retouch
+/// layer. Edits the document the same way as the heal placement of `retouchLiveIntent`; the
+/// viewport side also needs `LiveBrushIntent.lags`.
 BrushStrokePlacement placeHeal(Vec2 offset) => BrushStrokePlacement(
   local: null,
   labelKeys: const ['healBrushTitle'],
@@ -102,8 +105,9 @@ BrushStrokePlacement placeHeal(Vec2 offset) => BrushStrokePlacement(
   ),
 );
 
-/// 把一笔作为还没有源点的污点修复追加到最后一个修饰层——与 `retouchLiveIntent` 给污点修复的放法同一种改法
-/// （预览区那一侧另带 `LiveBrushIntent.traceOnly`：不开会话，只出笔迹）
+/// Appends the stroke as a spot heal without a source to the last retouch layer. Edits the document
+/// the same way as the spot heal placement of `retouchLiveIntent`; the viewport side also needs
+/// `LiveBrushIntent.traceOnly`, which opens no session and shows only the trace.
 BrushStrokePlacement placeSpot() => BrushStrokePlacement(
   local: null,
   labelKeys: const ['spotHealTitle'],
@@ -114,7 +118,8 @@ BrushStrokePlacement placeSpot() => BrushStrokePlacement(
   ),
 );
 
-/// 把一笔作为历史画笔笔画追加进去，读快照 [id]；[snapshot] 不为 null 而文档里还没有这个快照时一起写进去
+/// Appends the stroke as a history brush stroke that reads snapshot [id]. When [snapshot] is not
+/// null and the document lacks it, it is written along with the stroke.
 BrushStrokePlacement placeHistory(NodeId id, {HistorySnapshot? snapshot}) => BrushStrokePlacement(
   local: null,
   labelKeys: const ['historyBrushTitle'],
@@ -128,7 +133,8 @@ BrushStrokePlacement placeHistory(NodeId id, {HistorySnapshot? snapshot}) => Bru
   },
 );
 
-/// 把一笔追加到局部调整 [local] 的画笔组件 [comp]（与 `LocalAdjustmentActions.placementFor` 同一种改法）
+/// Appends the stroke to brush component [comp] of local adjustment [local]. Edits the document the
+/// same way as `LocalAdjustmentActions.placementFor`.
 BrushStrokePlacement placeInto(NodeId local, NodeId comp) => BrushStrokePlacement(
   local: local,
   labelKeys: const ['brush'],
@@ -139,8 +145,9 @@ BrushStrokePlacement placeInto(NodeId local, NodeId comp) => BrushStrokePlacemen
   ),
 );
 
-/// 预设画笔第一笔那样的放法（7d）：局部调整 [local] 还不存在时新建它（一个画笔组件 [comp]、效果 [params]，空的 = 中性），
-/// 带着这一笔；已经有了就加到那个组件里
+/// Places a stroke like the first stroke of a preset brush: creates local adjustment [local] with
+/// one brush component [comp] and the effect [params] (empty = neutral) that holds the stroke. When
+/// [local] exists, the stroke goes into that component.
 BrushStrokePlacement placeNew(NodeId local, NodeId comp, Map<String, double> params) => BrushStrokePlacement(
   local: local,
   labelKeys: const ['brush'],

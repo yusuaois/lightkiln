@@ -1,4 +1,5 @@
-// 联机下载用的收件夹：存好的搬进保存的文件夹，不盖掉已有的，搬不动的留着
+// Inbox for tethered downloads: finished photos move to the save folder without overwriting
+// existing files, and those that cannot be moved stay.
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -31,7 +32,7 @@ void main() {
     onError: errors.add,
   );
 
-  /// 收件夹和保存的文件夹在两个不相干的地方：只删得掉后一个
+  /// The inbox and the save folder are in unrelated places, so that only the latter can be deleted.
   TetherInbox apart() {
     final dir = Directory(p.join(root.path, 'inbox'))..createSync();
     return TetherInbox(
@@ -205,7 +206,7 @@ void main() {
     expect(names(other.path), ['IMG_2.JPG']);
     expect(names(mine.path), ['IMG_3.JPG']);
 
-    // 两天之后
+    // Two days later.
     put(recent.path, 'IMG_4.JPG', 'four');
     await mine.recoverOthers(now: time.add(const Duration(days: 2)));
     expect(saved, ['IMG_1.JPG', 'IMG_4.JPG']);
@@ -241,7 +242,7 @@ void main() {
   });
 }
 
-/// 列出来的文件改名一律失败，别的照常
+/// Every rename of a listed file fails, the rest works as usual.
 class _RenameFails implements Directory {
   _RenameFails(this._real);
   final Directory _real;

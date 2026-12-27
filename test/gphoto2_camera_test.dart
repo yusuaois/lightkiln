@@ -1,5 +1,6 @@
-// 桌面上联机：命令怎么拼、怎么停，照片怎么落到保存的文件夹里，每一条失败的路都回到没连接的样子。
-// Linux、macOS 上真的起一段假的 sh；native/camera/build.sh 跑过的话，再用真的小程序连它的假相机走一遍。
+// Tethering on the desktop: how commands are built and stopped, how photos reach the save folder,
+// and that every failure ends in the disconnected state. On Linux and macOS a fake runs as a real
+// sh process. After native/camera/build.sh, the real helper also runs against its fake camera.
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -18,8 +19,9 @@ import 'helpers/temp_dir.dart';
 
 const _camera = DetectedCamera(model: 'Test Camera', port: 'usb:001,003');
 
-/// 假的 gphoto2：照旁边的 settings 拍几张（像真的那样先写 tmpfile 再改名），然后等着，收到 INT 干净地退出。
-/// 参数、当前目录、LC_ALL 记进旁边的 log
+/// A fake gphoto2: takes the photos listed in the settings file next to it, writing a tmpfile and
+/// renaming it like the real one, then waits and exits cleanly on INT. Logs its arguments, current
+/// folder and LC_ALL to the log file next to it.
 const _fakeGphoto2 = r'''#!/bin/sh
 here=${0%/*}
 . "$here/settings"
@@ -37,7 +39,8 @@ printf half > tmpfileHalf00
 while :; do sleep 0.05; done
 ''';
 
-/// 假的 e4pix_camera：来一行 capture 拍一张，来 quit 或者关上标准输入就退出。参数、收到的行记进旁边的 log
+/// A fake e4pix_camera: takes a photo for each `capture` line and exits on `quit` or when stdin
+/// closes. Logs its arguments and the lines it receives to the log file next to it.
 const _fakeHelper = r'''#!/bin/sh
 here=${0%/*}
 printf '%s\n' "$PWD" "$@" > "$here/log"
@@ -55,8 +58,9 @@ done
 echo closed >> "$here/log"
 ''';
 
-/// 假的探测：旁边有 hang 就一直不回话，没有就过半秒才回。进程号记进旁边的 detect.pid。
-/// 联机的那一次只记一行；那时探测的进程还在的话，先记一行 overlap
+/// Fake detection. Never answers while a file `hang` is beside it, otherwise answers after half a
+/// second. Writes its process id to `detect.pid`. A tether call logs one line, after a line
+/// `overlap` when the detection is still running.
 const _fakeDetect = r'''#!/bin/sh
 here=${0%/*}
 case "$*" in
@@ -87,7 +91,7 @@ void main() {
 
   List<String> names([Directory? dir]) => [for (final e in (dir ?? saves).listSync()) p.basename(e.path)]..sort();
 
-  /// 收完一次联机的全部事件：stream 关了才算完
+  /// All events of a session. Completes only when the stream closes.
   Future<List<CameraEvent>> collect(Stream<CameraEvent> events) => events.toList();
 
   Future<void> until(bool Function() done) async {
@@ -165,7 +169,7 @@ void main() {
       expect(events.last, isA<CameraDisconnected>());
       expect(controller.isActive, isFalse);
 
-      // 再连一次照常
+      // Connecting again works as usual.
       settings(shots: 'IMG_3');
       final again = controller.startTether(camera: _camera, saveFolder: saves.path);
       final rest = <CameraEvent>[];
@@ -452,7 +456,7 @@ void main() {
       expect(await error(bundled: true), 'cameraStartFailed');
     });
 
-    /// 开始一次注定不成的联机，回说明
+    /// Starts a session that is bound to fail and returns the messages.
     Future<List<String>> fails({required bool bundled, String? folder}) async {
       final camera = controller(bundled: bundled);
       final events = await collect(camera.startTether(camera: _camera, saveFolder: folder ?? saves.path));
@@ -616,14 +620,14 @@ void main() {
   });
 }
 
-/// 记下叫了哪些 kill、标准输入写了什么。[exit] 之后退出；[obeys]：请它收尾就退出，不然只有强行结束才退出。
-/// [drain]：输出都读完了
+/// Records the kill signals and what is written to stdin. [exit] ends the process. With [obeys] it
+/// exits when asked to finish, otherwise only when killed. [drain]: all output has been read.
 class _FakeProcess implements Process {
   _FakeProcess() {
     _typing.stream.transform(utf8.decoder).listen((text) => typed += text, onDone: () => _asked(stdinClosed = true));
   }
 
-  /// 已经说完、退出了的
+  /// A process that has written its output and exited.
   factory _FakeProcess.ended(int code, {String out = '', String err = ''}) => _FakeProcess()
     ..out.add(utf8.encode(out))
     ..err.add(utf8.encode(err))

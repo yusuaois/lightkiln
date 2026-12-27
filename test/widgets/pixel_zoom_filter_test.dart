@@ -1,4 +1,5 @@
-// 放大到 200 % 起，L0 的 tile、L0 的蒙版 tile、本身就是 L0 的整图用最近邻、不抗锯齿；别的照旧平滑
+// From a zoom of 200% on, L0 tiles, L0 mask tiles and a whole image that is itself L0 use nearest
+// neighbor without anti-aliasing. Everything else stays smooth.
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
@@ -34,7 +35,7 @@ class _View extends ViewportRenderNotifier {
   void detachBase() {}
 }
 
-/// 只记下每一次贴图用的滤波
+/// Records only the filter used for each image draw.
 class _Canvas implements Canvas {
   final drawn = <(ui.Image, FilterQuality, bool)>[];
 
@@ -63,7 +64,7 @@ void main() {
   const t0b = TileId(TileSpace.output, 0, 1, 0);
   const smooth = FilterQuality.medium, nearest = FilterQuality.none;
 
-  // 1600 × 1200 的输出分成多个 tile
+  // An output of 1600×1200 is split into several tiles.
   setUp(() {
     TileLayer.debugTileEdge = 400;
     TileLayer.debugSingleTileMaxEdge = 512;
@@ -98,7 +99,7 @@ void main() {
     ),
   );
 
-  /// 现在的 painter 画一遍，每张图用的滤波和抗锯齿
+  /// Runs the current painter once and returns the filter and anti-aliasing used for each image.
   Map<ui.Image, (FilterQuality, bool)> paints(WidgetTester tester, Type layer) {
     final canvas = _Canvas();
     tester

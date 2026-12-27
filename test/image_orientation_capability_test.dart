@@ -1,16 +1,14 @@
-// 能力回归测试（spike S4）：标准图解码时 EXIF 方向是否被应用
+// Whether decoding a standard photo applies the EXIF orientation. C of a standard photo is the
+// pixel grid Flutter decodes, so it depends on how ui.instantiateImageCodec treats the tag:
 //
-// 规范空间 C 对标准图的定义是「Flutter 解码得到的像素网格」（§3.1.2），所以 C 取决于
-// ui.instantiateImageCodec 怎样处理 EXIF Orientation。实测（flutter_tester、Windows 桌面、
-// Android 真机 PLK110 / Impeller）：
-// - JPEG、WebP：应用全部 8 种方向；targetWidth 指的是摆正之后的宽
-// - PNG（eXIf 块）：不应用
-// - TIFF：Windows 能解码，不应用方向；Android 解码失败（Invalid image data）
-// - ui.ImageDescriptor.encoded 的宽高与解码结果一致（已经应用方向）
-// - package:image 的 decodeJpg 会把方向烘焙进像素并清掉 Orientation 标签，
-//   decodeJpgExif 才读得到原值
+// - JPEG, WebP: all 8 orientations are applied, and targetWidth is the width of the upright image.
+// - PNG (eXIf chunk): not applied.
+// - TIFF: decoded on Windows without applying it, fails on Android (Invalid image data).
+// - ui.ImageDescriptor.encoded reports the size of the decoded image, orientation applied.
+// - decodeJpg of package:image applies the orientation to the pixels and clears the tag. Only
+//   decodeJpgExif returns the stored value.
 //
-// 设备上运行：flutter run test/image_orientation_capability_test.dart -d <设备>
+// On a device: flutter run test/image_orientation_capability_test.dart -d <device>
 
 import 'dart:convert';
 import 'dart:io';
@@ -24,11 +22,11 @@ import 'fixtures/orientation/orientation_fixtures.dart';
 
 const _w = 48, _h = 32;
 
-/// 存储像素的象限颜色：左上 R、右上 G、左下 B、右下 W
+/// Color of a stored pixel by quadrant: top left R, top right G, bottom left B, bottom right W.
 String _stored(int x, int y) =>
     (y < _h ~/ 2) ? (x < _w ~/ 2 ? 'R' : 'G') : (x < _w ~/ 2 ? 'B' : 'W');
 
-/// EXIF Orientation [o] 下，显示坐标 → 存储坐标
+/// Maps display to stored coordinates for EXIF orientation [o].
 (int, int) _toStored(int o, int dx, int dy) => switch (o) {
   2 => (_w - 1 - dx, dy),
   3 => (_w - 1 - dx, _h - 1 - dy),
@@ -40,7 +38,8 @@ String _stored(int x, int y) =>
   _ => (dx, dy),
 };
 
-/// 方向 [o] 被应用之后应有的「宽x高:四个象限中心的颜色」
+/// Expected "width x height:colors at the centers of the four quadrants" once orientation [o] is
+/// applied.
 String _applied(int o) {
   final dw = o >= 5 ? _h : _w, dh = o >= 5 ? _w : _h;
   final probe = [
@@ -156,7 +155,7 @@ void main() {
   });
 
   tearDownAll(() {
-    // 设备上（flutter run）跑完就退出
+    // Exit when done on a device (flutter run).
     if (!Platform.environment.containsKey('FLUTTER_TEST')) {
       Future.delayed(const Duration(seconds: 2), () => exit(0));
     }

@@ -1,4 +1,5 @@
-// 水印页的文字框和开发页的快捷键：在框里打字时开发页不抢键，离开文字框之后快捷键照旧有反应
+// The text field of the watermark page and the shortcuts of the develop screen. While typing in the
+// field, the develop screen takes no keys. After leaving it, the shortcuts work as before.
 import 'package:e4pix/core/models/tethered_shot.dart';
 import 'package:e4pix/core/models/watermark_config.dart';
 import 'package:e4pix/state/providers.dart';
@@ -12,7 +13,7 @@ import '../helpers/develop_harness.dart';
 void main() {
   final windows = TargetPlatformVariant.only(TargetPlatform.windows);
 
-  /// 开发页，水印页的自定义文字框摆出来、有焦点
+  /// The develop screen with the custom text field of the watermark page shown and focused.
   Future<DevelopHarness> start(WidgetTester tester) async {
     final h = await DevelopHarness.pump(tester);
     h.c.read(developToolProvider.notifier).set(DevelopTool.watermark);
@@ -35,7 +36,7 @@ void main() {
 
   testWidgets('文字框有焦点：开发页的键一个都不响应', (tester) async {
     final h = await start(tester);
-    // 有一步可以撤销的编辑
+    // An edit that can be undone.
     h.c.read(documentProvider.notifier).edit((d) => d.copyWith(develop: d.develop.copyWith(exposure: 1)));
     await h.settle();
     final edited = h.c.read(documentProvider);

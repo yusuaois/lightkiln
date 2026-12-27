@@ -1,10 +1,13 @@
-// 带颜色门的笔画光栅化（`dab_coverage_gated.frag`）：
-// ① 写进覆盖率画布的值、接力的中间图对 Dart 的参照（test/helpers/auto_mask_reference.dart）
-// ② 门恒为 1 时与不带门的那份逐位相同
-// ③ tile ≡ 整块；一次 draw 几块、接力 ≡ 整笔
-// ④ 不同 LOD：差 ≥ 0.1 的像素只在粗的那一层上跨着颜色边的那一列
-// ⑤ 擦除的笔画也过门；画到规范层的边上、边外
-// 设备套件的 raster 组也跑这个文件。
+// Rasterization of strokes with a color gate (`dab_coverage_gated.frag`). Also in the raster group
+// of the device suite.
+// - Values written to the coverage canvas and the relay's intermediates, against the Dart reference
+//   (test/helpers/auto_mask_reference.dart).
+// - With a gate of constant 1 the result is bit-identical to the shader without a gate.
+// - Tiles match the whole region, and any number of chunks per draw and the relay match the whole
+//   stroke.
+// - Between LODs, pixels differ by ≥ 0.1 only in the column that straddles a color edge on the
+//   coarser level.
+// - Erase strokes pass the gate too. Strokes at the edge of the canonical layer and beyond it.
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
@@ -30,7 +33,8 @@ void _say(Map<String, Object?> m) {
   print('AUTOMASK|${jsonEncode(m)}');
 }
 
-/// 三行合成的边：阶跃（暗 60 / 亮 190）、60 px 宽的渐变、左边带纹理；边在 [edgeX]
+/// Three rows of synthetic edges: a step (dark 60 / bright 190), a gradient 60 px wide, and one
+/// with texture on the left. The edge is at [edgeX].
 Uint8List _rows(int edgeX) {
   final rnd = math.Random(11);
   final src = Uint8List(_w * _h * 4);
@@ -53,7 +57,7 @@ Uint8List _rows(int edgeX) {
   return src;
 }
 
-/// 2×2 平均（尺寸是偶数）
+/// 2×2 average of an image with even sides.
 Uint8List _halve(Uint8List a, int w, int h) {
   final ow = w ~/ 2, oh = h ~/ 2;
   final out = Uint8List(ow * oh * 4);
@@ -82,7 +86,7 @@ Future<Uint8List> _bytes(ui.Image img) async {
 
 Uint8List _channel(Uint8List rgba, int c) => Uint8List.fromList([for (var i = c; i < rgba.length; i += 4) rgba[i]]);
 
-/// 一张合成的规范层：第 0、1、2 层的像素
+/// Synthetic canonical layer: the pixels of levels 0, 1 and 2.
 class _Scene {
   final List<Uint8List> levels;
   _Scene._(this.levels);
@@ -91,7 +95,7 @@ class _Scene {
     return _Scene._([l0, l1, _halve(l1, _w ~/ 2, _h ~/ 2)]);
   }
 
-  /// 整层一个颜色
+  /// A layer of one solid color.
   factory _Scene.solid(int v) {
     Uint8List of(int w, int h) => Uint8List(w * h * 4)..fillRange(0, w * h * 4, v);
     return _Scene._([of(_w, _h), of(_w ~/ 2, _h ~/ 2), of(_w ~/ 4, _h ~/ 4)]);
@@ -101,7 +105,8 @@ class _Scene {
   int height(int m) => _h >> m;
   RasterFrame frame(int m) => RasterFrame(const ui.Rect.fromLTWH(0, 0, 1536, 1080), width(m), height(m));
 
-  /// 参照色：规范层长边 ≤ 1024 的最细的一层（这张图是第 1 层）
+  /// Reference colors, taken from the finest level whose long edge is at most 1024 (level 1 for
+  /// this image).
   Uint8List refsOf(Stroke s) {
     final k = autoMaskRefLevel(_w, _h);
     return strokeRefColors(s.points, frame(k), levels[k]);
@@ -153,11 +158,11 @@ Stroke _stroke(
   points: StrokePoints.fromVecs(pts, pressure01: pressure),
 );
 
-/// 沿着边的一笔：中心在亮的一侧 15 px（第 [row] 行）
+/// A stroke along the edge in row [row], with its center 15 px into the bright side.
 Stroke _edgeStroke(int row, {double flow = 1}) =>
     _stroke([Vec2(783, row * _rowH + 70.0), Vec2(783, row * _rowH + 290.0)], flow: flow);
 
-/// 来回穿过 x = 768 的一条波浪线，[n] 个点
+/// Wavy line of [n] points that crosses x = 768 back and forth.
 List<Vec2> _wave(int n, {double amp = 60, double top = 30, double bottom = 330}) => [
   for (var i = 0; i < n; i++) Vec2(768 + amp * math.sin(i * 0.21), top + (bottom - top) * i / (n - 1)),
 ];
@@ -174,7 +179,8 @@ void main() {
     rows770 = _Scene.rows(770);
   });
 
-  /// 带门地把 [strokes] 画到第 [m] 层的 [region]；导向图只给 [guideRect]（默认 = region 落在层内的部分）
+  /// Paints [strokes] with the gate onto [region] of level [m]. The guide covers only [guideRect],
+  /// by default the part of the region inside the layer.
   Future<Uint8List> gated(
     _Scene s,
     int m,
@@ -203,7 +209,8 @@ void main() {
   Future<Uint8List> plain(_Scene s, int m, List<Stroke> strokes, ui.Rect region) async =>
       _channel(await _bytes(await raster.rasterize(s.frame(m), strokes, region: region)), 3);
 
-  /// [alpha]（[region] 上的 8 位覆盖率）对一笔的参照：最大差几级、几个像素不同
+  /// Compares [alpha], the 8-bit coverage on [region], with the reference of one stroke: largest
+  /// difference in levels and number of differing pixels.
   ({int max, int differing}) against(Uint8List alpha, ui.Rect region, AutoMaskReference ref) {
     var maxD = 0, n = 0;
     final w = region.width.toInt(), h = region.height.toInt();
@@ -231,9 +238,10 @@ void main() {
 
   const edgeRegion = ui.Rect.fromLTRB(640, 0, 896, 360);
 
-  // 上限：shader 按 float32 算、参照按 float64，一个值离取整的分界不到 float32 的误差时两边可以取到不同的一边，
-  // 所以 flow = 1（fRun 只经过 max 和取整）至多差 1 级；flow < 1 时每块的累积再取整一次、前一块的 1 级会带进下一块，
-  // 至多 2 级
+  // Tolerance: the shader computes in float32 and the reference in float64, so a value close to a
+  // rounding boundary can go either way. With flow = 1, fRun only goes through max and rounding,
+  // which gives at most 1 level. With flow < 1 every chunk rounds the accumulation again and
+  // carries the previous error on, which gives at most 2.
   final cases = <(String, Stroke Function(), int)>[
     ('沿着阶跃边的两个点', () => _edgeStroke(0), 1),
     ('波浪线 200 个点（7 块）', () => _stroke(_wave(200)), 1),
@@ -256,7 +264,8 @@ void main() {
         _say({'t': 'reference', 'case': name, 'maxLevels': r.max, 'differing': r.differing});
         expect(r.max, lessThanOrEqualTo(limit), reason: '$name：最大差 ${r.max} 级，${r.differing} 个像素不同');
         if (name.startsWith('沿着')) {
-          // 笔的中心线都在亮的一侧：暗的一侧（x < 768）没有覆盖，亮的一侧有
+          // The center line lies on the bright side: the dark side (x < 768) has no coverage, the
+          // bright side has.
           var dark = 0;
           for (var y = 0; y < 360; y++) {
             for (var x = 0; x < 120; x++) {
@@ -341,7 +350,8 @@ void main() {
     });
 
     test('一次 draw 几块、接力 ≡ 整笔', () async {
-      // 在一小块地方来回涂：分不开，按组接力
+      // Scribble within a small area: its chunks cannot be separated, so they are relayed in
+      // groups.
       final scribble = [for (var i = 0; i < 300; i++) Vec2(768 + 40 * math.sin(i * 0.9), 180 + 60 * math.cos(i * 0.37))];
       for (final s in [_stroke(_wave(300)), _stroke(scribble, radius: 30), _stroke(scribble, radius: 30, flow: 0.2)]) {
         final whole = await gated(rows768, 0, [s], edgeRegion);
@@ -359,7 +369,7 @@ void main() {
           StrokeRasterizer.debugChunksPerDraw = null;
           StrokeRasterizer.debugTempBudgetBytes = null;
         }
-        // 接力的结果也对参照
+        // Compare the relayed result with the reference too.
         final r = against(whole, edgeRegion, rows768.reference(s, 0));
         expect(r.max, lessThanOrEqualTo(s.flow < 1 ? 2 : 1));
       }
@@ -388,7 +398,7 @@ void main() {
               maxD = math.max(maxD, d);
               if (d >= 0.1) {
                 over++;
-                // 粗的那一层上跨着颜色边的那一列：只有边不对齐到 4 时才有
+                // Such a column exists on the coarser level only when the edge is not aligned to 4.
                 if (!(edgeX % 4 != 0 && 160 + x == edgeX ~/ 4)) elsewhere++;
               }
             }
@@ -402,7 +412,8 @@ void main() {
 
   group('⑤ 擦除、层的边', () {
     test('擦除的笔画也过门', () async {
-      // 先不带门地涂满一条，再带门地擦：亮的一侧擦掉，暗的一侧留着
+      // Paint a full band without the gate, then erase with it: the bright side is erased, the dark
+      // side stays.
       final paint = _stroke([const Vec2(768, 70), const Vec2(768, 290)], radius: 100, hardness: 1);
       final erase = _stroke([const Vec2(783, 70), const Vec2(783, 290)], mode: StrokeMode.erase, id: 's_erase');
       final base = await raster.rasterize(rows768.frame(0), [paint], region: edgeRegion);
@@ -424,17 +435,18 @@ void main() {
 
     test('靠近层的底边、右边，画到层外', () async {
       final s = _stroke([const Vec2(1490, 1050), const Vec2(1528, 1074)]);
-      // 画布在层内，贴着右下角
+      // Canvas inside the layer, at its bottom right corner.
       const inside = ui.Rect.fromLTRB(1408, 952, 1536, 1080);
       final a = against(await gated(rows768, 0, [s], inside), inside, rows768.reference(s, 0));
       expect(a.max, lessThanOrEqualTo(1));
-      // 画布伸到层外：导向图只有层内的那一块，层外的像素取边上的纹素
+      // Canvas that extends beyond the layer: the guide covers only the part inside, and pixels
+      // outside take the edge texel.
       const beyond = ui.Rect.fromLTRB(1408, 952, 1600, 1144);
       final got = await gated(rows768, 0, [s], beyond, guideRect: inside);
       final b = against(got, beyond, rows768.reference(s, 0));
       expect(b.max, lessThanOrEqualTo(1));
       expect(got.any((v) => v > 0), isTrue);
-      // 画布整个在层外（右边）：读的是层最右边那一列
+      // Canvas entirely outside, on the right: reads the last column of the layer.
       const outside = ui.Rect.fromLTRB(1536, 952, 1600, 1080);
       final d = against(
         await gated(rows768, 0, [s], outside, guideRect: const ui.Rect.fromLTRB(1535, 952, 1536, 1080)),
@@ -442,7 +454,7 @@ void main() {
         rows768.reference(s, 0),
       );
       expect(d.max, lessThanOrEqualTo(1));
-      // 第 2 层同样
+      // Same for level 2.
       const inside2 = ui.Rect.fromLTRB(352, 238, 384, 270);
       final c = against(await gated(rows768, 2, [s], inside2), inside2, rows768.reference(s, 2));
       expect(c.max, lessThanOrEqualTo(1));

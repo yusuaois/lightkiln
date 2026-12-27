@@ -1,4 +1,6 @@
-// 按住 Alt 用鼠标右键拖：左右改画笔大小，上下改硬度。先走满 8 个逻辑像素的方向定改哪一样；圈钉在按下的地方
+// Dragging with the right mouse button while Alt is held: sideways changes the brush size, up and
+// down the hardness. The direction that first moves 8 logical pixels decides which. The ring stays
+// where the button went down.
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -27,10 +29,11 @@ LocalAdjustment _brushLocal() => LocalAdjustment(
   effect: ParamsEffect(LocalParamValues(const {'exposure': 1})),
 );
 
-/// 测试里默认的平台是安卓
+/// The default platform in tests is Android.
 const _desktop = TargetPlatformVariant({TargetPlatform.windows});
 
-/// 光标：在屏幕上哪里、画的笔尖、画布上 1 个屏幕像素有多长、有没有减号
+/// The cursor: its position on screen, the brush tip drawn, the length of one screen pixel on the
+/// canvas, and whether it has a minus sign.
 typedef _Cursor = ({Offset at, BrushTip? tip, double markScale, bool minus});
 
 void main() {
@@ -55,7 +58,7 @@ void main() {
   BrushSettings brush(DevelopHarness h) => h.c.read(brushSettingsProvider);
   BrushSettingsNotifier brushes(DevelopHarness h) => h.c.read(brushSettingsProvider.notifier);
 
-  /// overlay 现在画着的光标；没有时为 null
+  /// The cursor the overlay draws now, or null.
   _Cursor? cursor(DevelopHarness h) {
     for (final e in find.byType(CustomPaint).evaluate()) {
       final (at, tip, scale, minus) = switch ((e.widget as CustomPaint).painter) {
@@ -79,7 +82,8 @@ void main() {
     return c.tip!.screenRadius(c.markScale);
   }
 
-  /// 按住 Alt 按下右键：指针落在 [at]（默认预览区正中），[body] 里拖
+  /// Holds Alt and presses the right button at [at], by default the center of the preview area.
+  /// [body] drags.
   Future<void> drag(
     DevelopHarness h,
     Future<void> Function(TestGesture g) body, {

@@ -1,7 +1,7 @@
-// 照片里写的机身、镜头名在镜头库里是哪一支。
+// Which entry of the lens database the camera and lens names in a photo refer to.
 //
-// 期望的结果按 Lensfun 的算法另算过。对的是子模块 assets/lensfun 的 698a39ee：它升级之后，
-// 新加、改了名的镜头要重新核对这张表
+// The expected results were computed separately with Lensfun's algorithm for commit 698a39ee of the
+// submodule assets/lensfun. After an update, check the table again for new and renamed lenses.
 
 import 'package:e4pix/services/lens/lens_match.dart';
 import 'package:e4pix/services/lens/lensfun_xml.dart';
@@ -9,7 +9,8 @@ import 'package:flutter_test/flutter_test.dart';
 
 const _noLens = '没有这支镜头', _noCamera = '没有这台机身';
 
-/// 厂名、机身、镜头名、焦距 → 库里的名字、裁切系数。写法照 LibRaw 和各家的 EXIF
+/// Maker, camera, lens name and focal length → name in the database and crop factor. Written as
+/// LibRaw and the EXIF data of each maker do.
 const _names = [
   ('Canon', 'EOS R5', 'RF24-105mm F4 L IS USM', 50, 'Canon RF 24-105mm F4L IS USM', 1),
   ('Canon', 'EOS R6', 'RF24-70mm F2.8 L IS USM', 50, 'Canon RF 24-70mm F2.8L IS USM', 1),
@@ -179,7 +180,8 @@ void main() {
   });
 
   test('标定用的传感器比机身小的不用', () {
-    // 只在 APS-C 上标定过的镜头装在全画幅机身上：画面的角上没有标定
+    // A lens calibrated only on APS-C, mounted on a full-frame camera: the corners have no
+    // calibration.
     LensfunLens? find(String model) =>
         findLensfunLens(db, findLensfunCamera(db, 'Canon', model)!, ['50-100mm F1.8 DC HSM | Art 016'], 50);
     expect(find('EOS 80D'), isNotNull);

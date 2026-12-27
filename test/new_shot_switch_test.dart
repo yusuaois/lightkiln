@@ -1,5 +1,6 @@
-// 联机来的新照片什么时候切过去：平常马上切；裁剪开着、不合筛选时留在这一张；手按着时等松开一会儿再切。
-// 文档、照片列表、调度器都是真的，照片是假字节
+// When the app switches to a new tethered photo: normally at once; not while cropping or when the
+// filter hides it; and with the hand down, a moment after it is lifted. Document, photo list and
+// scheduler are real, the photos have fake content.
 import 'dart:async';
 import 'dart:io';
 
@@ -17,7 +18,7 @@ import 'package:e4pix/state/providers.dart';
 
 const _grid = SourceInfo(600, 400);
 
-/// 记下自动建议问过哪几张
+/// Records which photos were asked for automatic suggestions.
 class _AutoAI extends AIAutoNotifier {
   final asked = <String>[];
 
@@ -87,7 +88,7 @@ void main() {
 
   void select(String name) => c.read(selectShotProvider)(shots().shotByPath(p.join(dir.path, name))!);
 
-  /// 列表里有这几张，停在第一张上，手已经离开很久
+  /// Lists these photos with the first one active, the hand lifted long ago.
   Future<void> start(List<String> names) async {
     await shots().addFiles([for (final n in names) photo(n)]);
     expect(active(), names.first);
@@ -95,7 +96,8 @@ void main() {
     visited.clear();
   }
 
-  /// 相机来了一张。等它进列表、读完缩略图，不等它切过去；返回 [ShotsNotifier.onNewShot] 的 future
+  /// A photo arrives from the camera. Waits until it is listed and its thumbnail read, not until
+  /// the switch. Returns the future of [ShotsNotifier.onNewShot].
   Future<({Future<void> done})> arrive(String name) async {
     final done = shots().onNewShot(File(photo(name)));
     while (!thumbnails.contains(name)) {
@@ -156,7 +158,7 @@ void main() {
     expect(active(), 'a.jpg');
     expect(notices, hasLength(2));
     expect(ai.asked, isEmpty);
-    // 已经在列表里的又来一次，也一样
+    // The same when a photo that is already listed arrives again.
     c.read(shotFilterProvider.notifier).setMinRating(0);
     await shots().onNewShot(File(photo('b.jpg')));
     expect(active(), 'a.jpg');
@@ -256,7 +258,7 @@ void main() {
     scheduler().interactionEnded();
   });
 
-  // 假时钟的测试结束时还有定时器挂着就算失败
+  // A test with a fake clock fails when a timer is still pending at its end.
   testWidgets('没有人等的时候松手：不留下定时器；有人等时松手才设', (tester) async {
     final s = RenderScheduler();
     expect(s.handsOff(), isNull);
@@ -278,7 +280,7 @@ void main() {
     expect(done, isFalse);
     await tester.pump(const Duration(milliseconds: 100));
     expect(done, isTrue);
-    // 还等着的时候销毁：定时器取消
+    // Disposed while waiting: the timer is canceled.
     unawaited(s.handsOff() ?? SynchronousFuture<void>(null));
     s.dispose();
   });

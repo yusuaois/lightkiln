@@ -1,5 +1,6 @@
-// 筛选开着时只碰看得见的：多选里不留看不见的；当前这张看不见了换到近处的一张，重新读取时不换；导入选看得见的。
-// 照片列表、筛选、多选都是真的，照片是假字节
+// With a filter on, only visible photos are touched: the selection keeps no hidden ones, a hidden
+// active photo is left for a nearby one except on a reload, and an import selects a visible one.
+// The photo list, filter and selection are real, the photos have fake content.
 import 'dart:io';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -59,7 +60,8 @@ void main() {
     }
   }
 
-  /// 列表里有 a–e，停在 a 上，[picked] 是留用的，筛选「只看留用」
+  /// The list has a–e with a active, those in [picked] are flagged as picks, and the filter shows
+  /// picks only.
   Future<void> start(List<String> picked, {ImportMode mode = ImportMode.all}) async {
     await build(mode: mode);
     await shots().addFiles([for (final n in ['a', 'b', 'c', 'd', 'e']) photo('$n.jpg')]);

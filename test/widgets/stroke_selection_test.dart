@@ -1,5 +1,6 @@
-// 改画过的笔画：选中的是哪一笔、「选择笔画」开没开（什么时候自己取消、自己关），面板上的两个按钮和三条滑块。
-// 真的开发页；在照片上点选另有测试
+// Changing a painted stroke: which stroke is selected, whether stroke picking is on (and when
+// either ends by itself), and the two buttons and three sliders in the panel. Uses the real develop
+// screen. Picking on the photo has its own test.
 import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart';
@@ -34,7 +35,7 @@ Stroke _stroke(NodeId id, {double y = 1000, double radius = 80, StrokeMode mode 
   opacity: 0.8,
 );
 
-/// 一个画笔组件（两笔）和一个明亮度范围
+/// A brush component with two strokes and a luminance range.
 LocalAdjustment _local([NodeId id = _a, List<MaskComponent>? components]) => LocalAdjustment(
   id: id,
   components:
@@ -46,7 +47,7 @@ LocalAdjustment _local([NodeId id = _a, List<MaskComponent>? components]) => Loc
   effect: ParamsEffect(LocalParamValues(const {'exposure': 1})),
 );
 
-/// 两个画笔组件：第一个两笔，第二个一笔
+/// Two brush components: the first with two strokes, the second with one.
 LocalAdjustment _twoBrushes() => _local(_a, [
   BrushComponent(id: _brush, strokes: [_stroke(_s1), _stroke(_s2, y: 2000)]),
   BrushComponent(id: _brush2, strokes: [_stroke(_s3, y: 3000)]),
@@ -100,7 +101,7 @@ void main() {
     await h.settle();
   }
 
-  /// 鼠标在画面上画一笔
+  /// Paints a stroke on the picture with the mouse.
   Future<void> paint(DevelopHarness h, {double dy = 0}) async {
     final g = await h.tester.startGesture(h.rect.center + Offset(-40, dy), kind: PointerDeviceKind.mouse);
     for (var i = 0; i < 6; i++) {
@@ -112,7 +113,7 @@ void main() {
     await h.settle();
   }
 
-  /// 「选择笔画」开着，选中了第二笔
+  /// Stroke picking is on, and the second stroke is selected.
   Future<DevelopHarness> picked(WidgetTester tester, {List<LocalAdjustment>? locals}) async {
     final h = await open(tester, locals: locals);
     await tap(h, chip('选择笔画'));
@@ -669,7 +670,7 @@ void main() {
   });
 
   group('三条滑块', () {
-    /// 滑块轨道上值 [v]（0–1）的位置
+    /// The position of the value [v] (0–1) on the slider track.
     Offset at(Rect r, double v) => Offset(r.left + 16 + v * (r.width - 32), r.center.dy);
 
     Future<(DevelopHarness, Rect)> opened(WidgetTester tester, String label) async {
@@ -763,7 +764,8 @@ void main() {
       await tap(h, chip('上一笔'));
       expect(shown(tester, '流量'), '5');
       expect(shown(tester, '硬度'), '100');
-      // 撤销之后比例可能出界：这里直接把半径改到选中时的 10 倍
+      // The ratio can get out of range after an undo. Here the radius is set directly to 10 times
+      // the one at the selection.
       LocalAdjustmentActions.reading(h.c.read).editStroke(_a, _brush, _s1, (s) => s.copyWith(radius: 800));
       await h.settle();
       expect(shown(tester, '大小'), '400%');

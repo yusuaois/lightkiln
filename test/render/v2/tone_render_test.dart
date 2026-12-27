@@ -1,8 +1,11 @@
-// 影调曲线在 shader 里的结果 = Dart 的 ToneCurve（全局 develop.frag、局部 local_apply.frag）
+// Tone curve: the shaders (develop.frag for global, local_apply.frag for local) match [ToneCurve]
+// in Dart.
 //
-// 灰阶渐变过一遍渲染图，逐像素与 Dart 参照比：P⁻¹(F(P(Y))) 再编码。曲线按比例作用于线性 RGB，
-// 所以彩色像素的通道比例（色相）不变。这组测试也在设备套件的 develop 组里跑：表放在 uniform 数组里、
-// 用循环和帽子权重插值，Impeller / Vulkan 上的数组布局和循环要在真机上确认。
+// Renders a gray ramp through the render graph and compares every pixel with P⁻¹(F(P(Y))), encoded
+// again. The curve scales linear RGB, so the channel ratios (hue) of colored pixels stay the same.
+// Also runs on devices (develop group of the device suite), because the table is a uniform array
+// that is interpolated with a loop and hat weights, and array layout and loops need checking on
+// Impeller / Vulkan.
 
 import 'dart:async';
 import 'dart:math' as math;
@@ -24,7 +27,8 @@ import '../../helpers/render_helpers.dart';
 
 const _w = 256, _h = 2;
 
-/// 第 0 行灰阶 0..255；第 1 行一种中等饱和的橙色，亮度随 x 变化
+/// Row 0 is a gray ramp 0..255, row 1 a moderately saturated orange whose brightness changes with
+/// x.
 Uint8List _pixels() {
   final px = Uint8List(_w * _h * 4);
   for (var x = 0; x < _w; x++) {
@@ -72,7 +76,7 @@ void main() {
     return out;
   }
 
-  /// 覆盖整幅的局部调整
+  /// A local adjustment that covers the whole image.
   LocalAdjustment wholeImage(Map<String, double> params) => LocalAdjustment(
     id: const NodeId('l_all'),
     effect: ParamsEffect(LocalParamValues(params)),
@@ -129,7 +133,8 @@ void main() {
         }
         expect(worst, lessThanOrEqualTo(1.0), reason: '灰阶最多差 $worst 级');
 
-        // 彩色：线性光里 R : G : B 不变（三个通道都没被钳、也不太暗时比）
+        // Color: R : G : B stays the same in linear light, compared where no channel clips and the
+        // pixel is not too dark.
         var checked = 0;
         for (var x = 64; x < _w; x++) {
           final r = out.at(x, 1, 0), g = out.at(x, 1, 1), b = out.at(x, 1, 2);

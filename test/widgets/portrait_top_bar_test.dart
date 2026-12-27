@@ -1,5 +1,7 @@
-// 竖的布局里上面那一栏，和缩略图条右端的筛选、多选：每一格够大，位置不随窗口和正在做的事变，预览区不动；
-// 用不上的变灰；缩略图条没摆出来时筛选、多选在菜单里
+// The bar at the top of the vertical layout, and the filter and multi-select buttons at the right
+// end of the filmstrip. Every cell is large enough, its position depends neither on the window nor
+// on what is going on, and the preview area does not move. What cannot be used is grayed out. When
+// the filmstrip is not shown, filter and multi-select are in the menu.
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
@@ -38,10 +40,10 @@ Finder _button(IconData icon) =>
 Finder _onStrip(IconData icon) =>
     find.descendant(of: find.byType(ThumbStripActions), matching: find.widgetWithIcon(IconButton, icon));
 
-/// 打开着的菜单里的各项，带勾的那种也算
+/// The items of the open menu, including those with a check mark.
 final _items = find.byWidgetPredicate((w) => w is PopupMenuItem);
 
-/// 点得到 [button] 的地方正好是 [area]
+/// The area where [button] can be tapped is exactly [area].
 void _expectTapArea(WidgetTester tester, Finder button, Rect area) {
   final target = tester.renderObject(button);
   bool hits(Offset at) => tester.hitTestOnBinding(at).path.any((e) => e.target == target);
@@ -75,7 +77,7 @@ void main() {
     await h.settle();
   }
 
-  /// 打开着的菜单里的字
+  /// The texts in the open menu.
   List<String> menu(WidgetTester tester) => [
     for (final t in tester.widgetList<Text>(find.descendant(of: _items, matching: find.byType(Text)))) t.data!,
   ];
@@ -91,7 +93,7 @@ void main() {
     expect(_items, findsNothing);
   }
 
-  /// 两步编辑、撤销一步：撤销、重做都有得做
+  /// Two edits and one undo, so that both undo and redo have something to do.
   void edit(DevelopHarness h) {
     final doc = h.c.read(documentProvider.notifier);
     for (final exposure in [0.2, 0.4]) {
@@ -172,7 +174,8 @@ void main() {
     await tester.tap(_button(Icons.crop));
     await h.settle();
     expect(now(), before);
-    // 裁剪时下面的面板从 400 收到 160，预览区往下长这么多
+    // While cropping, the panel below shrinks from 400 to 160 and the preview area grows by as
+    // much.
     expect(h.rect, Rect.fromLTRB(preview.left, preview.top, preview.right, preview.bottom + 240));
     h.c.read(cropEditModeProvider.notifier).set(false);
 
@@ -263,7 +266,7 @@ void main() {
     expect(h.c.read(colorPickerModeProvider), isFalse);
     await closeMenu(tester, h);
 
-    // 多选着用快捷键进来的，裁剪完了还是多选
+    // Crop entered by shortcut during multi-select: multi-select is still on after the crop.
     h.c.read(exportSelectionNotifierProvider.notifier).toggleMode();
     await h.settle();
     expect(_button(Icons.close), findsNothing);
@@ -307,7 +310,7 @@ void main() {
     await h.settle();
     expect(h.c.read(exportSelectionNotifierProvider).selectedPaths, {h.a, h.b});
 
-    // 开着筛选：全选只选显示的
+    // With a filter on, select all takes only the visible photos.
     await tester.tap(_button(Icons.deselect));
     h.c.read(shotsNotifierProvider.notifier).updateRating(h.a, 4);
     h.c.read(shotFilterProvider.notifier).setMinRating(4);
@@ -415,7 +418,7 @@ void main() {
     });
   });
 
-  /// 只摆这一栏，按下去的记在 [calls] 里
+  /// Lays out only this bar and records what is tapped in [calls].
   Future<DevelopHarness> alone(WidgetTester tester, List<String> calls, {bool withStrip = true}) async {
     final h = await portrait(tester);
     await tester.pumpWidget(

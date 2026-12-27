@@ -1,7 +1,9 @@
-// 7b 收尾：笔的采样比。真实的 app（lib/main.dart 的 main），另外在 GestureBinding 的 PointerRouter 上挂一条全局路由，
-// 数每一笔（触控笔从落下到抬起）app 收到的 move 事件数和它们的时间戳（事件自己的，不是收到的时刻），每一笔一行
-// `PENRATE {json}` 打到 logcat（print，不经过 app 改过的 debugPrint）。和同一时段 `getevent -lt` 的内核上报对着看：
-// docs/plan/perf/7b/tools/pen_rate.py。只读事件，不改 app 的行为
+// Sampling rate of the pen. Runs the real app (`main` of lib/main.dart) with an extra global route
+// on the PointerRouter of GestureBinding. For each stylus stroke, from down to up, it counts the
+// move events that the app receives and prints their own timestamps, not the time of arrival, as a
+// logcat line `PENRATE {json}`. It uses `print`, because the app replaces debugPrint. Compare them
+// with the kernel events of `getevent -lt` in the same period. It only reads events and does not
+// change the app.
 import 'dart:convert';
 
 import 'package:e4pix/main.dart' as app;

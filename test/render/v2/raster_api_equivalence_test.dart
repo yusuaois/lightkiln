@@ -1,19 +1,21 @@
-// 中间纹理的栅化方式（阶段 6 子步骤 a，docs/plan/spikes/S2.md）。设备上也跑（设备套件的 rasterApi 组）：
+// How intermediates are rasterized. Also runs on devices (rasterApi group of the device suite):
 //   flutter run test/render/v2/raster_api_equivalence_test.dart -d windows
 //
-// Skia 上用 `Picture.toImageSync`（结果留在 GPU 上），Impeller 上用 `Picture.toImage`
-// （intermediate_format.dart 的 _useSyncRaster）。这里用测试钩子在任何后端上把两条路径都跑一遍。
-//
-// ① 两种方式渲染出的结果逐字节相同：每份样例文档 × viewport 的 LOD 0 / 1 / 2、export、蒙版显示、
-//    规范空间的 guide。
-// ② 一次渲染结束后没有还活着的 shader：`FragmentShader` 一直引用着绑定给它的图，不释放的话图
-//    dispose 了纹理也不释放（S10）。
-// ③ 渲染目标超过最大纹理边长时以 TextureTooLarge 失败（引擎自己不报错，只给一张错的图，S3）；
-//    按像素建图时尺寸被引擎改了同样失败。
-// ④ settlePass 之后图可以正常读回；探测到的最大纹理边长不小于 4096。
-// ⑤ 链的切断：`toImageSync` 的图一直引用着它的输入，整条链的纹理要等链尾的图释放才释放。所以
-//    渲染交出去的结果、检查点、缓存的覆盖率都另存成独立的图（detachImage，逐字节相同）；一条链累计
-//    超过 kChainBudgetBytes 时中途切断。只在 toImageSync 的路径上需要；toImage 的结果本来就独立。
+// Skia uses `Picture.toImageSync`, which keeps the result on the GPU, and Impeller
+// `Picture.toImage` (_useSyncRaster in intermediate_format.dart). A test hook runs both paths on
+// every backend.
+// - Both give the same bytes, for every sample document × viewport at LOD 0 / 1 / 2, export, mask
+//   view and the guide in canonical space.
+// - No shader is alive after a render. A `FragmentShader` holds the images bound to it, so without
+//   releasing it their textures stay even after dispose.
+// - Targets beyond the maximum texture size fail with TextureTooLarge, where the engine would only
+//   return a wrong image. Creating an image from pixels fails too when the engine changes its size.
+// - An image can be read back after settlePass, and the detected maximum texture size is at least
+//   4096.
+// - Chains are cut: a `toImageSync` image holds its inputs, so all textures of a chain stay until
+//   its last image is released. Results handed out, checkpoints and cached coverage are therefore
+//   detached into independent images with the same bytes (detachImage), and a chain is cut midway
+//   when it exceeds kChainBudgetBytes. Images from toImage are independent anyway.
 
 import 'dart:async';
 import 'dart:typed_data';
@@ -43,7 +45,7 @@ Future<Uint8List> _bytes(ui.Image image) async {
   return bd!.buffer.asUint8List();
 }
 
-/// 第一个不同的字节的位置；相同返回 -1
+/// Position of the first byte that differs, or -1.
 int _firstDiff(Uint8List a, Uint8List b) {
   if (a.length != b.length) return 0;
   for (var i = 0; i < a.length; i++) {
@@ -62,7 +64,8 @@ void main() {
     shaders = await loadShaderRegistry();
     image = await photoLikeSource(_w, _h, sensorNoise: 4);
     source = CanonicalSource(image, sourceOf(_w, _h));
-    // 样例文档里带 refine 的那一份按打开的边缘感知来测（产品里关着）
+    // Test the sample document that uses refine with edge-aware refinement on. The app keeps it
+    // off.
     DocGraphBuilder.debugEdgeRefine = true;
   });
 
@@ -73,7 +76,7 @@ void main() {
     DocGraphBuilder.debugEdgeRefine = false;
   });
 
-  /// [async] = true：toImage 的路径；false：toImageSync 的路径
+  /// Renders with toImage when [async] is true, otherwise with toImageSync.
   Future<Uint8List> render(EditDocument doc, DocPurpose purpose, {int? lod, NodeId? mask, required bool async}) async {
     debugUseSyncRaster = !async;
     try {
@@ -120,7 +123,7 @@ void main() {
         counted = true;
         return true;
       }());
-      if (!counted) return; // 只在带断言的构建里计数
+      if (!counted) return; // Counted only in builds with asserts.
       for (final name in docs.keys) {
         final live = NamedUniforms.debugLiveCount;
         for (final k in [0, 2]) {
@@ -139,7 +142,7 @@ void main() {
         drawToImage(128, 8, (c) => c.drawPaint(ui.Paint()..color = const ui.Color(0xFF336699))),
         throwsA(isA<TextureTooLarge>()),
       );
-      // 不超限的照常
+      // Within the limit it works as usual.
       final ok = await drawToImage(64, 8, (c) => c.drawPaint(ui.Paint()..color = const ui.Color(0xFF336699)));
       expect((await _bytes(ok)).sublist(0, 4), [0x33, 0x66, 0x99, 0xFF]);
       ok.dispose();
@@ -177,7 +180,7 @@ void main() {
       test('${sync ? 'toImageSync' : 'toImage'} 的路径：排在核对前面的 pass 里失败的查得出来，好的不报', () async {
         debugUseSyncRaster = sync;
         expect(deferredResultsNeedMark, !sync);
-        // 一个不等的 pass；[fail]：让它真的栅格化失败（debugFailDeferredPass）
+        // A deferred pass; [fail] makes it really fail to rasterize (debugFailDeferredPass).
         Future<ui.Image> pass({bool fail = false}) async {
           debugFailDeferredPass = (w, h) => fail;
           try {
@@ -189,23 +192,26 @@ void main() {
 
         final bad = await pass(fail: true);
         final good = await pass();
-        // 核对不必马上等：先做别的，它完成时排在它前面的任务都执行过了
+        // The check need not be awaited at once: when it completes, all tasks queued before it have
+        // run.
         final check = verifyDeferredPasses([good, bad]);
         final later = await pass();
         expect(isRasterizationFailure(await check), isTrue, reason: '有一张失败的');
         expect(isRasterizationFailure(await verifyDeferredPasses([bad])), isTrue);
         expect(isRasterizationFailure(await verifyDeferredPasses([bad, good])), isTrue);
         expect(await verifyDeferredPasses([good]), isNull, reason: '好的不报');
-        // 完全透明的图不是失败的图
+        // A fully transparent image is not a failed one.
         final blank = await drawToImage(8, 8, deferred: true, (c) {});
-        // 画着一张好图的 pass、排在前一次核对后面的 pass
+        // A pass that draws a good image, and a pass queued after the previous check.
         final merged = await drawToImage(8, 8, deferred: true, (c) => c.drawImage(good, ui.Offset.zero, ui.Paint()));
         expect(await verifyDeferredPasses([merged, later, blank, good]), isNull);
         expect(await rasterMark(), isNull, reason: '标记自己没有出错');
         if (ui.ImageFilter.isShaderFilterSupported) {
-          // Impeller（引擎 3.44.1）：`drawImage` 不报失败（`DlDeferredImageGPUImpeller` 没有重写 `get_error`），所以
-          // verifyDeferredPasses 在这里用的是读回探针图的办法。Flutter 升级之后这一条开始失败 = 引擎在 `drawImage` 时报了，
-          // 那时 Impeller 上也可以改回只排标记、不读回
+          // On Impeller (engine 3.44.1) `drawImage` does not report failures
+          // (`DlDeferredImageGPUImpeller` does not override `get_error`), so verifyDeferredPasses
+          // reads back a probe image there. If this starts to fail after a Flutter upgrade, the
+          // engine reports them in `drawImage`, and Impeller can use a marker without a readback
+          // too.
           expect(() => throwIfRasterizationFailed(bad), returnsNormally);
         } else {
           throwIfAnyRasterizationFailed([good]);
@@ -222,7 +228,8 @@ void main() {
   });
 
   group('⑤ 链的切断', () {
-    // 在 toImageSync 的路径上测（toImage 的路径上 detachImage 原样返回，下面的计数不适用）
+    // Tested on the toImageSync path. On the toImage path detachImage returns the image unchanged
+    // and the counts below do not apply.
     setUp(() => debugUseSyncRaster = true);
     tearDown(() => debugUseSyncRaster = null);
 
@@ -238,7 +245,8 @@ void main() {
 
     test('detachImage：图的栅化已经失败（引擎在录制时就报出来）时照样抛出、照样释放原图', () async {
       addTearDown(() => debugFailDeferredPass = null);
-      // 让一个不等的 pass 真的栅化失败（按引擎建不出渲染目标的尺寸），再等一个排在它后面的 pass：它的任务执行过了
+      // Make a deferred pass really fail (with a size for which the engine cannot create a render
+      // target), then wait for a pass queued behind it, so that its task has run.
       debugFailDeferredPass = (w, h) => true;
       final bad = await drawToImage(8, 8, deferred: true, (c) {});
       debugFailDeferredPass = null;
@@ -248,7 +256,8 @@ void main() {
       expect(() => throwIfRasterizationFailed(bad), throwsA(isA<ui.PictureRasterizationException>()));
       await expectLater(detachImage(bad), throwsA(isA<ui.PictureRasterizationException>()));
       expect(bad.debugDisposed, isTrue, reason: '另存不成时原图没有释放');
-      // Impeller 不在 `drawImage` 时报失败（见 ⑥）：这条路只在 Skia 上有
+      // Impeller does not report failures in `drawImage` (see above), so this path exists only on
+      // Skia.
     }, skip: ui.ImageFilter.isShaderFilterSupported ? 'Impeller 不在 drawImage 时报栅格化失败' : null);
 
     test('detachImage 的副本逐字节相同，原图被释放', () async {
@@ -276,9 +285,9 @@ void main() {
     });
 
     test('累计超过 kChainBudgetBytes 时在链中间切断', () async {
-      // 2048² 的 pass 每个 16 MB：256 MB 的预算下第 16 个 pass 的结果被另存
+      // A pass of 2048² is 16 MB, so with a budget of 256 MB the result of pass 16 is detached.
       const size = 2048;
-      await detachImage(await drawToImage(8, 8, (c) {})).then((i) => i.dispose()); // 累计清零
+      await detachImage(await drawToImage(8, 8, (c) {})).then((i) => i.dispose()); // Resets the count.
       final n = debugDetachCount;
       var cur = await drawToImage(size, size, (c) => c.drawPaint(ui.Paint()..color = const ui.Color(0xFF102030)));
       for (var i = 1; i < 20; i++) {
@@ -319,8 +328,9 @@ void main() {
         r.dispose();
         counts.add(debugDetachCount - n);
       }
-      // 第一次把 warp 之后的图、各个局部调整的蒙版都存一遍；之后每次：最终结果 1 次 + 这个组件的覆盖率 1 次
-      // （拼的时候再多 1 次）+ 这个局部调整的蒙版 1 次
+      // The first render stores the image after warp and the mask of every local adjustment. Each
+      // later one detaches the final result, the coverage of the component (once more when it is
+      // composed) and the mask of the local adjustment.
       final later = counts.skip(1);
       expect(later.reduce((a, b) => a > b ? a : b), lessThanOrEqualTo(4), reason: '$counts');
       expect(counts.last, lessThanOrEqualTo(counts[1] + 1), reason: '$counts');

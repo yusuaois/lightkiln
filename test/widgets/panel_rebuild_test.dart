@@ -1,5 +1,6 @@
-// 提交一笔之后，开发页的面板只重建会变的那几样（笔画数、清除按钮），滑块一个都不重建；
-// 参数、名字、组件、选中项、照片变了，面板照样跟得上，笔画也不会被面板写没
+// After a stroke is committed, the panels of the develop screen rebuild only what changes (the
+// stroke count and the clear button) and none of the sliders. They still follow changes of
+// parameters, names, components, the selection and the photo, and never overwrite strokes.
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -57,7 +58,7 @@ void main() {
   List<Stroke> strokes(DevelopHarness h, NodeId id) =>
       [for (final c in doc(h).localById(id)!.components.whereType<BrushComponent>()) ...c.strokes];
 
-  /// 鼠标在画面上画一笔
+  /// Paints a stroke on the picture with the mouse.
   Future<void> paint(DevelopHarness h, {double dy = 0}) async {
     final g = await h.tester.startGesture(h.rect.center + Offset(-40, dy), kind: PointerDeviceKind.mouse);
     for (var i = 0; i < 6; i++) {
@@ -69,7 +70,7 @@ void main() {
     await h.settle();
   }
 
-  /// [body] 期间重建过的控件，每种几次
+  /// The widgets rebuilt during [body], with the count for each type.
   Future<Map<Type, int>> rebuilt(Future<void> Function() body) async {
     final counts = <Type, int>{};
     debugOnRebuildDirtyWidget = (e, _) => counts.update(e.widget.runtimeType, (n) => n + 1, ifAbsent: () => 1);
@@ -78,7 +79,7 @@ void main() {
     return counts;
   }
 
-  /// 面板里的滑块、面板和页面的骨架都没有重建
+  /// The sliders in the panel and the frame of the panel and the page were not rebuilt.
   void expectQuiet(Map<Type, int> counts, {Iterable<Type> also = const []}) {
     for (final t in [TrackedSlider, DevelopScreen, VerticalAdjustmentPanel, HorizontalAdjustmentPanel, ...also]) {
       expect(counts[t] ?? 0, 0, reason: '$t');

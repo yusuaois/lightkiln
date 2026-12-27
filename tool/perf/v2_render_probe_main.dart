@@ -1,26 +1,34 @@
-// 新管线的渲染耗时：同一张 RAW、同一份 S8 合成文档（迁移后的 v2 文档，DocRenderExecutor），渲染
-// 「预览尺寸」和「全尺寸」，记耗时。阶段 5b 时这里还量旧管线（RenderExecutor）作对比，旧管线删除后
-// 去掉（§3.5.17；当时的数字在 §3.5.12 / §3.5.14）。
+// Render time of a RAW with the synthetic documents (migrated to v2, DocRenderExecutor) at preview
+// size and at full size.
 //
 //   flutter run --profile -d windows -t tool/perf/v2_render_probe_main.dart \
-//     --dart-define=S8_SOURCE=<RAW> [--dart-define=V2P_N=clones,500,2000] [--dart-define=V2P_REPEAT=3]
-//     [--dart-define=V2P_OUT=<结果文件>] [--dart-define=V2P_TONE=true] [--dart-define=V2P_EXPORT=neutral]
+//     --dart-define=S8_SOURCE=<RAW> [--dart-define=V2P_N=clones,500,2000]
+//     [--dart-define=V2P_REPEAT=3]
+//     [--dart-define=V2P_OUT=<result file>] [--dart-define=V2P_TONE=true]
+//     [--dart-define=V2P_EXPORT=neutral]
 //
-// 文档（tool/perf/synthetic_doc.dart，固定种子）：
-//   neutral  空文档；
-//   clones   只有 100 笔仿制（v1 是约 11k 个 spot_removal mark，S8「像素画笔的成本」那张表）；
-//   <N>      N 条局部画笔笔画 + 100 笔仿制（S8 ① 的合成文档）。
-// V2P_TONE=true 时每份文档再加上影调（全局：对比度 25、高光 −40、阴影 35、白色 10、黑色 15；每个局部调整：
-// 对比度 20、阴影 20），量影调曲线查表（develop.frag / local_apply.frag 的 applyTone）的开销。
-// V2P_EXPORT：哪些文档跑全尺寸（逗号分隔，默认全部）。Android 上带局部调整的文档做 24MP 全尺寸会被系统
-// 按内存不足杀掉，手机上用 V2P_EXPORT=neutral。
-// 尺寸：
-//   预览  viewport 的输出 LOD 1 和 2（6024 宽的图是 3012 / 1506）；
-//   全尺寸 export（LOD 0）。
-// 每项先跑一次（冷，含 shader 首次使用和迁移后的第一次光栅化），再跑 V2P_REPEAT 次取中位数。
-// 新管线每次都从全尺寸 S0 现降采样规范层（阶段 6 才有金字塔缓存），这部分算在耗时里。
+// Documents (tool/perf/synthetic_doc.dart, fixed seed):
+//   neutral  empty document
+//   clones   only 100 clone strokes
+//   <N>      N local brush strokes + 100 clone strokes
 //
-// 输出：每行 `V2PERF|<json>`；全部结束后进程退出。
+// V2P_TONE=true adds tone settings to every document (global: contrast 25, highlights −40, shadows
+// 35, whites 10, blacks 15; each local adjustment: contrast 20, shadows 20), to measure the cost of
+// the tone curve table (applyTone in develop.frag / local_apply.frag).
+//
+// V2P_EXPORT lists the documents to render at full size, separated by commas (all by default). On
+// Android the system may kill the process for lack of memory when a document with local adjustments
+// renders at 24 MP, so use V2P_EXPORT=neutral on phones.
+//
+// Sizes:
+//   preview    viewport at output LOD 1 and 2
+//   full size  export (LOD 0)
+//
+// Every item runs once cold (including the first use of shaders and the first rasterization after
+// the migration), then V2P_REPEAT times for the median. The canonical layer is downsampled from
+// full-size S0 every time, which is included in the time.
+//
+// Each result is a line `V2PERF|<json>`, and the process exits at the end.
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -47,7 +55,7 @@ const _repeat = int.fromEnvironment('V2P_REPEAT', defaultValue: 3);
 const _tone = bool.fromEnvironment('V2P_TONE');
 const _export = String.fromEnvironment('V2P_EXPORT');
 
-/// [doc] 加上影调（见文件头）
+/// Adds tone settings to [doc] (see the top of the file).
 EditDocument withTone(EditDocument doc) => doc.copyWith(
   develop: doc.develop.copyWith(contrast: 25, highlights: -40, shadows: 35, whites: 10, blacks: 15),
   locals: [
@@ -61,7 +69,8 @@ EditDocument withTone(EditDocument doc) => doc.copyWith(
   ],
 );
 
-/// 另把每行追加到这个文件（直接运行 profile 构建的 exe 时看不到 stdout）
+/// File to append every line to, because stdout is not visible when the exe of a profile build runs
+/// directly.
 const _outFile = String.fromEnvironment('V2P_OUT');
 
 void out(Map<String, Object?> m) {
@@ -73,13 +82,14 @@ void out(Map<String, Object?> m) {
   }
 }
 
-/// 跑 1 次冷 + [_repeat] 次热，返回 (冷, 热中位数) 毫秒
+/// Runs once cold and [_repeat] times warm. Returns (cold, median of warm) in ms.
 Future<(int, int)> timed(Future<ui.Image> Function() run) async {
   final ms = <int>[];
   for (var i = 0; i <= _repeat; i++) {
     final sw = Stopwatch()..start();
     final img = await run();
-    // 读回 1 个像素，确保 GPU 工作已完成（toImage 返回时 Skia 不一定已经执行完）
+    // Read back 1 pixel to make sure that the GPU is done, as Skia may not have finished when
+    // toImage returns.
     final bd = await img.toByteData(format: ui.ImageByteFormat.rawRgba);
     sw.stop();
     if (bd == null) throw StateError('读回失败');
@@ -153,7 +163,7 @@ void main() {
       child: Center(child: Text('v2 render probe')),
     ),
   );
-  // 第一帧之后再碰 GPU（与 app 相同）
+  // Touch the GPU only after the first frame, as the app does.
   WidgetsBinding.instance.addPostFrameCallback((_) async {
     try {
       await probe();

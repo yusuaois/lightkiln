@@ -1,7 +1,8 @@
-// StrokeInputSampler（阶段 7a）：原始指针事件 → 一笔的点。
-//
-// 每个事件一个点、O(1)；第一个点是落点；时间差取事件自己的时间戳；只有手写笔写真实的归一化压力，手指、鼠标写 1；
-// 没有原像的点丢弃；追加不拷贝已有的点（缓冲区重新分配 O(log N) 次），交出去的视图以后不变。
+// StrokeInputSampler turns raw pointer events into the points of a stroke. One point per event in
+// O(1), the first at pointer down, with time differences from the events' own timestamps. Only a
+// stylus records its normalized pressure, finger and mouse record 1. Points without a preimage are
+// dropped. Adding a point does not copy earlier ones (the buffer is reallocated O(log N) times),
+// and views handed out never change.
 
 import 'dart:typed_data';
 import 'dart:ui' show Rect;
@@ -14,7 +15,7 @@ import 'package:e4pix/core/document/document.dart';
 import 'package:e4pix/core/geometry/vec.dart';
 import 'package:e4pix/input/stroke_input_sampler.dart';
 
-/// 显示坐标 × 2 = C（没有几何时 overlay 就是这样）
+/// Display coordinates × 2 = C, as in the overlay without geometry.
 Vec2? _twice(Offset d) => Vec2(d.dx * 2, d.dy * 2);
 
 PointerDownEvent _down(
@@ -54,7 +55,7 @@ PointerMoveEvent _move(
 void main() {
   test('N 个事件 → N 个点；第一个点是落点；dt 取事件的时间戳（累计取整，不漂）', () {
     final s = StrokeInputSampler(toCanonical: _twice);
-    // 8.3 ms 一个事件（120 Hz），从 1 000 000 µs 起
+    // One event every 8.3 ms (120 Hz), starting at 1 000 000 µs.
     const n = 50;
     s.add(_down(const Offset(100, 150), 1000000));
     for (var i = 1; i < n; i++) {
@@ -68,7 +69,8 @@ void main() {
     expect(pts.dt[0], 0);
     for (var i = 1; i < n; i++) {
       expect(pts.dt[i], anyOf(8, 9), reason: '第 $i 个点');
-      // 从第一个点起的毫秒数与时间戳差不到 0.5 ms（逐点取整的话 49 个点会差到十几毫秒）
+      // The time since the first point stays within 0.5 ms of the timestamps. Rounding each step
+      // separately would be off by more than ten milliseconds after 49 points.
       expect((pts.timeMs(i) - i * 8.3333).abs(), lessThanOrEqualTo(0.51));
     }
     expect(s.dropped, 0);
@@ -80,16 +82,16 @@ void main() {
   test('时间戳相同、倒退：dt 为 0；间隔很长：钳到 65535', () {
     final s = StrokeInputSampler(toCanonical: _twice);
     s.add(_down(const Offset(1, 1), 5000));
-    s.add(_move(const Offset(2, 1), 5000)); // 相同
-    s.add(_move(const Offset(3, 1), 4000)); // 倒退
-    s.add(_move(const Offset(4, 1), 9000)); // 比第一个晚 4 ms
-    s.add(_move(const Offset(5, 1), 9000 + 100 * 1000 * 1000)); // 100 秒之后
+    s.add(_move(const Offset(2, 1), 5000)); // Equal.
+    s.add(_move(const Offset(3, 1), 4000)); // Decreasing.
+    s.add(_move(const Offset(4, 1), 9000)); // 4 ms after the first.
+    s.add(_move(const Offset(5, 1), 9000 + 100 * 1000 * 1000)); // 100 seconds later.
     s.add(_move(const Offset(6, 1), 9000 + 100 * 1000 * 1000 + 7000));
     expect(s.points.dt, [0, 0, 0, 4, 65535, 7]);
   });
 
   test('手指、鼠标的压力一律写 1（事件里的值不可用）；手写笔按设备的范围归一', () {
-    // 平板上手指的压力字段恒为 0.001，鼠标是 0（S7）
+    // Some tablets always report 0.001 for a finger, and a mouse reports 0.
     final finger = StrokeInputSampler(toCanonical: _twice)
       ..add(_down(Offset.zero, 0, pressure: 0.001, pressureMin: 0, pressureMax: 1))
       ..add(_move(const Offset(1, 0), 8000, pressure: 0.001, pressureMin: 0, pressureMax: 1));
@@ -106,14 +108,14 @@ void main() {
         ..add(_down(Offset.zero, 0, kind: kind, pressure: 0.0, pressureMin: 0, pressureMax: 1))
         ..add(_move(const Offset(1, 0), 4000, kind: kind, pressure: 0.25, pressureMin: 0, pressureMax: 1))
         ..add(_move(const Offset(2, 0), 8000, kind: kind, pressure: 0.93, pressureMin: 0, pressureMax: 1))
-        // Windows：0..1024
+        // Windows: 0..1024.
         ..add(_move(const Offset(3, 0), 12000, kind: kind, pressure: 512, pressureMin: 0, pressureMax: 1024))
-        // 范围不从 0 起
+        // A range that does not start at 0.
         ..add(_move(const Offset(4, 0), 16000, kind: kind, pressure: 0.65, pressureMin: 0.2, pressureMax: 0.8))
-        // 超出范围：钳住
+        // Out of range: clamped.
         ..add(_move(const Offset(5, 0), 20000, kind: kind, pressure: 1.7, pressureMin: 0, pressureMax: 1))
         ..add(_move(const Offset(6, 0), 24000, kind: kind, pressure: -0.2, pressureMin: 0, pressureMax: 1))
-        // 设备没有报范围（min = max）：当作没有压力
+        // No range reported (min = max): treated as no pressure.
         ..add(_move(const Offset(7, 0), 28000, kind: kind, pressure: 0.3, pressureMin: 1, pressureMax: 1));
       expect(pen.points.pressure, [0, 64, 237, 128, 191, 255, 0, 255], reason: '$kind');
     }
@@ -121,23 +123,24 @@ void main() {
   });
 
   test('没有原像的点丢弃；它占的时间算进下一个点的 dt', () {
-    // x 在 [10, 20) 的显示位置没有原像
+    // Display positions with x in [10, 20) have no preimage.
     final s = StrokeInputSampler(toCanonical: (d) => d.dx >= 10 && d.dx < 20 ? null : _twice(d));
     s.add(_down(const Offset(0, 0), 0));
     s.add(_move(const Offset(5, 0), 8000));
-    s.add(_move(const Offset(12, 0), 16000)); // 丢
-    s.add(_move(const Offset(18, 0), 24000)); // 丢
+    s.add(_move(const Offset(12, 0), 16000)); // Dropped.
+    s.add(_move(const Offset(18, 0), 24000)); // Dropped.
     s.add(_move(const Offset(25, 0), 32000));
     expect(s.length, 3);
     expect(s.dropped, 2);
     expect(s.points.dt, [0, 8, 24]);
     expect([for (final p in s.points.points) p.x], [0, 10, 50]);
-    // 显示坐标的那一份也只有留下的点，下标对得上
+    // The display coordinates contain only the kept points too, with the same indices.
     expect(s.displayOffsets, const [Offset(0, 0), Offset(5, 0), Offset(25, 0)]);
     expect(s.displayPoints.length, 3);
     expect(s.displayBounds, const Rect.fromLTRB(0, 0, 25, 0));
 
-    // 落点就没有原像：这一笔从第一个有原像的点开始，它的 dt 是 0
+    // Pointer down without a preimage: the stroke starts at the first point that has one, with a dt
+    // of 0.
     final t = StrokeInputSampler(toCanonical: (d) => d.dx < 10 ? null : _twice(d));
     expect(t.add(_down(const Offset(3, 0), 1000)), isFalse);
     expect(t.isEmpty, isTrue);
@@ -146,7 +149,7 @@ void main() {
     t.add(_move(const Offset(12, 0), 17000));
     expect(t.points.dt, [0, 8]);
 
-    // 坐标不是有限数：丢弃
+    // Coordinates that are not finite are dropped.
     final u = StrokeInputSampler(toCanonical: (d) => const Vec2(double.nan, 0));
     expect(u.add(_down(const Offset(1, 1), 0)), isFalse);
     expect(u.isEmpty, isTrue);
@@ -168,15 +171,17 @@ void main() {
       }
     }
     expect(s.length, n);
-    // 4 → 8 → … → 16384：12 次
+    // 4 → 8 → … → 16384: 12 times.
     expect(s.debugReallocations, 12);
-    // 第 100 个点时交出去的视图：长度、内容都没有变（后面追加了 9900 个点、缓冲区换过 5 次）
+    // The view handed out at 100 points has the same length and content after 9900 more points and
+    // 5 reallocations.
     expect(early!.length, 100);
     expect(early.xy, earlyXy);
     expect(earlyOffsets!.length, 100);
     expect(earlyOffsets.last, const Offset(99, 49.5));
     expect(() => earlyOffsets![0] = Offset.zero, throwsUnsupportedError);
-    // 视图不拷贝：它底下就是采样器那一整块缓冲区（16384 个点的容量），不是恰好 n 个点的一份
+    // The view is not a copy: under it lies the whole buffer of the sampler, with room for 16384
+    // points, not exactly n.
     expect(s.points.xy.lengthInBytes, n * 8);
     expect(s.points.xy.buffer.lengthInBytes, 16384 * 8);
     expect(s.displayPoints.xy.buffer.lengthInBytes, 16384 * 8);
@@ -201,16 +206,18 @@ void main() {
     expect(out.xy, want.xy);
     expect(out.pressure, want.pressure);
     expect(out.dt, want.dt);
-    // 恰好这么大（缓冲区是 64 个点）
+    // Exact size, while the buffer has room for 64 points.
     expect(out.xy.buffer.lengthInBytes, 37 * 8);
     expect(out.pressure.buffer.lengthInBytes, 37);
-    // 是拷贝：之后再加点不影响它
+    // It is a copy, so later points do not affect it.
     s.add(_move(const Offset(500, 500), 200000));
     expect(out.length, 37);
     expect(s.length, 38);
-    // 外包（笔画的 bounds、空间索引用）与逐点算的一样
+    // The bounding box, used for stroke bounds and the spatial index, equals the one computed point
+    // by point.
     expect(out.pointBounds, want.pointBounds);
-    // 能放进笔画：压力映射不开时，这一笔与不带压力的同一批点画出来一样（光栅化器不读压力，见 stroke_rasterizer_test）
+    // It can go into a stroke. Without a pressure mapping the rasterizer ignores pressure, so it
+    // paints the same as points without any.
     final stroke = Stroke(id: const NodeId('s_t'), radius: 10, points: out);
     expect(stroke.pressure, PressureMapping.none);
   });
@@ -223,7 +230,7 @@ void main() {
       debugDefaultTargetPlatformOverride = TargetPlatform.windows;
       try {
         final s = StrokeInputSampler(toCanonical: _twice);
-        // 落下的压力是 0.9（引擎给的是旋转角，不是压力）
+        // The down event says 0.9: the engine passes the rotation there, not the pressure.
         expect(s.add(pen(true, const Offset(10, 20), 1000, 0.9)), isFalse);
         expect((s.length, s.isEmpty, s.hasHeld), (0, true, true));
         expect(s.points.length, 0);
@@ -236,7 +243,7 @@ void main() {
         expect(s.displayOffsets, [const Offset(10, 20), const Offset(13, 20)]);
         s.add(pen(false, const Offset(16, 21), 9000, 0.6));
         expect(s.points.pressure, [102, 102, 153]);
-        // 交出去的视图以后不变
+        // Views handed out never change.
         expect(two.length, 2);
         expect(two.pressure, [102, 102]);
         expect(s.toStrokePoints().pressure, [102, 102, 153]);

@@ -1,23 +1,30 @@
-// 扫描 .frag 里「两个操作数都只来自 uniform（和常量、循环下标）」的除法（architecture test 用）。
+// Finds divisions in a .frag whose two operands both come only from uniforms, constants and loop
+// indices.
 //
-// 为什么要扫：GPU 上的 `a / b` 不是精确舍入的除法（手机的 Adreno、开发机的 Windows GPU 上都像 a·rcp(b)，差一个
-// float 的末位），主机测试的软件光栅化器是精确的，所以主机上测不到。只依赖 uniform 的商是这次绘制的常数：在 Dart 里
-// 算（先舍入成 float32 再除，`f32Div`）当 uniform 传进去，各个后端拿到的就是同一个数（阶段 6 审查的收尾，第 13 项：
-// geometry_warp.frag 的 `texels / size` 差一个末位，没编辑过的照片在约 15% 的层宽上不再逐位等于源图）。
+// GPUs do not round `a / b` correctly; many compute a·rcp(b), which is off by one float ulp. The
+// software rasterizer of host tests is exact, so host tests cannot catch this. A quotient of
+// uniforms is constant for the draw: compute it in Dart with `f32Div` (round to float32, then
+// divide) and pass it as a uniform, so that every backend gets the same number.
 //
-// 做法是一个很小的数据流分析，不是 GLSL 的编译器：
-//   - 每个量分三档：常量（字面量、const、循环下标）< 只依赖 uniform < 逐像素（FlutterFragCoord、texture 的结果，以及
-//     由它们算出来的量）；一个表达式取它用到的标识符里最高的一档；
-//   - 局部变量按声明分（不同的块里同名的是不同的变量），取它所有赋值的最高一档（不分先后）；传给 out / inout 参数的
-//     算逐像素；
-//   - 函数的参数取所有调用处实参的最高一档，函数的返回值取它所有 return 表达式的最高一档（不分调用处）；
-//   - 除法（`/`、`/=`）的左操作数是它左边连乘 / 连除的那一串，右操作数是右边的一个因子。两边的最高一档正好是
-//     「只依赖 uniform」的就报出来；全是常量的不报（编译期就算掉了）。
-// 不管控制流：在逐像素的条件下才赋的值仍按赋的那个表达式分档，所以只会多报（把逐像素的量当成只依赖 uniform），
-// 多报的在测试里看得到；不认识的标识符当逐像素。
+// This is a small data-flow analysis, not a GLSL compiler:
+// - Every quantity has one of three taints: constant (literals, const, loop indices) < uniform only
+//   < per pixel (FlutterFragCoord, texture results and what is derived from them). An expression
+//   takes the highest taint of its identifiers.
+// - Local variables are told apart by declaration, so equal names in different blocks are different
+//   variables. A variable takes the highest taint of all its assignments, in any order. An argument
+//   passed to an out or inout parameter becomes per pixel.
+// - A parameter takes the highest taint of its arguments over all calls. The return value takes the
+//   highest taint of all return expressions, regardless of the call.
+// - The left operand of `/` and `/=` is the chain of multiplications and divisions to its left, the
+//   right operand is one factor. The division is reported when the highest taint of both is exactly
+//   uniform only. Constants alone are folded at compile time and not reported.
+//
+// Control flow is ignored: a value assigned under a per-pixel condition takes the taint of the
+// assigned expression, so there may be false positives, which show up in the test. Unknown
+// identifiers count as per pixel.
 import 'dart:io';
 
-/// 一处只依赖 uniform 的除法
+/// A division that depends only on uniforms.
 class UniformDivision {
   final String asset;
   final int line;
@@ -50,10 +57,11 @@ class _Fn {
   final Set<String> outParams;
   final List<_Tok> body;
 
-  /// body 里每个标识符指的变量（`名字#声明处的下标`，参数是 `名字#p`）；不是局部变量 / 参数的为 null
+  /// The variable each identifier in the body refers to (`name#index of its declaration`, `name#p`
+  /// for parameters), or null when it is neither a local variable nor a parameter.
   late final List<String?> vars = _resolve();
 
-  /// 变量 → 档
+  /// Variable → taint.
   final Map<String, _Taint> taint = {};
   _Taint returns = _Taint.constant;
   _Fn(this.name, this.params, this.outParams, this.body);
@@ -64,7 +72,7 @@ class _Fn {
     final scopes = <Map<String, String>>[
       {for (final p in params) p: '$p#p'},
     ];
-    // 在下标 k 处（处理完这个记号之后）要多退几层作用域：for 的作用域
+    // Number of extra scopes to leave after token k: the scopes of for loops.
     final popAfter = <int, int>{};
     for (var k = 0; k < b.length; k++) {
       final x = b[k].text;
@@ -105,7 +113,8 @@ class _Fn {
     return out;
   }
 
-  /// `float h = 0.0, s = 0.0;` 里的 s：往回找到这条语句开头的类型名
+  /// Whether token [k] is a later declarator, such as s in `float h = 0.0, s = 0.0;`. Walks back to
+  /// the type name at the start of the statement.
   static bool _isLaterDeclarator(List<_Tok> b, int k) {
     if (k == 0 || b[k - 1].text != ',') return false;
     var depth = 0;
@@ -134,7 +143,7 @@ const _keywords = {
   'uniform', 'precision', 'highp', 'mediump', 'lowp', 'true', 'false', 'struct',
 };
 
-/// 逐像素的来源
+/// Sources of per-pixel values.
 const _pixelSources = {'FlutterFragCoord', 'gl_FragCoord', 'texture'};
 
 final _tokenRe = RegExp(
@@ -190,7 +199,8 @@ int _matchingBack(List<_Tok> t, int close) {
   return 0;
 }
 
-/// 语句（或实参、for 头里的一段）的结尾：深度 0 的 `;` / `,`，或者括号提前合上
+/// End of a statement, argument or part of a for header: a `;` or `,` at depth 0, or an unmatched
+/// closing bracket.
 int _exprEnd(List<_Tok> b, int from) {
   var depth = 0;
   for (var k = from; k < b.length; k++) {
@@ -205,19 +215,19 @@ int _exprEnd(List<_Tok> b, int from) {
   return b.length;
 }
 
-/// [src]（一个 .frag 的全文）里只依赖 uniform 的除法
+/// Returns the divisions in [src], the full text of a .frag, that depend only on uniforms.
 List<UniformDivision> scanUniformDivisions(String asset, String src) {
   final t = _tokenize(src);
   final uniforms = <String>{};
   final consts = <String>{};
   final fns = <String, _Fn>{};
 
-  // 顶层：uniform、const、函数
+  // Top level: uniforms, consts, functions.
   var i = 0;
   while (i < t.length) {
     final s = t[i].text;
     if ((s == 'uniform' || s == 'const') && i + 2 < t.length) {
-      // uniform / const <类型> <名字> … ;
+      // uniform / const <type> <name> … ;
       (s == 'uniform' ? uniforms : consts).add(t[i + 2].text);
       while (i < t.length && t[i].text != ';') {
         i++;
@@ -252,14 +262,14 @@ List<UniformDivision> scanUniformDivisions(String asset, String src) {
   _Taint identTaint(_Fn f, int k) {
     final b = f.body;
     final x = b[k].text;
-    if (k > 0 && b[k - 1].text == '.') return _Taint.constant; // 分量 / 字段
+    if (k > 0 && b[k - 1].text == '.') return _Taint.constant; // Component or field.
     if (_pixelSources.contains(x)) return _Taint.pixel;
     final v = f.vars[k];
     if (v != null) return f.taint[v] ?? _Taint.constant;
-    if (k + 1 < b.length && b[k + 1].text == '(') return fns[x]?.returns ?? _Taint.constant; // 内建函数、构造：看实参
+    if (k + 1 < b.length && b[k + 1].text == '(') return fns[x]?.returns ?? _Taint.constant; // Built-in functions and constructors: only their arguments matter.
     if (uniforms.contains(x)) return _Taint.uniform;
     if (consts.contains(x) || _keywords.contains(x) || _typeNames.contains(x)) return _Taint.constant;
-    return _Taint.pixel; // 不认识的：当逐像素
+    return _Taint.pixel; // Unknown: treat as per pixel.
   }
 
   _Taint rangeTaint(_Fn f, int from, int to) {
@@ -285,7 +295,8 @@ List<UniformDivision> scanUniformDivisions(String asset, String src) {
     }
   }
 
-  // 不动点：局部变量、参数、返回值（只升不降，三档，必然停）
+  // Fixed point over local variables, parameters and return values. Taints only rise and there are
+  // three of them, so this terminates.
   const assignOps = {'=', '+=', '-=', '*=', '/='};
   while (changed) {
     changed = false;
@@ -294,7 +305,7 @@ List<UniformDivision> scanUniformDivisions(String asset, String src) {
       for (var k = 0; k < b.length; k++) {
         final x = b[k].text;
         if (assignOps.contains(x) && k > 0) {
-          // 赋值的目标：a、a.xy、a[i]
+          // Assignment target: a, a.xy, a[i].
           var l = k - 1;
           while (l > 0 && (b[l].text == ']' || b[l - 1].text == '.')) {
             l = b[l].text == ']' ? _matchingBack(b, l) - 1 : l - 2;
@@ -308,7 +319,8 @@ List<UniformDivision> scanUniformDivisions(String asset, String src) {
             changed = true;
           }
         } else if (b[k].isIdent && fns.containsKey(x) && k + 1 < b.length && b[k + 1].text == '(') {
-          // 调用：实参 → 被调函数的参数；传给 out 参数的变量算逐像素
+          // Call: arguments flow into the callee's parameters, and variables passed to out
+          // parameters become per pixel.
           final g = fns[x]!;
           final close = _matching(b, k + 1);
           var a = k + 2;
@@ -329,7 +341,7 @@ List<UniformDivision> scanUniformDivisions(String asset, String src) {
     }
   }
 
-  // 除法
+  // Divisions.
   const stopLeft = {
     '+', '-', ',', ';', '=', '+=', '-=', '*=', '/=', '(', '[', '{', '}', '?', ':', '<', '>', '<=', '>=', '==', '!=', //
     '&&', '||', 'return', '!',
@@ -341,7 +353,8 @@ List<UniformDivision> scanUniformDivisions(String asset, String src) {
     for (var k = 0; k < b.length; k++) {
       final x = b[k].text;
       if (x != '/' && x != '/=') continue;
-      // 右操作数：`/` 是一个因子（可带一元正负号）及其后缀；`/=` 是整个右边
+      // Right operand: for `/` one factor with an optional sign and its postfixes, for `/=` the
+      // whole right-hand side.
       var r = k + 1;
       while (r < b.length && (b[r].text == '-' || b[r].text == '+')) {
         r++;
@@ -355,7 +368,8 @@ List<UniformDivision> scanUniformDivisions(String asset, String src) {
           rEnd = b[rEnd].text == '.' ? rEnd + 2 : _matching(b, rEnd) + 1;
         }
       }
-      // 左操作数：左边连乘 / 连除的一串（`/=` 时就是被赋值的变量）
+      // Left operand: the chain of multiplications and divisions to the left (for `/=`, the
+      // assigned variable).
       var l = k - 1;
       while (l >= 0) {
         final y = b[l].text;
@@ -375,6 +389,6 @@ List<UniformDivision> scanUniformDivisions(String asset, String src) {
   return found;
 }
 
-/// 文件 [asset] 里的
+/// Same for the file [asset].
 List<UniformDivision> scanUniformDivisionsIn(String asset) =>
     scanUniformDivisions(asset, File(asset).readAsStringSync().replaceAll('\r\n', '\n'));

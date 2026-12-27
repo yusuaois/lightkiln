@@ -1,5 +1,7 @@
-// 存在偏好里的设置：重开之后第一次用到的就是存着的值；读完之前改过的不被旧值盖掉；认不出的按默认值，
-// 一份里有几项的（快捷键、水印）只有认不出的那一项用默认值
+// Settings stored in the preferences. After a restart the first use already gets the stored value.
+// A change made before they are read is not overwritten by the old value. Unknown values become the
+// default. In a setting with several items (shortcuts, watermark) only the unknown item becomes the
+// default.
 import 'dart:convert';
 
 import 'package:flutter/services.dart';
@@ -43,7 +45,7 @@ void main() {
     'stroke_smoothing': c.read(strokeSmoothingProvider),
   };
 
-  // 都和默认值不同
+  // All differ from the defaults.
   const stored = <String, Object>{
     'sidecar_enabled': false,
     'tether_default_folder': '/photos',
@@ -118,7 +120,7 @@ void main() {
 
   test('读完之前改过的：读回来的旧值不盖上去', () async {
     final c = open(stored);
-    // 偏好已经在内存里：旧值先读到，后存新的
+    // The preferences are already in memory, so the old value is read before the new one is stored.
     await SharedPreferences.getInstance();
     final n = c.read(importModeProvider.notifier);
     final saved = n.set(ImportMode.all);
@@ -143,7 +145,7 @@ void main() {
   group('快捷键', () {
     final j = LogicalKeyboardKey.keyJ.keyId, k = LogicalKeyboardKey.keyK.keyId;
 
-    /// 打开、等它读完
+    /// Opens and waits until it is read.
     Future<ProviderContainer> openKeys(String saved) async {
       final c = open({'keybindings_v1': saved});
       c.read(keybindingServiceProvider);

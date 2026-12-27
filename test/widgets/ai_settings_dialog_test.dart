@@ -1,4 +1,4 @@
-// 「联机时自动建议」在哪里开关都马上算数
+// "Suggest automatically while tethering" takes effect at once wherever it is switched.
 import 'package:e4pix/services/ai/ai_settings.dart';
 import 'package:e4pix/state/providers.dart';
 import 'package:e4pix/widgets/settings/ai_tiles.dart';
@@ -12,7 +12,7 @@ import '../helpers/translations.dart';
 void main() {
   late ProviderContainer c;
 
-  /// 开着自动建议，从设置页打开对话框，把自动建议的勾去掉
+  /// With automatic suggestions on, opens the dialog from the settings page and unchecks them.
   Future<void> switchOff(WidgetTester tester) async {
     loadTranslations('zh-CN');
     SharedPreferences.setMockInitialValues({'ai_auto_tether': true});

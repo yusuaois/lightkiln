@@ -1,4 +1,5 @@
-// 取色：正在算的时候照片又变了，算完再算一次，读数是最后的样子
+// Color readout: when the photo changes during a computation, it computes once more, so the readout
+// is that of the final state.
 import 'dart:ui' as ui;
 
 import 'package:e4pix/core/document/document.dart';

@@ -1,14 +1,21 @@
-// `develop.frag` 的颗粒在输出 LOD k ≥ 1 上的循环（设备套件的 develop 组）：一个输出像素是它在 L0 上的足迹里 n×n 个点
-// （n = min(2^k, 4)）的平均。2304FPN6DC 的 GPU 编译器会把一种合法的循环算错、不报错（docs/plan/spikes/S13.md），同一台
-// 设备上两次渲染错得一样时比不出来。
+// The loop in `develop.frag` for grain at output LOD k ≥ 1 (develop group of the device suite): an
+// output pixel is the mean of n×n points in its L0 footprint, with n = min(2^k, 4). Some mobile GPU
+// compilers silently miscompile a kind of valid loop, and two renders on the same device can then
+// be wrong in the same way.
 //
-// 颗粒是噪声（sin 的哈希，设备之间本来就不同），Dart 里算不出同样的值；这里核对循环的点数、位置和权重：k = 1、2 时这些点
-// 正好是足迹里 L0 像素的中心，所以 LOD k 的结果 = 同一台设备上 L0 的结果（不进循环的那条路）在足迹里的平均。走产品路径
-// （执行器）：平灰的源图、只开颗粒、抖动关掉，格子够大（盒式平均的修正系数是 1）。L0 每个像素取整差 0.5 级以内，平均之后
-// 再取整，判据是差不超过 1 + [_eps] 级；另算「只取足迹左上角那一个 L0 像素」的参照，确认它与真参照差得开。
-// 每条打印一行 `GRAINREF|{json}`。
+// Grain is noise from a sin hash that differs between devices, so Dart cannot compute the same
+// values. The test checks the number, positions and weights of the points instead: with k = 1 or 2
+// they are exactly the centers of the L0 pixels in the footprint, so LOD k = the mean over the
+// footprint of the L0 result on the same device, which does not use the loop. It takes the product
+// path (the executor) with a flat gray source, only grain, dither off and cells large enough for a
+// box-average correction of 1. Each L0 pixel is rounded by at most 0.5 levels and the mean is
+// rounded again, so the limit is 1 + [_eps] levels. A reference that takes only the top left L0
+// pixel of the footprint must be clearly different.
 //
-// 后一组：饱和度 −100 的照片加不加颗粒都是 R = G = B，颗粒的强弱和不减饱和度时的亮度一样。
+// Each test prints a line `GRAINREF|{json}`.
+//
+// The second group: photos with saturation −100 have R = G = B with and without grain, and the
+// grain is as strong as the luma of the grain without desaturation.
 
 import 'dart:async';
 import 'dart:convert';
@@ -26,7 +33,7 @@ import 'package:e4pix/render/graph/v2/doc_purposes.dart';
 
 import '../../helpers/render_helpers.dart';
 
-/// 浮点运算的余量（级）
+/// Margin for floating-point arithmetic, in levels.
 const double _eps = 0.05;
 
 Future<ui.Image> _toImage(Uint8List rgba, int w, int h) {
@@ -43,7 +50,8 @@ Future<Uint8List> _bytes(ui.Image image) async {
 void main() {
   late ShaderRegistry shaders;
   late ui.Image flat;
-  // 颗粒的参考高度是源图的高度：尺寸 4 时格子 4 × 1.6 × 192 / 1000 ≈ 1.23 个 L0 像素
+  // The reference height for grain is the height of the source: at size 4 a cell is 4 × 1.6 × 192 /
+  // 1000 ≈ 1.23 L0 pixels.
   const w = 256, h = 192, gray = 128;
   const info = SourceInfo(w, h);
   const doc = EditDocument(source: info, develop: DevelopParams(grain: GrainParams(amount: 50, size: 4)));
@@ -126,7 +134,8 @@ void main() {
   }
 
   group('饱和度 −100：', () {
-    // 六条横带，每条 32 行，亮度从左到右 0–255：灰、很淡的暖灰（通道差 1–3 级）、红、绿、蓝、橙
+    // Six horizontal bands of 32 rows, luma 0–255 from left to right: gray, very light warm gray
+    // (channels differ by 1–3 levels), red, green, blue, orange.
     late ui.Image bands;
     const grain = GrainParams(amount: 50, size: 4);
 
@@ -174,7 +183,8 @@ void main() {
       for (final dither in [true, false]) {
         test('${withGrain ? '加颗粒' : '不加颗粒'}、抖动${dither ? '开' : '关'}：每个像素 R = G = B', () async {
           debugDisableDither = !dither;
-          // 后面没有局部调整时调色不抖动：让它抖，和后面还有局部调整时一样
+          // Develop does not dither when no local adjustment follows. Make it dither, as it would
+          // before one.
           debugDitherLastPass = dither;
           for (final lod in [0, 1, 2]) {
             final out = await render(saturation: -100, grain: withGrain ? grain : GrainParams.neutral, lod: lod);
@@ -196,7 +206,7 @@ void main() {
       var tinted = 0, grained = 0, compared = 0, farthest = 0.0;
       for (var i = 0; i < mono.length; i += 4) {
         if (mono[i] != plain[i]) grained++;
-        if (i >= w * 32 * 4) continue; // 下面的只看灰的那一带
+        if (i >= w * 32 * 4) continue; // Only the gray band below.
         final (r, g, b) = (color[i], color[i + 1], color[i + 2]);
         if (r != g) tinted++;
         if ([r, g, b].any((v) => v == 0 || v == 255)) continue;

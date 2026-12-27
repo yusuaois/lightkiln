@@ -1,18 +1,22 @@
-// 水印 / 边框按块合成（阶段 6 子步骤 f）。设备上也跑（设备套件的 export 组）。
+// Compositing of watermark and frame in tiles. Also runs on devices (export group of the device
+// suite).
 //
-// 整幅图在 CPU 缓冲里，画布逐块画：每块录制同一组绘制命令（画布平移），原图只上传这一块用到的那部分。
-// - 块怎么分结果都一样，只差取整：主机（软件光栅）上最多 1 级、不到 0.1% 的像素（原图的一部分当纹理时取样
-//   坐标的浮点末位不同）；Windows 的 GPU 后端上约 1% 的像素差 1 级（带圆角的阴影每块各算一遍），文字被块的边界
-//   切到时紧挨边界的一两行差到 2 级。判据取两者都容得下的：最多 2 级、不到 3% 的像素；
-// - 块的边界不穿过圆角，只有含圆角的块用圆角矩形裁剪：被画布边界切开的曲线在 Skia 的软件光栅上会差零点几个
-//   像素（弧上的抗锯齿像素差十几到几十级）；GPU 后端按画布的范围选裁剪的实现，原图直边上那一行抗锯齿像素
-//   会差几十级。这两种情况下判据都会不过；
-// - 原图在画布上的位置对齐整像素（阶段 6 子步骤 f 之后的小项 A）：原图缩放 1.0 时照片区域与输入（也就是不带
-//   水印的导出）逐位相同；其他缩放下四条直边落在像素边界上，没有半透明的边；
-// - 画布超过最大纹理边长也能合成；取消、失败时释放缓冲；
-// - 走 `Exporter.exportDocument`：输出就是「渲染结果 → 合成」的画布。
-// 与改动前（整幅 ui.Image 一次画完）的差别是一次性量的，记在 docs/plan/06-stage6-plan.md「6f 的结果」：纯色背景
-// 最多差 1 级；模糊背景差 1–2 级（缩略图改成在 CPU 上按块平均）。
+// The whole image is in a CPU buffer and the canvas is drawn tile by tile: every tile records the
+// same drawing commands under a translated canvas and uploads only the part of the photo it uses.
+// - The result depends on the tiles only through rounding. Sampling coordinates differ in the last
+//   float bits when a part of the photo is the texture, each tile computes the blurred shadow of a
+//   rounded rectangle anew, and text cut by a tile edge differs in the rows next to it. The
+//   criterion covers software and GPU backends: at most 2 levels, in fewer than 3% of the pixels.
+// - Tile edges never cross a rounded corner, and only tiles that contain a corner clip with a
+//   rounded rectangle. Otherwise a curve cut by the canvas edge shifts by a fraction of a pixel in
+//   Skia's software rasterizer, and GPU backends choose the clip implementation by the canvas
+//   extent; both change antialiased pixels by tens of levels.
+// - The photo is placed on whole canvas pixels: at image scale 1.0 the photo area matches the input
+//   (the export without a watermark) bit for bit, and at other scales its four straight edges lie
+//   on pixel borders, without translucent edges.
+// - A canvas larger than the maximum texture size works, and cancellation or failure releases the
+//   buffer.
+// - Through `Exporter.exportDocument` the output is the composited canvas.
 
 import 'dart:io';
 import 'dart:math' as math;
@@ -130,9 +134,9 @@ void main() {
       (1061, 256, 146.3, 914.3, 73.1),
       (7100, 2048, 512.4, 6536.4, 76.8),
       (941, 193, 220.2, 720.2, 47.6),
-      (300, 64, 10.0, 290.0, 200.0), // 半径比图的一半还大：两个圆角连成一段
-      (500, 128, 0.0, 500.0, 30.0), // 没有边框
-      (500, 128, 20.0, 480.0, 0.0), // 没有圆角
+      (300, 64, 10.0, 290.0, 200.0), // radius larger than half the photo: the two corners merge into one range
+      (500, 128, 0.0, 500.0, 30.0), // no frame
+      (500, 128, 20.0, 480.0, 0.0), // no rounded corners
     ]) {
       final cuts = WatermarkExporter.tileCuts(size, edge, lo, hi, r);
       expect(cuts.first, 0);
@@ -155,7 +159,7 @@ void main() {
   });
 
   group('原图对齐整像素', () {
-    // 边框宽取小数：参考布局换算过来的原图位置不是整数（改动前就画在那个小数位置上，整幅原图被重采样）
+    // A fractional frame width puts the photo at a fractional position in the reference layout.
     const plain = WatermarkConfig(
       enabled: true,
       backgroundType: BackgroundType.solidColor,
@@ -198,7 +202,8 @@ void main() {
             expect(r.left >= 0 && r.top >= 0, isTrue, reason: what);
             expect(r.right <= layout.canvasWidth && r.bottom <= layout.canvasHeight, isTrue, reason: what);
             expect((r.width, r.height), ((w * scale).round(), (h * scale).round()), reason: what);
-            // 参考布局给的位置（小数）与取整后的位置最多差半个像素
+            // The rounded position is at most half a pixel from the fractional one of the reference
+            // layout.
             final g = WatermarkGeometry.compute(
               imageAspectRatio: w / h,
               config: config,
@@ -224,11 +229,12 @@ void main() {
           final layout = WatermarkExporter.debugLayout(width: w, height: h, config: e.value, metadata: null);
           final r = layout.image;
           expect((r.width, r.height), (w, h));
-          // 圆角：四个角上半径见方的一块里有弧上的抗锯齿像素，不比
+          // Skip a square of the radius at each corner, which contains the antialiased pixels of
+          // the arc.
           final corner = e.value.cornerRadius <= 0
               ? 0
               : (e.value.cornerRadius * w / (WatermarkGeometry.kBaseWidth - 2 * e.value.borderWidth)).ceil() + 2;
-          // 一整块；块的边界穿过照片
+          // One tile for the whole canvas, then tile edges that cross the photo.
           for (final edge in [1 << 20, 193]) {
             WatermarkExporter.debugTileEdge = edge;
             final out = await WatermarkExporter.composite(image: px, config: e.value, metadata: null);
@@ -260,7 +266,8 @@ void main() {
 
     for (final scale in [0.85, 0.637, 0.5]) {
       test('缩放 $scale：直边落在像素边界上，没有半透明的边', () async {
-        // 纯色的照片放在纯色的背景上：画布上每个像素要么是照片的颜色、要么是背景色，没有混出来的中间色
+        // A solid photo on a solid background: every canvas pixel is one of the two colors, never a
+        // blend.
         const w = 1537, h = 1023;
         const photoColor = [200, 30, 50, 255], bgColor = [0, 192, 0, 255];
         final px = ExportPixels.allocate(w, h);
@@ -282,7 +289,9 @@ void main() {
               for (var x = 0; x < out.width; x++) {
                 final inside = x >= r.left && x < r.right && y >= r.top && y < r.bottom;
                 final want = inside ? photoColor : bgColor;
-                // 照片里面：重采样一张纯色的图，各后端的权重之和不一定正好是 1，容 1 级；背景是纯色填充，必须相等
+                // Allow 1 level inside the photo: resampling weights do not sum to exactly 1 on
+                // every backend, even for a solid image. The background is a solid fill and must be
+                // equal.
                 final tol = inside ? 1 : 0;
                 final i = (y * out.width + x) * 4;
                 for (var c = 0; c < 4; c++) {
@@ -329,14 +338,14 @@ void main() {
       blurRadius: g.shadowBlur,
       offset: Offset(0, g.shadowOffsetY),
     ).scale(scale);
-    // 测试里 toPaint 不带模糊（debugDisableShadows）
+    // In tests toPaint has no blur (debugDisableShadows).
     final paint = shadow.toPaint()..maskFilter = ui.MaskFilter.blur(ui.BlurStyle.normal, shadow.blurSigma);
     canvas.drawRect(layout.image.toRect().shift(shadow.offset), paint);
     final image = await recorder.endRecording().toImage(out.width, out.height);
     addTearDown(image.dispose);
     final want = (await image.toByteData(format: ui.ImageByteFormat.rawRgba))!.buffer.asUint8List();
 
-    // 照片下边正中往下一列：阴影从最深到没有
+    // The column below the middle of the photo's lower edge, from the darkest shadow to none.
     final r = layout.image;
     final x = r.left + r.width ~/ 2;
     for (var y = r.bottom; y < out.height; y++) {

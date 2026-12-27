@@ -3,7 +3,8 @@ import 'dart:isolate';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
-/// 一份改坏了的拷贝：截断、抹成 0 或 0xFF、改几个字节、删掉或者重复一段，各种情形等概率
+/// Returns a damaged copy of [bytes]: truncated, filled with 0 or 0xFF, a few bytes changed, or a
+/// range removed or repeated, each with equal probability.
 Uint8List damaged(math.Random random, Uint8List bytes) {
   if (bytes.isEmpty) return bytes;
   final at = random.nextInt(bytes.length);
@@ -26,7 +27,8 @@ Uint8List damaged(math.Random random, Uint8List bytes) {
   }
 }
 
-/// 文本：把一个数、一个引号里的词（引号有时留着）或者一个标点换成别的，再有三分之一的机会照 [damaged] 改一次
+/// Returns [text] with a number, a quoted word (sometimes keeping the quotes) or a punctuation mark
+/// replaced. One time in three [damaged] is applied as well.
 String damagedText(math.Random random, String text) {
   const odd = [
     'NaN', '-NaN', 'Infinity', '-Infinity', '1e999', '-1e999', '1e308', '-1', '0', '1e-320', '99999999999999999999', //
@@ -44,7 +46,8 @@ String damagedText(math.Random random, String text) {
   return String.fromCharCodes(damaged(random, Uint8List.fromList(out.codeUnits)));
 }
 
-/// 在另一个 isolate 里算；过了 [limit] 还没有算完就停掉它，抛 [TimeoutException]
+/// Runs [body] in another isolate. Stops it and throws [TimeoutException] when it has not finished
+/// within [limit].
 Future<T> inTime<T>(Duration limit, T Function() body) async {
   final port = ReceivePort();
   final isolate = await Isolate.spawn((SendPort out) => out.send((body(),)), port.sendPort, onError: port.sendPort);

@@ -1,19 +1,21 @@
-// 压力映射：逐点的半径 = radius · mix(minSize, 1, curve(p))，逐点的流量 = flow · mix(minFlow, 1, curve(p))。
+// Pressure mapping: radius of a point = radius · mix(minSize, 1, curve(p)), flow of a point = flow
+// · mix(minFlow, 1, curve(p)).
 //
-//   ① 曲线：curve(0) = 0、curve(1) = 1、单调不减（γ = 0.5 / 1 / 2）；`gamma:1` 和不认识的名字就是 linear；
-//   ② 压力 0 → 1 线性变化的一笔，折线上每个点的半径、ln(1 − 流量) 等于公式的值，单调（γ = 0.5 / 1 / 2 各一组）；
-//      开关关着的那一项不随压力变；
-//   ③ 画出来：压力控制大小时沿线的宽度不减、最轻处 = 最小大小 × 最重处；压力控制流量时中线的覆盖率不减；
-//   ④ 压力为 0 的整笔：最小流量 > 0 时看得见，为 0 时什么都没有；最小大小时宽度 = 最小大小 × 满压力的；
-//   ⑤ 映射是 none 的笔画（手指、鼠标）不受点里的压力影响；
-//   ⑥ 不认识的曲线名、`gamma:1` 画出来与 linear 逐位相同；
-//   ⑦ 带压力的笔画（大小、流量都开，压力 0.2 → 0.8 → 0.2；局部画笔、仿制、修复）：tile ≡ 整图、带缓存 ≡ 冷渲染、
-//      导出 ≡ 预览；
-//   ⑧ 逐点半径从 0.1 到 2 再到 0.1 个层像素、流量 0.3 的一笔，回头压过自己与不回头的：L2 上直接画与 L0 上画好再
-//      缩小的面积之比、最大相差几级（只打印，不设判据）。
+// - Curves: curve(0) = 0, curve(1) = 1, not decreasing (γ = 0.5 / 1 / 2). `gamma:1` and unknown
+//   names are linear.
+// - With pressure from 0 to 1, the radius and ln(1 − flow) of every polyline point follow the
+//   formula and are monotonic. A switch that is off keeps its value constant.
+// - Drawn: with size, the width along the line does not decrease and is minSize × the widest at the
+//   lightest point; with flow, the coverage on the center line does not decrease.
+// - A stroke with pressure 0 is visible with a minimum flow > 0 and empty with 0.
+// - Strokes with the mapping none (finger, mouse) ignore the pressure of their points.
+// - Strokes with pressure on size and flow (local brush, clone, heal): tiles match the whole image,
+//   cached matches cold, export matches preview.
+// - A stroke with radii from 0.1 to 2 to 0.1 layer pixels and flow 0.3, returning over itself or
+//   not: compares drawing at L2 with drawing at L0 and downsampling (prints only, no limit).
 //
-// `E4PIX_PRESSURE_FIGURE=<目录>`：另外把 ⑧ 的并排图（pressure_thin_over.png）和各种选项下的对比图（pressure_modes_1to1.png、
-// pressure_modes_fit.png）写到那个目录。
+// `E4PIX_PRESSURE_FIGURE=<directory>` also writes figures there: pressure_thin_over.png for the
+// last item, and pressure_modes_1to1.png and pressure_modes_fit.png for the options.
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
@@ -42,7 +44,8 @@ const _frame = RasterFrame(ui.Rect.fromLTWH(0, 0, 240, 120), _w, _h);
 
 const _gammas = {'gamma:0.5': 0.5, 'linear': 1.0, 'gamma:2': 2.0};
 
-/// 横线 y = 60.3，x 从 20 到 220，[n] 个点；压力由 [pressure]（0..1 的位置 → 0..1）给
+/// Horizontal line y = 60.3 with x from 20 to 220 and [n] points; [pressure] maps the position 0..1
+/// to 0..1.
 Stroke _ramp(
   PressureMapping map, {
   double radius = 6,
@@ -80,7 +83,7 @@ void main() {
     return Uint8List.fromList([for (var i = 3; i < px.length; i += 4) px[i]]);
   }
 
-  /// 每一列覆盖率之和（单位：像素）
+  /// Sum of the coverage of each column, in pixels.
   List<double> columns(Uint8List a, int w, int h) => [
     for (var x = 0; x < w; x++) [for (var y = 0; y < h; y++) a[y * w + x]].fold<int>(0, (p, q) => p + q) / 255,
   ];
@@ -97,7 +100,7 @@ void main() {
           expect(c, closeTo(math.pow(k / 255, g), 1e-15));
           prev = c;
         }
-        // 范围之外的压力钳住
+        // Pressure outside the range is clamped.
         expect(PressureMapping.curveValue(-0.5, g), 0);
         expect(PressureMapping.curveValue(1.5, g), 1);
       }
@@ -116,7 +119,7 @@ void main() {
       test('② ${e.key}：每个点的半径 = radius · mix(minSize, 1, c)，流量 = flow · mix(minFlow, 1, c)，单调不减', () {
         const minSize = 0.2, minFlow = 0.1, radius = 20.0, flow = 0.6;
         final map = PressureMapping(size: true, flow: true, curve: e.key, minSize: minSize, minFlow: minFlow);
-        // 256 个点，压力正好是 0..255 每个值一次
+        // 256 points, so that every pressure 0..255 occurs once.
         final s = _ramp(map, radius: radius, flow: flow, n: 256);
         final line = StrokePolyline.of(s, _frame);
         expect(line.length, 256);
@@ -133,7 +136,7 @@ void main() {
         }
         expect(line.r.first, closeTo(radius * minSize, 1e-12));
         expect(line.r.last, radius);
-        // 开关关着的那一项不随压力变
+        // A switch that is off keeps its value constant.
         final sizeOnly = StrokePolyline.of(_ramp(map.copyOf(flow: false), radius: radius, flow: flow, n: 256), _frame);
         expect(sizeOnly.logFlow.toSet(), {math.log(1 - flow)});
         expect(sizeOnly.r, line.r);
@@ -157,13 +160,14 @@ void main() {
       for (final curve in _gammas.keys) {
         final map = PressureMapping(size: true, curve: curve, minSize: 0.2);
         final cols = columns(await alpha(_frame, [_ramp(map)]), _w, _h);
-        // 离两端一个直径以上的中段，每 10 列比一次（列和有量化的抖动）
+        // In the middle part, more than a diameter from both ends, compare every 10 columns (the
+        // sums have quantization noise).
         for (var x = 40; x + 10 <= 200; x += 10) {
           expect(cols[x + 10], greaterThanOrEqualTo(cols[x] - 0.05), reason: '$curve：x = $x → ${x + 10}');
         }
         expect(cols[200], greaterThan(cols[40] * 1.5), reason: '$curve：重的一端明显更宽');
       }
-      // 整笔压力 0 和整笔压力 1：面积之比 = 最小大小
+      // Whole strokes with pressure 0 and pressure 1: the ratio of their areas is minSize.
       const map = PressureMapping(size: true, minSize: 0.2);
       final light = columns(await alpha(_frame, [_ramp(map, pressure: (_) => 0)]), _w, _h);
       final heavy = columns(await alpha(_frame, [_ramp(map, pressure: (_) => 1)]), _w, _h);
@@ -191,7 +195,7 @@ void main() {
       expect(seen.reduce(math.max), greaterThan(40));
       final none = await alpha(_frame, [_ramp(const PressureMapping(flow: true), pressure: (_) => 0)]);
       expect(none.reduce(math.max), 0);
-      // 大小、流量都开，默认的最小值：也看得见
+      // Size and flow with the default minimums: visible too.
       final both = await alpha(_frame, [
         _ramp(const PressureMapping(size: true, flow: true, curve: 'gamma:0.5', minSize: 0.2, minFlow: 0.1), pressure: (_) => 0),
       ]);
@@ -202,7 +206,7 @@ void main() {
       final one = await alpha(_frame, [_ramp(PressureMapping.none, flow: 0.4, pressure: (_) => 1)]);
       final any = await alpha(_frame, [_ramp(PressureMapping.none, flow: 0.4)]);
       expect(any, one);
-      // 两个开关都关：曲线、最小值写了什么都不起作用
+      // Both switches off: curve and minimum values have no effect.
       final off = await alpha(_frame, [
         _ramp(const PressureMapping(curve: 'gamma:0.5', minSize: 0.5, minFlow: 0.5), flow: 0.4),
       ]);
@@ -244,7 +248,7 @@ void main() {
       Exporter.debugBlockEdge = null;
     });
 
-    /// 压力 0.2 → 0.8 → 0.2 的一笔，沿 [at] 给的路径
+    /// A stroke with pressure 0.2 → 0.8 → 0.2 along the path [at].
     Stroke pressed(String id, Vec2 Function(double t) at, {double radius = 18, StrokeMode mode = StrokeMode.paint, int n = 90}) =>
         Stroke(
           id: NodeId(id),
@@ -258,8 +262,9 @@ void main() {
           ),
         );
 
-    // 局部画笔：一笔斜着跨过几条 tile 的边，一笔很细（最轻处在 L1 上是细线）回头压过自己，一笔擦；
-    // 修饰层：仿制、修复各一笔
+    // Local brush: a diagonal stroke across several tile edges, a very thin one that returns over
+    // itself (its lightest part is a thin line at L1) and an erase stroke. Retouch layer: one clone
+    // and one heal stroke.
     List<Stroke> brush() => [
       pressed('s_diag', (t) => Vec2(60 + 640 * t, 70 + 380 * t)),
       pressed('s_back', (t) => Vec2(120 + 500 * (1 - (2 * t - 1).abs()), 330 + 6 * t), radius: 3),
@@ -410,10 +415,12 @@ void main() {
     const w = 960, h = 240;
     final l0 = RasterFrame(ui.Rect.fromLTWH(0, 0, w.toDouble(), h.toDouble()), w, h);
     final l2 = RasterFrame(ui.Rect.fromLTWH(0, 0, w.toDouble(), h.toDouble()), w ~/ 4, h ~/ 4);
-    // L2 上的半径 0.1 → 2 → 0.1：C 里 0.4 → 8 → 0.4（radius 8，最小大小 0.05）
+    // Radius 0.1 → 2 → 0.1 at L2 is 0.4 → 8 → 0.4 in C (radius 8, minSize 0.05).
     const map = PressureMapping(size: true, minSize: 0.05);
     const n = 160;
-    // 去程（前一半的点）压力从 0 升到 1；回程一开始四分之一降到 0，之后一直是 0：细的一段压在去程留下的更深的地方
+    // On the way out (first half of the points) the pressure rises from 0 to 1. On the way back it
+    // drops to 0 in the first quarter and stays there, so the thin part lies on the darker part
+    // drawn before.
     double pressure(int i) => i < n ~/ 2 ? i / (n ~/ 2 - 1) : math.max(0.0, 1 - (i - n ~/ 2) / (n ~/ 8));
     Stroke make(bool back) => Stroke(
       id: NodeId(back ? 's_back' : 's_fwd'),
@@ -474,7 +481,7 @@ void main() {
 
     final dir = Platform.environment['E4PIX_PRESSURE_FIGURE'];
     if (dir == null) return;
-    // 并排：每种两行（上：L0 缩小；下：L2 直接画），放大 4 倍
+    // Side by side at 4× zoom, two rows per kind: downsampled from L0 above, drawn at L2 below.
     const w2 = w ~/ 4, h2 = h ~/ 4, zoom = 4, pad = 6;
     final fig = img_pkg.Image(width: w2 * zoom, height: (h2 * zoom + pad) * 4);
     img_pkg.fill(fig, color: img_pkg.ColorRgb8(255, 255, 255));
@@ -497,7 +504,8 @@ void main() {
   test('对比图（E4PIX_PRESSURE_FIGURE）：只开大小 / 只开流量 / 两者 × 两档最小值（行），γ = 0.5 / 1 / 2（列）', () async {
     final dir = Platform.environment['E4PIX_PRESSURE_FIGURE'];
     if (dir == null) return;
-    // 每格 300 × 110 个 C 像素：上面一条直线、下面一条曲线，压力都是从左到右 0 → 1；局部画笔那样 flow = 1
+    // Cells of 300 × 110 C pixels with a straight line above and a curve below, pressure 0 → 1 from
+    // left to right, and flow = 1 like the local brush.
     const cw = 300, ch = 110, pad = 8, n = 120;
     List<Stroke> cell(PressureMapping map) => [
       for (final (id, at) in <(String, Vec2 Function(double))>[
@@ -524,7 +532,8 @@ void main() {
       (true, true, 0.5, 0.4),
     ];
     const curves = ['gamma:0.5', 'linear', 'gamma:2'];
-    // 1:1：在 L0 上画；适应窗口：直接在 L2 上画（每 4 × 4 个 C 像素一个层像素），放大 4 倍贴上去
+    // 1:1 is drawn at L0. Fit is drawn at L2 (a layer pixel per 4 × 4 C pixels) and pasted at 4×
+    // zoom.
     for (final (name, k) in const [('pressure_modes_1to1', 1), ('pressure_modes_fit', 4)]) {
       final frame = RasterFrame(ui.Rect.fromLTWH(0, 0, cw.toDouble(), ch.toDouble()), cw ~/ k, ch ~/ k);
       final fig = img_pkg.Image(width: curves.length * (cw + pad) + pad, height: rows.length * (ch + pad) + pad);

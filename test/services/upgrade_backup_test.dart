@@ -79,7 +79,7 @@ void main() {
 
   test('没有做成：下次再来', () async {
     SharedPreferences.setMockInitialValues({'a': 1});
-    // 同名的文件挡着，建不了文件夹
+    // A file of the same name is in the way of the folder.
     File(p.join(dir.path, 'support', 'backups')).createSync(recursive: true);
     await start('3.0.0');
     File(p.join(dir.path, 'support', 'backups')).deleteSync();

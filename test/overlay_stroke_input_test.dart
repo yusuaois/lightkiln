@@ -1,17 +1,24 @@
-// 两个 overlay 的画笔输入（阶段 7a）：真实控件、真实手势识别、真实 DocumentNotifier，合成指针事件。
+// Brush input of the two overlays, with real controls, gesture recognition and DocumentNotifier and
+// synthetic pointer events. The overlay is inside an InteractiveViewer as in the preview area: the
+// outer layer pans and zooms, and one finger does not pan while a brush is active.
 //
-// overlay 放在 InteractiveViewer 里面（预览区的结构：外层管平移 / 缩放，画笔工具激活时单指不平移）。判据：
-//   ① 提交的笔画第一个点是落点、点数等于事件数（原来触摸要走过拖动阈值才开始，之前的点丢掉、接受时一下跳过去）；
-//      每个点带事件自己的时间差；手指的压力写 1，手写笔写归一化的原始压力，压力映射是 none；
-//   ② 画到一半（已经认定）第二根手指落下：不提交半笔，这一笔继续，抬起时是完整的一笔；外层不动；
-//   ③ 还没认定时第二根手指落下：这一笔丢弃，外层拿到两根手指缩放，文档里没有笔画；
-//   ④ 指针被系统取消：不提交；
-//   ⑤ 画到一半控件被卸载：已经认定的一笔提交（画到卸载那一刻为止），没认定的不提交；
-//   ⑥ 手写笔落下即画（不等阈值）；修饰工具的取样也走同一套（点一下取样、认定前第二指 → 不取样）。
-//   ⑦（仿制）落点在几何定义域之外：这一笔从第一个落进来的点开始，预览区的笔迹也从那里开始；松手后留着的笔迹跟着
-//      这一笔（撤销就撤掉）。
-//   ⑧ 离开应用（生命周期不再是 resumed）：按已有的点提交，回来之后这个指针再动不接着画；先取消后离开也提交。
-// 局部画笔涂抹中的画面（阶段 7b 起由预览区的实时会话出，overlay 只把点交过去）在 local_mask_live_stroke_test.dart。
+// - The first point of a committed stroke is where the pointer landed, and there is one point per
+//   event with the time difference of that event. A finger records a pressure of 1, a pen its
+//   normalized raw pressure, and the pressure mapping is none.
+// - A second finger after the confirmation does not commit half a stroke: it goes on and is
+//   complete on release, and the outer layer stays still. Before the confirmation the stroke is
+//   dropped and the outer layer zooms.
+// - A pointer canceled by the system commits nothing.
+// - An overlay that is unmounted midway commits a confirmed stroke with the points it has and drops
+//   an unconfirmed one.
+// - A pen draws on down without a threshold. Sampling of retouch tools follows the same rules.
+// - Clone: a stroke that starts outside the geometry domain begins at its first point inside, and
+//   so does its trace. A trace kept after the release goes away with its stroke, for example by an
+//   undo.
+// - Leaving the app commits the stroke with the points it has, also after a cancel. Later moves of
+//   that pointer do not continue it.
+//
+// local_mask_live_stroke_test.dart covers the picture while painting with the local brush.
 
 import 'dart:io';
 
@@ -37,13 +44,15 @@ import 'package:e4pix/widgets/develop/sections/local/local_mask_overlay.dart';
 
 import 'helpers/temp_dir.dart';
 
-/// overlay 的显示尺寸，与源图同比例：显示坐标 × 2 = C 坐标（没有几何）
+/// Display size of the overlay, in the proportions of the source: display coordinates × 2 = C
+/// without geometry.
 const _size = Size(400, 300);
 const _grid = SourceInfo(800, 600);
 
 const _down = Offset(100, 150);
 
-/// 每次移动 5 px：触摸的拖动阈值是 36（没有设备设置时的默认值），第 8 次移动（路程 40）时认定
+/// 5 px per move. The drag threshold for touch is 36 without device settings, so the stroke is
+/// confirmed at the 8th move (a path of 40).
 const _step = Offset(5, 0);
 
 class _ViewerLog {
@@ -55,7 +64,8 @@ void main() {
   late ProviderContainer c;
   late Directory dir;
 
-  /// 测试的最后（还在假时钟区里）删掉临时目录（[deleteTempDirIn]）
+  /// Deletes the temp folder at the end of the test, still inside the fake clock zone (see
+  /// [deleteTempDirIn]).
   void testWithDir(String description, WidgetTesterCallback body) => testWidgets(description, (tester) async {
     await body(tester);
     await deleteTempDirIn(tester, dir);
@@ -72,7 +82,7 @@ void main() {
       ],
     );
     c.listen(documentProvider, (_, _) {});
-    // 这里的判据按画笔大小 0.03 写的（当时的默认值）：显式设上，不跟着默认值变
+    // The expectations below are written for a brush size of 0.03.
     c.read(brushSettingsProvider.notifier).setRadius(0.03);
     addTearDown(() {
       SourceProbe.debugOverride = null;
@@ -93,7 +103,8 @@ void main() {
 
   EditDocument doc() => c.read(documentProvider).doc!;
 
-  /// overlay 在 InteractiveViewer 里（画笔工具激活时预览区单指不平移，双指缩放照常）。[show] 为 false 时把 overlay 拿掉
+  /// The overlay inside an InteractiveViewer. While a brush is active, one finger does not pan and
+  /// two still zoom. [show] = false removes the overlay.
   Widget host(Widget overlay, _ViewerLog log, {ValueNotifier<bool>? show}) => UncontrolledProviderScope(
     container: c,
     child: MaterialApp(
@@ -122,7 +133,7 @@ void main() {
     ),
   );
 
-  /// 落下（时间戳 t0），再移动 [moves] 次，每次 [_step]、间隔 8 ms。不抬起
+  /// Pointer down at timestamp t0, then [moves] moves of [_step], 8 ms apart. Does not release.
   Future<TestGesture> begin(
     WidgetTester tester, {
     int moves = 10,
@@ -141,7 +152,8 @@ void main() {
     return g;
   }
 
-  /// 这一笔的点正好是「落点 + i × 步长」（C = 显示 × 2），一个不少、没有跳过开头
+  /// Checks that the points of the stroke are exactly first point + i × step (C = display × 2),
+  /// with none missing at the start.
   void expectEveryEvent(Stroke s, int moves, {Offset step = _step}) {
     expect(s.points.length, moves + 1, reason: '点数 = 事件数（落下 + 每次移动）');
     for (var i = 0; i <= moves; i++) {
@@ -191,7 +203,7 @@ void main() {
 
     testWithDir('① 没过拖动阈值就抬起：仍然是一笔，开头的点都在', (tester) async {
       await pumpOverlay(tester);
-      // 3 次 × 5 px = 15 px，没到 36
+      // 3 × 5 px = 15 px, less than 36.
       final g = await begin(tester, moves: 3);
       expect(strokes(), isEmpty);
       await g.up(timeStamp: const Duration(milliseconds: 1040));
@@ -219,7 +231,7 @@ void main() {
       await tester.pump();
       expect(strokes(), hasLength(1), reason: '回来之后这个指针的移动、抬起不算');
       expectEveryEvent(strokes().single, 10);
-      // 取消先到、离开随后
+      // The cancel comes first, then the app is left.
       final h = await begin(tester, moves: 6, pointer: 5, t0Ms: 3000);
       await h.cancel();
       await tester.pump(const Duration(milliseconds: 40));
@@ -237,7 +249,8 @@ void main() {
       await tester.pump();
       final pressures = [0.2, 0.35, 0.5, 0.75, 1.0];
       for (var i = 0; i < pressures.length; i++) {
-        // TestGesture 不带压力：直接派发带压力的移动事件（同一个指针）
+        // TestGesture has no pressure, so moves with pressure are sent directly, for the same
+        // pointer.
         final at = _down + _step * (i + 1).toDouble();
         await tester.sendEventToBinding(
           PointerMoveEvent(
@@ -265,7 +278,8 @@ void main() {
       final s = strokes().single;
       expect(s.points.length, 6);
       expect(s.points[0], Vec2(_down.dx * 2, _down.dy * 2));
-      // 落下那一个事件 TestGesture 给的压力是 1（范围 [1, 1]：没有压力的设备）→ 255；之后是原始压力
+      // TestGesture gives the down event a pressure of 1 in the range [1, 1], a device without
+      // pressure → 255. Raw pressure follows.
       expect(s.points.pressure, [255, 51, 89, 128, 191, 255]);
       expect(s.points.dt, [0, 4, 4, 4, 4, 4]);
       expect(s.pressure, PressureMapping.none, reason: '7f 才有压力的选项');
@@ -275,13 +289,13 @@ void main() {
 
     testWithDir('② 认定之后第二根手指落下：不提交半笔，这一笔继续，抬起时是完整的一笔', (tester) async {
       final log = await pumpOverlay(tester);
-      final g = await begin(tester, moves: 10); // 路程 50 > 36：认定
+      final g = await begin(tester, moves: 10); // A path of 50 > 36: confirmed.
       final g2 = await tester.startGesture(const Offset(300, 200), kind: PointerDeviceKind.touch, pointer: 2);
       await tester.pump();
       expect(strokes(), isEmpty, reason: '第二根手指落下不提交半笔（原来的行为）');
       await g2.moveBy(const Offset(30, 10));
       await tester.pump();
-      // 第一根手指接着画 5 次
+      // The first finger paints 5 more moves.
       for (var i = 11; i <= 15; i++) {
         await g.moveBy(_step, timeStamp: Duration(milliseconds: 1000 + 8 * i));
         await tester.pump(const Duration(milliseconds: 8));
@@ -300,7 +314,7 @@ void main() {
     testWithDir('③ 认定之前第二根手指落下：这一笔丢弃，交给缩放，文档里没有笔画', (tester) async {
       final log = await pumpOverlay(tester);
       final before = c.read(documentProvider).history.length;
-      final g = await begin(tester, moves: 2); // 路程 10 < 36：待定
+      final g = await begin(tester, moves: 2); // A path of 10 < 36: unconfirmed.
       final g2 = await tester.startGesture(const Offset(300, 150), kind: PointerDeviceKind.touch, pointer: 2);
       await tester.pump();
       for (var i = 0; i < 15; i++) {
@@ -324,7 +338,7 @@ void main() {
       await g.cancel();
       await tester.pump();
       expect(strokes(), isEmpty);
-      // 之后的一笔照常
+      // The next stroke works as usual.
       final h = await begin(tester, moves: 10, pointer: 5, t0Ms: 3000);
       await h.up(timeStamp: const Duration(milliseconds: 3100));
       await tester.pump();
@@ -339,7 +353,7 @@ void main() {
       final before = c.read(documentProvider).history.length;
       final g = await begin(tester, moves: 10);
       expect(strokes(), isEmpty);
-      // 另一根手指切了工具：overlay 没了，手指还没抬
+      // Another finger switches the tool: the overlay is gone while the finger is still down.
       show.value = false;
       await tester.pump();
       await tester.pump();
@@ -347,7 +361,7 @@ void main() {
       expectEveryEvent(strokes().single, 10);
       expect(c.read(documentProvider).history.length, before + 1);
       expect(c.read(documentProvider).inTransaction, isFalse);
-      // 之后手指的移动、抬起没有去处，不再产生笔画
+      // Later moves and the release go nowhere and add no stroke.
       await g.moveBy(_step);
       await g.up();
       await tester.pump();
@@ -380,9 +394,10 @@ void main() {
       return log;
     }
 
-    // 仿制涂抹中的画面由预览区出（阶段 7c：实时会话；这里没有 shader，会话开不了，预览区画的是这一笔的笔迹——
-    // 显示坐标的折线，就是采样器的点）。overlay 自己不再画示意。排在最前面的是正在画的这一笔，后面是松手之后
-    // 留着的（这里没有渲染，画面上的文档一直不包含它们）
+    // The preview area draws clone strokes in progress. Without shaders there is no live session
+    // here, so it draws the trace of the stroke: a polyline through the points of the sampler in
+    // display coordinates. The current stroke comes first, then those kept after the release. They
+    // stay here because nothing is rendered, so the document on screen never contains them.
     List<LiveTrace> traces() => c.read(viewportRenderProvider).liveTraces;
 
     testWithDir('① 第一个点是落点，点数等于事件数，dt 来自时间戳；偏移 = 源点 − 落点', (tester) async {
@@ -457,7 +472,7 @@ void main() {
       final g = await begin(tester, moves: 10);
       await g.cancel();
       await tester.pump();
-      await tester.pump(StrokeOwnership.leaveWait); // 取消之后等这么久看是不是离开应用，才作废
+      await tester.pump(StrokeOwnership.leaveWait); // A canceled stroke is discarded only after this wait, in case the app is being left.
       expect(doc().retouchStrokes, isEmpty);
       expect(traces(), isEmpty);
 
@@ -475,7 +490,8 @@ void main() {
 
     testWithDir('⑥ 取样也走同一套：点一下取在抬起处；认定之前第二根手指 → 不取样', (tester) async {
       final log = await pumpOverlay(tester, withSource: false);
-      // 没有源点：这一下是取样。先落下、动一点（没过阈值），第二根手指落下 → 放弃
+      // Without a source point this samples. Pointer down, a small move below the threshold, then a
+      // second finger: given up.
       final g = await begin(tester, moves: 2);
       final g2 = await tester.startGesture(const Offset(300, 150), kind: PointerDeviceKind.touch, pointer: 2);
       await tester.pump();
@@ -486,7 +502,7 @@ void main() {
       expect(doc().retouchStrokes, isEmpty);
       expect(log.starts, greaterThanOrEqualTo(0));
 
-      // 点一下：取样
+      // A tap samples.
       final t = await tester.createGesture(kind: PointerDeviceKind.touch, pointer: 7);
       await t.down(const Offset(300, 60));
       await tester.pump(const Duration(milliseconds: 30));
@@ -526,7 +542,8 @@ void main() {
     });
 
     testWithDir('⑦ 从几何定义域之外落笔（强桶形校正下空的角）：笔迹从第一个落进来的点开始；松手后留着的笔迹跟着这一笔走', (tester) async {
-      // 强桶形校正：输出的四个角没有原像，从左上角沿对角线往里走
+      // Under strong barrel correction the four output corners have no preimage. Moves in from the
+      // top left corner along the diagonal.
       const geometry = DocumentGeometry(lens: LensCorrectionParams(distortionEnabled: true, distortionK1: -0.3));
       await open(tester, const EditDocument(source: _grid, geometry: geometry));
       c.read(retouchToolProvider.notifier).setSource(const Vec2(560, 380));
@@ -562,8 +579,10 @@ void main() {
       await tester.pump();
       final s = doc().retouchStrokes.single;
       expect(s.stroke.points.length, kept);
-      // 这里没有渲染：画面上的文档一直不包含这一笔，它的笔迹留着；这一笔离开文档（撤销）时撤掉——留着的笔迹按这一笔
-      // 的 id 认，与从那个点落笔的一笔相同（有渲染时画面上的文档包含它就撤，viewport_live_stroke_test ⑯）
+      // Nothing is rendered here, so the document on screen never contains the stroke and its trace
+      // stays. It is removed when the stroke leaves the document (undo), found by the id of the
+      // stroke. With rendering it is removed once the document on screen contains the stroke, see
+      // viewport_live_stroke_test.
       expect(traces().single.points.first, first);
       c.read(documentProvider.notifier).undo();
       await tester.pump();

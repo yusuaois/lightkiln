@@ -1,11 +1,13 @@
-// 修复的颜色模型（§3.5.13 第 1 条 → §3.5.16：PS 式 + 限制色度偏移）：
-//   out = M_T + D′，D = S − M_S（源相对它自己外一圈的膜的偏差），D′ = 亮度(D) + 限幅(色度(D), k)
-// 也就是「源的纹理 + 边界颜色匹配」（PS 修复画笔 / 泊松融合），源的色度偏差限制在 k = 0.03 以内，
-// 跨过另一种颜色的物体时不把大块的颜色带进来。
-// ① 彩色纹理带过来：源是细的红 / 绿相间纹理（色度幅度在 k 以内），目标是平的灰绿；修复后笔画内部
-//    也有同样幅度的红 / 绿相间（以前只带亮度细节，颜色被压平）；
-// ② 色度偏移有上限：源里有一大块鲜红，修复后内部相对目标颜色的色度偏移不超过 k，亮度差照样带过来；
-// ③ 笔画边缘无缝：外一圈不变，靠近边缘处与目标的差很小。
+// Color model of healing: out = M_T + D′ with D = S − M_S, the deviation of the source from the
+// membrane of its own surrounding ring, and D′ = luma(D) + clamp(chroma(D), k). That is source
+// texture with matched border colors, with the chroma deviation of the source limited to k = 0.03
+// so that crossing an object of another color does not bring in large areas of that color.
+// - Colored texture is transferred: with a fine red / green texture within k as the source and flat
+//   gray-green as the target, the healed stroke has red / green of the same amplitude inside.
+// - The chroma shift is limited: with a large bright red area in the source, the chroma inside
+//   shifts from the target color by at most k, while the luma difference is transferred.
+// - The edge of the stroke is seamless: the surrounding ring is unchanged and pixels near the edge
+//   are close to the target.
 import 'dart:async';
 import 'dart:math' as math;
 import 'dart:typed_data';
@@ -27,7 +29,8 @@ import '../../helpers/render_helpers.dart';
 const int kW = 384, kH = 256;
 const _target = [110, 130, 100];
 
-/// 左半边平的灰绿（目标）；右半边：[source] 给出每个像素的颜色
+/// Flat gray-green (target) in the left half; in the right half [source] gives the color of each
+/// pixel.
 Future<ui.Image> _image(List<int> Function(int x, int y) source) {
   final px = Uint8List(kW * kH * 4);
   for (var y = 0; y < kH; y++) {
@@ -53,7 +56,8 @@ void main() {
     shaders = await loadShaderRegistry();
   });
 
-  /// 左半边中间画一笔横的修复，源取在右半边（偏移 +192）
+  /// Paints a horizontal heal stroke in the middle of the left half, with the source in the right
+  /// half (offset +192).
   Future<Uint8List> heal(ui.Image image) async {
     final src = sourceOf(kW, kH);
     final doc = EditDocument(
@@ -82,7 +86,7 @@ void main() {
     return bd!.buffer.asUint8List();
   }
 
-  /// 笔画核心（中线 ±12 px，两端各留 20 px）
+  /// Core of the stroke: ±12 px around the center line, without 20 px at both ends.
   Iterable<int> core() sync* {
     for (var y = 116; y <= 140; y++) {
       for (var x = 60; x <= 130; x++) {
@@ -92,7 +96,8 @@ void main() {
   }
 
   test('① 彩色纹理带过来（以前只带亮度，颜色被压平）', () async {
-    // 红 / 绿交替的竖条纹，亮度相同、色度幅度 ±5（在 k = 0.03 ≈ 7.6 / 255 以内）
+    // Vertical stripes alternating red / green, with equal luma and chroma of ±5 (within k = 0.03 ≈
+    // 7.6 / 255).
     final image = await _image((x, y) => x.isEven ? [125, 117, 112] : [115, 122, 113]);
     addTearDown(image.dispose);
     final px = await heal(image);
@@ -103,12 +108,13 @@ void main() {
       sum += (rg - rgNext).abs();
       n++;
     }
-    // 源里相邻两列的 R − G 差 = |8 − (−7)| = 15
+    // R − G of adjacent source columns differs by |8 − (−7)| = 15.
     expect(sum / n, greaterThan(10), reason: '相邻两列 R − G 的平均差 ${sum / n}');
   });
 
   test('② 色度偏移不超过 k，亮度差照样带过来', () async {
-    // 右半边灰绿，中间一大块鲜红（源窗口里）
+    // Gray-green in the right half with a large bright red area in the middle, inside the source
+    // window.
     final image = await _image(
       (x, y) => (x - 192 - 95).abs() < 30 && (y - 128).abs() < 18 ? [220, 40, 40] : _target,
     );
@@ -129,7 +135,8 @@ void main() {
       }
     }
     expect(worstChroma, lessThanOrEqualTo(kHealChromaLimit * 255 + 3), reason: '色度偏移 $worstChroma');
-    // 红块比灰绿暗约 48：亮度差（源的纹理）要带过来
+    // The red area is about 48 darker than gray-green. This luma difference is texture of the
+    // source and must be transferred.
     expect(lumShift, greaterThan(25), reason: '亮度差 $lumShift');
   });
 

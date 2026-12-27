@@ -1,8 +1,10 @@
-// 蒙版显示（5c 手测 B8：智能选区 / 主体打开「反相」后不是原选区的互补）：
-// ① 渲染图：maskView 的覆盖率反相前后逐像素满足 c' = 1 − c（8 位取整，误差 ≤ 1 / 255）；
-// ② 提示：红色的透明度 = 0.35 × 覆盖率，连续变化。以前的颜色矩阵按 R 取透明度，而矩阵作用在非预乘
-//    颜色上，(c, c, c, c) 解预乘后 R 恒为 1：覆盖率只要 > 0 就是满红，反相后「c < 1」的地方全红，
-//    看起来就不是互补（渲染本身一直是对的）。
+// Mask view, inverted and not:
+// - Graph: the maskView coverage satisfies c' = 1 − c for every pixel (8-bit rounding, error ≤ 1 /
+//   255).
+// - Hint: the opacity of the red overlay is 0.35 × coverage and changes continuously. The color
+//   matrix has to take it from alpha: matrices work on colors that are not premultiplied, where R
+//   of (c, c, c, c) is always 1, so any coverage > 0 would show as full red and an inverted mask
+//   would not look complementary.
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
@@ -29,7 +31,8 @@ Future<Uint8List> _alpha(ui.Image image) async {
   return Uint8List.fromList([for (var i = 3; i < rgba.length; i += 4) rgba[i]]);
 }
 
-/// 软边的栅格组件（像智能选区 / SAM 的结果）：左右方向的斜坡 + 中间一块实心，覆盖整幅源图
+/// A raster component with soft edges, like the result of a smart region or SAM: horizontal ramps
+/// around a solid middle, covering the whole source.
 RasterComponent _softRaster(SourceInfo src) {
   const w = 96, h = 64;
   final px = Uint8List(w * h);
@@ -109,7 +112,7 @@ void main() {
   }
 
   test('② 提示的透明度 = 0.35 × 覆盖率，反相前后两次提示的透明度之和处处相同', () async {
-    // 覆盖率 0..255 的斜坡（预乘白色，和 maskView 的输出同一种格式）
+    // Ramp of coverage 0..255 in premultiplied white, the format of maskView output.
     const n = 256;
     final ramp = Uint8List.fromList([for (var i = 0; i < n; i++) i]);
     final inv = Uint8List.fromList([for (var i = 0; i < n; i++) 255 - i]);
@@ -133,7 +136,8 @@ void main() {
       expect(a[i] + b[i], closeTo(kMaskTintOpacity * 255, 2.01), reason: '覆盖率 $i/255 与反相');
     }
 
-    // 对照：以前按 R 取透明度的矩阵，覆盖率 1/255 就是满红（判据能发现这个缺陷）
+    // For comparison: a matrix that takes the opacity from R shows full red from a coverage of
+    // 1/255, which the check must detect.
     const byRed = ui.ColorFilter.matrix(<double>[
       0, 0, 0, 0, 230, //
       0, 0, 0, 0, 40,

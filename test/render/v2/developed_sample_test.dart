@@ -1,11 +1,12 @@
-// 取样读的画面：局部调整之前、调色之后（DocPurpose.developedSample）。
-//
-// ① 一小块的平均（只画碰到的 tile，averageOverTiles）≡ 整层渲染上那几个像素的平均，LOD 0、1、2；
-//    改局部调整、改锐化不影响它，改曝光影响
-// ② 一小块取哪几个像素（ViewportRenderNotifier.samplePatch）
-// ③ 带缓存：画面刚渲染完就取，`warp` 和它前面的都不再跑（开着降噪时也是）；有锐化时降噪不再跑；
-//    第二次取同一处，什么都不再跑
-// 设备上在 test/device/render_v2_device_suite.dart 的 mask 组
+// The image read when sampling on the photo: after develop, before local adjustments
+// (DocPurpose.developedSample). Also in the mask group of test/device/render_v2_device_suite.dart.
+// - The mean of a small patch (averageOverTiles, which draws only the tiles it touches) matches the
+//   mean of those pixels in the whole-layer render, at LOD 0, 1 and 2. Local adjustments and
+//   sharpen do not affect it, exposure does.
+// - Which pixels a patch takes (ViewportRenderNotifier.samplePatch).
+// - With the cache, sampling right after the picture was rendered runs neither `warp` nor anything
+//   before it, also with denoise on. With sharpen on, denoise does not run again. Sampling the same
+//   place again runs nothing.
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
@@ -30,7 +31,8 @@ void main() {
   late ShaderRegistry shaders;
   late ui.Image image;
   late CanonicalSource source;
-  // 修饰、调色、镜头 + 透视 + 旋转 + 拉直 + 裁剪、三个局部调整；另加降噪和锐化
+  // Retouch, develop, lens + perspective + rotation + straighten + crop and three local
+  // adjustments, plus denoise and sharpen.
   final everything = sampleDocs(kW, kH)['everything']!;
   final full = everything.copyWith(develop: everything.develop.copyWith(denoiseLuma: 40, sharpenAmount: 50));
 
@@ -51,7 +53,7 @@ void main() {
       DocRenderRequest(document: d, purpose: purpose, source: source, outputLod: lod);
   TileLayer layerOf(EditDocument d, int lod) => DocRenderExecutor.outputLayer(d, DocPurpose.developedSample, lod);
 
-  /// 整层渲染出来的像素
+  /// Pixels of the whole-layer render.
   Future<Uint8List> whole(EditDocument d, int lod) async {
     final r = await DocRenderExecutor(shaders).render(req(d, lod));
     try {
@@ -77,7 +79,8 @@ void main() {
     return (r: r / n, g: g / n, b: b / n);
   }
 
-  /// 这一层上要试的几块：一个 tile 的中间、四个 tile 的交点、照片的四个角、跨着右边和下边
+  /// Patches to try on this layer: the middle of a tile, the corner shared by four tiles, the four
+  /// corners of the photo, and across the right and bottom edge.
   List<TileRect> patchesOf(TileLayer layer) {
     final w = layer.bounds.width, h = layer.bounds.height;
     return [
@@ -140,13 +143,14 @@ void main() {
       final brighter = await at(full.copyWith(develop: full.develop.copyWith(exposure: full.develop.exposure + 0.7)));
       expect(brighter.g, greaterThan(base.g + 0.02));
 
-      // 一个局部调整都没有时，调色的结果量化不带抖动：每个通道差不到一级
+      // Without any local adjustment the develop result is quantized without dither, which changes
+      // each channel by less than a level.
       final plainDoc = full.copyWith(locals: const [], develop: full.develop.copyWith(sharpenAmount: 0));
       final none = await at(plainDoc);
       for (final (a, b) in [(none.r, base.r), (none.g, base.g), (none.b, base.b)]) {
         expect((a - b).abs(), lessThan(1 / 255));
       }
-      // 这时最后的画面就是它；有局部调整和锐化时不是
+      // It is then also the final picture, unlike with local adjustments and sharpen.
       expect(await at(plainDoc, purpose: DocPurpose.viewport), none);
       final shown = await at(full, purpose: DocPurpose.viewport);
       expect((shown.r - base.r).abs() + (shown.g - base.g).abs() + (shown.b - base.b).abs(), greaterThan(2 / 255));
@@ -159,12 +163,13 @@ void main() {
         ViewportRenderNotifier.samplePatch(ui.Offset(x, y), side, lod, b);
 
     test('适应窗口：6000 宽的图显示成 1000 宽，3 个逻辑像素 = 18 个 L0 像素；LOD 2 上是 4 × 4', () {
-      // 像素 i 的中心在 4i + 2：[2991, 3009) 里有 2994、2998、3002、3006
+      // Pixel i has its center at 4i + 2: [2991, 3009) contains 2994, 2998, 3002 and 3006.
       expect(patch(3000, 2000, 18, 2), const TileRect(748, 498, 752, 502));
     });
     test('1:1：3 × 3', () {
       expect(patch(100.5, 50.5, 3, 0), const TileRect(99, 49, 102, 52));
-      // 点落在四个像素的交点上：左、上那一侧算在内，右、下不算，还是 3 × 3
+      // On the corner shared by four pixels: the left and top side count, the right and bottom do
+      // not, so it is still 3 × 3.
       expect(patch(100, 50, 3, 0), const TileRect(98, 48, 101, 51));
     });
     test('8:1：3 个逻辑像素不到半个像素，取这一点所在的那一个', () {
@@ -177,7 +182,7 @@ void main() {
       expect(patch(1499.8, 999.9, 3, 0), const TileRect(1498, 998, 1500, 1000));
       expect(patch(-50, 10.5, 3, 0), const TileRect(0, 9, 1, 12));
       expect(patch(2000, 2000, 3, 0), const TileRect(1499, 999, 1500, 1000));
-      // 像素中心 5990、5994、5998 在 [5990, 6008) 里
+      // The pixel centers 5990, 5994 and 5998 lie in [5990, 6008).
       expect(patch(5999, 3999, 18, 2), const TileRect(1497, 997, 1500, 1000));
     });
   });
@@ -186,7 +191,7 @@ void main() {
     const mid = TileRect.fromLTWH(30, 31, 3, 3), elsewhere = TileRect.fromLTWH(10, 40, 3, 3);
     const cross = TileRect.fromLTWH(62, 126, 4, 4);
 
-    /// 先把 [d] 的画面（LOD [lod] 的全部 tile）渲染进缓存
+    /// Renders the picture of [d] into the cache first (all tiles at LOD [lod]).
     Future<DocRenderExecutor> shown(EditDocument d, int lod) async {
       final ex = DocRenderExecutor(shaders, cache: TileCache());
       addTearDown(ex.cache!.clear);
@@ -194,7 +199,7 @@ void main() {
       return ex;
     }
 
-    /// 取一次，返回这一次各种节点执行的次数（没有执行的不列）
+    /// Samples once and returns how often each node kind ran, without those that did not run.
     Future<Map<DocNodeKind, int>> sample(DocRenderExecutor ex, EditDocument d, int lod, TileRect patch) async {
       final before = Map.of(ex.debugNodeRuns);
       final layer = layerOf(d, lod);

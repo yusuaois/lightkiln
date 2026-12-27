@@ -1,30 +1,39 @@
-// 恢复历史画面在渲染缓存里的档。设备上也跑（设备套件的 cache 组）：
-//   flutter run test/device/render_v2_device_suite.dart -d <android 设备> --dart-define=SUITE=cache
+// Cache classes and reuse for history restore. Also runs on devices (cache group of the device
+// suite):
+//   flutter run test/device/render_v2_device_suite.dart -d <android device>
+//   --dart-define=SUITE=cache
 //
-// ① 快照子图新放进缓存的中间结果按 bulk 存，快照的画面那一层照这次请求的档；与当前文档共用的条目档不变；
-//    没有恢复历史画面的文档照旧；
-// ② 拖动途中存的快照的画面被正式的渲染取用之后是 normal；
-// ③ 最终 tile 被取用、显示着的被 touch 时，它读的那一块快照的画面也记为刚用过（嵌套时连同里层的那一块）；
-// ④ 快照的画面带位置：视口外的先于视口里的淘汰；
-// ⑤ 预加载的一圈只存最终 tile：快照的画面、子图的中间结果都不存；
-// ⑥ 粗一层的备料（prewarmIntermediates）带上快照的画面：返回的键里有它，之后同一种拖动途中的请求子图一个矩形
-//    都不算；快照的画面被挤掉时那些 tile 重新备；
-// ⑦ 源图按区域上传时：快照子图读到的新的源图区域是 bulk、不占当前文档那一份（预算的 1/8），当前文档的那一块
-//    照旧；当前文档取用子图那一块之后它才算进那一份。
+// Classes:
+// - New intermediates of the snapshot subgraph are stored as bulk, the snapshot picture with the
+//   class of the request. Entries shared with the current document keep their class, and documents
+//   without history restore are not affected.
+// - A snapshot picture stored by a transient render becomes normal once a final render takes it.
+// - When a final tile is taken, or touched while shown, the snapshot picture it reads counts as
+//   just used too, including the nested one.
+// - Snapshot pictures carry a position: those outside the viewport are evicted first.
+// - The prefetch ring stores only final tiles, no snapshot pictures or intermediates of the
+//   subgraph.
+// - prewarmIntermediates for the coarser level includes the snapshot picture, so later transient
+//   requests compute nothing in the subgraph; when it is evicted, those tiles are prepared again.
+// - Source uploaded by region: new regions read by the subgraph are bulk and do not count toward
+//   the share of the current document (1/8 of the budget) until it takes them.
 //
-// 子图在比最外层小的矩形上（整层渲染里蒙版的外包、按格子算的每一格）：warp 的结果、组件覆盖率的键与当前文档在
-// 同一个矩形上的键相同时从当前文档整层的条目裁，结果与不经过缓存的渲染逐位相同——
-// ⑧ ⑨ 只差调色的快照：子图不跑 warp、不算覆盖率、不放新的中间结果；⑩ 降噪不同：warp 照算，覆盖率照裁；
-// ⑪ 快照少一笔仿制和一笔画笔：只有碰到它们的格子照算；⑫ 包住它的条目不在缓存里：照算；⑬ 嵌套；
-// ⑭ 比键不动当前文档的计算器记着的东西。
+// The subgraph works on rectangles smaller than the outer one (bounds of the mask, cells of the
+// grid). When the keys of warp results and coverage on the same rectangle match those of the
+// current document, they are cut from its whole-layer entries, bit-identical to rendering without a
+// cache. The cases are snapshots that differ in develop, in denoise and in strokes, containing
+// entries missing from the cache, and nested snapshots. Comparing keys leaves the keyer of the
+// current document unchanged.
 //
-// ⑮ 子执行状态按需建：蒙版处处为 0 的 tile、快照的画面在缓存里的 tile 的请求都不建；要现算时一个快照建一个。
-// ⑯ 先整层渲染、再按 tile 渲染：各个 tile 从整层存下的那一块快照的画面裁，与不经过缓存的渲染逐位相同。
-// ⑰ 只有快照的调色用的 LUT 文件换了内容、重新装载：带缓存的渲染不再用旧的条目。
+// Child executions are created on demand, one per snapshot: none for tiles whose mask is 0 or whose
+// snapshot picture is cached. Tiles after a whole-layer render cut the snapshot picture from it. A
+// LUT file reloaded with new content that only the snapshot uses does not reuse old entries.
 //
-// ⑱ 快照里的画笔带颜色门（自动蒙版）：当前文档改调色之后不再建子执行状态、参照色取的那一层只读回一次；带缓存 ≡
-//    冷渲染，tile ≡ 整图，导出 ≡ 预览；开关在快照的图的签名里；那一层降噪的做法在键的签名里；预加载时那一层的渲染也
-//    让路。
+// Brushes with a color gate in the snapshot: after a develop change of the current document, no
+// child execution is created and the layer with the reference colors is read back once. Cached
+// matches cold, tiles match the whole image, export matches preview. The switch is in the signature
+// of the snapshot graph, the denoise method of that layer in the signature of the keys, and
+// rendering that layer for prefetch yields too.
 
 import 'dart:async';
 import 'dart:typed_data';
@@ -67,9 +76,14 @@ final RetouchStack _clone = EditDocument(source: sourceOf(_w, _h))
     )
     .retouch;
 
-/// 当前文档：调色、一笔仿制、一个恢复历史画面（画笔盖住中间一大片）。快照：自己的调色、同一笔仿制、一个参数局部
-/// 调整。[denoise]：快照还带降噪（修饰结果、warp 不再与当前文档共用）。[nested]：快照里还有一个恢复历史画面，
-/// 引用更早的快照。[restore] 为 false 时那个局部调整换成参数的（蒙版相同：当前文档自己的条目的对照）
+/// Current document: develop, one clone stroke and a history restore whose brush covers a large
+/// area in the middle. The snapshot has its own develop parameters, the same clone stroke and a
+/// parametric local adjustment.
+///
+/// [denoise] adds denoise to the snapshot, so that the retouched result and warp are not shared
+/// with the current document. [nested] adds a history restore of an earlier snapshot to the
+/// snapshot. With [restore] false that local adjustment is parametric with the same mask, for
+/// comparison with entries of the current document itself.
 EditDocument _doc({bool denoise = false, bool nested = false, bool restore = true}) {
   final comps = [_brush('c_r', const [Vec2(120, 150), Vec2(650, 380)], radius: 110)];
   return EditDocument(
@@ -111,17 +125,17 @@ EditDocument _doc({bool denoise = false, bool nested = false, bool restore = tru
 
 const _hist = NodeId('h_s'), _histLocal = NodeId('l_h');
 
-/// 整幅画面上恒为 1 的蒙版：整条在画面左边之外的线性渐变
+/// Mask of 1 in the whole picture: a linear gradient entirely to the left of it.
 const _everywhere = LinearGradientComponent(
   id: NodeId('c_all'),
   start: Vec2(-600, _h / 2),
   end: Vec2(-300, _h / 2),
 );
 
-/// 层中间的一个圆
+/// A circle in the middle of the layer.
 const _circle = RadialGradientComponent(id: NodeId('c_circle'), center: Vec2(_w / 2, _h / 2), rx: 80, ry: 80);
 
-/// 子图新放进缓存的中间结果的种类
+/// Kinds of the intermediates that the subgraph adds to the cache.
 const _intermediates = {
   CacheKind.warped,
   CacheKind.mask,
@@ -140,9 +154,13 @@ RetouchStroke _cloneStroke(String id, List<Vec2> pts, Vec2 offset, {double radiu
   data: OffsetToolData(offset),
 );
 
-/// 几何非恒等的文档：调色、两笔仿制、一个带两笔画笔的参数局部调整。[restore]：再加一个恢复历史画面（蒙版 [mask]），
-/// 引用的快照 [kind]——a 只差调色；b 还带降噪；c 少第二笔仿制和画笔组件的第二笔。[nested]：快照里还有一个恢复
-/// 历史画面，引用更早的快照。[first]：恢复历史画面排在参数局部调整之前
+/// Document with non-identity geometry: develop, two clone strokes and a parametric local
+/// adjustment with two brush strokes.
+///
+/// [restore] adds a history restore with the mask [mask] of the snapshot [kind]: a differs only in
+/// develop, b also has denoise, c lacks the second clone stroke and the second stroke of the brush
+/// component. [nested] adds a history restore of an earlier snapshot to the snapshot. With [first]
+/// the history restore comes before the parametric local adjustment.
 EditDocument _sharing(
   String kind,
   MaskComponent mask, {
@@ -272,7 +290,8 @@ void main() {
   test('① 子图新放的中间结果按 bulk 存，快照的画面照这次请求的档；与当前文档共用的条目档不变', () async {
     for (final denoise in [false, true]) {
       final ids = layerTiles(_doc());
-      // 当前文档自己的条目：同样的 tile、那个局部调整换成蒙版相同的参数局部调整渲染一遍
+      // Entries of the current document itself: render the same tiles with that local adjustment
+      // replaced by a parametric one with the same mask.
       final control = cacheOf();
       await tiles(DocRenderExecutor(shaders, cache: control), _doc(denoise: denoise, restore: false), ids);
       final own = {for (final e in control.debugEntries) (e.kind, e.key): e.priority};
@@ -291,7 +310,8 @@ void main() {
         } else if (e.kind == CacheKind.finalTile || e.kind == CacheKind.snapshot) {
           expect(e.priority, CachePriority.normal, reason: why);
         } else if (e.kind != CacheKind.sourceLevel) {
-          // 子图自己的：warp 的结果、蒙版、覆盖率、修饰的补丁和膜、修饰结果、降噪的区域
+          // Owned by the subgraph: warp results, masks, coverage, patches and membranes of the
+          // retouch, retouched results, denoised regions.
           expect(e.priority, CachePriority.bulk, reason: '子图新放的 $why');
           fromSub++;
         }
@@ -319,7 +339,8 @@ void main() {
     await tiles(ex, d, ids, transient: true);
     expect(snapshotTiers(cache), isNotEmpty);
     expect(snapshotTiers(cache), everyElement(CachePriority.transient));
-    // 松手：曝光是拖到的值，最终 tile 的键变了，快照的画面从缓存取
+    // Release: the exposure has its final value, the keys of the final tiles change and the
+    // snapshot picture comes from the cache.
     final rects = ex.debugSnapshotRects;
     await tiles(ex, d.copyWith(develop: d.develop.copyWith(exposure: 0.7)), ids);
     expect(ex.debugSnapshotRects, rects, reason: '快照的画面从缓存取');
@@ -336,7 +357,8 @@ void main() {
       final ex = DocRenderExecutor(shaders, cache: cache);
       await tiles(ex, d, ids);
       final finals = await ex.tileKeys(request(d), ids);
-      // 有快照的画面的 tile：它那一块（嵌套时两块：外层的和它读的里层的）的位置就是这个 tile
+      // A tile with a snapshot picture: its region is exactly that tile (two regions when nested,
+      // the outer one and the inner one it reads).
       List<({int key, int lastUse})> regionsAt(TileId id) {
         final r = layer.rectOf(id);
         final at = ui.Rect.fromLTRB(r.left * 1.0, r.top * 1.0, r.right * 1.0, r.bottom * 1.0);
@@ -349,12 +371,12 @@ void main() {
       final restored = [for (final id in ids) if (regionsAt(id).isNotEmpty) id];
       expect(restored.length, greaterThan(1));
       if (nested) expect(restored.where((id) => regionsAt(id).length == 2), isNotEmpty);
-      // 别的工作把时钟往前推
+      // Other work advances the clock.
       await tiles(ex, _doc(restore: false), ids);
       int lastUseOfFinal(TileId id) =>
           cache.debugEntries.firstWhere((e) => e.kind == CacheKind.finalTile && e.key == finals[id]).lastUse;
 
-      // 显示着的 tile 被 touch
+      // A shown tile is touched.
       final shown = restored.first;
       final others = {for (final id in restored.skip(1)) id: regionsAt(id)};
       cache.touch(CacheKind.finalTile, finals[shown]!, keep: CachePriority.normal);
@@ -363,7 +385,8 @@ void main() {
       for (final e in others.entries) {
         expect(regionsAt(e.key), e.value, reason: '别的 tile 读的那几块不动');
       }
-      // 再按 tile 渲染一遍：都命中最终 tile，每一块快照的画面都跟着刷新
+      // Render the tiles once more: all final tiles are hits and every snapshot picture is
+      // refreshed with them.
       final rects = ex.debugSnapshotRects;
       await tiles(ex, d, ids);
       expect(ex.debugSnapshotRects, rects);
@@ -389,7 +412,8 @@ void main() {
     final farKeys = {for (final e in regions) if (!near(e.at!)) e.key};
     expect(nearKeys, isNotEmpty);
     expect(farKeys, isNotEmpty);
-    // 一个一个淘汰：视口里的第一块被淘汰时，视口外的已经都没有了
+    // Evict one by one: when the first region inside the viewport goes, all those outside must be
+    // gone.
     var evictedNear = false;
     while (cache.length > 0 && !evictedNear) {
       cache.trimTo(cache.bytes - 1);
@@ -405,7 +429,8 @@ void main() {
   test('⑤ 预加载的一圈只存最终 tile：快照的画面、子图的中间结果都不存', () async {
     final ids = layerTiles(_doc());
     final seen = ids.take(ids.length ~/ 2).toList(), ahead = ids.skip(ids.length ~/ 2).toList();
-    // 对照：没有恢复历史画面的文档走同样的两步，当前文档自己会放进去的条目
+    // For comparison: the entries that a document without history restore adds itself in the same
+    // two steps.
     final control = cacheOf();
     addTearDown(control.clear);
     final cx = DocRenderExecutor(shaders, cache: control);
@@ -451,15 +476,16 @@ void main() {
       expect(cache.contains(CacheKind.snapshot, k), isTrue);
     }
     expect(snapshotTiers(cache), everyElement(CachePriority.normal), reason: '备料照普通条目存');
-    // 拖动途中（当前的曝光在变）：快照的画面从缓存取
+    // Transient (the current exposure is changing): the snapshot picture comes from the cache.
     final rects = ex.debugSnapshotRects;
     await tiles(ex, d.copyWith(develop: d.develop.copyWith(exposure: 0.8)), ids, lod: lod, transient: true);
     expect(ex.debugSnapshotRects, rects);
-    // 都备好了：再备一次什么都不画，返回的键里仍有快照的画面
+    // Everything is ready: preparing again draws nothing and still returns the keys of the snapshot
+    // pictures.
     final again = await ex.prewarmIntermediates(drag, ids);
     expect(again.rendered, 0);
     expect({for (final k in again.keys) if (k.$1 == CacheKind.snapshot) k.$2}, snaps);
-    // 快照的画面被挤掉：读它的 tile 重新备
+    // The snapshot pictures are evicted: tiles that read them are prepared again.
     cache.clearKind(CacheKind.snapshot);
     final refilled = await ex.prewarmIntermediates(drag, ids);
     expect(refilled.rendered, greaterThan(0));
@@ -469,7 +495,9 @@ void main() {
   }, timeout: const Timeout(Duration(minutes: 10)));
 
   test('⑦ 快照子图读到的新的源图区域是 bulk、不占当前文档那一份；当前文档取用之后才算进去', () async {
-    // 宽图，源图按区域上传（缩小图 + 全尺寸的像素）；快照带降噪：子图要的源图范围比当前文档的大
+    // A wide image with its source uploaded by region (small image + full-size pixels). The
+    // snapshot has denoise, so the subgraph needs a larger range of the source than the current
+    // document.
     const w = 1536, h = 512;
     final full = await photoLikeSource(w, h, sensorNoise: 4);
     final px = await sourcePixelsOf(full);
@@ -506,7 +534,8 @@ void main() {
       final r = layer.rectOf(id);
       return r.left == left && r.top == top;
     });
-    // 一块源图区域 1024×512 是 2 MB：当前文档那一份（预算的 1/8）放得下一块、放不下两块
+    // A source region of 1024×512 is 2 MB: the share of the current document (1/8 of the budget)
+    // holds one region, not two.
     final cache = TileCache(budgetBytes: 24 << 20, availableMemory: () => null);
     addTearDown(cache.clear);
     final ex = DocRenderExecutor(shaders, cache: cache);
@@ -528,12 +557,14 @@ void main() {
           e.key: (priority: e.priority, region: e.region!, forSnapshot: e.forSnapshot),
     };
 
-    // 蒙版在这个 tile 上处处为 0：只有当前文档读源图，跨过 512 的线，那一块是 [0, 1024)
+    // The mask is 0 everywhere in this tile, so only the current document reads the source, across
+    // the line at 512, from the region [0, 1024).
     await one(at(480, 0));
     expect(ex.debugSnapshotRects, 0);
     final mine = regions().keys.single;
     expect(regions()[mine]!.region, const TileRect(0, 0, 1024, 512));
-    // 恢复到的 tile：当前文档要的在那一块里；子图降噪要的跨过 1024，读到新的一块，它不包住当前文档那一块
+    // A restored tile: the current document reads inside that region. Denoise in the subgraph
+    // crosses 1024 and reads a new region, which does not contain the first one.
     await one(at(800, 160));
     expect(ex.debugSnapshotRects, greaterThan(0));
     var now = regions();
@@ -545,7 +576,9 @@ void main() {
     expect(now[sub.single]!.priority, CachePriority.bulk);
     expect(now[mine]!.forSnapshot, isFalse);
     expect(now[mine]!.priority, CachePriority.normal, reason: '当前文档的那一块仍在那一份里');
-    // 当前文档要的只在子图那一块里：取用之后它算当前文档的、最近用的，更早的那一块放不进那一份了
+    // What the current document needs is only in the region of the subgraph. Once taken, that
+    // region counts as its own and most recently used, and the older region no longer fits into the
+    // share.
     await one(at(1120, 160));
     now = regions();
     expect(now.keys.toSet(), {mine, sub.single});
@@ -566,8 +599,11 @@ void main() {
       }
     }
 
-    /// 同一个执行器先整层渲染 [d0]（可以没有）、再整层渲染 [d1]：第二次各种节点跑了几次、新放了哪些种类的条目。
-    /// 第二次的结果与不经过缓存、快照的画面整层一次算的渲染逐位相同
+    /// With one executor, renders the whole layer of [d0] (if given) and then of [d1]. Returns how
+    /// often each node kind ran the second time and which kinds of entries it added.
+    ///
+    /// The second result must match, bit for bit, a render without cache that computes the snapshot
+    /// picture for the whole layer at once.
     Future<({DocRenderExecutor ex, int Function(DocNodeKind) ran, Set<CacheKind> added})> second(
       EditDocument? d0,
       EditDocument d1, {
@@ -645,12 +681,13 @@ void main() {
     test('⑫ 包住它的条目不在缓存里：照算', () async {
       DocRenderExecutor.debugHistoryCropCell = 64;
       DocRenderExecutor.debugSplitSnapshot = false;
-      // 恢复历史画面排在前面：它执行时最外层还没有算后面那个局部调整的覆盖率
+      // The history restore comes first: when it runs, the outer graph has not yet computed the
+      // coverage of the local adjustment after it.
       final r = await second(null, _sharing('a', _circle, first: true));
       expect(r.ran(DocNodeKind.geometryWarp), 1, reason: '只有最外层的');
       expect(r.ran(DocNodeKind.coverageWarp), 2, reason: '最外层的和子图的');
       expect(r.ex.debugSnapshotCrops, 1);
-      // 什么都存不下的缓存
+      // A cache that cannot store anything.
       final none = await second(
         null,
         _sharing('a', _circle),
@@ -668,16 +705,19 @@ void main() {
         _sharing('a', _everywhere, restore: false, nested: true),
         _sharing('a', _everywhere, nested: true),
       );
-      // 里层快照没有修饰：修饰单元没碰到的格子上它的 warp 结果也与当前文档的相同
+      // The inner snapshot has no retouch: in cells that no retouch unit touches, its warp result
+      // also matches that of the current document.
       expect(r.ran(DocNodeKind.geometryWarp), inExclusiveRange(0, r.ex.debugSnapshotRects ~/ 4));
       expect(r.ex.debugSnapshotCrops, greaterThan(r.ex.debugSnapshotRects));
     }, timeout: tenMinutes);
 
     test('⑭ 比键不动当前文档的计算器记着的东西：之后它按 tile 的键与新建的计算器算的相同', () async {
-      // 格子与 tile 对齐：子图算过的矩形就是当前文档的 tile
+      // Cells aligned with tiles, so the rectangles computed by the subgraph are tiles of the
+      // current document.
       DocRenderExecutor.debugHistoryCropCell = 160;
       DocRenderExecutor.debugSplitSnapshot = true;
-      // 恢复历史画面排在前面、缓存是空的：子图要那个组件的覆盖率时比过键、没有可裁的条目
+      // The history restore comes first and the cache is empty: the subgraph compares keys for the
+      // coverage of that component and finds nothing to cut from.
       final d1 = _sharing('c', _everywhere, first: true);
       final r = await second(null, d1);
       final ids = layerTiles(d1);
@@ -781,7 +821,8 @@ void main() {
     test('⑮ 子执行状态按需建：蒙版处处为 0 的 tile、快照的画面在缓存里的 tile 都不建${nested ? '（嵌套）' : ''}', () async {
       final d = _sharing('a', _circle, nested: nested);
       final ids = layerTiles(d);
-      // 蒙版处处为 0 的 tile：不带缓存逐个渲染，恢复历史画面那个节点没有执行的
+      // Tiles whose mask is 0 everywhere: rendered one by one without a cache, those where the
+      // history restore node did not run.
       final probe = DocRenderExecutor(shaders);
       final zero = <TileId>[];
       for (final id in ids) {
@@ -796,7 +837,8 @@ void main() {
       final cache = cacheOf();
       addTearDown(cache.clear);
       final ex = DocRenderExecutor(shaders, cache: cache);
-      // 每次请求换一份文档对象（改当前的调色）：键的计算器重新建，快照的子文档还是同一个
+      // A new document object for every request, with a changed develop parameter: the keyer is
+      // created anew, the sub-document of the snapshot stays the same.
       var exposure = 0.3;
       EditDocument next() => d.copyWith(develop: d.develop.copyWith(exposure: exposure += 0.1));
       await tiles(ex, next(), zero);
@@ -810,7 +852,7 @@ void main() {
       await tiles(ex, next(), ids);
       expect(ex.debugSnapshotRuns, each, reason: '快照的画面在缓存里');
       expect(ex.debugSnapshotRects, rects);
-      // 不带缓存：每次请求都要现算
+      // Without a cache every request has to compute it.
       await tiles(probe, next(), touched);
       final before = probe.debugSnapshotRuns;
       await tiles(probe, next(), zero);
@@ -826,7 +868,8 @@ void main() {
       Exporter.debugBlockEdge = null;
     });
 
-    /// [_doc] 的快照里那一笔带颜色门。[own]：当前文档恢复历史画面的那一笔也带
+    /// [_doc] with a color gate on the brush stroke in the snapshot. [own] also adds one to the
+    /// brush stroke of the history restore in the current document.
     EditDocument gated({bool own = false, bool denoise = false, bool nested = false}) {
       final d = _doc(denoise: denoise, nested: nested);
       final s = d.snapshots[_snap]! as HistorySnapshot;
@@ -860,7 +903,8 @@ void main() {
         await tiles(ex, next(), layerTiles(d));
         expect(ex.debugSnapshotRuns, 1);
         final reads = ex.debugRefLevelReads;
-        // 两份文档的修饰层相同，参照色取的那一层是同一个
+        // Both documents have the same retouch layers, so the reference colors come from the same
+        // layer.
         expect(reads, 1);
         for (var i = 0; i < 3; i++) {
           await tiles(ex, next(), layerTiles(d));

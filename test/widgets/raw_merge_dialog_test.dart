@@ -1,4 +1,5 @@
-// 合成 HDR 的选项：窄的是底部面板、宽的是对话框，文字都摆得下；选了什么，记住上次的
+// Options of the HDR merge: a bottom sheet when narrow and a dialog when wide, with room for all
+// texts. Returns what was chosen and remembers it for the next time.
 import 'package:e4pix/core/theme/app_spacing.dart';
 import 'package:e4pix/core/theme/app_theme.dart';
 import 'package:e4pix/services/hdr/raw_merge_job.dart';
@@ -19,7 +20,7 @@ void main() {
   late ProviderContainer c;
   late Future<RawMergeOptions?> result;
 
-  /// 选了 [count] 张 RAW，打开选项。[prefs]：上次记下的
+  /// Opens the options with [count] RAW files selected. [prefs] is what was stored last time.
   Future<void> open(
     WidgetTester tester, {
     Size size = _desktop,
@@ -89,7 +90,7 @@ void main() {
     expect(await result, chosen);
     expect(stored(), chosen);
 
-    // 存下的是真的写进去的：换一个容器再读
+    // The stored values were really written: read them with another container.
     final prefs = await SharedPreferences.getInstance();
     await open(tester, prefs: {for (final key in prefs.getKeys()) key: prefs.get(key)!});
     expect(selected<RawMergeDeghost>(tester), RawMergeDeghost.high);
@@ -166,7 +167,8 @@ void main() {
           await open(tester, size: size, textScale: scale, count: 12);
           await open(tester, size: size, textScale: scale);
           expect(tester.takeException(), isNull, reason: '$size × $scale');
-          // 几选一的每一格，字不伸到边框外面：边框比按钮占的地方上下各窄 4
+          // In every segment the text stays inside the border, which is 4 smaller at the top and
+          // bottom than the area of the button.
           for (final button in find.byWidgetPredicate((w) => w is SegmentedButton).evaluate()) {
             final finder = find.byWidget(button.widget);
             final box = tester.getRect(finder), top = box.top + 4, bottom = box.bottom - 4;

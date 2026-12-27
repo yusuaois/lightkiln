@@ -1,4 +1,5 @@
-// 设置里更新镜头库：没等到结果就离开那一页，结果照样说，不出错
+// Updating the lens database in the settings: leaving the page before the result still reports it
+// and causes no error.
 import 'dart:async';
 import 'dart:io';
 
@@ -16,7 +17,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../helpers/translations.dart';
 
-/// 自带的库已经放好了
+/// The bundled database is already in place.
 class _Released extends LensfunDatabase {
   _Released() : super.forTest('');
   @override
@@ -41,7 +42,7 @@ void main() {
     });
   });
 
-  /// 按下更新，没等到 [reply] 就返回，然后等 [said] 在外面那一页出来
+  /// Presses update, goes back before [reply] arrives, and then waits for [said] on the outer page.
   Future<void> leave(WidgetTester tester, http.Response reply, String said) async {
     final answer = Completer<http.Response>();
     await tester.pumpWidget(

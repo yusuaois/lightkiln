@@ -1,5 +1,6 @@
-// 整个镜头库走一遍：每支镜头用自己的名字找得回自己，每一条标定都换算得过来、放大到刚好铺满画面，
-// shader 求逆也够准。子模块 assets/lensfun 升级之后先看这一份
+// Runs through the whole lens database: every lens is found by its own name, every calibration can
+// be converted and is enlarged to fill the picture exactly, and the inverse in the shader is
+// accurate enough. Check this file first after updating the submodule assets/lensfun.
 
 import 'dart:math' as math;
 
@@ -10,7 +11,7 @@ import 'package:e4pix/services/lens/lens_match.dart';
 import 'package:e4pix/services/lens/lensfun_xml.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-/// 2400 万像素，半对角线 3606 像素
+/// 24 MP, a half diagonal of 3606 pixels.
 const _w = 6000, _h = 4000;
 
 double _corner(LensfunLens l) => math.sqrt(l.aspect * l.aspect + 1);
@@ -33,7 +34,7 @@ void main() {
             if (c.crop >= l.crop * 0.96) c,
       ];
       if (bodies.isEmpty) continue;
-      // 传感器和标定用的最接近的那台
+      // The camera whose sensor is closest to the calibration.
       final body = bodies.reduce((a, b) => b.crop < a.crop ? b : a);
       tried++;
       final found = findLensfunLens(db, body, [l.models.first], (l.minFocal + l.maxFocal) / 2);
@@ -73,7 +74,8 @@ void main() {
         );
         final warp = chain.warpGeometry(outputLod: 0);
         least = math.min(least, fit.scale * warp.fAtMono);
-        // 画面上边、右边的点（四个象限一样）：源图里都取得到
+        // Points on the top and right border, since the four quadrants are alike: all of them come
+        // from inside the source.
         const n = 65;
         for (var i = 0; i < n; i++) {
           final r = near + (1 - near) * i / (n - 1);

@@ -1,4 +1,5 @@
-// 文档模型 v2 的样例：用到每一种对象、每一个字段（编解码、指纹、architecture test 共用）
+// Samples of the v2 document model that use every object kind and every field. Shared by the codec,
+// fingerprint and field audit tests.
 
 import 'dart:typed_data';
 import 'dart:ui' show Rect;
@@ -107,7 +108,7 @@ RetouchLayer sampleRetouchLayer({String id = 'r_layer1', String strokePrefix = '
   ],
 );
 
-/// 用到每一种组件、效果、工具、快照的文档
+/// Document that uses every component, effect, tool and snapshot kind.
 EditDocument sampleDocument() {
   final brush = BrushComponent(
     id: const NodeId('c_brush1'),

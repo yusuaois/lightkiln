@@ -1,4 +1,4 @@
-// 随机编辑序列（阶段 6 子步骤 g / h 的随机测试共用）
+// Random edit sequences for the random tests.
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
@@ -19,32 +19,38 @@ import 'package:e4pix/render/tiles/tile_id.dart';
 import 'doc_v2_samples.dart';
 import 'live_strokes.dart';
 
-/// 一次随机编辑会话的状态：对一份文档做随机的编辑（[step]），记着撤销历史、当前的 LOD 和可见的 tile。
-/// 渲染缓存的随机测试（`render_cache_random_test.dart`）和调度的随机测试（`schedule_random_test.dart`）共用。
-/// 种子固定：同一个种子每次做的事完全相同（失败时按种子、步数、[log] 重放）
+/// State of one random editing session: makes random edits ([step]) to a document and keeps the
+/// undo history, the current LOD and the visible tiles.
+///
+/// Shared by the random tests of the render cache (`render_cache_random_test.dart`) and of the
+/// scheduler (`schedule_random_test.dart`). The same seed always does the same, so a failure can be
+/// replayed from the seed, the step and [log].
 class RandomEditSession {
-  /// 源图的尺寸
+  /// Size of the source image.
   final int w, h;
   final math.Random rnd;
   EditDocument doc;
 
-  /// 撤销历史：做过的每一份文档；[at] 是当前的位置
+  /// Undo history: every document so far. [at] is the current position.
   final history = <EditDocument>[];
   int at = 0;
   int lod = 0;
 
-  /// 可见的 tile 是从 (vx, vy) 开始的 3×2 块（裁到层内）
+  /// The visible tiles are a 3×2 block that starts at (vx, vy), clipped to the layer.
   int vx = 0, vy = 0;
   int _id = 0;
   final log = <String>[];
 
-  /// 随机的组件从前几种里挑（[component] 的次序）。默认不含颜色范围：已有的种子做的事不变
+  /// Random components are picked from the first this many kinds, in the order of [component].
+  /// Color ranges are off by default, so existing seeds keep doing the same.
   final int componentKinds;
 
-  /// 画笔的编辑里加上改硬度、连着几步改同一笔。默认不加：已有的种子做的事不变
+  /// Whether brush edits include changing the hardness and editing one stroke over several steps.
+  /// Off by default, so existing seeds keep doing the same.
   final bool strokeEdits;
 
-  /// 正在连着改的那一笔，和还剩几步（[step] 接着改它，别的不做）
+  /// The stroke being edited over several steps, and the steps left. [step] does nothing else
+  /// meanwhile.
   ({NodeId local, NodeId comp, NodeId stroke})? _editing;
   int strokeEditsLeft = 0;
 
@@ -94,7 +100,8 @@ class RandomEditSession {
 
   List<LocalAdjustment> get editableLocals => [for (final l in doc.locals) if (!l.isPlaceholder) l];
 
-  /// 实时的一笔（阶段 7b）落在哪里：随机一个有画笔组件的局部调整和它的一个画笔组件；没有时为 null
+  /// Where a live stroke lands: a random local adjustment with a brush component and one of its
+  /// brush components, or null when there is none.
   ({NodeId local, NodeId comp})? brushTarget() {
     final withBrush = [
       for (final l in editableLocals)
@@ -105,7 +112,7 @@ class RandomEditSession {
     return (local: l.id, comp: pick(l.components.whereType<BrushComponent>().toList()).id);
   }
 
-  /// 实时的一笔：随机游走，[points] 个点
+  /// A live stroke: a random walk of [points] points.
   Stroke liveStroke(int points) => walkStroke(
     rnd.nextInt(1 << 30),
     point(),
@@ -120,7 +127,7 @@ class RandomEditSession {
     mode: rnd.nextInt(5) == 0 ? StrokeMode.erase : StrokeMode.paint,
   );
 
-  // ── 各类编辑 ──
+  // ---- Edits ----
 
   void develop() {
     final d = doc.develop;
@@ -199,7 +206,7 @@ class RandomEditSession {
     );
   }
 
-  /// 连着改的那一笔再改一次：大小、硬度、流量里挑一样
+  /// Edits the current stroke once more: size, hardness or flow.
   void editSameStroke() {
     final at = _editing!;
     strokeEditsLeft--;
@@ -243,7 +250,7 @@ class RandomEditSession {
     5 => ColorRangeComponent(
       id: NodeId(id('c')),
       op: pick(MaskOp.values),
-      // 有时一个颜色都没有（当成没有这个组件）
+      // Sometimes there is no color at all, which counts as if the component did not exist.
       samples: [for (var n = rnd.nextInt(kColorRangeMaxSamples + 1); n > 0; n--) [r(0, 1), r(0, 1), r(0, 1)]],
       range: r(0.3, 1),
       metric: pick(ColorMetric.values),
@@ -309,7 +316,7 @@ class RandomEditSession {
           ),
         );
       default:
-        // 拖渐变的手柄
+        // Drag a gradient handle.
         final grads = l.components.where((c) => c is LinearGradientComponent || c is RadialGradientComponent).toList();
         if (grads.isEmpty) return;
         final g = pick(grads);
@@ -390,7 +397,7 @@ class RandomEditSession {
           ),
         );
       case 7:
-        // 新开一层：之后的修饰笔画进新的层
+        // Start a new layer; later retouch strokes go into it.
         return commit(
           '新的修饰层',
           doc.copyWith(
@@ -414,7 +421,7 @@ class RandomEditSession {
           ),
         );
       default:
-        // 存快照（之后的历史画笔可以引用它）
+        // Store a snapshot, which later history brushes can refer to.
         return commit(
           '存快照',
           doc.withSnapshot(
@@ -467,7 +474,7 @@ class RandomEditSession {
 
   void undoRedo() {
     if (history.length < 2) return;
-    // 多数时候一步，偶尔跳到任意一份
+    // Mostly one step, occasionally a jump to any document.
     final to = switch (rnd.nextInt(4)) {
       0 => rnd.nextInt(history.length),
       1 => math.min(history.length - 1, at + 1),
@@ -511,7 +518,7 @@ class RandomEditSession {
     }
   }
 
-  /// 当前可见的 tile：层里从 (vx, vy) 开始的 3×2 块
+  /// Visible tiles: the 3×2 block of the layer that starts at (vx, vy).
   List<TileId> visible() {
     final layer = DocRenderExecutor.outputLayer(doc, DocPurpose.viewport, lod);
     final all = layer.tiles;

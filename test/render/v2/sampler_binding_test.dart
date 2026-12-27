@@ -1,11 +1,12 @@
-// 新管线的 sampler 绑定（NamedUniforms.sampler）：每个有多个 sampler 的 shader 读到的就是按名字绑给它
-// 的那张图。flutter_tester 上永远成立；要在设备上跑才有意义：
-//   flutter run test/render/v2/sampler_binding_test.dart -d <android 设备>
+// Sampler bindings (NamedUniforms.sampler): a shader with several samplers reads the image bound to
+// each name. Always true on flutter_tester, so it only matters on devices:
+//   flutter run test/render/v2/sampler_binding_test.dart -d <android device>
 //
-// 背景：dart:ui 的 getImageSampler(name) 在 Impeller（Vulkan）上给出的下标不是声明顺序，引擎却按声明
-// 顺序绑定纹理。2304FPN6DC 上按名字绑定时，仿制 / 历史画笔读到的是覆盖率图（§3.5.12「k = 1 偏约 1 px」
-// 的真正原因），蒙版组合的 uPrev / uComp 对调。一致性测试比的是同一设备上的两次渲染，两边错得一样，
-// 发现不了；这里用「坐标图」直接看 shader 读的是哪张图、哪个纹素。
+// The index from getImageSampler(name) in dart:ui is not the declaration order on Impeller
+// (Vulkan), while the engine binds textures in declaration order. Binding by that index swaps
+// textures on some devices, for example clone reads the coverage instead of its input. Consistency
+// tests compare two renders on the same device, which are wrong in the same way, so this test uses
+// a coordinate image that shows which image and which texel the shader reads.
 
 import 'dart:typed_data';
 import 'dart:ui' as ui;
@@ -26,7 +27,7 @@ import '../../helpers/render_helpers.dart';
 
 const int _w = 300, _h = 200;
 
-/// 每个像素的 R = x、G = y、B = 0x40（x、y < 256 时可逆）
+/// Each pixel has R = x, G = y, B = 0x40 (invertible for x, y < 256).
 Future<ui.Image> _coordImage() async {
   final px = Uint8List(_w * _h * 4);
   for (var y = 0; y < _h; y++) {
@@ -50,7 +51,7 @@ Future<ui.Image> _coordImage() async {
   }
 }
 
-/// 整张同一个预乘白色覆盖率 [a]
+/// The same premultiplied white coverage [a] everywhere.
 Future<ui.Image> _solidCoverage(double a) => drawToImage(
   _w,
   _h,
@@ -88,7 +89,7 @@ void main() {
     zero.dispose();
   });
 
-  // 一块不在原点的矩形（修饰工具都这样画）
+  // A rectangle away from the origin, as retouch tools draw.
   const rect = ui.Rect.fromLTWH(70, 40, 120, 90);
   const probes = [(80, 50), (150, 90), (189, 129)];
 
@@ -120,9 +121,9 @@ void main() {
     }
   });
 
-  // 蒙版的折叠（6i）：三张覆盖率纹理按运算各不相同，任何两张对调结果都不同
-  //   c = 0 → 加 0.25 → 0.25 → 减 0.5 → 0.125 → 交 0.75 → 0.09375
-  //   （0 ↔ 1 对调：0.28；1 ↔ 2 对调：0.031；0 ↔ 2 对调：0.094·… = 0.375·0.25 = 0.094 → 用第四项区分：见下）
+  // Mask fold: three coverage textures with different operations, c = 0 → add 0.25 → 0.25 →
+  // subtract 0.5 → 0.125 → intersect 0.75 → 0.09375. Swapping 0 ↔ 1 gives 0.28 and 1 ↔ 2 gives
+  // 0.031. Swapping 0 ↔ 2 also gives 0.094, so a fourth item tells those apart, see below.
   List<MaskFoldItem> threeTextures(ui.Image a, ui.Image b, ui.Image c) => [
     MaskFoldItem.texture(a),
     MaskFoldItem.texture(b, op: MaskOp.subtract),
@@ -151,7 +152,8 @@ void main() {
       expect(_px(px, x, y)[3], closeTo(folded * 255, 1.5), reason: '($x, $y)');
     }
 
-    // 明亮度范围（高光：smoothstep(0.25, 1, lum)）读 uDeveloped：白色 → 1；读成别的图（透明 / 0.25 的灰）→ 0
+    // The luminance range (highlights: smoothstep(0.25, 1, lum)) reads uDeveloped: white → 1. Any
+    // other image (transparent or gray 0.25) gives 0.
     final u2 = NamedUniforms.of(shaders, ShaderId.maskCompose);
     bindMaskFold(
       u2,
@@ -193,7 +195,7 @@ void main() {
         placeholder: placeholder,
         developed: developed,
       );
-      // 量化的抖动关着（四舍五入）：这里查的是 sampler 读的是哪张图
+      // Dither off (rounding), because this checks which image each sampler reads.
       u.vec4('uDither', 0, 0, 0, 0);
       u.sampler('uInput', coord);
       u.debugExpectAll(shaderUniformNames[ShaderId.localApply]!);
@@ -201,14 +203,17 @@ void main() {
     }
 
     const all = ui.Rect.fromLTWH(0, 0, _w * 1.0, _h * 1.0);
-    // 覆盖率为 0：输出 = 输入（uInput 与覆盖率对调时读到透明的图当输入；别的 sampler 绑满的覆盖率，读错了就不是 0）
+    // Coverage 0: output = input. If uInput were swapped with a coverage it would read a
+    // transparent image, and the other samplers have full coverage bound, so a wrong read would not
+    // give 0.
     final px = await _draw(all, bind(items: [MaskFoldItem.texture(zero)], placeholder: full, developed: full));
     for (final (x, y) in probes) {
       final p = _px(px, x, y);
       expect([p[0], p[1], p[2]], [x, y, 0x40], reason: '($x, $y)');
     }
 
-    // 三张覆盖率：效果的强度 = 折叠的结果。从「满覆盖率的输出」反推：out = in + (full − in)·c
+    // Three coverages: the strength of the effect is the result of the fold. From the output at
+    // full coverage, out = in + (full − in)·c.
     final a = await _solidCoverage(0.25), b = await _solidCoverage(0.5), c = await _solidCoverage(0.75);
     final part = await _draw(all, bind(items: threeTextures(a, b, c), placeholder: zero));
     final whole = await _draw(all, bind(items: [MaskFoldItem.texture(full)], placeholder: zero));
@@ -220,7 +225,8 @@ void main() {
       }
     }
 
-    // 明亮度范围读 uDeveloped（白色 → 高光曲线 = 1 → 与满覆盖率相同），不是 uInput
+    // The luminance range reads uDeveloped (white → highlights curve = 1 → same as full coverage),
+    // not uInput.
     final ranged = await _draw(
       all,
       bind(

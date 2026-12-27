@@ -1,4 +1,5 @@
-// 设备信息：不带电脑名、用户名；Windows 11 按内部版本号认
+// Device information: without the computer or user name; Windows 11 is recognized by its build
+// number.
 import 'dart:io';
 
 import 'package:flutter/services.dart';

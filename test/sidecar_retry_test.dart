@@ -1,6 +1,8 @@
-// 没存上的编辑：同时写几张、隔多久再试、提示怎么合并
+// Edits that were not saved: how many are written at the same time, when to try again, and how
+// notices are merged.
 //
-// 计时器是假的（`testWidgets` 的假时钟，只有 `pump(时长)` 才走），文件读写是真的（`step` 让它们走一段）
+// Timers are fake (the clock of `testWidgets`, which only `pump(duration)` advances). File access
+// is real (`step` lets it run for a while).
 
 import 'dart:async';
 import 'dart:convert';
@@ -19,12 +21,12 @@ import 'package:e4pix/state/providers.dart';
 
 const _grid = SourceInfo(600, 400);
 
-/// 假的写入：一次一次放行，用星级区分每一次请求
+/// Fake writes that are let through one by one. The rating tells the requests apart.
 class _FakeDisk {
-  /// 开始过的写入，按先后：路径:星级
+  /// Writes that started, in order, as path:rating.
   final started = <String>[];
 
-  /// 写成的内容
+  /// Content that was written.
   final content = <String, int>{};
   final _open = <String, Completer<void>>{};
   int most = 0;
@@ -227,7 +229,8 @@ void main() {
       }
     }
 
-    /// 等写入全部完成。写入是假时钟里的计时器开始的，它后面的步骤要 `pump` 才走：只在 `runAsync` 里等，等不到
+    /// Waits until all writes are done. A write starts from a timer of the fake clock, and its
+    /// later steps need `pump`, so waiting only in `runAsync` would never end.
     Future<void> settled(WidgetTester tester) async {
       var done = false;
       unawaited(sync().settle().then((_) => done = true));
@@ -254,7 +257,7 @@ void main() {
           .apply((d) => d.copyWith(develop: d.develop.copyWith(exposure: exposure)));
     }
 
-    /// 编辑文件的位置上放一个文件夹：写不进去
+    /// Puts a folder in the place of the edit file, so that it cannot be written.
     void block(String path) => Directory(SidecarService.sidecarPath(path)).createSync();
     void unblock(String path) => Directory(SidecarService.sidecarPath(path)).deleteSync();
 

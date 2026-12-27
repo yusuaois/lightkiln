@@ -1,12 +1,12 @@
-// 仿制 / 修复的取样点（5c 手测 C1 / C2 / C3 → C4）。
+// Sample point of clone and heal with aligned sampling, the default in Photoshop.
 //
-// 「对齐」取样（PS 的默认方式，v1 的行为）：
-// 取样后的第一笔定下源与目标的偏移，之后每一笔（拖动、单击）都用这个偏移；取样点跟着光标走
-// （不按下时也显示），一笔结束后停在终点对应的位置；重新取样后重新定偏移。
-// 切到不需要取样的工具（污点修复、历史画笔）时不显示取样十字。
+// The first stroke after sampling fixes the offset between source and target, and every later
+// stroke or click uses it. The sample point follows the pointer, also while it is not down, and
+// rests at the position matching the end of the last stroke. Sampling again fixes a new offset. The
+// sample crosshair is hidden for tools that need no sample point (spot heal, history brush).
 //
-// 真实控件、真实手势、真实 DocumentNotifier（与 overlay_fast_touch_test 同一套搭法）。
-// 显示坐标 × 2 = C 坐标（没有几何）。
+// Real widgets, gestures and DocumentNotifier. Display coordinates × 2 = C coordinates (no
+// geometry).
 
 import 'dart:io';
 
@@ -47,7 +47,7 @@ Widget _host(ProviderContainer c, Widget overlay) => UncontrolledProviderScope(
   ),
 );
 
-/// 从 [down] 向右拖 [moves] × 12 px（触摸；悬停另用鼠标）
+/// Drags [moves] × 12 px to the right from [down] by touch. Hovering uses a mouse.
 Future<void> _stroke(WidgetTester tester, Offset down, {int moves = 6}) async {
   final g = await tester.startGesture(down, kind: PointerDeviceKind.touch);
   for (var i = 0; i < moves; i++) {
@@ -68,7 +68,8 @@ void main() {
   late ProviderContainer c;
   late Directory dir;
 
-  /// 测试的最后（还在假时钟区里）删掉临时目录（[deleteTempDirIn]）
+  /// Deletes the temp folder at the end of the test, still inside the fake clock zone (see
+  /// [deleteTempDirIn]).
   void testWithDir(String description, WidgetTesterCallback body) => testWidgets(description, (tester) async {
     await body(tester);
     await deleteTempDirIn(tester, dir);
@@ -122,24 +123,25 @@ void main() {
       await tester.pumpWidget(_host(c, RetouchOverlay(imageDisplaySize: _size, tool: tool)));
 
       const sample = Offset(300, 60);
-      await _tap(tester, sample); // 还没有源点：点一下是取样
+      await _tap(tester, sample); // No source yet: a tap samples.
       expect(c.read(retouchToolProvider).source, _c(sample));
 
       const down1 = Offset(100, 150);
       await _stroke(tester, down1);
       final o = _c(sample) - _c(down1);
       expect(offsets(), [o]);
-      // 取样点停在终点对应的位置（不回到最初的取样处）
+      // The sample point rests at the position matching the end, not back at the first sample.
       final end1 = down1 + const Offset(72, 0);
       expect(c.read(retouchToolProvider).source, _c(end1) + o);
 
-      // 第二笔从别处开始：偏移不变（不对齐时会从最初的取样点重新开始）
+      // The second stroke starts elsewhere with the same offset. Unaligned sampling would start
+      // again at the first sample point.
       await _stroke(tester, const Offset(40, 250));
-      // 单击也一样
+      // The same for a click.
       await _tap(tester, const Offset(220, 280));
       expect(offsets(), [o, o, o]);
 
-      // 不按下时取样十字跟着光标（鼠标悬停），位置 = 光标 + 偏移
+      // While the pointer is not down, the crosshair follows it (mouse hover) at pointer + offset.
       final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
       await mouse.addPointer(location: const Offset(150, 200));
       await mouse.moveTo(const Offset(160, 210));
@@ -149,7 +151,8 @@ void main() {
       expect(mark.dy, closeTo(210 + o.y / 2, 1e-6));
       await mouse.removePointer();
 
-      // 重新取样（「取样」按钮）：下一笔按新的取样点重新定偏移
+      // Sampling again (the Sample button): the next stroke fixes a new offset from the new sample
+      // point.
       c.read(retouchToolProvider.notifier).toggleSampling();
       const sample2 = Offset(20, 20);
       await _tap(tester, sample2);
@@ -160,8 +163,10 @@ void main() {
     });
   }
 
-  // 对齐偏移存在 C 里：画面上的取样点 = 「光标的 C 坐标 + 偏移」映回屏幕。有透视校正时屏幕上的偏移随位置变，
-  // 涂抹中按「光标 + 落笔时的屏幕偏移」画的话，十字指的不是真正取样的地方，松手时跳一下（7c 手测时看到的）
+  // The aligned offset is stored in C, so the sample point on screen is "pointer in C + offset"
+  // mapped back to the screen. With a keystone correction the offset on screen depends on the
+  // position. Drawing the crosshair at "pointer + screen offset at the pointer down" would show a
+  // wrong place while painting and make it jump at the release.
   for (final tool in [RetouchToolKind.clone, RetouchToolKind.heal]) {
     testWithDir('${tool.name}：带透视的文档上，涂抹中取样十字 = 光标的 C 坐标 + 偏移映回屏幕，松手时不跳', (tester) async {
       await open(tester);
@@ -182,7 +187,8 @@ void main() {
       await _tap(tester, sample);
       expect(c.read(retouchToolProvider).source, toC(sample));
 
-      // 两笔：取样后的第一笔（偏移到提交时才写进状态）、对齐之后的一笔
+      // Two strokes: the first after sampling, whose offset is stored only on commit, and one after
+      // alignment.
       Vec2? aligned;
       for (final down in const [Offset(80, 230), Offset(150, 120)]) {
         final o = aligned ??= toC(sample) - toC(down);
@@ -200,7 +206,8 @@ void main() {
           expect((mark - want).distance, lessThan(1e-3), reason: '第 $i 步：十字应当在「光标的 C 坐标 + 偏移」映回屏幕的位置');
           maxOld = (cursor + screenOffset - want).distance > maxOld ? (cursor + screenOffset - want).distance : maxOld;
         }
-        // 这份文档上两种画法确实不同（不然这条用例什么都没查）
+        // The two ways of drawing do differ in this document, otherwise this case would check
+        // nothing.
         expect(maxOld, greaterThan(1.0), reason: '「光标 + 落笔时的屏幕偏移」与按 C 映射的位置应当差出一个像素以上');
         final before = painter(tester).source!;
         await g.up();
@@ -220,7 +227,7 @@ void main() {
     addTearDown(mouse.removePointer);
 
     Future<Offset?> markWith(RetouchToolKind tool) async {
-      // 同一个位置换 tool：overlay 的 State 复用（与切换工具栏时相同）
+      // Change the tool at the same position, which reuses the overlay State like the toolbar does.
       await tester.pumpWidget(_host(c, RetouchOverlay(imageDisplaySize: _size, tool: tool)));
       await mouse.moveTo(const Offset(60, 60));
       await tester.pump();

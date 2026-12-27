@@ -1,10 +1,9 @@
-// 阶段 2.0 附带验证：01-audit.md §7「会静默丢失数据的路径」
+// Paths that could silently drop user data.
 //
-// 断言写的是 硬约束「Never silently drop user data」：
-// sidecar 里有一处读不懂，也只能丢那一处，其余编辑必须读回来；读不懂的部分
-// 在下次写入时也不能被删掉。失败的用例用于固定现状。
+// When one thing in a sidecar is unreadable, only that thing may be lost. All other edits must be
+// read back, and the unreadable part must not be deleted by the next write.
 //
-// 用真实文件读写（SidecarService.read / write），sidecar 写在临时目录里。
+// Reads and writes real files (SidecarService.read / write) in a temp folder.
 
 import 'dart:convert';
 import 'dart:io';
@@ -31,7 +30,7 @@ void main() {
     await dir.delete(recursive: true);
   });
 
-  /// 一份正常的 sidecar：曝光 +1，一个线性渐变局部调整
+  /// A normal sidecar: exposure +1 and a local adjustment with a linear gradient.
   Map<String, dynamic> baseSidecar() {
     const params = AdjustmentParams(
       exposure: 1.0,
@@ -71,7 +70,7 @@ void main() {
           'target': [0.2, 0.2],
           'radius': 0.02,
           'hardness': 1.0,
-          // 无 createdAt：ADDING_A_BRUSH.md:101 把它定为 required
+          // No createdAt, which is a required field.
         },
       ],
     };
@@ -139,7 +138,7 @@ void main() {
     await writeRaw(j);
     final d = await SidecarService.read(rawPath);
     expect(d, isNotNull);
-    // 模拟用户随后做了一次编辑，app 防抖写回
+    // An edit by the user afterwards, which the app writes back after the debounce.
     await SidecarService.write(
       rawPath,
       params: d!.params.copyWith(exposure: 1.5),

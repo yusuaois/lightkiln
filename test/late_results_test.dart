@@ -1,6 +1,9 @@
-// 动作在哪一张照片上开始，结果只写给那一张：算完之前换了照片的丢掉。换照片时文档先换、图后到，这之间也不写
+// A result goes only to the photo its action was started on and is dropped when the photo has
+// changed meanwhile. On a change the document comes first and the image later, and nothing is
+// written in between either.
 //
-// 真实的照片列表、文档、智能选区；图、「文件换过去的那一刻」由测试给
+// The photo list, documents and smart select are real. The test provides the image and decides when
+// the file changes over.
 
 import 'dart:io';
 import 'dart:ui' as ui;
@@ -30,7 +33,7 @@ const _w = 96, _h = 64;
 const _grid = SourceInfo(_w, _h);
 const _local = NodeId('l_same');
 
-/// 文件换过去要等 LUT 读完：由测试决定什么时候完（[arrive]）
+/// The file changes over once the LUT is read. The test decides when ([arrive]).
 class _File extends ActiveFilePathNotifier {
   String? _next;
 
@@ -113,14 +116,15 @@ void main() {
   EditDocument? docOf(String path) => shots().shotByPath(path)!.document;
   void select(String path) => c.read(selectShotProvider)(shots().shotByPath(path)!);
 
-  /// 换到 [path]，图也到了
+  /// Switches to [path], with its image.
   void open(String path) {
     select(path);
     (c.read(activeFilePathProvider.notifier) as _File).arrive();
     (c.read(imageNotifierProvider.notifier) as _Image).show(path, path == a ? imageA : imageB);
   }
 
-  /// 两张照片，有 id 一样的局部调整（批量同步带过去的就是这样）；停在 a 上，图也是它的
+  /// Two photos whose local adjustments share ids, as after a batch sync. Photo a is active, with
+  /// its own image.
   Future<void> import() async {
     await c.read(shaderRegistryProvider.future);
     await c.read(imageNotifierProvider.future);

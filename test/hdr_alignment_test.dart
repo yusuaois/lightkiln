@@ -1,4 +1,5 @@
-// HDR 的对齐：手持拍的一组不同曝光，对到一起差不到半个像素；对不上的照原样留着，说得出有几张
+// HDR alignment: handheld shots with different exposures align within half a pixel. A photo that
+// does not match is left as it is and counted.
 
 import 'dart:math' as math;
 import 'dart:typed_data';
@@ -119,7 +120,7 @@ void main() {
       expect(fit(somewhere(3), TransformType.homography), isNull);
       expect(fit([online(0.4), online(0.4)], TransformType.similarity), isNull);
       expect(fit([online(0.4)], TransformType.similarity), isNull);
-      // 共线的点定得下相似变换
+      // Collinear points determine a similarity.
       expect(fit([online(0), online(1)], TransformType.similarity), isNotNull);
       expect(
         TransformEstimator.ransac(somewhere(3), somewhere(3), TransformType.homography, distance: 1, iterations: 9),
@@ -129,7 +130,7 @@ void main() {
   });
 
   group('对齐', () {
-    /// 参考 → 源 的几种动法
+    /// Several movements, as reference → source.
     Map<String, List<double>> moves(int w, int h) => {
       '不动': identity3,
       '平移 12.4 / -7.3': translation(12.4, -7.3),
@@ -143,7 +144,7 @@ void main() {
           final truth = inverse(value);
           final result = _align([texture(w, h), texture(w, h, toScene: truth, gain: 2.2)], w, h);
           expect(result.unaligned, 0);
-          // 两张里偏暗的是参考图
+          // The darker of the two is the reference.
           expect(result.transforms.first, identity3);
           expect(cornerError(result.transforms.last!, truth, w, h), lessThan(0.5));
           if (key == '不动') {
@@ -247,13 +248,13 @@ void main() {
         final (:x, :y, :width, :height) = region;
         final columns = [for (var i = x; i < x + width; i++) i], rows = [for (var i = y; i < y + height; i++) i];
         expect(rows.every((yy) => columns.every((xx) => covered(xx, yy))), isTrue);
-        // 再往外一行就有缺的
+        // One row farther out, something is missing.
         expect(columns.every((xx) => covered(xx, y - 1)), isFalse);
         expect(columns.every((xx) => covered(xx, y + height)), isFalse);
         expect(rows.every((yy) => covered(x - 1, yy)), isFalse);
         expect(rows.every((yy) => covered(x + width, yy)), isFalse);
 
-        // 取样出来的，里面没有空的
+        // The resampled image has no empty pixels.
         final white = Uint8List(w * h * 4)..fillRange(0, w * h * 4, 255);
         final warped = ImageWarper.warp(rgba: white, width: w, height: h, matrix: matrix, region: region);
         expect(warped.every((v) => v == 255), isTrue);
@@ -272,7 +273,7 @@ void main() {
   });
 
   test('内点散开多少', () {
-    // 一条线、一个方块
+    // A line, then a square.
     expect(ImageAlignmentService.spread([for (var i = 0; i < 9; i++) Offset(i * 3, i * 4)]), closeTo(0, 1e-6));
     expect(
       ImageAlignmentService.spread(const [Offset(0, 0), Offset(10, 0), Offset(0, 4), Offset(10, 4)]),

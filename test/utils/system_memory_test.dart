@@ -1,5 +1,6 @@
-// 系统可用内存（全图超分开始之前用它判断内存够不够）。设备上也跑（设备套件的 sr 组）：Android 上读的是
-// /proc/meminfo，要在真机上确认读得到。
+// Available system memory, checked before a full-image super-resolution starts. Also runs on
+// devices, in the sr group of the device suite, since Android reads /proc/meminfo, which has to be
+// confirmed on a real device.
 
 import 'dart:io';
 
@@ -31,7 +32,7 @@ void main() {
       expect(total, isNull, reason: '别的平台没有实现（用不到）');
       return;
     }
-    // 1 GB – 1 TB，并且不小于此刻的可用内存
+    // 1 GB – 1 TB, and at least the memory available now.
     expect(total, isNotNull);
     expect(total!, greaterThan(1 << 30));
     expect(total, lessThan(1 << 40));
@@ -45,10 +46,10 @@ void main() {
       return;
     }
     expect(bytes, isNotNull);
-    // 64 MB – 1 TB：单位弄错（kB / 页）或者读到别的字段时会落在这个范围之外
+    // 64 MB – 1 TB: a wrong unit (kB, pages) or another field would be outside.
     expect(bytes!, greaterThan(64 << 20));
     expect(bytes, lessThan(1 << 40));
-    // 连读两次差不了多少（不是随机内存里的值）
+    // Two reads in a row are close, so it is not a value from random memory.
     final again = SystemMemory.availableBytes()!;
     expect((again - bytes).abs(), lessThan(2 << 30));
   });

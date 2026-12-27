@@ -1,5 +1,6 @@
-// 导出这一路：开着超分时先说要多久；记住上次的格式和文件夹；有没导出的、选区数据缺失的说一声，带「查看」；
-// 提示到时间自己收起
+// The export flow: it says how long super-resolution will take when that is on, remembers the last
+// format and folder, reports photos that failed or lack their selection data with a button to view
+// them, and closes the message after a while.
 import 'dart:io';
 
 import 'package:e4pix/core/document/document.dart';
@@ -39,7 +40,7 @@ class _Picker extends FilePickerPlatform {
   }
 }
 
-/// 队列里已经有一张导完的，选区数据缺失
+/// A queue with one exported photo whose selection data is missing.
 class _Done extends ExportQueueNotifier {
   @override
   List<ExportJob> build() => const [
@@ -74,14 +75,14 @@ void main() {
     addTearDown(() => ExportNotificationService.debugShow = null);
   });
 
-  /// 打开导出对话框，选 [format]（null：不动），按「导出」
+  /// Opens the export dialog, chooses [format] (null: leaves it) and presses the export button.
   Future<void> export(WidgetTester tester, DevelopHarness h, {String? format}) async {
     await tester.tap(find.byIcon(Icons.ios_share_rounded).first);
     await h.settle();
     if (format != null) await tester.tap(find.text(format));
     await tester.pump();
     await tester.tap(find.widgetWithText(FilledButton, '导出'));
-    // 问文件夹在不在、入队、失败都在真的时钟里
+    // Checking the folder, queuing and failing all happen on the real clock.
     for (var i = 0; i < 10; i++) {
       await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 10)));
       await tester.pump(const Duration(milliseconds: 100));
@@ -104,7 +105,7 @@ void main() {
   });
 
   testWidgets('开着水印：设置和界面的语言一起排进去', (tester) async {
-    // 界面是英文，系统不是
+    // The UI is in English and the system is not.
     tester.platformDispatcher.localeTestValue = const Locale('ja', 'JP');
     addTearDown(tester.platformDispatcher.clearLocaleTestValue);
     final h = await DevelopHarness.pump(tester);
@@ -143,7 +144,7 @@ void main() {
     await h.finish();
   });
 
-  /// 前一条提示（加进了队列）收起之后才轮到它
+  /// It comes only after the previous message (added to the queue) closes.
   Future<void> failed(WidgetTester tester) async {
     for (var i = 0; i < 60 && find.text('1 张照片未能导出').evaluate().isEmpty; i++) {
       await tester.pump(const Duration(milliseconds: 100));
@@ -155,7 +156,7 @@ void main() {
   testWidgets('没有导出的说一声，「查看」打开队列；过一会儿自己收起', (tester) async {
     final h = await DevelopHarness.pump(tester);
     picker.folder = Directory.systemTemp.path;
-    // 照片是坏的
+    // The photo is broken.
     await export(tester, h);
     await failed(tester);
     await tester.tap(find.text('查看'));
@@ -175,7 +176,7 @@ void main() {
   group('导出前说超分要多久', () {
     const plain = EditDocument(source: SourceInfo(6000, 4000));
     final sr = plain.copyWith(output: const OutputParams(srEnabled: true));
-    // 推理三千一百三十万像素
+    // 31.3 million pixels of inference.
     final pixels = SrService.inferredPixels(6000, 4000);
 
     Future<ProviderContainer> open(WidgetTester tester, List<EditDocument?> docs, {double? pace}) async {
@@ -236,7 +237,7 @@ void main() {
       expect(c.read(srPaceProvider), SrService.instance.pace.value);
       await tester.pumpWidget(const SizedBox());
 
-      // 这里没有模型
+      // There is no model here.
       await open(tester, [sr]);
       for (var i = 0; i < 10; i++) {
         await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));

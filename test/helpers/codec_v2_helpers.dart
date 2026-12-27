@@ -1,4 +1,4 @@
-// sidecar v2 测试共用：内存里的编解码（资产全部嵌入）
+// In-memory encoding and decoding of v2 sidecars for the tests, with all assets embedded.
 
 import 'dart:convert';
 import 'dart:typed_data';
@@ -7,10 +7,10 @@ import 'package:e4pix/core/document/document.dart';
 import 'package:e4pix/persistence/asset_store.dart';
 import 'package:e4pix/persistence/codec_v2/codec_v2.dart';
 
-/// 写 v2 文件时固定的 writer（往返测试要逐字节比较）
+/// Fixed writer for v2 files, because the round-trip tests compare bytes.
 final kTestWriter = RawJson(const {'app': 'e4pix-test', 'at': '2026-11-02T00:00:00.000Z'});
 
-/// v2 字节 → 文件模型（资产全部嵌入）
+/// Decodes v2 bytes into the file model, with all assets embedded.
 SidecarV2 decodeV2Bytes(List<int> bytes, {List<String>? unknowns}) {
   final json = jsonDecode(utf8.decode(bytes)) as Map<String, dynamic>;
   return SidecarV2Codec.decode(
@@ -20,6 +20,6 @@ SidecarV2 decodeV2Bytes(List<int> bytes, {List<String>? unknowns}) {
   );
 }
 
-/// 文件模型 → v2 字节（资产全部嵌入）
+/// Encodes the file model into v2 bytes, with all assets embedded.
 Uint8List encodeV2Bytes(SidecarV2 f, {RawJson? writer}) =>
     SidecarV2Codec.toBytes(SidecarV2Codec.encodeEmbedded(f, writer: writer));

@@ -1,5 +1,6 @@
-// 画笔的平滑（StrokeSmoother + StrokeInputSampler）：每个事件一个点，只往后加；笔尖按时间跟着指针走、落后有上限；
-// 压力跟着笔尖；抬起时补到指针那里；不给滤波时每个点就是事件自己的。
+// Brush smoothing (StrokeSmoother with StrokeInputSampler): one point per event, only ever added at
+// the end. The tip follows the pointer over time with a maximum lag, the pressure follows the tip,
+// and the release adds a point at the pointer. Without a filter every point is that of the event.
 
 import 'dart:math' as math;
 import 'dart:typed_data';
@@ -15,7 +16,7 @@ import 'package:e4pix/input/stroke_smoother.dart';
 
 Vec2? _same(Offset d) => Vec2(d.dx, d.dy);
 
-/// x 在 [200, 260) 的显示位置没有原像
+/// Display positions with x in [200, 260) have no preimage.
 Vec2? _gap(Offset d) => d.dx >= 200 && d.dx < 260 ? null : Vec2(d.dx * 2, d.dy * 2);
 
 const _pen = PointerDeviceKind.stylus;
@@ -27,7 +28,7 @@ PointerEvent _event(bool down, Offset at, num ms, {PointerDeviceKind kind = _pen
       : PointerMoveEvent(position: at, kind: kind, timeStamp: t, pressure: pressure, pressureMin: 0, pressureMax: 1);
 }
 
-/// 落下 + 一串移动，每个事件隔 [stepMs]
+/// Pointer down and a series of moves, [stepMs] apart.
 List<PointerEvent> _path(List<Offset> at, {num stepMs = 8, PointerDeviceKind kind = _pen, double pressure = 0.5}) => [
   for (var i = 0; i < at.length; i++) _event(i == 0, at[i], i * stepMs, kind: kind, pressure: pressure),
 ];
@@ -41,7 +42,8 @@ Uint8List _bytes(StrokePoints p) => Uint8List.fromList([
   ...p.dt.buffer.asUint8List(p.dt.offsetInBytes, p.dt.lengthInBytes),
 ]);
 
-/// 随机的一串事件：笔或手指，时间会相同、倒退、隔很久，位置会走进没有原像的地方、会是 NaN
+/// A random series of events from a pen or finger. Times may repeat, go back or leave long gaps,
+/// and positions may have no preimage or be NaN.
 List<PointerEvent> _randomEvents(math.Random rng) {
   final kind = rng.nextInt(3) == 0 ? PointerDeviceKind.touch : _pen;
   var at = Offset(100 + rng.nextDouble() * 200, 100 + rng.nextDouble() * 100);
@@ -59,7 +61,8 @@ List<PointerEvent> _randomEvents(math.Random rng) {
   ];
 }
 
-/// 不平滑时应有的点，按规则另写的一遍；最后按抬起算
+/// The points expected without smoothing, computed independently from the rules and finished like a
+/// release.
 ({Float32List xy, Uint8List pressure, Uint16List dt}) _plain(
   List<PointerEvent> events,
   Vec2? Function(Offset) toC, {
@@ -94,7 +97,7 @@ List<PointerEvent> _randomEvents(math.Random rng) {
 
 void main() {
   group('滤波', () {
-    // 时间（毫秒）、指针、压力
+    // Time in milliseconds, pointer, pressure.
     const events = [
       (0, Offset(100, 100), 0.2),
       (8, Offset(102, 100), 0.3),
@@ -107,7 +110,7 @@ void main() {
       (1148, Offset(130, 120), 0.4),
       (1156, Offset(130.5, 120), 0.9),
     ];
-    // 笔尖 x、y、压力
+    // Tip x, y, pressure.
     const half = [
       (100.0000, 100.0000, 0.2000),
       (100.1039, 100.0000, 0.2052),
@@ -223,7 +226,7 @@ void main() {
       }
     });
 
-    /// 屏幕上的一段弧，带一点抖动
+    /// An arc on screen with a little jitter.
     List<Offset> arc(int n) => [
       for (var i = 0; i < n; i++)
         Offset(300 + 200 * math.cos(i * 0.12) + (i.isEven ? 0.7 : -0.7), 300 + 200 * math.sin(i * 0.12)),
@@ -310,7 +313,7 @@ void main() {
     });
 
     test('没有原像：第一个有原像的事件原样成为第一个点；中间出去一段，两份一起丢，回来接着走', () {
-      // 从没有原像的地方走进来
+      // Comes in from an area without a preimage.
       final s = _sampler(0.5, toC: _gap);
       _path([const Offset(240, 10), const Offset(250, 10)]).forEach(s.add);
       expect(s.isEmpty, isTrue);
@@ -320,7 +323,8 @@ void main() {
       expect(s.points.pressure, [(0.3 * 255).round()]);
       expect(s.points.dt, [0]);
 
-      // 走过去：指针到了没有原像的地方，笔尖还在外面时点照留；笔尖进去之后丢
+      // Passes through: while only the pointer is in the area without a preimage, points are kept.
+      // Once the tip is in it, they are dropped.
       final through = _sampler(0.5, toC: _gap);
       final free = _sampler(0.5);
       final events = _path([for (var i = 0; i < 40; i++) Offset(150 + 5.0 * i, 20)]);
@@ -418,7 +422,7 @@ void main() {
       expect(tap.points.pressure, [255]);
       expect(tap.points.dt, [0]);
 
-      // 落点没有原像：从下一个有原像的事件开始
+      // Pointer down without a preimage: starts at the next event that has one.
       final outside = _sampler(0.5, toC: _gap)
         ..add(_event(true, const Offset(255, 60), 0, pressure: 0.99))
         ..add(_event(false, const Offset(262, 60), 8, pressure: 0.4));

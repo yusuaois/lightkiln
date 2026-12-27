@@ -1,5 +1,7 @@
-// 每一页、每种窗口大小、中英文、三档系统字号都摆一遍：没有东西伸到格子外面（Flutter 报 overflowed）；
-// 开发页、对比、裁剪的主画面不小于定下的线（摆得下、照片却小得没法用，前一条查不出来）
+// Lays out every page in every window size, in Chinese and English, at three system font sizes.
+// Nothing may extend outside its box (Flutter reports "overflowed"). On the develop, compare and
+// crop pages, the photo must also keep a minimum size: a layout can fit and still leave it too
+// small to use.
 import 'dart:async';
 
 import 'package:easy_localization/easy_localization.dart' hide TextDirection;
@@ -61,14 +63,14 @@ const _sizes = [
 const _windows = [_desktop, Size(1920, 1080), _smallWindow];
 const _scales = [1.0, 1.3, 2.0];
 
-/// 主画面的短边至少这么多
+/// Smallest short side of the main picture.
 const _leastSide = 120.0;
 
 NodeId _id(String s) => NodeId(s);
 
 typedef _Setup = void Function(ProviderContainer c);
 
-/// 一页摆在真的开发页里，或者 [home] 那一页里
+/// Lays out one page inside the real develop screen, or inside the page [home].
 class _Bench {
   _Bench(this.t, this.c);
   final WidgetTester t;
@@ -77,7 +79,7 @@ class _Bench {
   final found = <String>{};
   String where = '';
 
-  /// 摆出开发页，跑 [body]，然后看有没有超出的
+  /// Lays out the develop screen, runs [body], and then checks whether anything overflowed.
   static Future<void> run(WidgetTester t, String lang, Future<void> Function(_Bench b) body) async {
     if (!await loadPlainFonts(t)) return;
     PackageInfo.setMockInitialValues(
@@ -92,7 +94,7 @@ class _Bench {
     addTearDown(() => t.binding.defaultBinaryMessenger.setMockMethodCallHandler(storage, null));
     loadTranslations(lang);
     final h = await DevelopHarness.pump(t);
-    // 超分辨率的速度当作量过了
+    // Treat the super-resolution speed as measured.
     h.c.read(srPaceProvider.notifier).set(100);
     final b = _Bench(t, h.c).._fill();
     final report = FlutterError.onError;
@@ -137,7 +139,7 @@ class _Bench {
     ];
   }
 
-  /// 文档和各种工具回到没动过的样子
+  /// Resets the document and all tools to their untouched state.
   void clear() {
     c.read(strokeSelectionProvider.notifier).close();
     c.read(selectedLocalIdProvider.notifier).set(null);
@@ -168,7 +170,7 @@ class _Bench {
       container: c,
       child: MaterialApp(
         key: UniqueKey(),
-        // 每次新的一个：接着用旧的，上一次弹出的还在里面
+        // A new one each time. With the old one, whatever was open last time would still be there.
         navigatorKey: nav = GlobalKey(),
         theme: plainFontTheme(),
         builder: (_, child) => plainFontText(child!),
@@ -177,9 +179,11 @@ class _Bench {
     ),
   );
 
-  /// 同一页的每种大小、每档字号。[act] 在摆好之后做（点开菜单、弹出对话框），这时每一种都重新摆；
-  /// 不用做什么的，摆好之后只改窗口和字号。[keyboard] 时手机上再开着键盘来一遍。[picture]：这一页的主画面，
-  /// 和它至少占窗口面积的几成（短边另外不小于 [_leastSide]）
+  /// One page in every size and at every font scale. [act] runs after the layout (opens a menu or a
+  /// dialog), and each combination is then laid out from scratch. Without it, only the window and
+  /// the font size change after the first layout. With [keyboard], phones are repeated with the
+  /// keyboard open. [picture] is the main picture of the page and the smallest share of the window
+  /// area it may take; its short side must be at least [_leastSide].
   Future<void> page(
     String name,
     Widget home, {
@@ -189,7 +193,7 @@ class _Bench {
     bool keyboard = false,
     (Finder, double)? picture,
   }) async {
-    // 手机、平板用触屏的尺寸，窗口用鼠标的
+    // Phones and tablets use the touch sizes, windows the mouse sizes.
     for (final (platform, group) in [
       (
         TargetPlatform.android,
@@ -253,7 +257,7 @@ final _brush = BrushComponent(
   ],
 );
 
-/// 选中一个局部调整，它的组件是 [parts]，选中最后一个
+/// Selects a local adjustment with the components [parts] and selects the last of them.
 _Setup _local(List<MaskComponent> parts, {BrushMode mode = BrushMode.paint, bool autoMask = false}) => (c) {
   c
       .read(documentProvider.notifier)
@@ -280,7 +284,7 @@ _Setup _watermark(WatermarkConfig w) =>
 
 void _fromHistory(ProviderContainer c) => c.read(historyPanelProvider.notifier).selectBrushSource(0);
 
-/// 编辑面板的每一页，几种会多出控件的状态
+/// Every page of the edit panel, and some states that show additional controls.
 final _panels = <(String, DevelopTool, _Setup)>[
   ('光照', DevelopTool.light, _global(const AdjustmentParams(exposure: -1.25, contrast: 100, highlights: -100))),
   ('色彩', DevelopTool.color, _global(const AdjustmentParams(temperature: 12000, tint: -100, vibrance: 100))),
@@ -394,7 +398,8 @@ final _suggestion = AIColorSuggestion(
 
 void main() {
   for (final lang in ['zh-CN', 'en-US']) {
-    // 面板的宽度和窗口无关：下方的面板在最窄的手机上最挤，侧边的只有一种宽度
+    // The width of the panel does not depend on the window. The one at the bottom is tightest on
+    // the narrowest phone, and the one at the side has a single width.
     testWidgets(
       '$lang：编辑面板',
       (t) => _Bench.run(t, lang, (b) async {
@@ -432,7 +437,7 @@ void main() {
           if (f.evaluate().isNotEmpty) await t.tap(f.first, warnIfMissed: false);
         }
 
-        // 主画面的线是现在量出来的最小值往下一点：预览区最小 376×124（400×520 的窗口），占 22%
+        // The shares are a little below the smallest ones at present.
         await b.page('开发页', develop, picture: (find.byType(PreviewArea), 0.2));
         c.read(compareViewModeProvider.notifier).toggleSplit();
         await b.page('对比', develop, picture: (find.byType(PreviewArea), 0.2));
@@ -465,7 +470,7 @@ void main() {
         c.read(exportSelectionNotifierProvider.notifier).toggleMode();
 
         c.read(cropEditModeProvider.notifier).set(true);
-        // 裁剪时量的是照片自己（3:2 的横片）：最小 185×123（400×520、字号 2 倍），占 10.9%
+        // While cropping, the photo itself is measured, which is 3:2 landscape.
         await b.page('裁剪', develop, picture: (find.byType(CropOverlay), 0.1));
         c.read(cropEditModeProvider.notifier).set(false);
 

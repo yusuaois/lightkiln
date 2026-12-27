@@ -1,7 +1,10 @@
-// 规范层不是金字塔的一层时的缩放（core/scale_level.frag）：
-// ① 与 Dart 侧逐像素的参考最多差 1 级；同样大小时原样；纯色不变；
-// ② 画一块区域、输入只给要读的那一块 ≡ 整层在那里的像素（逐位），贴边的块也一样；
-// ③ 先减半到第几层：不小于要的尺寸的最粗一层。
+// Scaling for a canonical layer that is not a pyramid level (core/scale_level.frag):
+// - At most 1 level from a Dart reference for every pixel, unchanged at the same size, solid colors
+//   do not change.
+// - Drawing a region from only the input it reads matches those pixels of the whole layer bit for
+//   bit, also at the edges.
+// - Number of halvings first: down to the coarsest level that is not smaller than the requested
+//   size.
 import 'dart:async';
 import 'dart:math' as math;
 import 'dart:typed_data';
@@ -35,7 +38,7 @@ Uint8List _crop(Uint8List rgba, int w, TileRect r) => Uint8List.fromList([
   for (var y = r.top; y < r.bottom; y++) ...rgba.sublist((y * w + r.left) * 4, (y * w + r.right) * 4),
 ]);
 
-/// 输出像素的中心在输入里落在哪里，四个邻居按距离加权
+/// Weights the four neighbors of the position of each output pixel center in the input by distance.
 Uint8List _reference(Uint8List src, int w, int h, int tw, int th) {
   final out = Uint8List(tw * th * 4);
   int at(int x, int y, int c) => src[(y.clamp(0, h - 1) * w + x.clamp(0, w - 1)) * 4 + c];

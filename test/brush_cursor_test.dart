@@ -1,7 +1,11 @@
-// 画笔光标的笔尖（7d）：透视、镜头校正下光标画的是笔尖在显示坐标里的真实形状。判据：光标的外框与在这一处点一下
-// 实际画出来的那个点（提交进文档的一笔，蒙版的冷渲染，输出 LOD 0）的外包，四条边各相差 ≤ 1 个输出像素。经过真实的
-// 局部调整 overlay：C 里的半径按笔的设置、缩放和光标处的局部尺度算，与提交的那一笔是同一个算法。另外核对：同一处
-// 按原来的画法（显示坐标里半径不变的圆）差得出 1 px 以上（这几种几何下形状确实不是圆）；定义域外不画光标。
+// The brush tip under perspective and lens correction: the cursor shows the real shape of the tip
+// in display coordinates. Its outline must match the bounding box of the dot that a tap leaves
+// there (committed to the document, cold render of the mask, output LOD 0) within one output pixel
+// on every side. The real local adjustment overlay is used, so the radius in C comes from the brush
+// settings, the zoom and the local scale at the pointer, as for the committed stroke.
+//
+// A plain circle of constant display radius would be off by more than one pixel, which shows that
+// these geometries do distort the tip. The cursor is not drawn outside the domain.
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
@@ -94,7 +98,8 @@ void main() {
               .painter!
           as LocalMaskOverlayPainter;
 
-  /// [d] 里这个局部调整的蒙版（输出 LOD 0）上覆盖率不为 0 的像素的外包（输出像素；像素 (i, j) 占 [i, i+1)）
+  /// Bounding box, in output pixels, of the pixels where the mask of the local adjustment in [d] is
+  /// not 0 at output LOD 0. Pixel (i, j) covers [i, i+1).
   Future<Rect?> dotBounds(WidgetTester tester, EditDocument d) async => (await tester.runAsync<Rect?>(() async {
     final shaders = await loadShaderRegistry();
     final rec = ui.PictureRecorder();
@@ -153,7 +158,7 @@ void main() {
       await mouse.addPointer(location: const Offset(10, 10));
       addTearDown(mouse.removePointer);
 
-      // 靠近一角（几何把那里压扁 / 拉长得最多）、一处靠中间
+      // Near two corners, where the geometry distorts most, and near the center.
       for (final at in const [Offset(70, 60), Offset(330, 230), Offset(200, 150)]) {
         await mouse.moveTo(at + const Offset(1, 0));
         await mouse.moveTo(at);
@@ -168,10 +173,11 @@ void main() {
         }
 
         final cursor = toOut(tip!.bounds);
-        // 原来的画法：显示坐标里以光标为圆心、半径 paintRadius 的圆
+        // For comparison: a circle of radius paintRadius around the pointer, in display
+        // coordinates.
         final circle = toOut(Rect.fromCircle(center: at, radius: painter.paintRadius));
 
-        // 在这里点一下：提交进文档的那一笔就是这个点
+        // A tap here commits a stroke that is one dot.
         final before = c.read(documentProvider).doc!;
         await mouse.down(at);
         await tester.pump();
@@ -198,7 +204,7 @@ void main() {
           expect(old, greaterThan(1.0), reason: '${e.key} $at：这里的形状应当不是圆（原来的圆只差 $old px）');
         }
       }
-      // 提交之后的去抖（存 sidecar 等）走完
+      // Let the debounced work after the commit finish, such as saving the sidecar.
       await tester.pump(const Duration(seconds: 1));
     });
   }

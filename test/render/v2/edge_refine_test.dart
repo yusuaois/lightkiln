@@ -1,16 +1,25 @@
-// 边缘感知（`EdgeRefine`，三个 pass 的 GPU 导向滤波）。设备套件的 mask 组。
+// Edge refinement (`EdgeRefine`, a GPU guided filter in three passes), in the mask group of the
+// device suite.
 //
-// 「pass」一组每一步单独对 Dart 里的参照（`test/helpers/edge_refine_reference.dart`）：2304FPN6DC 的 GPU 编译器会把
-// 一种窗口循环算错、不报错，同一台设备上两次渲染互相比查不出来。
-//   ① 系数：对按 double 算的码，差在取整边界附近的 1–2 个码以内；
-//   ② 系数的平均：与对**读回的**系数按整数求的平均逐格相同；
-//   ③ 应用：对「读回的平均系数」在 Dart 里算的值，离取整之前不超过 0.5 + [_slack] 级；
-//   ④ tile ≡ 整层、分块 ≡ 不分块，逐位；⑤ 同一条阶跃边在 L0 / L1 / L2 的最大差；⑥ 对 float64 的端到端参照；
-//   ⑦ 窗口里覆盖率处处为 0 / 1 时输出恰好是 0 / 255；⑧ 覆盖率的层比规范层大（层外的像素）。
-// 「文档」一组走产品路径（渲染图里的 `EdgeRefine` 节点，用 `DocGraphBuilder.debugEdgeRefine` 打开）：⑨ tile ≡ 整图、
-// ⑩ 带缓存 ≡ 冷渲染、⑪ 导出 ≡ 预览，⑫ 强度为 0 / 覆盖率为空，⑬ 导向图是修饰之后的图，⑭ 改参数不重新光栅化覆盖率，
-// ⑮ 碰到带精修的组件的一笔不开实时会话。
-// 每条打印一行 `EDGE|{json}`。
+// The pass group compares every step with the Dart reference in
+// `test/helpers/edge_refine_reference.dart`, because some mobile GPU compilers silently miscompile
+// a kind of window loop, which two renders on the same device cannot show.
+// - Coefficients: within 1–2 codes of the codes computed with double, at rounding boundaries.
+// - Mean of the coefficients: equal in every cell to the integer mean of the coefficients **read
+//   back**.
+// - Apply: at most 0.5 + [_slack] levels from the unrounded value computed in Dart from the mean
+//   coefficients read back.
+// - Tiles match the whole layer and blocks match no blocks, bit for bit; the largest difference of
+//   a step edge across L0 / L1 / L2; end to end against float64; exactly 0 / 255 where the coverage
+//   is 0 / 1 in the whole window; coverage layers larger than the canonical layer.
+//
+// The document group takes the product path, the `EdgeRefine` node enabled by
+// `DocGraphBuilder.debugEdgeRefine`: tiles match the whole image, cached matches cold, export
+// matches preview, strength 0 and empty coverage, the guide is the retouched image, changing
+// parameters does not rasterize coverage again, and a stroke that touches a refined component opens
+// no live session.
+//
+// Each test prints a line `EDGE|{json}`.
 
 import 'dart:async';
 import 'dart:convert';
@@ -39,7 +48,8 @@ import '../../helpers/edge_refine_reference.dart';
 import '../../helpers/live_strokes.dart';
 import '../../helpers/render_helpers.dart';
 
-/// ③ 的输出离取整之前的参照值最多可以比 0.5 级多出多少（float32 让边界附近的值取到另一边）
+/// How far beyond 0.5 levels the output of the apply step may be from the unrounded reference, as
+/// float32 can round values near a boundary the other way.
 const double _slack = 0.05;
 
 Future<ui.Image> _toImage(Uint8List rgba, int w, int h) {
@@ -62,7 +72,7 @@ double _r(double v, [int digits = 3]) => double.parse(v.toStringAsFixed(digits))
 
 const _disks = [(250.0, 200.0, 70.0, 0.5), (120.0, 90.0, 40.0, 0.2), (400.0, 372.0, 30.0, 0.6), (30.0, 20.0, 45.0, 0.8)];
 
-/// 一次精修留下的三步的字节
+/// Bytes of the three steps of one refinement.
 final class _Taps {
   final plans = <String, EdgeRefinePlan>{};
   final images = <String, ui.Image>{};
@@ -87,7 +97,8 @@ void main() {
   late ShaderRegistry shaders;
   setUpAll(() async => shaders = await loadShaderRegistry());
 
-  /// 层 [w]×[h] 的 [out] 上精修后的 alpha（[guide] / [cov] 是整层 / [covRect]；[crop]：输入只给要读的那一块）
+  /// Alpha after refining [out] of the [w]×[h] layer. [guide] and [cov] cover the whole layer /
+  /// [covRect]. With [crop] the input has only the part that is read.
   Future<Uint8List> refine({
     required ui.Image guide,
     required ui.Image cov,
@@ -153,7 +164,7 @@ void main() {
           final taps = _Taps();
           final out = await refine(guide: guide, cov: cov, w: w, h: h, out: whole, grid: grid, params: params, taps: taps);
 
-          // ① 系数
+          // Coefficients.
           final plan = taps.plans['coeff']!;
           expect(plan.coeff, TileRect(0, 0, ref.gw, ref.gh));
           final got = RefineCodes.unpack(plan.coeff, taps.bytes['coeff']!);
@@ -165,7 +176,7 @@ void main() {
             maxD = math.max(maxD, d);
           }
 
-          // ② 平均：对读回的系数按整数算
+          // Mean, computed with integers from the coefficients read back.
           final gotMean = RefineCodes.unpack(plan.mean, taps.bytes['mean']!);
           final wantMean = ref.meanCodes(plan.mean, got);
           var badMean = 0;
@@ -173,7 +184,7 @@ void main() {
             if (gotMean.a[i] != wantMean.a[i] || gotMean.b[i] != wantMean.b[i]) badMean++;
           }
 
-          // ③ 应用：对读回的平均系数
+          // Apply, from the mean coefficients read back.
           final wantOut = ref.apply(whole, gotMean);
           var maxDev = 0.0, differs = 0;
           for (var i = 0; i < out.length; i++) {
@@ -216,7 +227,7 @@ void main() {
             }
           }
         }
-        // 不对齐格的矩形
+        // A rectangle that is not aligned to the grid.
         const odd = TileRect(37, 51, 203, 190);
         final oddPx = await refine(guide: guide, cov: cov, w: w, h: h, out: odd, grid: grid, params: params, crop: true);
         var badOdd = 0;
@@ -252,7 +263,7 @@ void main() {
           g0[i + 3] = 255;
         }
       }
-      // 一个跨着边的圆、一个贴着底边的、一个贴着右边的
+      // A disk across the edge, one at the bottom and one at the right.
       const d = [(270.0, 180.0, 70.0, 0.5), (250.0, 370.0, 50.0, 0.4), (500.0, 120.0, 40.0, 0.4)];
       final params = EdgeRefineParams.of(const EdgeRefine(tolerance: 0.15, edgeStrength: 1));
       final results = <int, Uint8List>{};
@@ -306,7 +317,8 @@ void main() {
         _say({'test': 'lod', 'level': m, 'cellPx': edgeRefineGridFor(m).cell, 'maxDiff': _r(maxD / 255, 4), 'nearBottomRight': _r(edgeMax / 255, 4)});
         expect(maxD / 255, lessThan(0.1), reason: '第 $m 层对 L0');
       }
-      // 边的暗的一侧（圆里、离边 6–20 px）覆盖率比原来低
+      // On the dark side of the edge (inside the disk, 6–20 px from the edge) the coverage is lower
+      // than before.
       final cov0 = refineSoftDisks(const TileRect(0, 0, lw0, lh0), d);
       var before = 0.0, after = 0.0, n = 0;
       for (var y = 150; y < 210; y++) {
@@ -343,7 +355,7 @@ void main() {
 
     test('⑦ 窗口里覆盖率处处为 0 的地方输出恰好是 0，处处为 1 的地方恰好是 255', () async {
       final gBytes = refinePhotoLike(w, h, 3, noise: 6);
-      // 左边一大块实心的 1，右边空着；中间一条硬边
+      // A large solid area of 1 on the left, nothing on the right, a hard edge between them.
       final cBytes = Uint8List(w * h * 4);
       for (var y = 0; y < h; y++) {
         for (var x = 0; x < 200; x++) {
@@ -357,7 +369,7 @@ void main() {
           final grid = EdgeRefineGrid(f, kEdgeRefineRadius);
           final params = EdgeRefineParams.of(EdgeRefine(tolerance: tol, edgeStrength: 1));
           final px = await refine(guide: guide, cov: cov, w: w, h: h, out: whole, grid: grid, params: params);
-          // 离那条边 6 个格以外：窗口里全是 1 / 全是 0
+          // More than 6 cells from the edge, the window is all 1 or all 0.
           final reach = 6 * f;
           var notOne = 0, notZero = 0, changed = 0;
           for (var y = 0; y < h; y++) {
@@ -431,7 +443,8 @@ void main() {
     setUp(() {
       TileLayer.debugTileEdge = 128;
       TileLayer.debugSingleTileMaxEdge = 64;
-      // ⑨–⑮ 测打开之后的那一面（产品里关着）；每条用例的执行器和缓存都是新的
+      // Edge refinement is off in the app; these tests turn it on. Each test has its own executor
+      // and cache.
       DocGraphBuilder.debugEdgeRefine = true;
     });
     tearDown(() {
@@ -593,7 +606,7 @@ void main() {
           }
         }
       }
-      // 整图（适应窗口的基层那条路）同样
+      // Same for the whole image, the path of the base in the fit view.
       for (final (step, d) in steps) {
         final (warm, _) = await whole(d, DocPurpose.viewport, 1, ex: ex);
         final (cold, _) = await whole(d, DocPurpose.viewport, 1);
@@ -647,7 +660,8 @@ void main() {
     }, timeout: const Timeout(Duration(minutes: 20)));
 
     test('⑬ 导向图是修饰之后的图：一笔仿制只让它外 5 格以内的精修结果变，别处的组件覆盖率不重算', () async {
-      // 仿制的一笔压在画笔的边上；另一笔在左下角：它所在的 tile 外扩支撑范围之后没有笔画，读得到它的 tile 也没有
+      // One clone stroke lies across the edge of the brush. The other is at the bottom left: its
+      // tile, grown by the support, has no brush strokes, and neither has any tile that reads it.
       final near = docOf([brush()], retouch: cloneOnBrush);
       final far = docOf(
         [brush()],
@@ -657,7 +671,8 @@ void main() {
       final (m0, w) = await whole(base, DocPurpose.maskView, 0);
       final (m1, _) = await whole(near, DocPurpose.maskView, 0);
       final (m2, _) = await whole(far, DocPurpose.maskView, 0);
-      // 仿制写的范围：笔画的外包外扩半径和抗锯齿边；再加精修的支撑范围（L0 上至多 5.5 个格）
+      // Range written by the clone: bounds of the stroke grown by its radius and the antialiased
+      // edge, plus the support of the refinement (at most 5.5 cells at L0).
       const reach = 20 + 2 + 44;
       final box = TileRect((cx + 60).floor() - reach, (cy - 60).floor() - reach, (cx + 110).ceil() + reach, (cy - 30).ceil() + reach);
       var inside = 0, outside = 0;
@@ -675,7 +690,8 @@ void main() {
       expect(outside, 0, reason: '修饰改到的地方外 5 格以外不该变');
       expect(m2, m0, reason: '离画笔很远的一笔仿制不该改变蒙版');
 
-      // 带缓存：加那一笔仿制之后，只有导向图那一块碰到它的 tile 重新精修
+      // With the cache, adding that clone stroke refines only the tiles again whose guide it
+      // touches.
       final ex = DocRenderExecutor(shaders, cache: TileCache());
       await tiles(ex, base, DocPurpose.viewport, 0);
       final layer = DocRenderExecutor.outputLayer(base, DocPurpose.viewport, 0);
@@ -733,7 +749,8 @@ void main() {
       }
       expect(DocRenderExecutor.debugLiveSessions, 0);
 
-      // 强度为 0 的精修不进渲染图：照常开会话；没有带精修的组件时修饰笔画照常
+      // A refinement with strength 0 stays out of the graph, so a session opens as usual. So does
+      // one for a retouch stroke without refined components.
       final zero = docOf([brush(refine: const EdgeRefine(tolerance: 0.15, edgeStrength: 0)), plain], retouch: cloneOnBrush);
       expect(DocRenderExecutor.liveUnsupported(zero, intoRefined), isNull);
       expect(DocRenderExecutor.liveUnsupported(zero, clone), isNull);

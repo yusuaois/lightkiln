@@ -1,4 +1,5 @@
-// 横的、竖的布局里上面那一栏的对比按钮：长按看原图，不管怎么结束都回到按之前
+// The compare button of the bar above the picture in the horizontal and vertical layouts. A long
+// press shows the original, and however it ends, the state from before the press comes back.
 import 'package:e4pix/state/providers.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -22,7 +23,8 @@ void main() {
     return press;
   }
 
-  /// 收回之后按钮还能用：点一下开左右对比，再点一下关
+  /// The button still works afterwards: a tap opens the side-by-side comparison, and another closes
+  /// it.
   Future<void> stillWorks(WidgetTester tester, DevelopHarness h) async {
     await tester.tap(find.byIcon(Icons.compare));
     await h.settle();

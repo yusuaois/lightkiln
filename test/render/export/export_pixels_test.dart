@@ -1,4 +1,5 @@
-// 导出的 CPU 缓冲（堆外）：按矩形读写、越界报错、释放、另一个 isolate 按地址读
+// The off-heap CPU buffer of an export: reading and writing rectangles, range errors, release,
+// access by address from another isolate.
 import 'dart:isolate';
 import 'dart:typed_data';
 
@@ -66,7 +67,7 @@ void main() {
         s += v;
       }
       b[0] = 77;
-      view.dispose(); // view 不释放内存
+      view.dispose(); // a view does not free the memory
       return s;
     });
     var expected = 0;

@@ -1,4 +1,5 @@
-// 左下角的缩放读数：放大之后才有，点它回到适应窗口，连点两下不出别的事
+// The zoom readout at the bottom left: appears only when zoomed in, a tap on it returns to fit, and
+// a double tap does nothing else.
 import 'package:e4pix/core/document/document.dart';
 import 'package:e4pix/state/providers.dart';
 import 'package:e4pix/widgets/preview/zoom_readout.dart';
@@ -21,7 +22,7 @@ void main() {
     await tester.pump();
   }
 
-  /// 开发页，局部画笔在手，按 1:1 看
+  /// The develop screen at 1:1 with the local brush in hand.
   Future<DevelopHarness> withBrush(WidgetTester tester) async {
     final h = await DevelopHarness.pump(tester);
     h.c.read(developToolProvider.notifier).set(DevelopTool.local);
@@ -53,7 +54,8 @@ void main() {
     expect(find.text('100%'), findsOneWidget);
     await ctrl(tester, plus);
     expect(find.text('150%'), findsOneWidget);
-    // 看得见的一块离左边、下边 8；触控区高 48，贴着角
+    // The visible part is 8 from the left and the bottom. The tap area is 48 high and touches the
+    // corner.
     final block = tester.getRect(find.ancestor(of: icon, matching: find.byType(DecoratedBox)).first);
     expect(block.left - h.rect.left, closeTo(8, 1e-6));
     expect(h.rect.bottom - block.bottom, closeTo(8, 1e-6));
@@ -140,7 +142,7 @@ void main() {
     await tester.tapAt(tester.getCenter(icon));
     await tester.pump();
     expect(h.transform, m, reason: '笔刚动过');
-    // 手掌先压着，笔再来
+    // The palm is down first, and then the pen comes.
     await tester.pump(const Duration(milliseconds: 400));
     final palm = await tester.startGesture(tester.getCenter(icon), pointer: 91);
     await pen.moveBy(const Offset(4, 0));

@@ -1,4 +1,5 @@
-// 反馈问题那一页：看到的、复制的、填进 GitHub 的、存下来的是同一份；写到一半的不丢
+// The page to report a problem: what is seen, copied, filled in on GitHub and saved is the same
+// text, and an unfinished report is not lost.
 import 'dart:convert';
 import 'dart:io';
 
@@ -25,7 +26,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../helpers/translations.dart';
 
 class _Picker extends FilePickerPlatform {
-  /// 用户选的位置；null 是取消
+  /// The location chosen by the user, or null for cancel.
   String? answer;
   Object? error;
   final saved = <(String, String)>[];
@@ -64,7 +65,8 @@ void main() {
   late Directory dir;
   late _Picker picker;
 
-  /// 交给浏览器（和文件夹窗口）的地址；[browser] 决定打不打得开
+  /// The addresses passed to the browser (and to the folder window). [browser] decides whether they
+  /// open.
   late List<String> opened;
   late bool Function() browser;
   String? clipboard;
@@ -118,7 +120,7 @@ void main() {
     addTearDown(container.dispose);
   });
 
-  /// 真的读写文件、另一个 isolate 都要真的时间
+  /// Real file access and another isolate need real time.
   Future<void> settle(WidgetTester tester) async {
     for (var i = 0; i < 12; i++) {
       await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
@@ -313,7 +315,7 @@ void main() {
       expect(file.readAsStringSync(), seen);
     }
     expect(find.textContaining('已保存：${downloads.path}'), findsOneWidget);
-    // 打开那个文件夹
+    // Opens that folder.
     expect(opened, everyElement(Uri.directory(downloads.path).toString()));
     expect(opened, hasLength(2));
   }, variant: linux);

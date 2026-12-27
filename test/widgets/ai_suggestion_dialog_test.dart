@@ -1,4 +1,5 @@
-// AI 建议的对话框：窄的手机上三个按钮在同一行；「重新生成」是图标，名字还在
+// The AI suggestion dialog: on a narrow phone all three buttons are on one line, and "Regenerate"
+// is an icon that keeps its name.
 import 'dart:async';
 
 import 'package:e4pix/core/models/adjustment_params.dart';
@@ -17,7 +18,8 @@ void main() {
     ('en-US', 'Regenerate', 'Apply', 'Request Suggestion'),
   ]) {
     testWidgets('$lang：三个按钮一行放得下，点图标回到填写要求', (tester) async {
-      // Roboto 里没有汉字；测试字体的字都是方的，正好和汉字一样宽
+      // Roboto has no Chinese characters. All glyphs of the test font are square, which matches
+      // their width.
       if (lang == 'en-US' && !await loadRoboto(tester)) return;
       final semantics = tester.ensureSemantics();
       loadTranslations(lang);

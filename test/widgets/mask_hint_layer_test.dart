@@ -1,6 +1,10 @@
-// 蒙版提示的拼法（MaskHintPainter）：细的 tile 先画，粗的 tile、整图裁掉画过的地方，每个像素只由一张图画。造覆盖率全 1 的
-// 提示 tile（两个 LOD，互相重叠）和一张整图，按 InteractiveViewer 那样带小数的缩放、平移和 dpr 2.75 画出来：图的范围里每个
-// 像素的不透明度都等于只画一层的值（叠两次会加深，漏画是缝），分界两侧的列相同。
+// How the mask hint is composed (MaskHintPainter). Finer tiles are drawn first, and coarser tiles
+// and the whole image leave out what is drawn already, so that one image alone draws each pixel.
+// The test makes hint tiles with a coverage of 1 everywhere, in two overlapping LODs, and a whole
+// image, and draws them with a fractional zoom, pan and a DPR of 2.75 as InteractiveViewer does.
+// The opacity of every pixel inside the image must equal that of a single layer (drawing twice
+// darkens it, and a missing pixel is a seam), and the columns on both sides of a boundary are
+// equal.
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
@@ -21,7 +25,8 @@ void main() {
     const display = Size(500, 340);
     final images = <ui.Image>[];
     final tiles = <TileId, ui.Image>{};
-    // LOD 0 的两块（左上角），LOD 1 的四块（盖住左半边，与 LOD 0 的重叠）
+    // Three blocks of LOD 0 at the top left, and LOD 1 tiles that cover the left half and overlap
+    // them.
     for (final (lod, ids) in [
       (0, [(0, 0), (1, 0), (2, 0)]),
       (1, [(0, 0), (1, 0), (0, 1), (1, 1)]),
@@ -52,7 +57,7 @@ void main() {
     for (final i in images) {
       i.dispose();
     }
-    // 图在屏幕上的范围（物理像素），去掉边上半个像素
+    // The area of the image on screen in physical pixels, without the half pixel at the edge.
     final x0 = (pan.dx * dpr).ceil().clamp(0, w), y0 = (pan.dy * dpr).ceil().clamp(0, h);
     final x1 = ((pan.dx + display.width * zoom) * dpr).floor().clamp(0, w);
     final y1 = ((pan.dy + display.height * zoom) * dpr).floor().clamp(0, h);

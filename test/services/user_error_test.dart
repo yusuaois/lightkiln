@@ -1,5 +1,6 @@
-// 给用户看的错误说明：认识的错误类型给翻译键和参数，翻译键在 en-US / zh-CN 里都存在、参数位个数相符；
-// 不认识的错误原样显示。
+// Error messages for the user. Known error types give a translation key with arguments; every key
+// exists in en-US and zh-CN with a matching number of placeholders. Unknown errors are shown as
+// they are.
 
 import 'dart:convert';
 import 'dart:io';
@@ -17,7 +18,7 @@ import 'package:e4pix/services/sr/sr_service.dart';
 Map<String, Object?> _translations(String locale) =>
     jsonDecode(File('assets/translations/$locale.json').readAsStringSync()) as Map<String, Object?>;
 
-/// 翻译键在两种语言里都有，`{}` 的个数等于 [args]
+/// Both languages have the translation key, with [args] placeholders `{}`.
 void expectTranslated(String key, int args) {
   for (final locale in ['en-US', 'zh-CN']) {
     final text = _translations(locale)[key];
@@ -32,26 +33,27 @@ void main() {
     final e = SrInsufficientMemoryException(requiredBytes: 3 * gb, availableBytes: 4 * gb + gb ~/ 2, reserveBytes: 2 * gb);
     expect(userErrorMessage(e), const DisplayName.key(kSuperResNotEnoughMemoryKey, ['5.0', '4.5']));
     expectTranslated(kSuperResNotEnoughMemoryKey, 2);
-    // 没有加载翻译时 tr 返回键本身：只确认走的是翻译，不是 toString
+    // Without loaded translations tr returns the key, so only check that it is translated and not
+    // toString.
     expect(userErrorText(e), isNot(contains('Super resolution failed')));
   });
 
   test('不支持的压缩格式：说明是「文件名 + 不支持此压缩格式 + 格式的名字」，不是笼统的解码失败', () {
     final e = RawUnsupportedCompressionException('JPEG XL mosaic DNG');
     const args = ['DSC_0001.DNG', 'JPEG XL mosaic DNG'];
-    // 两种路径分隔符都只留文件名
+    // Only the file name remains, for both path separators.
     expect(userErrorMessage(e, path: '/sdcard/Download/DSC_0001.DNG'), const DisplayName.key(kRawUnsupportedCompressionKey, args));
     expect(
       userErrorMessage(e, path: r'C:\Users\someone\Pictures\DSC_0001.DNG'),
       const DisplayName.key(kRawUnsupportedCompressionKey, args),
     );
     expectTranslated(kRawUnsupportedCompressionKey, 2);
-    // 按 easy_localization 的规则（依次替换 {}）代入之后的文字
+    // The text after filling in the arguments as easy_localization does, replacing each {} in turn.
     String filled(String locale) =>
         args.fold(_translations(locale)[kRawUnsupportedCompressionKey]! as String, (t, a) => t.replaceFirst('{}', a));
     expect(filled('zh-CN'), 'DSC_0001.DNG：不支持此压缩格式（JPEG XL mosaic DNG）');
     expect(filled('en-US'), 'DSC_0001.DNG: unsupported compression format (JPEG XL mosaic DNG)');
-    // 不知道是哪个文件时不拼半句话，原样显示异常自己的说明
+    // Without a file name, show the exception's own message instead of half a sentence.
     expect(userErrorMessage(e), const DisplayName.literal('Unsupported RAW compression: JPEG XL mosaic DNG'));
   });
 
@@ -90,7 +92,7 @@ void main() {
   });
 
   test('合成的结果写不进去：有这一句，参数是文件夹', () {
-    // 没有加载翻译时 tr 返回键本身
+    // Without loaded translations tr returns the key.
     expect(mergeErrorText(const FileSystemException('denied', '/a/b/x.dng')), kMergeFolderUnwritableKey);
     expectTranslated(kMergeFolderUnwritableKey, 1);
   });

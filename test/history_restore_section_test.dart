@@ -1,9 +1,16 @@
-// 恢复历史画面的工具页和效果区（局部调整页共用）：
-//   ① 工具页：说明、没有源的提醒、源那一行、列表（点一项选中，再点取消）、效果区只在选中时有、「新建」；
-//   ② 效果区：候选（引用着的、能用的快照 + 现在的源；重名带时间）、换一个（一次编辑，源连同引用的快照一起写进文档）；
-//   ③ 快照缺失、读不懂：提醒、删除；没有候选时下拉框不可用；只读的文档只显示；
-//   ④ 名字：默认名用快照的名字，缺失时用工具名，用户起的名字原样显示；列表里缺失的那一项的图标是提醒。
-// 文字用真的翻译文件。
+// The history restore page and its effect controls, which the Local Adjustments page shares.
+//
+// - Page: explanation, hint without a source, source row, list (tap to select, tap again to
+//   deselect), effect controls only with a selection, "New".
+// - Effect controls: the choices are the usable snapshots in use plus the current source, with a
+//   time when names repeat. Choosing another is one edit, which writes a source into the document
+//   together with the snapshots it references.
+// - A missing or unreadable snapshot shows a warning and Delete. Without choices the dropdown is
+//   disabled. A read-only document only displays.
+// - Names: the snapshot's name by default, the tool's name when it is missing, a name given by the
+//   user as is. A list row with a missing snapshot has a warning icon.
+//
+// Texts come from the real translation files.
 import 'dart:convert';
 import 'dart:io';
 
@@ -113,7 +120,7 @@ void main() {
     await tester.pump();
   }
 
-  /// 不带引用的新的一条历史，设成源
+  /// Adds a history entry without references and makes it the source.
   Future<HistoryBrushSource> setSource(WidgetTester tester) async {
     c.read(documentProvider.notifier).apply(
       (d) => d.copyWith(develop: d.develop.copyWith(exposure: 0.5)),
@@ -147,7 +154,7 @@ void main() {
       final fresh = find.widgetWithText(TextButton, '新建');
       expect(tester.widget<TextButton>(fresh).onPressed, isNull);
 
-      // 选中能画的一项：没有源也能画
+      // A usable selected item can be painted without a source.
       await tester.tap(find.byType(LocalRow));
       await tester.pump();
       expect(selected(), const NodeId('l_a'));
@@ -155,7 +162,7 @@ void main() {
       expect(find.text(_hint), findsOneWidget);
       expect(find.byType(HistoryRestoreControls), findsOneWidget);
 
-      // 再点一次取消；「新建」也是取消选中
+      // Tapping again deselects, and so does "New".
       await tester.tap(find.byType(LocalRow));
       await tester.pump();
       expect(selected(), isNull);
@@ -229,7 +236,7 @@ void main() {
       expect(c.read(documentProvider).history.last.labelKeys, ['historyRestoreTitle']);
       expect(doc().localById(const NodeId('l_a'))!.components, isNotEmpty);
       expect(selected(), const NodeId('l_a'));
-      // 选同一个：没有新的一步
+      // Choosing the same one adds no step.
       dropdown(tester).onChanged!(_b);
       expect(steps(), before + 1);
       c.read(documentProvider.notifier).undo();
@@ -239,7 +246,7 @@ void main() {
 
     testWidgets('换成还没有进文档的源：它的快照和引用的快照在同一次编辑里写进去', (tester) async {
       await open(tester, locals: [_restore('l_a', _a)], snapshots: {_a: _snap(DateTime.utc(2026), 'contrast')});
-      // 源引用 h_a，而当前文档换到一条没有 h_a 的分支上
+      // The source references h_a, but the current document is on a branch without it.
       final src = await setSource(tester);
       expect(src.referenced.keys, [_a]);
       c.read(documentProvider.notifier).apply(

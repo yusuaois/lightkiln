@@ -1,6 +1,10 @@
-// 污点修复打分的 worker 出错退出时，搜索带着这个错结束，不卡住：算细节图的一带时出错的那个 worker 手上的那一带永远
-// 算不完，别的 worker 算完自己的带之后排队等粗搜的活——协调的 isolate 要把它们放走（回 −1），不然它一直等、原生内存
-// 也不放。读回来的像素拷进原生内存交出去：算完、出错、搜不到时都放掉，只放一次
+// When a worker of the spot heal scoring exits with an error, the search ends with that error
+// instead of hanging. The band of the detail map held by that worker is never finished, while the
+// others wait for the coarse search. The coordinating isolate must let them go (return −1), or it
+// would wait forever and keep the native memory.
+//
+// The pixels read back are copied to native memory and handed over. They are released exactly once
+// after success, after an error and when nothing is found.
 import 'dart:async';
 import 'dart:ffi';
 import 'dart:math' as math;
@@ -15,7 +19,7 @@ import 'package:e4pix/retouch/spot_heal_search.dart';
 
 import '../helpers/doc_v2_samples.dart';
 
-/// 记着分配了、还没放的地址
+/// Records the addresses that are allocated and not yet freed.
 class _Counting implements Allocator {
   final live = <int>{};
   int allocated = 0;
@@ -62,7 +66,7 @@ void main() {
     }
     expect(memory.allocated, 3);
 
-    // 算完、搜不到（笔画在图外，没有外一圈）
+    // Done, and nothing found (the stroke lies outside the image and has no ring).
     final outside = strokeOf('o', const [Vec2(-400, -400)], radius: 6);
     for (final workers in const [1, 3]) {
       final again = await spotHealScoreInIsolates(rgba: rgba, frame: frame, stroke: stroke, workers: workers, allocator: memory);

@@ -1,6 +1,8 @@
-// 「同步到选中的照片」：存不了编辑的跳过并点名；同步过去的照片都能撤销，不看「保留编辑历史」开没开
+// Sync to the selected photos: photos whose edits cannot be saved are skipped and named, and every
+// synced photo can be undone whether or not "keep edit history" is on.
 //
-// 真实的照片列表、文档、sidecar 读写；「解码完成」和尺寸的探测由测试给
+// The photo list, documents and sidecar files are real. The test decides when decoding finishes and
+// what size a probe finds.
 
 import 'dart:async';
 import 'dart:convert';
@@ -40,7 +42,7 @@ void main() {
   late Directory dir;
   late ProviderContainer c;
 
-  /// 文件名 → 尺寸，没有写的都是 [_grid]；null 是探测不出
+  /// Photo size by file name. Files not listed have [_grid]. Null means the probe fails.
   late Map<String, SourceInfo?> grids;
   SourceInfo? gridOf(String path) => grids.containsKey(p.basename(path)) ? grids[p.basename(path)] : _grid;
 
@@ -76,7 +78,7 @@ void main() {
       docs().apply((d) => d.copyWith(develop: d.develop.copyWith(exposure: exposure)));
   Future<void> settle() => c.read(sidecarSyncProvider.notifier).settle();
 
-  /// 联机，打开同步模式
+  /// Starts a tethering session and turns sync mode on.
   void connect() {
     (c.read(tetherSessionNotifierProvider.notifier) as _FakeSession).connect();
     c.read(preserveParamsProvider.notifier).set(true);
@@ -85,7 +87,7 @@ void main() {
   String photo(String name) => (File(p.join(dir.path, name))..writeAsBytesSync([0, 1, 2, 3])).path;
   File sidecarOf(String path) => File(SidecarService.sidecarPath(path));
 
-  /// 别的时候存过的编辑
+  /// Edits saved at an earlier time.
   void putSidecar(String path, double exposure, {SourceInfo source = _grid}) => sidecarOf(path).writeAsStringSync(
     jsonEncode(SidecarV2Codec.encodeEmbedded(SidecarV2(document: _exposed(exposure, source: source)))),
   );
@@ -119,7 +121,7 @@ void main() {
       final [a, b] = [photo('a.jpg'), photo('b.jpg')];
       putSidecar(b, 1.0);
       await shots().addFiles([a, b]);
-      putSidecar(b, 2.0); // 别处改过
+      putSidecar(b, 2.0); // Changed from outside.
       select(b);
       edit(0.1);
       await settle();

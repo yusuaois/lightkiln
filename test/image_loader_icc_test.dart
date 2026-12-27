@@ -1,7 +1,8 @@
-// 带着颜色配置的照片从 ImageLoader 打开：JPEG、PNG、WebP、TIFF 都换算成 sRGB，全图、缩略图一样；
-// 没有配置的、本来就是 sRGB 的逐字节不变；引擎换算过的不再换
+// Photos with a color profile opened through ImageLoader: JPEG, PNG, WebP and TIFF are converted to
+// sRGB, the same at full size and in thumbnails. Photos without a profile or already in sRGB stay
+// byte-identical, and what the engine has converted is not converted again.
 //
-// 设备上运行：flutter run test/image_loader_icc_test.dart -d <设备>
+// On a device: flutter run test/image_loader_icc_test.dart -d <device>
 
 import 'dart:io';
 import 'dart:math' as math;
@@ -21,7 +22,7 @@ final _image = swatches([_green, _orange], width: 24);
 
 Future<Uint8List> _rgba(ui.Image image) async => (await image.toByteData())!.buffer.asUint8List();
 
-/// 两块颜色中间的像素，差不超过 [within] 级
+/// Checks the pixel in the middle of both color patches, within [within] levels.
 Future<void> _expectColors(ui.Image image, List<List<int>> colors, {String? reason, int within = 1}) async {
   final px = await _rgba(image);
   for (final (i, color) in colors.indexed) {
@@ -42,7 +43,7 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   tearDown(() => ImageLoader.debugEngineConverts = null);
 
-  // 应当的数是 lcms2 算的
+  // Expected values computed with lcms2.
   final cases = {
     'Display P3': (
       p3,
@@ -80,7 +81,7 @@ void main() {
       for (final MapEntry(key: format, value: write) in writers.entries) {
         final path = '${dir.path}${Platform.pathSeparator}photo.$format';
         await File(path).writeAsBytes(write(_image, profile));
-        // JPEG 压过一次，换算之前已经可以差 1 级
+        // JPEG compression may be off by 1 level before the conversion.
         final within = format == 'JPEG' ? 3 : 1;
 
         final (full, meta) = await ImageLoader.decodeFull(path);
@@ -175,7 +176,7 @@ void main() {
       expect(p[3], alpha);
       if (alpha == 0) continue;
       for (var c = 0; c < 3; c++) {
-        // 预乘再除回来，差的级数跟着不透明度放大
+        // Premultiplying and dividing back enlarges the error as alpha decreases.
         expect(p[c], closeTo(const [61, 162, 105][c], alpha == 255 ? 1 : 2), reason: '$p');
       }
     }

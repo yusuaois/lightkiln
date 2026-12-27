@@ -1,7 +1,7 @@
-// 测试共用：加载真实的 shader 注册表
+// Loads the real shader registry for tests.
 import 'package:e4pix/render/graph/shader_registry.dart';
 
-/// 全部节点的 shader（flutter_tester 能加载并执行 FragmentProgram，见 S1）
+/// Loads the shaders of all nodes. flutter_tester can load and run a FragmentProgram.
 Future<ShaderRegistry> loadShaderRegistry() async {
   final r = await ShaderRegistry.load(ShaderId.all);
   if (r.failures.isNotEmpty) {

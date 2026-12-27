@@ -1,15 +1,18 @@
-// 修饰层按区域（阶段 6 子步骤 d）：renderTiles 只算这次请求的 tile 要读的那一块规范层，修饰层按笔画补丁拼
-// （RetouchPlan + DocRenderExecutor 的补丁缓存）。设备上也跑（设备套件的 seam 组）。
+// Retouch by region: renderTiles computes only the part of the canonical layer that the requested
+// tiles read, and composes the retouch layers from patches per stroke (RetouchPlan and the patch
+// cache of DocRenderExecutor). Also in the seam group of the device suite.
 //
-// 判据：
-// - 逐位：每个 tile 等于整层渲染（render()：每段一个整层 pass）在那里的像素。一次请求一个 tile（规范层的区域
-//   每次都不一样）、一次请求全部，带 / 不带跨次缓存，LOD 0–3。
-// - 计数：补丁、膜按键缓存——再渲染一次、平移、改调色、在别处加一笔时不重算已有的；改了的地方的结果 ≠ 改之前，
-//   且 = 从头渲染。
+// - Bit for bit: every tile equals those pixels of the whole-layer render (render(): one
+//   whole-layer pass per segment). With one tile per request (another canonical region each time)
+//   and with all tiles at once, with and without the cache, LOD 0–3.
+// - Counts: patches and membranes are cached by key. Rendering again, panning, changing develop or
+//   adding a stroke elsewhere does not compute existing ones again; what changed gives a different
+//   result that equals a render from the start.
 //
-// 文档故意比 tile_seam_test 的样例难：源偏移跨过好几个 tile（读的段输入要由别处的补丁拼），同一段里互相重叠的
-// 历史画笔（读快照、不分段），层不透明度 < 1（混合补丁），快照自己也有修饰层（按区域递归），降噪 + 修饰，
-// 一笔跨大半幅图的长仿制（切块；测试里把切块的门槛调小）。
+// The documents are harder than the samples of tile_seam_test: source offsets across several tiles,
+// overlapping history brushes in one segment, layer opacity < 1 (blended patches), a snapshot with
+// its own retouch layer (recursion by region), denoise + retouch, and a long clone stroke split
+// into pieces, with a small threshold for the test.
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
@@ -45,8 +48,10 @@ RetouchStroke _rs(String id, String tool, List<Vec2> pts, double r, ToolData dat
       data: data,
     );
 
-/// 难一点的修饰层：第一层 14 笔仿制 / 修复 / 污点修复，源偏移到 ±260 px（跨好几个 tile）；第二层不透明度 0.6，
-/// 互相重叠的仿制和两笔重叠的历史画笔（读快照、同一段）。快照自己有一笔仿制（按区域递归）
+/// Harder retouch layers. The first has 14 clone / heal / spot heal strokes with source offsets up
+/// to ±260 px, across several tiles. The second has opacity 0.6, overlapping clones and two
+/// overlapping history brushes in one segment. The snapshot has a clone stroke of its own
+/// (recursion by region).
 EditDocument hardRetouch({double denoise = 0}) {
   final rnd = math.Random(7);
   double rx() => 60 + rnd.nextDouble() * (_w - 120);
@@ -101,7 +106,8 @@ EditDocument hardRetouch({double denoise = 0}) {
   );
 }
 
-/// 一笔从左上到右下的长仿制（加在 [doc] 的第一层末尾）
+/// Adds a long clone stroke from the top left to the bottom right at the end of the first layer of
+/// [doc].
 EditDocument withLongClone(EditDocument doc) {
   final pts = [for (var i = 0; i <= 40; i++) Vec2(40 + (_w - 80) * i / 40, 40 + (_h - 80) * i / 40 + 12 * math.sin(i / 3))];
   final long = _rs('long', 'clone', pts, 14, const OffsetToolData(Vec2(70, -45)));
@@ -125,7 +131,7 @@ void main() {
   tearDownAll(() => image.dispose());
 
   void tileSize(int k) {
-    // 粗 LOD 的层小，tile 也调小，才有接缝
+    // Layers are small at coarse LODs, so tiles are smaller there too to have seams.
     TileLayer.debugTileEdge = k <= 1 ? 160 : 40;
     TileLayer.debugSingleTileMaxEdge = k <= 1 ? 256 : 48;
   }
@@ -151,7 +157,8 @@ void main() {
     }
   }
 
-  /// 按 tile 渲染 [ids]：[oneByOne] 时每个 tile 单独一次请求（规范层的区域每次不同）
+  /// Renders [ids] as tiles; with [oneByOne] each in its own request, with another canonical region
+  /// each time.
   Future<Map<TileId, Uint8List>> tiles(
     EditDocument doc,
     int k,
@@ -184,7 +191,7 @@ void main() {
     return out;
   }
 
-  /// 不同的像素数和最大差（tile 对整层）
+  /// Number of pixels that differ and largest difference between the tiles and the whole layer.
   (int, int, String?) diff((Uint8List, int) w, TileLayer layer, Map<TileId, Uint8List> t) {
     final (wb, ww) = w;
     var n = 0, maxD = 0;
@@ -252,7 +259,8 @@ void main() {
       final pieces = plan.units.where((u) => u.stroke?.stroke.id == const NodeId('long')).toList();
       expect(pieces.length, greaterThan(4), reason: '长笔画应当切成好几块');
       expect(pieces.every((u) => u.piece && u.rect.width <= 96 && u.rect.height <= 96), isTrue);
-      // 只留笔画经过的格子：块的面积之和远小于整笔的外包
+      // Only cells on the path are kept, so the pieces cover much less than the bounds of the
+      // stroke.
       final area = pieces.fold<int>(0, (a, u) => a + u.rect.area);
       expect(area, lessThan((_w - 40) * (_h - 40) ~/ 2));
       for (final k in [0, 1]) {
@@ -305,7 +313,7 @@ void main() {
       final before = await tiles(doc, 0, all, executor: ex);
       final total = ex.debugPatchesComputed;
 
-      // 加一笔：左上角，源也在附近
+      // Add a stroke at the top left, with its source nearby.
       final l1 = doc.retouch.layers.first;
       final added = doc.copyWith(
         retouch: RetouchStack(
@@ -328,7 +336,7 @@ void main() {
       await expectSame('加一笔', added, 0, t1);
       expect(listEquals(before[all.first], t1[all.first]), isFalse, reason: '新的一笔在左上角那个 tile 里应当看得出来');
 
-      // 删掉第一层中间的一笔
+      // Delete a stroke in the middle of the first layer.
       final strokes = [...l1.strokes]..removeAt(6);
       final removed = doc.copyWith(
         retouch: RetouchStack(layers: [l1.copyWith(strokes: strokes), ...doc.retouch.layers.skip(1)]),
@@ -338,7 +346,8 @@ void main() {
       expect(ex.debugPatchesComputed - c1, lessThan(total), reason: '与删掉的那一笔不相交的补丁不重算');
       await expectSame('删一笔', removed, 0, t2);
 
-      // 改降噪：底图变了，全部重算——除了快照自己那一笔（快照的底图是快照的降噪，没变）
+      // Changing denoise changes the image below the strokes, so everything is computed again,
+      // except the stroke of the snapshot: its image has the denoise of the snapshot.
       final denoised = doc.copyWith(develop: doc.develop.copyWith(denoiseLuma: 40));
       final c2 = ex.debugPatchesComputed;
       final h2 = ex.debugPatchHits;
@@ -387,7 +396,8 @@ void main() {
         r.dispose();
       }
 
-      // 在一笔已有修复的读取区域下面、更早的位置插一笔仿制：那一笔的膜要重算（它读的段输入变了）
+      // Insert an earlier clone stroke under the area read by an existing heal stroke, whose
+      // membranes then have to be computed again because its segment input changed.
       final heal = l1.strokes.whereType<RetouchStroke>().firstWhere((s) => s.toolId == 'heal');
       final at = heal.stroke.points[0];
       final under = doc.copyWith(
@@ -453,7 +463,8 @@ void main() {
 
       bool changed(Map<TileId, Uint8List> t) => all.any((id) => !listEquals(base[id], t[id]));
 
-      // 快照的修饰层：那一笔仿制换个偏移，历史画笔恢复的内容跟着变
+      // Retouch layer of the snapshot: another offset for its clone stroke, which changes what the
+      // history brush restores.
       final snap = doc.snapshots[const NodeId('h_snap')]! as HistorySnapshot;
       final sl = snap.retouch.layers.first;
       final s0 = sl.strokes.first as RetouchStroke;
@@ -480,7 +491,7 @@ void main() {
       expect(changed(t1), isTrue);
       await expectSame('改快照', snapDoc, 0, t1);
 
-      // 第二层的不透明度
+      // Opacity of the second layer.
       final l2 = doc.retouch.layers[1];
       final opDoc = doc.copyWith(
         retouch: RetouchStack(layers: [doc.retouch.layers.first, l2.copyWith(opacity: 0.85)]),
@@ -489,7 +500,7 @@ void main() {
       expect(changed(t2), isTrue);
       await expectSame('改不透明度', opDoc, 0, t2);
 
-      // 中间一笔仿制的偏移（id、笔画不变）
+      // Offset of a clone stroke in the middle, with the same id and stroke.
       final l1 = doc.retouch.layers.first;
       final idx = l1.strokes.indexWhere((s) => s is RetouchStroke && s.toolId == 'clone' && l1.strokes.indexOf(s) > 4);
       final c = l1.strokes[idx] as RetouchStroke;
@@ -502,7 +513,7 @@ void main() {
       expect(changed(t3), isTrue);
       await expectSame('改偏移', offDoc, 0, t3);
 
-      // 回到原文档：全部命中，与第一次相同
+      // Back to the original document: all hits, same as the first time.
       final c0 = ex.debugPatchesComputed;
       final t4 = await tiles(doc, 0, all, executor: ex);
       expect(ex.debugPatchesComputed, c0);

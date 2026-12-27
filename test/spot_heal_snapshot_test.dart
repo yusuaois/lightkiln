@@ -1,19 +1,34 @@
-// 历史快照（`doc.snapshots`，历史记录画笔、局部调整「恢复历史画面」共用）里还没有源点的污点修复。快照记的是
-// 「那一刻的文档」：那一刻这一笔已经画下了，只是源点还没回来——回来之后快照里的也要有。规则：
-// - 同一笔（同一个 id）到处只有一个结果：搜到的偏移、或者「搜不到、撤掉」，写进文档和每一条历史里出现这一笔的每一处
-//   （`d.retouch` 和每个快照的 `retouch`）；
-// - 没有永远 pending 的笔：只剩在快照里的那一笔，在它所在快照的状态上搜，结果同样写进带这个 id 的每一处；
-// - 导出前、重新打开文档时，快照里的 pending 笔也照样解析。
+// Unresolved spot heal strokes in history snapshots (`doc.snapshots`, used by the history brush and
+// by history restore). A snapshot records the document at a moment when the stroke was painted but
+// its source was still being searched, so the source must reach the snapshot too.
 //
-// ① 拍快照时这一笔还在搜 → 搜回来之后快照里也有；用这个快照的历史记录画笔那一块看得见修好的；
-// ② 搜不到 → 快照里也撤掉，只提示一次；
-// ③ 删掉那一笔所在的层之后它只剩在快照里 → 照样写回快照；一开始就只在快照里的一笔 → 在快照的状态上搜、写回；
-// ④ 搜回来之前撤销、之后重做：重做回来的那一条历史的快照里也有源点；之后再撤销 / 重做不再搜；
-// ⑤ 用这种快照的历史记录画笔、恢复历史画面：导出带着 pending 快照的文档 ≡ 解析之后的文档的预览（同一 LOD，逐位）；导出前的解析把快照也填上，
-//    两块都用上了快照里修好的那一笔；同一笔在当前修饰层里已经有源点时直接用它、不搜（导出和界面两侧）；
-// ⑥ 快照里带着 pending 笔的文档存盘、再打开 → 自动解析、写回快照、存盘；
-// ⑦ 搜回来之前把带着这一笔的历史设成历史画笔的源（这一笔在源的快照里，或者只在它引用的快照里）：源跟着那一条历史
-//    改写，之后用它画不再搜；搜不到时源里也撤掉，不再搜、不再提示。
+// Rules:
+// - A stroke (one id) has only one result: the offset that was found, or its removal. It is written
+//   to every place with the stroke in the document and in every history entry (`d.retouch` and the
+//   `retouch` of every snapshot).
+// - No stroke stays pending forever. One that remains only in a snapshot is searched on the state
+//   of that snapshot, with the result written to every place with its id.
+// - Pending strokes in snapshots are also resolved before an export and when a document is opened
+//   again.
+//
+// Cases:
+// - The search is running when the snapshot is taken: the snapshot gets the source, and history
+//   brush strokes that use it show the healed area.
+// - Nothing found: also removed from the snapshot, with only one notice.
+// - After its layer is deleted the stroke remains only in a snapshot, or it was only there from the
+//   start: searched on the state of the snapshot and written back.
+// - Undone before the search returns and redone later: the snapshot in the redone entry has the
+//   source, and more undos and redos do not search again.
+// - Exporting a document whose history brush and history restore use a pending snapshot is
+//   bit-identical to the preview of the resolved document at the same LOD. When the stroke in the
+//   current retouch layers already has a source, it is used without a search, both in the export
+//   and in the UI.
+// - A document with pending strokes in a snapshot is saved and opened again: resolved, written back
+//   to the snapshot and saved.
+// - An entry with the stroke is chosen as history brush source before the search returns (the
+//   stroke is in its snapshot, or only in a snapshot that it references). The source is rewritten
+//   along with that entry, and painting with it does not search again. When nothing is found the
+//   stroke is removed from the source too, without another search or notice.
 import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
@@ -68,7 +83,8 @@ RetouchStroke _spot(String id, List<Vec2> pts, {double radius = 6}) => RetouchSt
   data: SpotHealData.pending,
 );
 
-/// 历史画笔的一笔（快照 [snap]），盖住 [pts] 周围 [radius] 的范围；硬度 1：中间一圈是快照的像素原样
+/// A history brush stroke (snapshot [snap]) that covers [radius] around [pts]. With hardness 1 its
+/// middle has the exact pixels of the snapshot.
 RetouchStroke _h1(String id, List<Vec2> pts, String snap, {double radius = 20}) => RetouchStroke(
   stroke: strokeOf(id, pts, radius: radius, hardness: 1),
   toolId: 'history',
@@ -78,7 +94,8 @@ RetouchStroke _h1(String id, List<Vec2> pts, String snap, {double radius = 20}) 
 
 var _snapSerial = 0;
 
-/// [d] 这一刻的快照（历史画笔从一条历史新建的那种：develop、修饰层、局部调整）
+/// Snapshot of [d] now, like one created from a history entry by the history brush: develop,
+/// retouch layers, local adjustments.
 HistorySnapshot _snapOf(EditDocument d) => HistorySnapshot(
   label: 'snap',
   at: DateTime.utc(2026, 12, 9).add(Duration(minutes: _snapSerial++)),
@@ -88,7 +105,8 @@ HistorySnapshot _snapOf(EditDocument d) => HistorySnapshot(
   locals: d.locals,
 );
 
-/// 快照 [snap] 里 id 为 [id] 的那一笔的数据；没有这一笔（或者没有这个快照）时为 null
+/// Data of the stroke [id] in snapshot [snap], or null when the stroke or the snapshot does not
+/// exist.
 SpotHealData? _inSnap(EditDocument d, String snap, String id) {
   final s = d.snapshots[NodeId(snap)];
   if (s is! HistorySnapshot) return null;
@@ -100,7 +118,8 @@ SpotHealData? _inSnap(EditDocument d, String snap, String id) {
   return null;
 }
 
-/// [d] 里（当前的修饰层和每个快照）还没有源点的污点修复的 id
+/// Ids of the unresolved spot heal strokes in [d], in the current retouch layers and in every
+/// snapshot.
 Set<String> _pendingAnywhere(EditDocument d) => {
   for (final s in d.retouchStrokes)
     if (s.data case SpotHealData(isPending: true)) s.id.value,
@@ -111,7 +130,7 @@ Set<String> _pendingAnywhere(EditDocument d) => {
           if (r is RetouchStroke && r.data is SpotHealData && (r.data as SpotHealData).isPending) r.id.value,
 };
 
-/// [d] 里（当前的修饰层和每个快照）出现 id 为 [id] 的笔画的次数
+/// How often the stroke [id] occurs in [d], in the current retouch layers and in every snapshot.
 int _occurrences(EditDocument d, String id) {
   var n = 0;
   for (final s in d.retouchStrokes) {
@@ -185,7 +204,8 @@ void main() {
     await noticeSub.cancel();
     c.dispose();
     SourceProbe.debugOverride = null;
-    // 产品里不等的后台工作（换图时预读 LUT）可能还在建目录：等一下再删
+    // Background work that the app does not wait for (preloading LUTs on a photo change) may still
+    // create folders, so wait a little before deleting.
     await Future<void>.delayed(const Duration(milliseconds: 50));
     try {
       dir.deleteSync(recursive: true);
@@ -230,13 +250,15 @@ void main() {
 
   void draw(RetouchStroke s) => docs().apply((d) => d.appendRetouchStroke(s), labelKeys: const ['spotHealTitle']);
 
-  /// 从当前这一条历史新建快照 [snap]，用它画历史画笔的一笔 [h]（新的一层 [layer]：删别的层时它还在）
+  /// Creates snapshot [snap] from the current history entry and paints the history brush stroke [h]
+  /// with it, in a new layer [layer] that stays when another one is deleted.
   void drawHistory(String snap, RetouchStroke h, {String? layer}) => docs().apply(
     (d) => d.withSnapshot(NodeId(snap), _snapOf(d)).appendRetouchStroke(h, newLayerId: layer == null ? null : NodeId(layer)),
     labelKeys: const ['historyBrushTitle'],
   );
 
-  /// 每一条历史里，快照中出现的 [id] 都与 [expected] 相同（null = 不该出现）
+  /// In every history entry, each occurrence of [id] in a snapshot equals [expected], where null
+  /// means that it must not occur.
   void expectEverySnapshot(String id, Vec2? expected, String what) {
     for (var i = 0; i < st().history.length; i++) {
       final d = st().history[i].doc;
@@ -267,7 +289,8 @@ void main() {
     }
   }
 
-  /// [a]、[b] 在矩形 [x0, x1) × [y0, y1) 里不同的字节数（整图 [_w] 宽）
+  /// Number of bytes that differ between [a] and [b] in the rectangle [x0, x1) × [y0, y1), where
+  /// the image is [_w] wide.
   int diffIn(Uint8List a, Uint8List b, int x0, int y0, int x1, int y1) {
     var n = 0;
     for (var y = y0; y < y1; y++) {
@@ -282,7 +305,8 @@ void main() {
     await open('a.jpg');
     gate = Completer<void>();
     draw(_spot('s_1', const [Vec2(240, 180), Vec2(252, 186)]));
-    // 搜索还没回来：从当前这一条历史新建快照，用它画一笔历史画笔，盖住那一笔
+    // The search has not returned: create a snapshot from the current history entry and cover the
+    // stroke with a history brush stroke that uses it.
     drawHistory('h_1', _h1('s_h1a', const [Vec2(238, 179), Vec2(254, 187)], 'h_1'));
     expect(_inSnap(doc(), 'h_1', 's_1')!.isPending, isTrue);
     gate!.complete();
@@ -294,7 +318,8 @@ void main() {
     expectEverySnapshot('s_1', o, '写回之后');
     expect(_pendingAnywhere(doc()), isEmpty);
     expect(notices, isEmpty);
-    // 历史画笔那一块：与去掉历史画笔那一笔的文档逐字节相同（快照里那一笔修好了）；与那一笔没修的样子不同
+    // The area of the history brush is byte-identical to the document without the history brush
+    // stroke, since the stroke in the snapshot is healed, and differs from the unhealed look.
     final now = await render(doc());
     final noBrush = await render(doc().removeRetouchStrokesWhere((s) => s.id == const NodeId('s_h1a')));
     final unfixed = await render(doc().removeRetouchStrokesWhere((s) => s.id == const NodeId('s_1') || s.id == const NodeId('s_h1a')));
@@ -332,7 +357,7 @@ void main() {
     draw(_spot('s_1', const [Vec2(240, 180), Vec2(252, 186)]));
     final spotLayer = doc().retouch.layers.single.id;
     drawHistory('h_1', _h1('s_h1a', const [Vec2(238, 179), Vec2(254, 187)], 'h_1'), layer: 'r_hist');
-    // 删掉那一笔所在的层：它只剩在快照里
+    // Delete the layer of the stroke, so that it remains only in the snapshot.
     docs().apply(
       (d) => d.copyWith(retouch: RetouchStack(layers: [for (final l in d.retouch.layers) if (l.id != spotLayer) l])),
       labelKeys: const ['delete'],
@@ -347,7 +372,8 @@ void main() {
     expect(_pendingAnywhere(doc()), isEmpty);
     expect(rs().idle, isTrue);
 
-    // 一开始就只在快照里（这一笔在解析之前就从文档里没了，或者是更早的版本存下的）：在快照的状态上搜
+    // Only in the snapshot from the start (gone from the document before it was resolved, or saved
+    // by an earlier version): searched on the state of the snapshot.
     searched.clear();
     final snap = HistorySnapshot(
       label: 'snap',
@@ -367,7 +393,8 @@ void main() {
     expect(searched.map((e) => e.$1.value), ['s_2']);
     final o = _inSnap(doc(), 'h_2', 's_2')!.offset!;
     expect(o, searched.single.$2);
-    // 在快照的状态上搜：与把快照的内容当文档搜同一个结果
+    // Searching on the state of the snapshot gives the same result as taking its content as a
+    // document.
     final ex = DocRenderExecutor(shaders);
     final asDoc = EditDocument(source: doc().source, develop: snap.develop, retouch: snap.retouch);
     expect(await ex.searchSpotHeal(asDoc, const NodeId('s_2'), CanonicalSource(image, asDoc.source)), o);
@@ -442,11 +469,11 @@ void main() {
       snapshots: {const NodeId('h_1'): snap},
     );
     final source = CanonicalSource(image, src);
-    // 导出前的解析把快照里的也填上
+    // Resolving before the export fills in the snapshot too.
     final res = await DocRenderExecutor(shaders).resolvePendingSpotHeals(pendingDoc, source);
     expect(res.notFound, isEmpty);
     expect(_pendingAnywhere(res.document), isEmpty, reason: '导出前的解析连快照里的也解析了');
-    // 界面那一侧：解析器写回
+    // In the UI the resolver writes it back.
     gate = null;
     docs().applyLoaded(pendingDoc);
     await until(() => _pendingAnywhere(doc()).isEmpty, what: '解析器把快照里的写回');
@@ -471,7 +498,7 @@ void main() {
     } finally {
       exported.pixels.dispose();
     }
-    // 几何非恒等时也一样
+    // The same with a geometry other than the identity.
     const turned = DocumentGeometry(
       orient: OrientGeometry(quarterTurns: 1, straighten: 3),
       crop: CropBox(x: 0.05, y: 0.04, width: 0.9, height: 0.9),
@@ -490,8 +517,10 @@ void main() {
   });
 
   for (final (where, referenced) in [('源的快照里', false), ('源引用的快照里', true)]) {
-    /// 画一笔污点修复，搜回来之前把最后一条历史设成源（[referenced]：那一条里这一笔所在的层换成了历史画笔 [history]
-    /// 的一层，它只在 [history] 引用的快照 h_1 里）。返回放开之前的源
+    /// Paints a spot heal stroke and chooses the last history entry as source before the search
+    /// returns. With [referenced], the layer of the stroke is replaced in that entry by a layer
+    /// with the history brush stroke [history], so that the stroke is only in snapshot h_1
+    /// referenced by [history]. Returns the source before the search is let through.
     HistoryBrushSource drawAndSelect(RetouchStroke spot, RetouchStroke history) {
       gate = Completer<void>();
       draw(spot);
@@ -507,7 +536,7 @@ void main() {
       return c.read(historyPanelProvider).brushSource!;
     }
 
-    /// 源里（它的快照和引用的）出现 [id] 的各处
+    /// Every occurrence of [id] in the source, in its snapshot and those it references.
     List<SpotHealData> inSource(String id) {
       final s = c.read(historyPanelProvider).brushSource!;
       return [
@@ -518,7 +547,8 @@ void main() {
       ];
     }
 
-    /// 跳回打开时的那一条，用现在的源画一笔历史画笔 [h]
+    /// Jumps back to the entry of the opening and paints a history brush stroke with the current
+    /// source.
     Future<void> paintFromStart(List<Vec2> pts, {double radius = 20}) async {
       docs().jumpTo(0);
       expect(doc().snapshots, isEmpty);
@@ -609,7 +639,8 @@ void main() {
     expect(DocRenderExecutor.debugSpotSearches.length, before, reason: '没有搜');
     expect(_inSnap(res.document, 'h_1', 's_1')!.offset, offset);
     expect(_pendingAnywhere(res.document), isEmpty);
-    // 界面那一侧同样：打开这样的文档，快照里的那一笔直接填上，不搜
+    // The same in the UI: opening such a document fills in the stroke in the snapshot without a
+    // search.
     await open('a.jpg');
     docs().applyLoaded(d);
     await until(() => _pendingAnywhere(doc()).isEmpty, what: '快照里的那一笔填上');
@@ -624,7 +655,7 @@ void main() {
     c = container(sidecar: true);
     await c.read(shaderRegistryProvider.future);
     final path = await open('a.jpg');
-    // 搜索一直不回来（应用在搜索途中被关掉）
+    // The search never returns (app closed during the search).
     gate = Completer<void>();
     draw(_spot('s_1', const [Vec2(240, 180), Vec2(252, 186)]));
     drawHistory('h_1', _h1('s_h1a', const [Vec2(238, 179), Vec2(254, 187)], 'h_1'));

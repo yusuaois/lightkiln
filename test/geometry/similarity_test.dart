@@ -1,4 +1,5 @@
-// Similarity.unmapAngle 是 mapAngle 的逆（含镜像）：在输出空间拖径向渐变的手柄、把角度换回 C 时用
+// Similarity.unmapAngle is the inverse of mapAngle, mirroring included. It converts the angle back
+// to C when a radial gradient handle is dragged in output space.
 import 'dart:math' as math;
 
 import 'package:e4pix/core/geometry/similarity.dart';
@@ -12,7 +13,7 @@ void main() {
     final js = [
       Mat2.identity,
       const Mat2(0, -1, 1, 0), // 90°
-      const Mat2(-1, 0, 0, 1), // 水平镜像
+      const Mat2(-1, 0, 0, 1), // Horizontal mirror.
       const Mat2(1.3, 0.4, -0.2, 0.7),
       const Mat2(0.5, 1.2, 0.9, -0.3), // det < 0
     ];

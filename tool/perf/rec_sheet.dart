@@ -1,7 +1,10 @@
-// 录屏段的接触表（主机上跑）：fvm dart run tool/perf/rec_sheet.dart <段的目录> [基线的同一段的目录]
+// Contact sheet of a recorded scene, run on the host: fvm dart run tool/perf/rec_sheet.dart <scene
+// folder> [folder of the same scene in the baseline]
 //
-// 读 `<段>/timeline.json` 和 `frames/*.png`（带指针标记的那一份），拼成 `sheet.png`：一格一张，上面一行写序号、截帧的时刻
-// 标签、距开始的毫秒数、那时的状态。给了基线的目录时另出 `sheet_vs_base.png`：按标签配对，一行左基线右新的。
+// Reads `<scene>/timeline.json` and the `frames/*.png` with the pointer marker, and puts them
+// together as `sheet.png`. The line above each frame has its index, the label of the grab, the
+// milliseconds since the start and the state. With a baseline folder it also writes
+// `sheet_vs_base.png`, paired by label, with the baseline on the left.
 import 'dart:convert';
 import 'dart:io';
 

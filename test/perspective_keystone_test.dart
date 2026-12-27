@@ -1,9 +1,11 @@
-// 透视「水平 / 垂直」滑块（阶段 3，§3.5.6）
+// The horizontal and vertical perspective sliders.
 //
-// 1. 滑块生成真正的梯形：只收窄一条边，收拢的竖线 / 横线在输出里变平行；
-// 2. 滑块值 ↔ 四角往返；源四边形始终在原图内（不采样原图以外）；
-// 3. 已保存的四角照原样渲染：旧版本「按轴缩放」形状读回后是自定义四角，四角和 JSON 不变；
-// 4. 自定义四角上拖滑块，替换为纯梯形。
+// 1. They produce a true keystone: one side is narrowed, and converging lines become parallel in
+//    the output.
+// 2. Slider values ↔ corners round trip, and the source quadrilateral never leaves the photo.
+// 3. Saved corners render as they are. The shape of older versions, scaled along an axis, reads
+//    back as custom corners with the corners and JSON unchanged.
+// 4. Dragging a slider on custom corners replaces them with a pure keystone.
 
 import 'dart:convert';
 
@@ -20,7 +22,7 @@ const int kW = 600, kH = 400;
 GeometryChain chainOf(PerspectiveParams p) =>
     AdjustmentParams(perspective: p).geometryChain(kW, kH);
 
-/// 旧版本滑块生成的四角（按轴缩放）
+/// Corners produced by the sliders of older versions (scaled along an axis).
 PerspectiveParams legacyAxisScale({double h = 0, double v = 0}) {
   final hOff = (h / 60 * 0.5).clamp(-0.5, 0.5);
   final vOff = (v / 60 * 0.5).clamp(-0.5, 0.5);
@@ -41,17 +43,18 @@ void main() {
     test('垂直 > 0：上边内收，向上收拢的竖线在输出里变成竖直', () {
       final p = PerspectiveParams.fromKeystone(vertical: 30);
       final chain = chainOf(p);
-      // 源图里一条向上收拢的线：从左下角 (0, H) 到上边内收点
+      // A line converging upward in the source, from the bottom left corner (0, H) to the narrowed
+      // top.
       final inset = p.topLeftX * kW;
       expect(inset, greaterThan(0));
       final top = chain.perspective.fwd(Vec2(inset, 0))!;
       final bottom = chain.perspective.fwd(const Vec2(0, kH * 1.0))!;
       expect(top.x, closeTo(0, 1e-9));
       expect(bottom.x, closeTo(0, 1e-9));
-      // 线上的中点也落在 x = 0（直线仍是直线）
+      // The middle of the line is at x = 0 too, so the line stays straight.
       final mid = chain.perspective.fwd(Vec2(inset / 2, kH / 2))!;
       expect(mid.x, closeTo(0, 1e-9));
-      // 下边不动
+      // The bottom does not move.
       expect(p.bottomLeftX, 0);
       expect(p.bottomRightX, 0);
     });
@@ -78,7 +81,7 @@ void main() {
             expect(q.x, inInclusiveRange(0, 1), reason: 'h=$h v=$v');
             expect(q.y, inInclusiveRange(0, 1), reason: 'h=$h v=$v');
           }
-          // 往返到 JSON 后仍是同一组滑块值
+          // The same slider values after a round trip through JSON.
           final back = PerspectiveParams.fromJson(
             jsonDecode(jsonEncode(p.toJson())) as Map<String, dynamic>,
           );
@@ -116,7 +119,7 @@ void main() {
         expect(back.currentHorizontal(), 0);
         expect(back.currentVertical(), 0);
         expect(jsonEncode(back.toJson()), json);
-        // 渲染只看四角：与原来同一个单应
+        // Rendering depends only on the corners: the same homography as before.
         expect(
           chainOf(back).perspectiveShaderMatrix(),
           chainOf(old).perspectiveShaderMatrix(),

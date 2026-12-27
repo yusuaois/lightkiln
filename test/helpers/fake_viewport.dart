@@ -1,7 +1,10 @@
-// 假的预览区调度（阶段 7b）：局部调整的 overlay 把涂抹中的一笔交给 `ViewportRenderNotifier` 的 live* 接口，
-// 控件测试里没有真的渲染——这个替身只把调用记下来。7d 起蒙版提示由视口渲染：overlay 报「显示哪个局部调整的蒙版
-// 提示」（[showMask]），这里同样记下来。在照片上取样问的点也记下来，答案由测试给。
-// 用法：`viewportRenderProvider.overrideWith(FakeViewport.new)`，再 `FakeViewport.of(container)`。
+// Stand-in for the viewport's scheduling. The local adjustment overlay hands a stroke in progress
+// to the live* interface of `ViewportRenderNotifier`; widget tests do not render, so this class
+// only records the calls. It also records which local adjustment's mask hint the overlay asks for
+// ([showMask]) and the points sampled on the photo, whose colors the test supplies.
+//
+// Usage: `viewportRenderProvider.overrideWith(FakeViewport.new)`, then
+// `FakeViewport.of(container)`.
 
 import 'dart:ui' as ui;
 
@@ -13,29 +16,33 @@ import 'package:e4pix/state/providers.dart';
 class FakeViewport extends ViewportRenderNotifier {
   static FakeViewport of(ProviderContainer c) => c.read(viewportRenderProvider.notifier) as FakeViewport;
 
-  /// 按顺序记下的调用：arm / disarm / start / update / commit / cancel / rejected
+  /// Calls in order: arm / disarm / start / update / commit / cancel / rejected.
   final log = <String>[];
 
-  /// 最近一次 [liveArm] 报的（null = 画笔工具收起来了）和报了几次
+  /// The last intent reported by [liveArm] (null = the brush tool was put away) and the number of
+  /// reports.
   LiveBrushIntent? armed;
   Object? armOwner;
   int arms = 0;
 
-  /// 每一笔：落笔时的意图、交上来的各个版本、怎么结束的
+  /// Every stroke: its intent at pointer down, the versions handed over, and how it ended.
   final strokes = <FakeLiveStroke>[];
   FakeLiveStroke? _current;
 
-  /// [liveCommit] 被调用时文档是什么（应该还没有这一笔：先告诉预览区，再提交）
+  /// Reads the document when [liveCommit] is called. It must not contain the stroke yet: the
+  /// viewport is told first, then the stroke is committed.
   EditDocument? Function()? docNow;
 
-  /// overlay 现在报的蒙版提示（[showMask]）和报它的那个 overlay；按顺序记下的这两种调用（mask:<局部调整或 null> /
-  /// hideMask，不进 [log]）
+  /// The mask hint the overlay asks for ([showMask]) and the overlay that asked, and both kinds of
+  /// calls in order (`mask:<local adjustment or null>` / `hideMask`; not in [log]).
   NodeId? maskShown;
   final maskLog = <String>[];
   Object? maskOwner;
 
-  /// 取样（[sampleDeveloped]）：按顺序记下问的每一点（L0 输出空间）。答什么由 [sampleAnswer] 定：不给时马上答
-  /// [sampleColor]；给了就由测试决定什么时候答、答什么（null = 读不到）
+  /// Points sampled through [sampleDeveloped], in order, in L0 output space.
+  ///
+  /// Without [sampleAnswer] the answer is [sampleColor], at once. With it the test decides when and
+  /// what to answer (null = cannot be read).
   final samples = <ui.Offset>[];
   ({double r, double g, double b}) sampleColor = (r: 0.5, g: 0.5, b: 0.5);
   Future<({double r, double g, double b})?> Function(ui.Offset at)? sampleAnswer;
@@ -121,7 +128,8 @@ class FakeViewport extends ViewportRenderNotifier {
 }
 
 class FakeLiveStroke {
-  /// 每次 liveUpdate 交上来的显示坐标的点、笔在显示坐标里的直径（笔迹，7b 第四段）
+  /// Points in display coordinates and pen diameter in display coordinates from every liveUpdate,
+  /// for the trace.
   final displays = <List<ui.Offset>?>[];
   final displayWidths = <double?>[];
 

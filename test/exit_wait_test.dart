@@ -1,5 +1,6 @@
-// 退出时停掉联机：存完盘再停，停的时候又改的也存上；停不下来、出错都不拦着退出；没有在联机时什么都不碰。
-// 等得久了盖一个「正在保存」；正在退出时又来一次退出，不再走一遍
+// Exit stops tethering: after the save, and edits made meanwhile are saved too. A camera that does
+// not stop or fails does not block the exit, and without tethering nothing is touched. A long wait
+// shows a "Saving" dialog, and a second exit request during an exit does not start over.
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -23,7 +24,7 @@ import 'helpers/temp_dir.dart';
 
 const _grid = SourceInfo(800, 600);
 
-/// 假的相机。[onStop]：停的时候做什么
+/// A fake camera. [onStop] runs when it is stopped.
 class _Camera implements CameraController {
   _Camera(this.onStop);
   final Future<void> Function() onStop;
@@ -71,7 +72,8 @@ void main() {
     c.listen(documentProvider, (_, _) {});
   });
 
-  /// 让真实的异步（文件读写）走一段，再把假时钟区里排着的微任务走完。假时钟不动
+  /// Lets real async work (file access) run for a moment, then the queued microtasks of the fake
+  /// clock zone. Does not move the fake clock.
   Future<void> step(WidgetTester tester) async {
     await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 10)));
     await tester.pump();
@@ -84,7 +86,7 @@ void main() {
     expect(done(), isTrue);
   }
 
-  /// 打开一张照片，摆出退出的那一层
+  /// Opens a photo and builds the exit guard.
   Future<void> open(WidgetTester tester) async {
     await tester.runAsync(() async {
       File(photo).writeAsBytesSync([0, 1, 2, 3]);
@@ -101,7 +103,7 @@ void main() {
     );
   }
 
-  /// 用假的相机开始联机
+  /// Starts tethering with a fake camera.
   Future<_Camera> tether(WidgetTester tester, {Future<void> Function()? onStop}) async {
     final camera = _Camera(onStop ?? () async {});
     await tester.runAsync(
@@ -128,14 +130,15 @@ void main() {
     return (((json['document'] as Map)['develop'] as Map)['exposure'] as num?)?.toDouble();
   }
 
-  /// 发出退出请求，答复写进回的列表
+  /// Sends an exit request. The answer is added to the returned list.
   List<AppExitResponse> requestExit(WidgetTester tester) {
     final responses = <AppExitResponse>[];
     unawaited(tester.binding.handleRequestAppExit().then(responses.add));
     return responses;
   }
 
-  /// 让存盘一直没有结果，直到回的 [Completer] 放行：照片只打了星、还没有文档，写之前要先读出尺寸
+  /// Keeps the save from finishing until the returned [Completer] completes: the photo has only a
+  /// rating and no document, so its size is probed before the write.
   Completer<SourceInfo?> stallSaving() {
     final probe = Completer<SourceInfo?>();
     SourceProbe.debugClear();
@@ -144,14 +147,15 @@ void main() {
     return probe;
   }
 
-  /// 走假时钟，对话框的动画也走完
+  /// Advances the fake clock and finishes dialog animations.
   Future<void> elapse(WidgetTester tester, int ms) async {
     await step(tester);
     await tester.pump(Duration(milliseconds: ms));
     await step(tester);
   }
 
-  /// 测试结束之前把容器和临时文件夹收拾掉（监听文件夹的要在这里停）
+  /// Disposes the container and deletes the temp folder before the test ends. Folder watchers have
+  /// to stop here.
   Future<void> finish(WidgetTester tester) async {
     await tester.pumpWidget(const SizedBox());
     c.dispose();
@@ -218,7 +222,7 @@ void main() {
     await until(tester, () => responses.isNotEmpty);
     expect(c.exists(cameraNotifierProvider), isFalse);
 
-    // 用过一次、已经停了的
+    // Used once and already stopped.
     final camera = await tether(tester);
     await tester.runAsync(() => stopTethering(c));
     expect(camera.stops, 1);
@@ -321,7 +325,7 @@ void main() {
     expect(find.text('exitSaving'), findsNothing);
     await elapse(tester, 600);
     expect(find.text('exitSaving'), findsOneWidget);
-    // 停联机 5 秒、再存一次 5 秒，都等不到
+    // 5 seconds to stop tethering and 5 seconds for another save, both without a result.
     await elapse(tester, 5000);
     expect(camera.stops, 1);
     expect(responses, isEmpty);

@@ -1,4 +1,5 @@
-// 联机时的界面：快门按钮、断开时的状态栏、选相机的对话框
+// The UI while tethering: shutter button, status bar when disconnected, and the dialog to choose a
+// camera.
 import 'dart:async';
 import 'dart:io';
 

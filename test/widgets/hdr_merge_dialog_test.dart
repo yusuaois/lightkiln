@@ -1,4 +1,5 @@
-// HDR 合成的进度对话框：返回键关不掉，能取消，收起时只收自己这一层
+// The progress dialog of an HDR merge: the back button does not close it, it can be canceled, and
+// it closes only its own layer.
 import 'dart:async';
 import 'dart:io';
 
@@ -7,7 +8,7 @@ import 'package:e4pix/widgets/develop/hdr_merge_dialog.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-/// 什么时候跑完、怎么结束由测试定
+/// The test decides when it ends and how.
 class _Job extends HdrMergeJob {
   _Job() : super(const ['a.jpg', 'b.jpg']);
   final done = Completer<File?>();
@@ -25,7 +26,7 @@ void main() {
   final nav = GlobalKey<NavigatorState>();
   late _Job job;
 
-  /// 开始合成，回它的结果
+  /// Starts the merge and returns its result.
   Future<Future<File?>> start(WidgetTester tester) async {
     job = _Job();
     await tester.pumpWidget(MaterialApp(navigatorKey: nav, home: const Text('home')));
@@ -63,7 +64,7 @@ void main() {
     expect(find.byType(AlertDialog), findsNothing);
     expect(job.cancel(), isTrue, reason: '还没有停下来');
 
-    // 停下来的时候正开着别的页面
+    // Another page is open when it stops.
     openPage('other');
     await tester.pumpAndSettle();
     job.done.complete(null);
@@ -92,7 +93,7 @@ void main() {
       expect(find.text('0.5'), findsOneWidget);
       expect(find.byType(LinearProgressIndicator), findsNothing);
       expect(find.widgetWithText(FilledButton, 'hdrMergeAnyway'), findsOneWidget);
-      // 返回键不算回答
+      // The back button is not an answer.
       await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
       expect(find.byType(AlertDialog), findsOneWidget);

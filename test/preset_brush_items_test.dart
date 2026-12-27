@@ -1,7 +1,10 @@
-// 减淡 / 加深、海绵面板列出自己画出来的项（5c 手测 D1 / D3：「减淡 1」等只在局部调整面板里看得到）：
-// - 减淡 / 加深页列出减淡和加深的项，海绵页列出加饱和、降饱和的项，别的局部调整不列；
-// - 点一项：选中它，并切到它的方向；强度滑块改的就是这一项；再点一次取消选中（下一笔另起一项）；
-// - 每一行可以显隐、删除。
+// The dodge / burn and sponge panels list the items painted with them.
+//
+// - The dodge / burn page lists dodge and burn items, the sponge page items that raise or lower
+//   saturation. Other local adjustments are not listed.
+// - Tapping an item selects it and switches to its direction, and the strength slider changes that
+//   item. Tapping it again deselects, so the next stroke starts a new item.
+// - Every row can be hidden and deleted.
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -96,7 +99,8 @@ void main() {
     await tester.pump();
     expect(c.read(selectedLocalIdProvider), burn.id);
     expect(c.read(presetBrushProvider).dodgeBurn, PresetBrush.burn);
-    // 强度滑块显示并修改这一项（加深：参数为负，滑块是绝对值）
+    // The strength slider shows and changes this item. Burn has a negative parameter, and the
+    // slider shows its absolute value.
     final slider = tester.widget<DevelopSliderTile>(find.byType(DevelopSliderTile));
     expect(slider.value, closeTo(0.7, 1e-9));
     slider.onChanged(1.2);
@@ -104,7 +108,7 @@ void main() {
     expect(doc().localById(burn.id)!.paramValues!.valueOf('exposure'), closeTo(-1.2, 1e-9));
     expect(doc().localById(dodge.id)!.paramValues!.valueOf('exposure'), 0.5);
 
-    // 再点一次：取消选中（下一笔另起一项）
+    // Tapping again deselects, and the next stroke starts a new item.
     await tester.tap(find.byKey(ValueKey(burn.id)));
     await tester.pump();
     expect(c.read(selectedLocalIdProvider), isNull);

@@ -1,16 +1,25 @@
-// 恢复历史画面的渲染（HistoryApply 和快照的子执行状态）。设备上也跑（设备套件的 consistency 组）：
-//   flutter run test/device/render_v2_device_suite.dart -d <android 设备> --dart-define=SUITE=consistency
+// Rendering of history restore (HistoryApply and the child execution of the snapshot). Also runs on
+// devices (consistency group of the device suite):
+//   flutter run test/device/render_v2_device_suite.dart -d <android device>
+//   --dart-define=SUITE=consistency
 //
-// ① 蒙版恒为 1 的地方 ≡ 快照的子文档截到局部调整之后（用途 historyRestoreSource）在那里的像素，逐位；当前文档
-//    带锐化时 ≡ 「快照的子文档 + 当前的锐化」的最终结果。
-// ② 几何（裁剪、旋转、拉直、翻转、透视、镜头）下 ① 仍成立，按 tile 渲染 ≡ 整层。
-// ③ 蒙版在一个 tile 上处处为 0：这个 tile 上子图的节点一个都不跑，键里没有 `snap:`。
-// ⑤ 引用不存在、读不懂、嵌套里不早于所在快照的快照：不进图，像素与去掉这个局部调整时逐位相同。
-// 另外：嵌套（快照里的恢复历史画面引用更早的快照）；同一次渲染里一个快照只建一个子执行状态；整图渲染只在蒙版
-// 不为 0 的外包上算快照的画面，结果与不裁时逐位相同（镜头校正下的渐变蒙版，整层、按 tile 也一样）；执行器的其余
-// 入口碰到这样的文档都能走通；快照的画面按格子
-// 拆开算（Skia 上的做法）与一次算完逐位相同；导出时蒙版处处为 0 的块子图一个节点都不跑，别的块 ≡ 视口的整层
-// （块边穿过格子线，拆、不拆）；带恢复历史画面的历史条目的缩略图 ≡ 冷渲染。
+// - Where the mask is 1, the pixels match the sub-document of the snapshot cut after its local
+//   adjustments (purpose historyRestoreSource) bit for bit. When the current document has sharpen,
+//   they match the final result of the sub-document with the current sharpen.
+// - This holds under geometry (crop, rotation, straighten, flip, perspective, lens), and tiles
+//   match the whole layer.
+// - In a tile whose mask is 0 everywhere, no node of the subgraph runs and the key has no `snap:`.
+// - References to missing or unreadable snapshots, or nested ones not older than their snapshot,
+//   stay out of the graph: bit-identical to removing the local adjustment.
+// - Nested history restores of earlier snapshots work, and a render creates one child execution per
+//   snapshot.
+// - Whole-image renders compute the snapshot picture only on the bounds of the nonzero mask,
+//   bit-identical to not cutting, also for gradients under lens correction and for tiles.
+// - The other entry points of the executor accept such documents.
+// - Computing the snapshot picture in cells, as on Skia, matches computing it at once bit for bit.
+// - Export blocks whose mask is 0 everywhere run no node of the subgraph; other blocks match the
+//   whole layer of the viewport, with block edges across the cell lines, split or not.
+// - Thumbnails of history entries with a history restore match the cold render.
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
@@ -41,14 +50,15 @@ const int _w = 768, _h = 512;
 const _a = NodeId('h_a'), _e = NodeId('h_e');
 const _restoreId = NodeId('l_restore');
 
-/// 缓存里的一张图有多少个像素（宽图一个像素占两格）
+/// Number of pixels of an image in the cache; a pixel of a wide-range image takes two texels.
 int _pixels(({int width, int height, int bytes, CachePriority priority, bool region}) r) =>
     r.width * r.height ~/ (kWideGain != null ? 2 : 1);
 
 Future<Uint8List> _bytes(ui.Image image) async =>
     (await image.toByteData(format: ui.ImageByteFormat.rawRgba))!.buffer.asUint8List();
 
-/// 蒙版在整幅画面上恒为 1 的组件：整条在画面左边之外的线性渐变（终点之后是 1）
+/// Component with a mask of 1 in the whole picture: a linear gradient entirely to the left of it (1
+/// after its end point).
 LinearGradientComponent _everywhere(String id) => LinearGradientComponent(
   id: NodeId(id),
   start: const Vec2(-600, _h / 2),
@@ -75,7 +85,8 @@ RetouchStack _cloneStack(String id, Vec2 at) => EditDocument(source: sourceOf(_w
     )
     .retouch;
 
-/// 快照 A：调色、降噪、一笔仿制、一个参数局部调整都与当前文档不同；自己带锐化（不恢复）
+/// Snapshot A: develop, denoise, one clone stroke and one parametric local adjustment, all
+/// different from the current document. Its own sharpen is not restored.
 HistorySnapshot _snapA({List<LocalAdjustment> more = const [], double exposure = 0.8}) => HistorySnapshot(
   label: 'a',
   at: DateTime.utc(2026, 1, 5),
@@ -88,7 +99,7 @@ HistorySnapshot _snapA({List<LocalAdjustment> more = const [], double exposure =
   ],
 );
 
-/// 更早的快照 E
+/// Earlier snapshot E.
 HistorySnapshot _snapE() => HistorySnapshot(
   label: 'e',
   at: DateTime.utc(2026, 1, 2),
@@ -117,7 +128,7 @@ class _FixedImage extends ImageNotifier {
   Future<DecodedImageState?> build() async => value;
 }
 
-/// 当前文档自己的参数局部调整
+/// A parametric local adjustment of the current document itself.
 LocalAdjustment _own(String id, {double x = 150}) =>
     localOf(id, [_brush('c_$id', [Vec2(x, 120), Vec2(x + 200, 160)])], {'exposure': 0.9});
 
@@ -166,7 +177,7 @@ void main() {
     }
   }
 
-  /// 快照的画面：它的子文档截到局部调整之后
+  /// Snapshot picture: its sub-document cut after the local adjustments.
   Future<(Uint8List, int, int)> snapshotOf(EditDocument doc, NodeId id, {int lod = 0}) =>
       whole(doc.snapshotDocumentWithLocals(id)!, purpose: DocPurpose.historyRestoreSource, lod: lod);
 
@@ -187,7 +198,7 @@ void main() {
     }
   }
 
-  /// 各个 tile 与整层在那里的像素不同的个数
+  /// Number of pixels where the tiles differ from the whole layer.
   int tileDiff((Uint8List, int, int) w, TileLayer layer, Map<TileId, Uint8List> t) {
     final (wb, ww, _) = w;
     var differing = 0;
@@ -222,7 +233,7 @@ void main() {
         final got = await whole(doc), want = await snapshotOf(doc, _a);
         expect((got.$2, got.$3), (want.$2, want.$3));
         expect(diff(got.$1, want.$1), 0);
-        // 确实不是当前文档自己的画面
+        // It is not the picture of the current document itself.
         final plain = await whole(_doc(locals: const []));
         expect(diff(got.$1, plain.$1), greaterThan(got.$2 * got.$3 ~/ 2));
       }
@@ -285,7 +296,7 @@ void main() {
           final got = await whole(doc, lod: lod), want = await snapshotOf(doc, _a, lod: lod);
           expect((got.$2, got.$3), (want.$2, want.$3));
           expect(diff(got.$1, want.$1), 0, reason: 'lod $lod');
-          // 画笔蒙版：按 tile ≡ 整层
+          // Brush mask: tiles match the whole layer.
           final brushed = _doc(
             locals: [
               _own('l_own'),
@@ -336,7 +347,8 @@ void main() {
       expect(ex.debugRunsOf(DocNodeKind.coverageWarp), 0);
       expect(ex.cache!.sizesOf(CacheKind.snapshot), isEmpty);
 
-      // 碰到的 tile：快照的子图在那里跑，结果按区域存进缓存
+      // Touched tiles: the subgraph of the snapshot runs there and its results are stored in the
+      // cache by region.
       final t2 = await tiles(doc, executor: ex, ids: touched);
       expect(tileDiff(w, layer, t2), 0);
       expect(ex.debugRunsOf(DocNodeKind.historyApply), touched.length);
@@ -383,7 +395,8 @@ void main() {
   });
 
   group('嵌套', () {
-    /// 快照 A 里有一个恢复历史画面引用更早的 E；当前文档有两个局部调整引用 A、一个直接引用 E
+    /// Snapshot A has a history restore of the earlier snapshot E. In the current document two
+    /// local adjustments refer to A and one refers to E directly.
     EditDocument nestedDoc({double sharpen = 0}) {
       final nested = _restore(
         _e,
@@ -409,7 +422,7 @@ void main() {
       );
       final got = await whole(all), want = await snapshotOf(all, _a);
       expect(diff(got.$1, want.$1), 0);
-      // 嵌套的那一个确实生效
+      // The nested one does have an effect.
       final flat = await whole(_doc(locals: all.locals));
       expect(diff(got.$1, flat.$1), greaterThan(1000));
 
@@ -452,7 +465,7 @@ void main() {
     final areas = [for (final r in regions) _pixels(r)]..sort();
     expect(areas.last, _w * _h, reason: '蒙版恒为 1 的那一个要整层');
     expect(areas.first, lessThan(_w * _h ~/ 4));
-    // 第二次：快照的画面从缓存取，子图不再跑
+    // Second render: the snapshot picture comes from the cache and the subgraph does not run again.
     final before = Map.of(ex.debugNodeRuns);
     final brighter = doc.copyWith(develop: doc.develop.copyWith(exposure: 0.1));
     final again = await whole(brighter, executor: ex);
@@ -506,14 +519,15 @@ void main() {
         expect(diff(t1[id]!, t0[id]!), 0, reason: '${layer.rectOf(id)}');
       }
       expect(tileDiff(w0, layer, t1), 0);
-      // 蒙版不为 0 的地方确实恢复了
+      // Where the mask is not 0, the picture is restored.
       final without = await whole(doc.copyWith(locals: [doc.locals.first]));
       expect(diff(w0.$1, without.$1), greaterThan(4000));
     }, timeout: const Timeout(Duration(minutes: 10)));
   }
 
   test('按格子算快照的画面（Skia 上的做法）：拆 ≡ 不拆，逐位（整图、导出的块；几何非恒等、快照的降噪与当前不同、两层嵌套）', () async {
-    // 主机的 flutter_test 走 Skia（GpuPacer.enabled 为假）：默认就拆；设备上（Impeller）默认不拆。两种都强制走一遍
+    // flutter_test on the host uses Skia (GpuPacer.enabled is false) and splits by default; devices
+    // (Impeller) do not. Force both.
     expect(DocRenderExecutor.debugSplitSnapshot, isNull);
     DocRenderExecutor.debugHistoryCropCell = 128;
     for (final name in ['restore', 'nested']) {
@@ -560,7 +574,7 @@ void main() {
       locals: [_restore(_a, [_brush('c_r', const [Vec2(380, 160), Vec2(700, 360)], radius: 60)])],
       sharpen: 30,
     );
-    // 参照：视口的整层，不裁外包、不拆
+    // Reference: the whole layer of the viewport, without cutting bounds or splitting.
     DocRenderExecutor.debugHistoryCropCell = 1 << 20;
     DocRenderExecutor.debugSplitSnapshot = false;
     final (wb, ww, wh) = await whole(doc);
@@ -594,14 +608,16 @@ void main() {
       return ex;
     }
 
-    // 蒙版处处为 0 的块：跑的节点与没有这个局部调整的文档一样，子图一个矩形都不算
+    // A block whose mask is 0 everywhere runs the same nodes as a document without the local
+    // adjustment and computes nothing in the subgraph.
     const zero = TileRect(0, 0, 230, _h);
     final mine = await export(doc, [zero]);
     final control = await export(_doc(locals: const [], sharpen: 30), [zero], check: false);
     expect(mine.debugSnapshotRects, 0);
     expect(mine.debugRunsOf(DocNodeKind.historyApply), 0);
     expect(mine.debugNodeRuns, control.debugNodeRuns);
-    // 别的块：边不在 96 的格子线上，每块都比一格加两倍 halo 大
+    // Other blocks: their edges are not on the 96 px cell lines, and each is larger than a cell
+    // plus twice the halo.
     const blocks = [TileRect(230, 0, 530, 200), TileRect(230, 200, 530, _h), TileRect(530, 0, _w, _h)];
     for (final split in [false, true]) {
       DocRenderExecutor.debugSplitSnapshot = split;
@@ -630,7 +646,8 @@ void main() {
         shaderRegistryProvider.overrideWith((ref) async => shaders),
       ],
     );
-    // 不 dispose 容器（同 monotonic_clock_test）：缩略图、缓存在这里放掉
+    // Does not dispose the container, as in monotonic_clock_test; thumbnails and cache are released
+    // here.
     await c.read(imageNotifierProvider.future);
     await c.read(shaderRegistryProvider.future);
     c.listen(thumbnailRendererProvider, (_, _) {});
@@ -756,7 +773,8 @@ void main() {
       view.dispose();
     }, timeout: const Timeout(Duration(minutes: 10)));
 
-    // 从解码缓存取回来的 RAW 没有内存里的像素：答「要」才马上解码，不然等空闲
+    // A RAW taken from the decode cache has no pixels in memory. It is decoded at once only when
+    // the answer is yes, otherwise when idle.
     group('要不要马上有全尺寸的像素', () {
       const plain = DevelopParams(exposure: -0.3, saturation: 20);
       const noisy = DevelopParams(exposure: 0.4, denoiseLuma: 30);
@@ -791,7 +809,8 @@ void main() {
       List<LocalAdjustment> restore(NodeId id, {bool enabled = true}) => [
         _restore(id, [_brush('c_r', const [Vec2(250, 180), Vec2(560, 330)])]).copyWith(enabled: enabled),
       ];
-      // 输出 LOD 1 读规范层的第 1 层：比源图带的那张图粗，只有降噪让结果随像素不同
+      // Output LOD 1 reads level 1 of the canonical layer, coarser than the image that comes with
+      // the source. Only denoise makes the result depend on the full-size pixels.
       bool wants(EditDocument doc) {
         expect(doc.chain.warpSourceLodFor(1), 1);
         return DocRenderExecutor.benefitsFromFullSource(
@@ -825,9 +844,11 @@ void main() {
           expect(wants(at(plain, {_a: outer, _e: snap(8, noisy)}, locals: restore(_a))), isFalse);
         }
         expect(wants(at(plain, {_a: viaStroke, _e: snap(2, noisy)}, retouch: painted('p', _a))), isTrue);
-        // 历史记录画笔只取快照的修饰层，快照里的局部调整不算
+        // The history brush takes only the retouch layers of the snapshot, so its local adjustments
+        // do not count.
         expect(wants(at(plain, {_a: viaLocal, _e: snap(2, noisy)}, retouch: painted('p', _a))), isFalse);
-        // 同一个快照先被历史记录画笔、再被恢复历史画面引用：后者连局部调整一起看
+        // The same snapshot is referenced first by a history brush and then by a history restore:
+        // the latter also looks at the local adjustments.
         expect(
           wants(at(plain, {_a: viaLocal, _e: snap(2, noisy)}, retouch: painted('p', _a), locals: restore(_a))),
           isTrue,

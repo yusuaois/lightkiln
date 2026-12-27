@@ -1,9 +1,15 @@
-// 源图那一层的让路（污点修复的搜索从全尺寸的像素算规范层：块之间、缩放之前是渲染的检查点；m = 0 时分块上传
-// 再拼）：让过路 ≡ 没让路 ≡ 整张上传，逐字节。别的渲染不让路、不分块（`_Run.yieldingBlock` 只有搜索、源图的预加载打开）。
-// 搜索途中取消（分块途中、整层那条路途中）：活着的图只有缓存里的，在同一个缓存上接着搜 ≡ 从头搜。
+// Yielding at the source level. Spot heal search computes its canonical layer from full-size pixels
+// with checkpoints between blocks and before scaling, and uploads m = 0 in blocks and composes
+// them. With yielding, without, and with one upload the bytes are the same. Other renders neither
+// yield nor split there (`_Run.yieldingBlock` is on only for the search and for preloading the
+// source).
 //
-// 主机是 Skia（另存要读回），m = 0 默认整张上传：分块那条路用 `debugBlockLevel0` 打开，块的边长用
-// `DocRenderExecutor.debugSourceBlock` 调小（设备上 Impeller 默认就分块）
+// After a cancel during the search, only cached images are alive, and searching again on the same
+// cache matches a search from the start.
+//
+// The host is Skia, where detaching reads back and m = 0 is uploaded at once by default.
+// `debugBlockLevel0` turns on the path with blocks and `DocRenderExecutor.debugSourceBlock` makes
+// them smaller; Impeller on devices uses blocks by default.
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
@@ -65,7 +71,8 @@ EditDocument _doc() => EditDocument(
   ),
 );
 
-/// 等到活着的图只剩缓存里的，最多 2 秒：真机上限量的读回各拿着一张 1×1 的小图，晚一点才放
+/// Waits up to 2 seconds until only the cached images are alive. On devices, readbacks for pacing
+/// hold a 1×1 image each and release it a little later.
 Future<void> _settled(LiveImages live, TileCache cache) async {
   for (var i = 0; i < 400 && live.count != cache.length; i++) {
     await Future<void>.delayed(const Duration(milliseconds: 5));
@@ -81,7 +88,7 @@ void main() {
     shaders = await loadShaderRegistry();
     image = await photoLikeSource(_w, _h, seed: 8, sensorNoise: 2);
     pixels = await sourcePixelsOf(image);
-    // 像 RAW 那样：手里的图是第 1 层，全尺寸的像素挂在它上面
+    // Like a RAW: the image at hand is level 1, with the full-size pixels attached.
     level = await pyramidLevelFromPixels(shaders, pixels, 1);
     SourcePixels.attach(level, pixels);
   });
@@ -136,7 +143,8 @@ void main() {
 
   test('② 污点修复的搜索：源图那一层（非金字塔 frame，比手里的图细）每个检查点都暂停 ≡ 不暂停 ≡ 整张上传', () async {
     final doc = _doc();
-    // 半径 10 C px：搜索的 frame 按「半径缩到 8 个像素」缩小，不是金字塔的某一层，比手里的第 1 层细
+    // Radius 10 C px: the frame of the search is scaled so that the radius becomes 8 pixels. It is
+    // not a pyramid level and is finer than level 1 at hand.
     final spot = RetouchStroke(
       stroke: strokeOf('s', const [Vec2(640, 300), Vec2(680, 310)], radius: 10, hardness: 0.6),
       toolId: 'spotHeal',
@@ -185,7 +193,8 @@ void main() {
       expect(_diff(plain, whole), 0, reason: '分块上传 ≠ 整张上传（读回的那一块）');
       expect(_diff(yielded, plain), 0, reason: '暂停过的 ≠ 没暂停的（读回的那一块）');
       expect([plainOffset, yieldedOffset], [wholeOffset, wholeOffset]);
-      // 1300×900 按 256 分成 6 × 4 块：块之间多出 23 个检查点，缩放之前一个
+      // 1300×900 in blocks of 256 is 6 × 4: 23 more checkpoints between blocks, and one before
+      // scaling.
       expect(pauses, greaterThanOrEqualTo(wholePauses + 23), reason: '块之间要停过（整张上传时 $wholePauses 次）');
     } finally {
       DocRenderExecutor.spotScoreInIsolate = true;
@@ -238,7 +247,7 @@ void main() {
         layers: [doc.retouch.layers.single.copyWith(strokes: [...doc.retouch.layers.single.strokes, spot])],
       ),
     );
-    // 第 [cancelAt] 个检查点上取消（0：不取消）
+    // Cancel at checkpoint [cancelAt] (0: never).
     var cancelAt = 0, pauses = 0;
     var cancelled = false;
     Future<(Uint8List, Vec2?)> search(TileCache cache) async {
@@ -273,9 +282,9 @@ void main() {
         cancelAt = 0;
         final (ref, refOffset) = await search(TileCache(budgetBytes: 256 << 20));
         final total = pauses;
-        // 1300×900 按 256 分成 6 × 4 块：块之间 23 个检查点
+        // 1300×900 in blocks of 256 is 6 × 4: 23 checkpoints between blocks.
         expect(total, greaterThan(23), reason: 'whole=$whole');
-        // 每三个检查点取一个，加上最后一个
+        // Every third checkpoint and the last one.
         for (final k in [for (var k = 1; k < total; k += 3) k, total]) {
           final what = 'whole=$whole，第 $k / $total 个检查点上取消';
           final cache = TileCache(budgetBytes: 256 << 20);

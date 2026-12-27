@@ -1,14 +1,20 @@
-// 压感的选项（这台设备的设置）和它们在界面上的出现。
-//   ① 一笔的映射：只有笔的笔画写选项；两个开关都关就是 none；关着的那一项不记它的最小值；污点修复那样不用流量的
-//      笔画只有大小；γ = 1 写成 linear；
-//   ② 灵敏度滑块 ↔ γ：0 是线性，+0.5 是 0.5（默认），两端 0.25 / 4；
-//   ③ 选项写进偏好，重新读回来一样；读回来之前改过的不被旧值盖掉；偏好里的坏值钳住 / 按默认；
-//   ④「收到过笔」：每次运行第一次收到笔的悬停 / 落下时记，与触控笔模式提示过没有无关；手指、鼠标不算；
-//   ⑤ 第一次用笔的提示条带着「压感的选项在画笔设置里」；
-//   ⑥ 画笔面板里的控件：没收到过笔时不显示，收到过才显示；开着哪一项才有灵敏度和它的最小值；不用流量的工具
-//      没有流量那两项；
-//   ⑦ 局部画笔的面板、修饰工具的面板都有这一组控件，改的是同一套选项；
-//   ⑧ 修复、污点修复的面板只有大小那一组，仿制、历史画笔有流量。
+// Pressure options (settings of this device) and how they appear in the UI.
+//
+// - Mapping of a stroke: only pen strokes record options. With both switches off it is none. The
+//   minimum of a switched off item is not recorded. Strokes that do not use flow, such as spot
+//   heal, have only the size. γ = 1 is written as linear.
+// - Sensitivity slider ↔ γ: 0 is linear, +0.5 is 0.5 (the default), the ends are 0.25 and 4.
+// - Options are saved in the preferences and read back the same. Changes made before they are read
+//   are not overwritten by old values. Bad values are clamped or replaced by defaults.
+// - "Pen seen" is recorded at the first hover or pointer down of a pen in a run, whether or not the
+//   stylus mode notice was shown. Fingers and the mouse do not count.
+// - The notice at the first use of a pen says that the pressure options are in the brush settings.
+// - Controls in the brush panel are hidden until a pen was seen. Sensitivity and the minimum of an
+//   item appear only when it is on. Tools without flow lack the two flow items.
+// - The panels of the local brush and of the retouch tools have the same controls and change the
+//   same options.
+// - The heal and spot heal panels have only the size group; clone and the history brush also have
+//   flow.
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -46,7 +52,7 @@ Widget _panel(ProviderContainer c, Widget child) => UncontrolledProviderScope(
   ),
 );
 
-/// 笔在画面上方悬停一下（第一次用笔）
+/// Hovers a pen over the picture (first use of a pen).
 Future<void> _penHover(WidgetTester tester) async {
   final pen = await tester.createGesture(kind: PointerDeviceKind.stylus);
   await pen.addPointer(location: const Offset(40, 40));
@@ -81,7 +87,7 @@ void main() {
     );
     expect(both.copyWith(size: false).mappingFor(pen: true, allowFlow: false), PressureMapping.none);
     expect(both.copyWith(gamma: 1).mappingFor(pen: true).curve, 'linear');
-    // 默认值
+    // Defaults.
     expect((off.size, off.flow, off.gamma, off.minSize, off.minFlow), (false, false, 0.5, 0.2, 0.1));
   });
 
@@ -122,7 +128,7 @@ void main() {
     await again.read(pressureOptionsProvider.notifier).loaded;
     expect(again.read(pressureOptionsProvider), const PressureOptions(size: true, gamma: 0.354, minSize: 0.35, minFlow: 0.07));
 
-    // 读回来之前就改了：旧值不盖上去
+    // Changed before the preferences are read: the old values do not overwrite it.
     final early = ProviderContainer();
     addTearDown(early.dispose);
     final e = early.read(pressureOptionsProvider.notifier);
@@ -145,7 +151,8 @@ void main() {
   });
 
   testWidgets('④「收到过笔」：第一次收到笔的事件时记；触控笔模式提示过的设备同样记；手指、鼠标不算', (tester) async {
-    // 没有笔、先拨过触控笔模式开关的人：提示过 = true，但没有收到过笔
+    // Someone without a pen who used the stylus mode switch: the notice counts as shown, but no pen
+    // was seen.
     SharedPreferences.setMockInitialValues({'stylus_mode': false, 'stylus_mode_prompted': true});
     final c = ProviderContainer();
     addTearDown(c.dispose);
@@ -166,11 +173,12 @@ void main() {
     await _penHover(tester);
     expect(c.read(penSeenProvider), isTrue);
     expect((await SharedPreferences.getInstance()).getBool('pen_seen'), isTrue);
-    // 提示过的设备不再提示、开关不自己变
+    // A device with the notice already shown does not get it again, and the switch does not change
+    // on its own.
     expect(find.byKey(const ValueKey('stylusModeOnNotice')), findsNothing);
     expect(c.read(stylusModeProvider).enabled, isFalse);
 
-    // 下一次运行：读回来就是收到过
+    // The next run reads that a pen was seen.
     final next = ProviderContainer();
     addTearDown(next.dispose);
     await next.read(penSeenProvider.notifier).loaded;

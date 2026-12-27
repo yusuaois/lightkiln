@@ -1,4 +1,6 @@
-// 真的开发页里的缩放：上限按 1:1 算；预览区变了，画面在屏幕上的大小和正中那一点不变；停在 1:1 的整数倍时对齐物理像素
+// Zoom in the real develop screen. The upper limit is relative to 1:1. When the preview area
+// changes, the size of the picture on screen and the point in its center stay. At integer multiples
+// of 1:1 it aligns to physical pixels.
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
@@ -24,13 +26,13 @@ void main() {
   );
   double ratio(DevelopHarness h) => frame(h).ratioOf(h.zoom)!;
 
-  /// 画面原点的物理坐标离整数多远
+  /// How far the physical coordinates of the picture origin are from integers.
   double offGrid(DevelopHarness h) {
     final o = frame(h).originOnScreen(h.transform, h.rect.topLeft);
     return math.max((o.dx - o.dx.roundToDouble()).abs(), (o.dy - o.dy.roundToDouble()).abs());
   }
 
-  /// 预览区正中看到的是画面上的哪一点（输出的像素）
+  /// The point of the picture seen in the center of the preview area, in output pixels.
   Offset center(DevelopHarness h) {
     final f = frame(h), m = h.transform, s = h.zoom;
     final t = m.getTranslation();
@@ -41,13 +43,13 @@ void main() {
     );
   }
 
-  /// 屏幕上与 provider 里是同一个变换
+  /// The transform on screen and the one in the providers are the same.
   void expectPublished(DevelopHarness h) {
     expect(h.c.read(viewportTransformProvider), h.transform);
     expect(h.c.read(zoomScaleProvider), h.zoom);
   }
 
-  /// 直接写控制器（性能脚本就是这样写的）
+  /// Writes the controller directly, as the performance scripts do.
   void put(DevelopHarness h, double r, {Offset pan = Offset.zero}) {
     final f = frame(h);
     final m = f.zoomTo(Matrix4.identity(), f.oneToOne! * r, f.viewport.center(pan));
@@ -61,7 +63,7 @@ void main() {
     await h.tester.pump();
   }
 
-  /// 甩着拖一下，抬起。[frames]：每帧 16 ms 移动 [step]
+  /// Flings: moves by [step] per frame of 16 ms and releases.
   Future<TestGesture> flick(DevelopHarness h, {Offset step = const Offset(-23.3, -11.7), bool up = true}) async {
     final g = await h.tester.startGesture(h.rect.center, kind: PointerDeviceKind.mouse);
     for (var i = 1; i <= 6; i++) {
@@ -177,7 +179,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 16));
       await tester.pump(const Duration(milliseconds: 32));
       expect((h.transform.getTranslation() - released.getTranslation()).length, greaterThan(5), reason: '有惯性');
-      // 惯性每一帧停在哪里；最后一次变化就是取整
+      // Where the fling is in each frame. The last change is the rounding.
       final path = <Matrix4>[h.transform.clone()];
       for (var i = 0; i < 80; i++) {
         await tester.pump(const Duration(milliseconds: 16));

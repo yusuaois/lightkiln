@@ -1,4 +1,5 @@
-// Windows、Linux 上存设置的那一个 JSON：坏了也打得开应用，坏的那份留着
+// The single JSON with the settings on Windows and Linux: the app opens even when it is damaged,
+// and the damaged copy is kept.
 
 import 'dart:convert';
 import 'dart:io';
@@ -25,7 +26,7 @@ void main() {
 
   List<String> names() => [for (final e in dir.listSync()) p.basename(e.path)]..sort();
 
-  /// 照插件的读法（`SharedPreferences.getInstance`）
+  /// Reads like the plugin (`SharedPreferences.getInstance`).
   Map<String, Object> asPlugin() =>
       file.existsSync() ? Map<String, Object>.from((jsonDecode(file.readAsStringSync()) as Map).cast<String, Object>()) : {};
 

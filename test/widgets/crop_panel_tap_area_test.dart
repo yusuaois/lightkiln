@@ -1,4 +1,5 @@
-// 裁剪面板的「重置」「取消」「应用」和比例在同一行时：手指点得到的地方和那一行一样高
+// Crop panel with Reset, Cancel and Apply in the same row as the ratios: the area that reacts to
+// taps is as high as the row.
 import 'package:e4pix/core/models/crop_params.dart';
 import 'package:e4pix/core/models/crop_ratio.dart';
 import 'package:e4pix/core/models/v1_document_interop.dart';

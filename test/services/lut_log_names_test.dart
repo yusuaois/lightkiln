@@ -1,4 +1,5 @@
-// LUT 的名字是用户起的。日志里写到它的几行都带着扩展名，反馈带出去的日志才认得出、去得掉
+// LUT names are chosen by the user. Every log line that mentions one includes the file extension,
+// so that the problem report can recognize and remove it.
 import 'dart:io';
 
 import 'package:e4pix/render/cache/lut_texture_cache.dart';

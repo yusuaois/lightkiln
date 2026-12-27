@@ -1,5 +1,6 @@
-// 文档的常用修改（document_edits.dart）和 v1 全局参数的互通（v1_document_interop.dart、
-// v1_locals.dart）：5c 起 UI 只经过它们改文档
+// Common edits of a document (document_edits.dart) and the conversion from and to the v1 global
+// parameters and local adjustments (v1_document_interop.dart, v1_locals.dart). The UI changes
+// documents only through them.
 import 'package:e4pix/core/document/document.dart';
 import 'package:e4pix/core/geometry/geometry_chain.dart';
 import 'package:e4pix/core/geometry/vec.dart';
@@ -87,7 +88,7 @@ void main() {
       expect(doc.retouchStrokes.last.toolId, 'heal');
       doc = doc.removeRetouchStrokesWhere((s) => s.toolId == 'clone');
       expect(doc.retouchStrokes.map((s) => s.id.value), ['s_2']);
-      // 层删空了仍然保留
+      // A layer that becomes empty is kept.
       final empty = doc.removeRetouchStrokesWhere((_) => true);
       expect(empty.retouch.layers.single.strokes, isEmpty);
     });
@@ -126,7 +127,8 @@ void main() {
     });
 
     test('v1 局部调整（输出归一化）按当前几何换到 C，id 重新生成', () {
-      // 90° 旋转：输出是 400×600，输出上的竖直渐变在 C 里是水平的
+      // Rotated by 90°: the output is 400×600, and a vertical gradient on the output is horizontal
+      // in C.
       const doc = EditDocument(
         source: _src,
         geometry: DocumentGeometry(orient: OrientGeometry(quarterTurns: 1)),
@@ -139,7 +141,8 @@ void main() {
       final a = convertV1Locals(doc, [v1Local]);
       final b = convertV1Locals(doc, [v1Local]);
       final g = a.single.components.single as LinearGradientComponent;
-      // 输出 (200, 0) → C；输出 (200, 300) → C。90° 顺时针：C 的 x 对应输出的 y
+      // Output (200, 0) and (200, 300) mapped to C. Clockwise by 90°, the x of C is the y of the
+      // output.
       final chain = doc.chain;
       expect(chain.toOutput(g.start)!.x, closeTo(200, 1e-6));
       expect(chain.toOutput(g.start)!.y, closeTo(0, 1e-6));

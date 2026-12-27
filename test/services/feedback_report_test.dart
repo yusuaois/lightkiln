@@ -1,4 +1,5 @@
-// 反馈的文字：页面上两个框合起来就是全文；放得进地址的填好，放不进的只留一句「粘贴」
+// Text of the feedback: the two boxes on the page together are the full text. What fits into the
+// address is filled in; otherwise only a "paste" hint remains.
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -34,7 +35,8 @@ void main() {
     expect(uri.queryParameters, {'title': what.split('\n').first, 'body': '$what\n\n$info'});
   });
 
-  // 没有登录的人：GitHub 把整个地址再编码一次，超过约 7600 就丢掉
+  // Without a login GitHub encodes the whole address once more and drops it above about 7600
+  // characters.
   for (final (what, unit, count) in [('中文', '照', 440), ('表情', '👍', 330), ('换行', '\n.', 1100), ('英文', 'a', 6800)]) {
     test('放不放得下按编码两次以后的长度算：$what', () {
       int login(Uri uri) => 'https://github.com/login?return_to=${Uri.encodeComponent('$uri')}'.length;
@@ -72,7 +74,7 @@ void main() {
     const time = '[2026-01-01 00:00:00]';
     expect(line('${'word ' * 395}key-0123456789'), '$time ${'word ' * 395}…');
     expect(line('a.b-' * 10000), '$time …');
-    // 一条里的每一行各算各的
+    // Every line of an entry counts on its own.
     expect(line('${'x ' * 900}\n${'y ' * 900}'), '$time ${'x ' * 900}\n${'y ' * 900}');
   });
 }

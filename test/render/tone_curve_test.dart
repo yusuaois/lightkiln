@@ -1,7 +1,9 @@
-// 影调曲线（lib/render/tone_curve.dart，shader 审计 E2、E3、Q3、Q4）的纯 Dart 测试
+// Tone curve (lib/render/tone_curve.dart) in pure Dart.
 //
-// 单调性是构造保证的（每一段的负方向幅度按最小斜率选），这里兜底：在线性亮度 [0, 1.5]（以及曝光推高后
-// 的 [1.5, 32]）上扫描五个滑块的端点组合，按 shader 的同一种查表（ToneCurve.apply）断言输出不减。
+// The curve is monotonic by construction, because the negative amplitude of each segment is limited
+// by a minimum slope. As a safeguard, this sweeps the end positions of the five sliders over linear
+// luminance [0, 1.5], and [1.5, 32] for raised exposure, with the same table lookup as the shader
+// (ToneCurve.apply), and expects the output never to decrease.
 import 'dart:math' as math;
 
 import 'package:flutter_test/flutter_test.dart';
@@ -11,7 +13,7 @@ import 'package:e4pix/render/tone_curve.dart';
 ToneCurve _curve(List<double> v) =>
     ToneCurve.of(contrast: v[0], highlights: v[1], shadows: v[2], whites: v[3], blacks: v[4]);
 
-/// [values] 的 5 维笛卡尔积
+/// Five-dimensional Cartesian product of [values].
 Iterable<List<double>> _combos(List<double> values) sync* {
   for (final a in values) {
     for (final b in values) {
@@ -33,7 +35,7 @@ String _label(List<double> v) => [
     if (v[i] != 0) '${_names[i]} ${v[i].toInt()}',
 ].join('、');
 
-/// [curve] 在 [ys] 上不减；返回最大的下降量（≤ 0 表示单调）
+/// Largest drop of [curve] along [ys]. A value ≤ 0 means it is monotonic.
 double _worstDrop(ToneCurve curve, List<double> ys) {
   var prev = curve.apply(ys.first);
   var worst = 0.0;
@@ -46,7 +48,7 @@ double _worstDrop(ToneCurve curve, List<double> ys) {
 }
 
 void main() {
-  // [0, 1.5] 上 4001 个点，暗部加密（按感知亮度等距）
+  // 4001 points on [0, 1.5], evenly spaced in perceptual luminance and thus denser in the shadows.
   final ys = [
     for (var i = 0; i <= 4000; i++) decodePerceptual(encodePerceptual(1.5) * i / 4000),
   ];
@@ -89,8 +91,9 @@ void main() {
     }
   });
 
-  // 128 个点、横轴 ln(1 + v/0.1)：单个滑块的误差 < 0.001；最大约 0.002（约半级），只在几个滑块同时
-  // 拉到端点、曲率叠加的组合里，位置在最暗处（黑色提亮的起点）或白点附近
+  // The table has 128 points along ln(1 + v/0.1). The error of a single slider is below 0.001. The
+  // largest, about 0.002, occurs when several sliders are at their ends and their curvatures add
+  // up, in the darkest part (where raised blacks begin) or near the white point.
   test('查表与解析的 F 相差 ≤ 0.0025（感知亮度，约 0.6 级），v > 1.5 的直线外推是精确的', () {
     for (final v in _combos(const [-100, 0, 100])) {
       final c = _curve(v);

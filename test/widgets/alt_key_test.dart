@@ -1,4 +1,5 @@
-// 按住 Alt：仿制里点一下是取样。切走窗口再回来、AltGr、对话框开着时按下，都认得对
+// Holding Alt: a click in the clone tool takes a sample. The state is right after switching the
+// window away and back, with AltGr, and when Alt is pressed while a dialog is open.
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -15,7 +16,7 @@ const _alt = LogicalKeyboardKey.altLeft, _ctrl = LogicalKeyboardKey.controlLeft;
 const _source = Vec2(1000, 1000);
 
 void main() {
-  /// 仿制工具，已经取过样
+  /// The clone tool with a sample taken.
   Future<DevelopHarness> clone(WidgetTester tester) async {
     final h = await DevelopHarness.pump(tester);
     h.c.read(developToolProvider.notifier).set(DevelopTool.spotRemove);
@@ -64,7 +65,7 @@ void main() {
     await tester.sendKeyDownEvent(LogicalKeyboardKey.keyK);
     await tester.sendKeyUpEvent(LogicalKeyboardKey.keyK);
     await expectPaints(h, reason: '按别的键不算');
-    // 引擎收到下一次按下时先补一个松开
+    // The engine sends the missing release before the next press.
     await tester.sendKeyUpEvent(_alt);
     await tester.sendKeyDownEvent(_alt);
     await expectSamples(h, reason: '又按下了');

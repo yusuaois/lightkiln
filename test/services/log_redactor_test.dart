@@ -1,4 +1,5 @@
-// 反馈带出去的日志：去掉用户名、路径、文件名、密钥、地址、序列号、机主名、GPS、邮箱；别的原样留着
+// The log that goes out with feedback: user names, paths, file names, keys, addresses, serial
+// numbers, owner names, GPS and mail addresses are removed, and everything else is unchanged.
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -124,7 +125,7 @@ void main() {
     expect(redact('user x pressed', names: names), 'user x pressed');
   });
 
-  // 每一处 debugPrint 现在的写法，路径、名字换成难的
+  // Every debugPrint of the app as it is written now, with difficult paths and names.
   group('应用里的每一种写法：不留下名字，该看的还在', () {
     const win = r"C:\Users\Bob Smith\Bob's 照片\Bob (1).ARW", phone = '/storage/emulated/0/Bob Smith/Bob (1).ARW';
     String os(String path) => "PathNotFoundException: Cannot open file, path = '$path' (OS Error: 找不到, errno = 2)";

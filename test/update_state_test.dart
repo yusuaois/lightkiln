@@ -1,4 +1,5 @@
-// 更新从查到装的每一步：真的下载（本机的服务器）、真的文件，安装是假的
+// Every step of an update from the check to the installation: real downloads (from a local server),
+// real files and a fake installer.
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -46,7 +47,7 @@ void main() {
   late ProviderContainer c;
   late List<UpdateState> states;
 
-  /// 发布页的回答；null 是连不上
+  /// The answer of the release page; null means no connection.
   late Map<String, Object?>? release;
 
   void open({FakeInstaller? withInstaller, bool canInstall = true}) {
@@ -160,7 +161,7 @@ void main() {
 
   test('下载没成：说出来，再点一次；下好以后关掉再开还在', () async {
     await start();
-    await notifier().download(); // 这个地址没有人听
+    await notifier().download(); // nobody listens at this address
     expect(state(), isA<UpdateFailed>().having((s) => s.problem, 'problem', UpdateProblem.download));
 
     package().parent.createSync(recursive: true);

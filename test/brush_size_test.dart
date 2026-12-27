@@ -1,9 +1,7 @@
-// 局部画笔的大小：范围 0.001–0.30（显示 0.1–30），滑块是对数的（小的一端分得细），默认 0.015。
-//
-// ① 映射：两端正好是最小 / 最大、单调、往返（值 → 位置 → 值）、中点；显示的写法（< 10 带一位小数）；
-// ② 真实的滑块（`BrushStrokeSettings`，局部画笔和减淡 / 加深 / 海绵共用）：拖到两端得到 0.001 / 0.30，显示 0.1 / 30；
-//    默认值显示 1.5；
-// ③ 别的滑块（硬度）还是线性的。
+// Size of the local brush: 0.001 to 0.30, shown as 0.1 to 30, default 0.015. The slider is
+// logarithmic, so small sizes get more travel. Tested on the mapping and on the real slider
+// (`BrushStrokeSettings`, shared by the local brush and dodge, burn and sponge). The hardness
+// slider stays linear.
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -56,7 +54,7 @@ void main() {
 
     test('显示：半径 × 100，小于 10 带一位小数，10 以上取整', () {
       expect(formatBrushSize(0.001), '0.1');
-      expect(formatBrushSize(0.0015), '0.1'); // 0.15 → 一位小数（浮点的 0.15 略小于 0.15）
+      expect(formatBrushSize(0.0015), '0.1'); // 0.15 with one decimal. The nearest double is slightly below 0.15.
       expect(formatBrushSize(0.005), '0.5');
       expect(formatBrushSize(kBrushRadiusDefault), '1.5');
       expect(formatBrushSize(0.03), '3.0');
@@ -90,7 +88,7 @@ void main() {
       ),
     );
 
-    // 第一个 MiniSlider 是「大小」，第二个是「硬度」
+    // The first MiniSlider is the size, the second the hardness.
     Finder sliderOf(int i) => find.descendant(of: find.byType(MiniSlider).at(i), matching: find.byType(Slider));
     String shownOf(WidgetTester tester, int i) {
       final texts = tester.widgetList<Text>(find.descendant(of: find.byType(MiniSlider).at(i), matching: find.byType(Text)));
@@ -105,7 +103,7 @@ void main() {
       expect(shownOf(tester, 0), '1.5');
       final rect = tester.getRect(sliderOf(0));
 
-      // 从滑块现在的位置拖到最左（拖过头：落在端点上）
+      // Drag from the thumb past the left end, which stops at the end.
       final thumb = Offset(rect.left + rect.width * brushRadiusToSlider(radius()), rect.center.dy);
       var g = await tester.startGesture(thumb);
       await tester.pump();
@@ -133,7 +131,8 @@ void main() {
     testWidgets('滑块的位置是半径的对数：前一半是 0.1–1.7', (tester) async {
       await pump(tester);
       final rect = tester.getRect(sliderOf(0));
-      // 点在轨道上：滑块跳到那里。轨道两头各留出滑块的半径，所以只看「中点 ≈ 1.7」和单调
+      // A tap on the track moves the thumb there. The track is inset by the thumb radius at both
+      // ends, so only the middle (about 1.7) and the order are checked.
       await tester.tapAt(rect.center);
       await tester.pump();
       expect(radius() * 100, closeTo(1.73, 0.08));
@@ -145,11 +144,12 @@ void main() {
       }
       for (var i = 1; i < seen.length; i++) {
         expect(seen[i], greaterThan(seen[i - 1]));
-        // 等距的位置 → 等比的半径（同样宽的一段轨道：同一个倍数）
+        // Equal steps along the track multiply the radius by the same factor.
         if (i >= 2) expect(seen[i] / seen[i - 1], closeTo(seen[i - 1] / seen[i - 2], 0.02));
       }
       expect(seen[2] / seen[1], greaterThan(2), reason: '0.15 个轨道宽 ≈ 300^0.15 = 2.35 倍（轨道比控件略短，倍数更大）');
-      // 外面把半径设成范围之外的值：滑块停在端点，不报错
+      // A radius outside the range, set from elsewhere, leaves the thumb at the end without an
+      // error.
       c.read(brushSettingsProvider.notifier).setRadius(0.5);
       await tester.pump();
       expect(tester.widget<Slider>(sliderOf(0)).value, 1);

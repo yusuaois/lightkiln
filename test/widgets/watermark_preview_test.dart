@@ -1,4 +1,5 @@
-// 水印边框的预览：只在水印页上出现；边框上那行字排得和导出一样；导出之前说一声会带上
+// Preview of the watermark border: it appears only on the watermark page, the line of text on the
+// border is laid out as in the export, and the export dialog says that it will be included.
 import 'package:e4pix/core/models/watermark_config.dart';
 import 'package:e4pix/render/export/exporter.dart';
 import 'package:e4pix/render/export/watermark_exporter.dart';
@@ -54,7 +55,8 @@ void main() {
       expect(shown.size.height, closeTo(exported.height, 0.01));
       expect(exported.numberOfLines, what == '一行' ? 1 : 2);
 
-      // 在信息区里上下居中：离照片的下边和画布的下边框一样远
+      // Vertically centered in the info area: the same distance to the bottom of the photo and to
+      // the bottom border of the canvas.
       final area = tester.renderObject<RenderBox>(find.ancestor(of: line, matching: find.byType(Padding)).first);
       final top = shown.localToGlobal(Offset.zero, ancestor: area).dy;
       expect(top, closeTo((area.size.height - shown.size.height) / 2, 0.01));

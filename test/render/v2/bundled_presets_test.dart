@@ -1,6 +1,10 @@
-// 自带的预设套上去的颜色：18 个输入颜色（灰阶、色卡、很饱和的）经过真的渲染，和照 `develop.frag` 的公式算出来的比，
-// 取整之后每个通道差不超过 1 级（曲线是 256 格的查表，算出来刚好在格子边上的，浮点误差会差一格）。颗粒设成 0，
-// 抖动关着。对不上时不是预设的数值抄错了，就是公式变了：公式变了，这些预设要重新做。
+// Colors of the bundled presets: 18 input colors (grays, color chart, highly saturated) go through
+// a real render and are compared with values computed from the formulas in `develop.frag`, within 1
+// level per channel after rounding. Curves are tables of 256 entries, so a value on the border of
+// an entry can land in the next one. Grain is set to 0 and dither is off.
+//
+// A mismatch means that a preset value was copied wrong or that a formula changed; in the latter
+// case the presets have to be made again.
 
 import 'dart:async';
 import 'dart:ui' as ui;
@@ -25,7 +29,7 @@ const _inputs = [
   (250, 252, 255), (235, 242, 255), (6, 6, 9), (40, 50, 30),
 ];
 
-/// 预设的名字 → 照公式算的输出（没有取整）
+/// Preset name → output computed from the formulas, not rounded.
 const _outputs = <String, List<(double, double, double)>>{
   'Bright Food': [
     (0, 0, 0), (42, 42, 42), (79.9, 79.9, 81.2), (147.8, 147.8, 150.3), (217.8, 217.8, 220.3), (255, 255, 255),

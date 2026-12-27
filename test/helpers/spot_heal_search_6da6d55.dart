@@ -1,7 +1,11 @@
-// 6da6d55 的 `searchSpotHealOffset`（lib/retouch/spot_heal_search.dart）原样留在这里作参照：打分改成多个 worker 之后，
-// 选到的偏移和粗搜的前 5 名（位置、分数的原始位、先后）都要与它逐位相同（test/retouch/spot_heal_parallel_test.dart）。
-// 与原文件的不同只有三处：import 改成 package 路径；两个公开函数的名字加了后缀 `At6da6d55`；多一个参数 [onCoarseTop]，
-// 粗搜做完时把前 5 名（分数，dx，dy）交出来。不要改这里的算法。
+// Frozen copy of an earlier `searchSpotHealOffset` (lib/retouch/spot_heal_search.dart), kept as the
+// reference for scoring on several workers: the chosen offset and the five best coarse candidates
+// (position, raw bits of the score, order) must match it bit for bit
+// (test/retouch/spot_heal_parallel_test.dart).
+//
+// It differs from the original in three ways: package imports, the suffix `At6da6d55` on the two
+// public functions, and the parameter [onCoarseTop], which receives the five best coarse candidates
+// (score, dx, dy). Do not change the algorithm here.
 
 import 'dart:math' as math;
 import 'dart:typed_data';
@@ -12,32 +16,40 @@ import 'package:e4pix/core/geometry/vec.dart';
 import 'package:e4pix/render/tiles/tile_id.dart';
 import 'package:e4pix/retouch/retouch_runtime.dart';
 
-/// 污点修复的自动选源（§3.1.8 `resolveOnCommit`，§3.5.16 决定 C）：在这一笔下面的 retouched 图
-/// （低分辨率读回）上搜索取样偏移，返回偏移（C 像素，源 = 目标 + 偏移）。
+/// Searches the source of a spot heal on the retouched image below the stroke and returns the
+/// sampling offset in C pixels (source = target + offset), or null when there is no suitable
+/// candidate.
 ///
-/// [rgba] 是搜索的 [frame] 里 [window] 那一块的像素（[window] 不给时是整个 frame）。搜索只读笔画周围的一块
-/// （[spotHealSearchWindow]）：[window] 包住它就行，给整幅和只给这一块**选到的偏移、算出来的分数逐位相同**
-/// （亮度细节用整数求和：一个像素的值只取决于它周围盒子里的像素，与这一块从哪里起算无关）。
+/// [rgba] holds the pixels of [window] within the search [frame], or of the whole frame when
+/// [window] is null. The search reads only the area around the stroke ([spotHealSearchWindow]), and
+/// [window] must contain it. Offset and scores do not depend on where the window starts, because
+/// the luma detail is computed with integer sums.
 ///
-/// 打分 =（「目标外一圈」与「候选外一圈」**亮度细节**的平均 SSD + 源笔画内部细节能量超出目标外一圈
-/// 的部分）×（1 + 0.02·距离 / 外包半径）。亮度细节 = 亮度减去半径约一个笔尖的盒式平均：修复的
-/// 边界颜色由膜对齐（`heal.frag` 的 M_T − M_S），背景的颜色渐变不该影响选源，细线、纹理要对齐。
-/// 内部能量那一项：外一圈相似、内部却有枝条、叶片这类强纹理的位置不选（修复会把源内部的纹理整个
-/// 带过去，平滑区域里就是一串碎点，5c 手测 C4）。
+/// Score = (mean SSD of the luma detail between the ring around the target and the ring around the
+/// candidate + detail energy inside the source stroke in excess of the target's ring) × (1 + 0.02 ·
+/// distance / bounding radius).
+/// - Luma detail is the luma minus a box mean with a radius of about one brush tip. The membrane
+///   matches colors at the border (M_T − M_S in `heal.frag`), so a color gradient of the background
+///   must not influence the choice, while lines and textures must line up.
+/// - The energy term rejects sources whose ring matches but whose inside has strong texture, such
+///   as twigs or leaves. Healing would copy that texture into a smooth area.
 ///
-/// 候选要求：源笔画连同它外一圈的内半圈（修复的 halo 的一半；求源的膜 M_S 时主要由这一圈决定）
-/// 不压在目标笔画上，按笔画足迹（到折线的距离）判断。以前按外包框判断，斜的长笔画外包框很大，
-/// 只能选很远的地方（实测左塔尖那一笔选到 1050 px 外）；源的外一圈压在瑕疵上时 S + M_T − M_S 会把
-/// 瑕疵反着带进来。要求整个 halo 都让开时，紧挨着的平行位置常被排除（左塔尖那一笔又回到 1050 px），
-/// 而 halo 外半圈对膜的影响很小（淡斑测试里看不到鬼影）
+/// The source stroke and the inner half of its ring (half the heal halo, which mostly determines
+/// the source membrane M_S) must not touch the target stroke, judged by the distance to the
+/// polyline. Judging by bounding boxes would push the source of a long diagonal stroke far away. A
+/// ring that covers the blemish would bring it back inverted through S + M_T − M_S. Requiring the
+/// whole halo to be clear would often exclude the parallel position right next to the stroke, and
+/// the outer half has little influence on the membrane.
 ///
-/// 两级搜索：先在半径 `max(8·外包, 64 px)` 的圆里按半个笔尖半径的步长遍历全部偏移（周期性的纹理，
-/// 例如网格，能找到对齐的位置），再在最好的 5 个候选周围按 1 像素细化。纯函数、确定性：
-/// 同样的输入总是选同一个偏移（同分时取先遇到的），选定后写回文档（`SpotHealData.offset`），
-/// 以后渲染不再搜索。没有合适的候选时返回 null。
+/// The search has two stages: all offsets inside a circle of radius `max(8 · bounds, 64 px)` in
+/// steps of half a tip radius, so that periodic textures such as grids can line up, then a
+/// refinement by 1 pixel around the five best. It is deterministic; on a tie the first candidate
+/// met wins. The result is written into the document (`SpotHealData.offset`) and rendering does not
+/// search again.
 ///
-/// 一个候选算到一半、分数已经不可能进前 5（细化时：不可能比现在最好的更好）就不再算下去：SSD 只增不减，
-/// 剩下的两项非负，所以这样跳过的候选本来也不会被选中，留下来的候选的分数与全部算完时逐位相同
+/// A candidate is abandoned once its score can no longer make the top five (or beat the best, when
+/// refining). The SSD only grows and the other terms are not negative, so this does not change the
+/// result.
 Vec2? searchSpotHealOffsetAt6da6d55({
   required Uint8List rgba,
   required RasterFrame frame,
@@ -55,7 +67,7 @@ Vec2? searchSpotHealOffsetAt6da6d55({
   final x0 = g.x0, y0 = g.y0, x1 = g.x1, y1 = g.y1;
   final r = g.r, band = g.band, halo = g.halo;
 
-  // 外包框里每个像素到折线的距离
+  // Distance to the polyline for every pixel of the bounding box.
   final bw = x1 - x0 + 1, bh = y1 - y0 + 1;
   final dist = Float64List(bw * bh);
   for (var y = y0; y <= y1; y++) {
@@ -63,7 +75,7 @@ Vec2? searchSpotHealOffsetAt6da6d55({
       dist[(y - y0) * bw + (x - x0)] = g.distToPolyline(pixelCenter(x), pixelCenter(y));
     }
   }
-  // 目标外一圈（这一块里的像素下标）
+  // Ring around the target, as pixel indices of this window.
   final ringList = <int>[];
   for (var y = y0; y <= y1; y++) {
     for (var x = x0; x <= x1; x++) {
@@ -74,9 +86,11 @@ Vec2? searchSpotHealOffsetAt6da6d55({
   if (ringList.isEmpty) return null;
   final ring = Int32List.fromList(ringList);
 
-  // 亮度细节：亮度 − 盒式平均（积分图）。亮度按 1/10000 的整数算（2126 R + 7152 G + 722 B），积分图里全是
-  // 整数、求和没有舍入：一个像素的细节只取决于它的盒子里的像素。盒子在 frame 的边上截断；[window] 在 frame
-  // 里面的那几条边上，离边不到 k 的像素的盒子被 [window] 截断，但那些像素搜索读不到（见 [spotHealSearchWindow]）
+  // Luma detail: luma minus box mean, from an integral image. Luma is an integer in units of
+  // 1/10000 (2126 R + 7152 G + 722 B), so sums are exact and the detail of a pixel depends only on
+  // the pixels in its box. Boxes are cut at the frame's edge. On window edges inside the frame,
+  // boxes within k pixels are cut by [window] too, but the search never reads those pixels (see
+  // [spotHealSearchWindow]).
   final k = g.k;
   final lum = Float64List(ww * wh);
   for (var i = 0; i < ww * wh; i++) {
@@ -110,8 +124,9 @@ Vec2? searchSpotHealOffsetAt6da6d55({
   ringEnergy /= ringN;
   final ext = math.max(bw, bh) / 2;
 
-  // 足迹：目标笔画（d ≤ r，留半个采样步长的余量）的位图；源笔画连同 halo 的内半圈
-  // （d ≤ r + halo / 2）的稀疏采样点；源笔画内部（d ≤ r）的稀疏采样点
+  // Footprints: a bitmap of the target stroke (d ≤ r, with half a sampling step of slack), sparse
+  // samples of the source stroke with the inner half of its halo (d ≤ r + halo / 2), and sparse
+  // samples inside the source stroke (d ≤ r).
   final cstep = math.max(1, (r / 3).round());
   final targetCore = Uint8List(ww * wh);
   final footList = <int>[];
@@ -127,7 +142,7 @@ Vec2? searchSpotHealOffsetAt6da6d55({
     }
   }
   if (coreList.isEmpty) {
-    // 很小的笔画：采样网格没落在里面，用起点所在的像素
+    // A tiny stroke may contain no sample: use the pixel of its first point.
     final px = g.firstX.floor().clamp(0, w - 1), py = g.firstY.floor().clamp(0, h - 1);
     coreList.add((py - wt) * ww + (px - wl));
   }
@@ -135,16 +150,16 @@ Vec2? searchSpotHealOffsetAt6da6d55({
   final core = Int32List.fromList(coreList);
   final coreN = core.length;
 
-  // 候选 (dx, dy) 的分数；不合格（出了图、压在目标上）时为 null。分数不可能小于 [limit] 时也是 null
-  // （调用方只关心比 [limit] 小的）
+  // Score of candidate (dx, dy). Null when it is invalid (leaves the image, touches the target) or
+  // when the score cannot be below [limit].
   double? score(int dx, int dy, double limit) {
-    // 源区域（含外圈）在图内，且不与目标区域重叠
+    // The source area including its ring must lie inside the image and must not overlap the target.
     if (x0 + dx < 0 || y0 + dy < 0 || x1 + dx >= w || y1 + dy >= h) return null;
     final shift = dy * ww + dx;
     for (var j = 0; j < foot.length; j++) {
       if (targetCore[foot[j] + shift] != 0) return null;
     }
-    // 平均 SSD + 超出的内部能量，近处略优先
+    // Mean SSD plus excess energy inside, with a slight preference for nearby sources.
     final far = math.sqrt((dx * dx + dy * dy).toDouble());
     final near = 1 + 0.02 * far / ext;
     var ssd = 0.0;
@@ -163,7 +178,7 @@ Vec2? searchSpotHealOffsetAt6da6d55({
     return (ssd / ringN + math.max(0.0, energy - ringEnergy)) * near;
   }
 
-  // 粗搜：最好的 5 个，按（分数，遇到的先后）排
+  // Coarse search: keep the five best, ordered by (score, order met).
   final reach = g.reach, step = g.step;
   final top = <(double, int, int)>[];
   for (var dy = -reach; dy <= reach; dy += step) {
@@ -171,7 +186,7 @@ Vec2? searchSpotHealOffsetAt6da6d55({
       if (dx * dx + dy * dy > reach * reach) continue;
       final full = top.length == 5;
       final s = score(dx, dy, full ? top.last.$1 : double.infinity);
-      // 与第 5 名同分的排在它后面（后遇到的）
+      // A tie with the fifth goes after it.
       if (s == null || (full && s >= top.last.$1)) continue;
       var at = top.length;
       while (at > 0 && top[at - 1].$1 > s) {
@@ -195,22 +210,22 @@ Vec2? searchSpotHealOffsetAt6da6d55({
   return Vec2(best.$2 / g.sx, best.$3 / g.sy);
 }
 
-/// [searchSpotHealOffset] 在 [frame] 上搜 [stroke] 的源点时要读的那一块（frame 的像素矩形）；没有可搜的
-/// （笔画没有点）时为 null。
+/// The pixels of [frame] that [searchSpotHealOffset] reads when it searches the source of [stroke],
+/// or null when the stroke has no points.
 ///
-/// = 笔画连同外一圈的外包框，四边各外扩「搜索的半径 + 细化的一步 + 亮度细节的盒子半径」，截到 frame 之内。
-/// 候选偏移不超过搜索的半径（细化时再多一步），读的像素都在外包框平移这么多的范围里；它们的盒子再往外 k 个像素
+/// It is the bounding box of the stroke and its ring, grown on every side by the search radius, one
+/// refinement step and the box radius of the luma detail, and clipped to the frame.
 TileRect? spotHealSearchWindowAt6da6d55(RasterFrame frame, Stroke stroke) => _SpotGeometry.of(frame, stroke)?.window;
 
-/// 一次搜索里由 frame 和笔画定下来的量（搜索的像素坐标）
+/// Quantities of one search fixed by the frame and the stroke, in pixels of the search image.
 class _SpotGeometry {
   final double sx, sy;
 
-  /// 折线的顶点、各段的方向和长度平方
+  /// Vertices of the polyline, and the direction and squared length of its segments.
   final Float64List px, py;
   final double r, band, halo;
 
-  /// 笔画连同外一圈的外包框（闭区间，截到 frame 之内）
+  /// Bounding box of the stroke and its ring, inclusive, clipped to the frame.
   final int x0, y0, x1, y1;
   final int k, reach, step;
   final TileRect window;
@@ -255,7 +270,7 @@ class _SpotGeometry {
     }
     final r = math.max(1.0, stroke.radius * math.sqrt(sx * sy));
     final band = math.max(2.0, 0.5 * r);
-    // 修复的 halo（源的膜从这一圈求）
+    // Heal halo: the ring from which the source membrane is computed.
     final halo = healHalo(stroke) * math.sqrt(sx * sy);
     final pad = r + math.max(band, halo);
     final x0 = math.max(0, (minX - pad).floor()), y0 = math.max(0, (minY - pad).floor());
@@ -274,7 +289,8 @@ class _SpotGeometry {
     return _SpotGeometry._(sx, sy, px, py, r, band, halo, x0, y0, x1, y1, k, reach, step, window);
   }
 
-  /// 像素中心 (x, y) 到折线的距离（与按 [Vec2] 写的同一串运算，只是不分配对象）
+  /// Distance from the pixel center (x, y) to the polyline. Same arithmetic as the version written
+  /// with [Vec2], without allocations.
   double distToPolyline(double x, double y) {
     final n = px.length;
     if (n == 1) {

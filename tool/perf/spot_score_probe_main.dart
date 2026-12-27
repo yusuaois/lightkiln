@@ -1,6 +1,9 @@
-// 污点修复打分的探针（profile 包）：同一块像素、同一笔，在界面 isolate 里就地算、在 isolate 里用 1–4 个 worker 算，
-// 各段的时间（准备 = 亮度 / 积分图 / 细节，粗搜，细化）和总时间。结果打印成 `SPOTPROBE {json}` 一行一条，最后
-// `SPOTPROBE DONE`。用法：fvm flutter run --profile -d <设备> tool/perf/spot_score_probe_main.dart
+// Probe for spot heal scoring (profile build): scores the same pixels and stroke in place on the UI
+// isolate, and in an isolate with 1–4 workers. Measures each part (preparation = luminance /
+// integral image / detail, coarse search, refinement) and the total. Prints a line `SPOTPROBE
+// {json}` per result and `SPOTPROBE DONE` at the end.
+//
+//   fvm flutter run --profile -d <device> tool/perf/spot_score_probe_main.dart
 import 'dart:convert';
 import 'dart:isolate';
 import 'dart:math' as math;
@@ -16,7 +19,7 @@ import 'package:flutter/scheduler.dart';
 
 void _log(Map<String, Object?> m) => debugPrint('SPOTPROBE ${jsonEncode(m)}');
 
-/// 像照片的合成纹理：渐变 + 三层值噪声 + 每像素噪声
+/// Synthetic texture like a photo: gradient + three octaves of value noise + noise per pixel.
 Uint8List _texture(int w, int h, int seed) {
   final rnd = math.Random(seed);
   final px = Uint8List(w * h * 4);
@@ -62,7 +65,8 @@ Future<void> _spawnCost() async {
 Future<void> _run() async {
   await Future<void>.delayed(const Duration(seconds: 2));
   await _spawnCost();
-  // 手机 1:1 那一格：frame 4873×3249，半径 8 个 frame 像素（9.9 C），5 个半径长、20 个点，那一块约 1200×1220
+  // Typical for a phone at 1:1: frame 4873×3249, radius 8 frame pixels (9.9 C pixels), 5 radii long
+  // with 20 points, search area about 1200×1220.
   const fw = 4873, fh = 3249;
   final frame = RasterFrame.covering(6024, 4016, fw, fh);
   final scale = fw / 6024;

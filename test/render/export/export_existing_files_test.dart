@@ -1,4 +1,5 @@
-// 导出到已有同名文件的文件夹：已有的字节不变，新的加序号；取消不留文件
+// Exporting into a folder that has a file of the same name: the existing bytes stay, the new file
+// gets a number, and a cancelled export leaves no file.
 
 import 'dart:io';
 import 'dart:typed_data';
@@ -29,7 +30,8 @@ void main() {
   });
   tearDown(() => dir.deleteSync(recursive: true));
 
-  // 最近一次导出报上来的输出步骤。编码之前报，报完到编码之后才有下一个检查点
+  // Output steps reported by the last export. The encoding step is reported before it starts, and
+  // the next checkpoint comes after it.
   var stages = const <String>[];
   Future<File> export({String? outputDir, bool Function()? isCancelled, void Function(double, String)? onProgress}) =>
       Exporter.exportDocument(
@@ -48,7 +50,7 @@ void main() {
   List<String> names() => [for (final e in dir.listSync()) p.basename(e.path)]..sort();
 
   test('模板 {name}、存回原图的文件夹：原图不变，结果加序号，再导出一次接着往下排', () async {
-    // 扩展名和导出的一样；IMG_0001.jpg 在 Windows 上就是原图自己
+    // Same extension as the export. On Windows IMG_0001.jpg is the original itself.
     photo = photo.renameSync(p.join(dir.path, 'IMG_0001.jpg'));
     expect(p.basename((await export()).path), 'IMG_0001_1.jpg');
     expect(photo.readAsBytesSync(), original);
@@ -65,7 +67,8 @@ void main() {
   }, skip: Platform.isWindows ? false : '只有不分大小写的文件系统才会撞上');
 
   test('编码之后取消：没有留下文件', () async {
-    // 从最后一个检查点往前数：先不取消跑一遍，数出检查了几次
+    // Count back from the last checkpoint: run once without cancelling to find how many checks
+    // there are.
     var checks = 0;
     final out = Directory(p.join(dir.path, 'out'))..createSync();
     await export(

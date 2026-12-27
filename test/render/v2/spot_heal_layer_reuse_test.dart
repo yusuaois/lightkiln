@@ -1,9 +1,14 @@
-// 污点修复的源点写回之后，整图渲染（适应窗口的基层）不再把全部修饰段重画：缓存里「这一笔还没有源点时」的整层
-// 修饰结果 + 这一笔的补丁（`_Run._canonWithResolvedSpot`）。合成的那一层 ≡ 冷渲染，逐字节；条件不满足（后面有一笔
-// 压上来、从这里取样、层不透明度 < 1、之前的那一层不在缓存里）时照常整层现算，结果同样 ≡ 冷渲染。
+// After the source of a spot heal is written back, a whole-image render (the base in fit view) does
+// not draw all retouch segments again. It composes the cached retouched whole layer from before
+// (without this stroke) and the patch of the stroke (`_Run._canonWithResolvedSpot`). The result
+// matches the cold render byte for byte. When that is not possible (a later stroke overlaps it or
+// samples from it, layer opacity < 1, the earlier layer is not cached), the whole layer is computed
+// as usual and matches the cold render too.
 //
-// 用两种用途对照：`historySnapshot`（截断点就是规范层：比的是整层修饰结果本身）和 `viewport`（整图，比最终画面）。
-// 合成途中取消：活着的图只有缓存里的，在同一个缓存上接着渲染 ≡ 冷渲染（缓存里没有半成品）
+// Compared for two purposes: `historySnapshot`, whose cut is the canonical layer itself, and
+// `viewport`, the final whole image. After a cancel while composing, only cached images are alive,
+// and rendering again on the same cache matches the cold render, so the cache has nothing
+// incomplete.
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
@@ -52,7 +57,7 @@ RetouchStroke _heal(String id, List<Vec2> pts, double r, Vec2 offset) => Retouch
   data: OffsetToolData(offset),
 );
 
-/// 那一笔污点修复：没有源点（写回之前）或者有
+/// The spot heal, without a source (before writing back) or with one.
 RetouchStroke _spot({Vec2? offset}) => RetouchStroke(
   stroke: strokeOf('u', const [Vec2(1100, 760), Vec2(1160, 790)], radius: 22, hardness: 0.6),
   toolId: 'spotHeal',
@@ -60,7 +65,8 @@ RetouchStroke _spot({Vec2? offset}) => RetouchStroke(
   data: offset == null ? SpotHealData.pending : SpotHealData(offset: offset),
 );
 
-/// 已有的修饰：几笔仿制、修复，都离那一笔远（源也远）
+/// Other retouch strokes: some clones and heals, all far from the spot heal, with their sources
+/// too.
 List<RetouchItem> _others() => [
   _clone('c1', const [Vec2(300, 300), Vec2(420, 340)], 26, const Vec2(160, 120)),
   _heal('h1', const [Vec2(500, 800), Vec2(560, 830)], 20, const Vec2(-180, 60)),
@@ -85,7 +91,8 @@ void main() {
 
   tearDownAll(() => image.dispose());
 
-  // 规范层取第 1 层的尺寸（像适应窗口时的基层），viewport 用输出 LOD 1
+  // The canonical layer has the size of level 1, like the base in fit view; viewport uses output
+  // LOD 1.
   final frame = RasterFrame.covering(_w.toDouble(), _h.toDouble(), _w ~/ 2, _h ~/ 2);
 
   DocRenderRequest snapshotReq(EditDocument d) => DocRenderRequest(
@@ -107,8 +114,9 @@ void main() {
     }
   }
 
-  /// [before]（这一笔没有源点）先在 [ex] 的缓存上渲染一次，再渲染 [after]（有源点）：返回 [after] 的结果、这一次
-  /// 有没有走合成、跑了几个修饰段
+  /// Renders [before] (without a source) into the cache of [ex] and then [after] (with one).
+  /// Returns the result of [after], whether it was composed, and the number of retouch segments
+  /// that ran.
   Future<(Uint8List, bool, int)> beforeThenAfter(
     DocRenderExecutor ex,
     EditDocument before,
@@ -136,7 +144,8 @@ void main() {
 
   for (final denoise in [false, true]) {
     final tag = denoise ? '（带降噪）' : '';
-    // 带降噪的那一条单跑约 17 s，全量主机测试并发 6 时超过默认的 30 s：给它 2 分钟（只是超时）
+    // The case with denoise is slow and can exceed the default of 30 s when the whole host suite
+    // runs in parallel, so allow 2 minutes.
     test('① 后面没有笔压上来：合成，≡ 冷渲染；其余笔画没有重算$tag', () async {
       final before = _doc([RetouchLayer(id: const NodeId('r'), strokes: [..._others(), _spot()])], denoise: denoise);
       final after = _doc([RetouchLayer(id: const NodeId('r'), strokes: [..._others(), _spot(offset: offset)])], denoise: denoise);
@@ -147,7 +156,7 @@ void main() {
         expect(reused, isTrue, reason: '$what：应当走合成');
         expect(DocRenderExecutor.debugSpotLayerReuses.last['direct'], isTrue, reason: '$what：直接在那一层上画这一笔');
         expect(segments, 0, reason: '$what：修饰段不该整层重画');
-        // 只算这一笔的补丁，其余笔画一笔不算
+        // Only the patch of this stroke is computed, and none of the others.
         expect(ex.debugPatchesComputed - patches0, 1, reason: '$what：只算这一笔的补丁');
         expect(_diff(got, await cold(req(after))), 0, reason: '$what：合成的 ≠ 冷渲染');
       }
@@ -186,7 +195,8 @@ void main() {
     r.dispose();
     expect(ex.debugSpotLayerReused, 0, reason: '缓存是空的');
     expect(_diff(got, await cold(snapshotReq(a2))), 0);
-    // 同一个缓存上：之前那一层不在、这一层已经在了——不合成，直接命中
+    // On the same cache the earlier layer is missing and the new one is there: a hit, nothing to
+    // compose.
     (got, reused, _) = await beforeThenAfter(ex, b2, a2, snapshotReq);
     expect(reused, isFalse, reason: '新的一层已经在缓存里：直接命中');
   });
@@ -195,7 +205,7 @@ void main() {
     final far = RetouchLayer(id: const NodeId('r2'), strokes: [_clone('far', const [Vec2(200, 200), Vec2(240, 230)], 16, const Vec2(100, 400))]);
     final over = RetouchLayer(id: const NodeId('r2'), strokes: [_heal('over', const [Vec2(1110, 770), Vec2(1150, 780)], 16, const Vec2(-500, -200))]);
     for (final (name, second, expectReuse) in [('后一层离得远', far, true), ('后一层压在上面', over, false)]) {
-      // 那一笔在第一层（最后一笔），第二层在它之后
+      // The spot heal is the last stroke of the first layer; the second layer comes after it.
       final before = _doc([RetouchLayer(id: const NodeId('r'), strokes: [..._others(), _spot()]), second]);
       final after = _doc([RetouchLayer(id: const NodeId('r'), strokes: [..._others(), _spot(offset: offset)]), second]);
       final ex = fresh();
@@ -206,8 +216,10 @@ void main() {
   });
 
   test('⑥ 后面有一笔落在它读的那一块里（不压在它上面、不从它取样）：合成，补丁按区域现算，≡ 冷渲染', () async {
-    // 这一笔读的是目标和源（偏移 (-150, 40)）的外包；后面那一笔在源那一侧，矩形与它写的矩形不相交
-    // 源那一侧（目标 (1100, 760)–(1160, 790) 移 (-150, 40)）的正中：修复真的从这里取样
+    // The spot heal reads the bounds of target and source (offset (-150, 40)). The later stroke
+    // lies in the middle of the source side, the target (1100, 760)–(1160, 790) moved by (-150,
+    // 40), where heal really samples. Its rectangle does not intersect the one that the spot heal
+    // writes.
     final late = _clone('late', const [Vec2(965, 812), Vec2(990, 818)], 9, const Vec2(-500, 300));
     final before = _doc([RetouchLayer(id: const NodeId('r'), strokes: [..._others(), _spot(), late])]);
     final after = _doc([RetouchLayer(id: const NodeId('r'), strokes: [..._others(), _spot(offset: offset), late])]);
@@ -221,9 +233,12 @@ void main() {
 
   test('⑦ 粗的 frame 上，同一段里更早的一笔在 C 里不碰它读的那一块、在像素上碰到：合成，补丁按区域现算，规范层和整图都 ≡ 冷渲染',
       () async {
-    // 「直接画」拿缓存里那一层（有 W）同时当 U 的段输入；W 与 U 同段时 U 的段输入里没有 W。分段按 C 里的足迹判断
-    // （W 的目标 ⊕ 4 不碰 U 的读取足迹），而第 3 层上一个像素是 8 个 C 像素：W 的软边落进 U 外面那一圈（修复的膜
-    // 把这一圈当作已知的边界值）里的像素。落不落进去看对齐：U 再往下 0.5 个 C 像素（764.5）时这里一个也没有
+    // Drawing directly uses the cached layer, which has W, as the segment input of U. When W and U
+    // share a segment, the segment input of U must not have W. Segments are decided by footprints
+    // in C (the target of W ⊕ 4 stays out of the footprint read by U), but a pixel of level 3 is 8
+    // C pixels, so the soft edge of W falls into pixels of the ring around U, which the membrane
+    // takes as known border values. Whether it does depends on the alignment: with U 0.5 C pixels
+    // lower (764.5) there is no such pixel here.
     const lod = 3;
     final coarse = RasterFrame.covering(_w.toDouble(), _h.toDouble(), _w >> lod, _h >> lod);
     RetouchStroke spot({Vec2? offset}) => RetouchStroke(
@@ -234,11 +249,13 @@ void main() {
     );
     final resolved = spot(offset: offset);
     final rt = retouchRuntimeFor('spotHeal')!;
-    // W 在 U 的正上方，C 里离 U 的读取足迹最近（W 的目标 ⊕ 4 与足迹差 0.25 个 C 像素），源在远处
+    // W is right above U, as close to its footprint as possible in C (the target of W ⊕ 4 is 0.25 C
+    // pixels away), with a distant source.
     final wy = rt.readFootprint(resolved)!.top - 4.25 - 17;
     final w = _clone('w', [Vec2(1080, wy), Vec2(1180, wy)], 17, const Vec2(-700, -550));
 
-    // 前提：W 与 U 同段（C 里不相交），而第 3 层上 W 的矩形碰到 U 读的那一块
+    // Precondition: W and U share a segment (disjoint in C), while at level 3 the rectangle of W
+    // touches the area read by U.
     expect(retouchStartsNewSegment([retouchTargetBounds(w)], resolved), isFalse, reason: 'C 里 W 的目标碰到了 U 的读取足迹');
     final uRect = retouchCoverageRect(resolved.stroke, coarse, halo: rt.coverageHalo(resolved.stroke))!;
     final uRead = rt.readPixels(resolved, uRect, coarse)!;
@@ -261,7 +278,8 @@ void main() {
     for (final (what, req) in [('规范层', layerReq), ('整图', wholeReq)]) {
       final ex = fresh();
       final (got, reused, segments) = await beforeThenAfter(ex, before, after, req);
-      // 先比像素：条件放松成「直接画」时在这里失败（W 进了 U 的段输入）
+      // Compare pixels first: drawing directly under a looser condition would fail here, with W in
+      // the segment input of U.
       expect(_diff(got, await cold(req(after))), 0, reason: '$what：合成的 ≠ 冷渲染');
       expect(reused, isTrue, reason: '$what：后面没有笔依赖它，应当合成');
       expect(DocRenderExecutor.debugSpotLayerReuses.last['direct'], isFalse, reason: '$what：同段的 W 碰到它读的那一块：按区域现算');
@@ -288,7 +306,7 @@ void main() {
 
   test('⑧ 合成途中取消（直接画、补丁按区域现算）：活着的图只有缓存里的；在同一个缓存上接着渲染 ≡ 冷渲染', () async {
     final late = _clone('late', const [Vec2(965, 812), Vec2(990, 818)], 9, const Vec2(-500, 300));
-    // 第 [cancelAt] 次问「取消了没有」时取消（0：不取消）
+    // Cancel at check number [cancelAt] (0: never).
     var cancelAt = 0, checks = 0;
     DocRenderRequest req(EditDocument d) => DocRenderRequest(
       document: d,
@@ -307,7 +325,7 @@ void main() {
       }
     }
 
-    // 真机上限量的读回各拿着一张 1×1 的小图，晚一点才放
+    // On devices, readbacks for pacing hold a 1×1 image each and release it a little later.
     Future<void> settled(LiveImages live, TileCache cache) async {
       for (var i = 0; i < 400 && live.count != cache.length; i++) {
         await Future<void>.delayed(const Duration(milliseconds: 5));
@@ -318,7 +336,7 @@ void main() {
       final before = _doc([RetouchLayer(id: const NodeId('r'), strokes: [..._others(), _spot(), ...tail])]);
       final after = _doc([RetouchLayer(id: const NodeId('r'), strokes: [..._others(), _spot(offset: offset), ...tail])]);
       final want = await cold(snapshotReq(after));
-      // 合成的那一次渲染有几个检查点
+      // Number of checkpoints of the render that composes.
       cancelAt = 0;
       final ex0 = fresh();
       await run(ex0, before);

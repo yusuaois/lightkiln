@@ -1,4 +1,5 @@
-// 按着空格、按着鼠标的中键或右键拖动：平移画面，画面上的东西不接
+// Dragging with the space bar held, or with the middle or right mouse button, pans the picture, and
+// nothing on the picture takes it.
 import 'package:e4pix/core/document/document.dart';
 import 'package:e4pix/core/geometry/vec.dart';
 import 'package:e4pix/retouch/retouch_tool_state.dart';
@@ -24,7 +25,7 @@ void main() {
     await tester.pump();
   }
 
-  /// 开发页，1:1，[tool] 选着
+  /// The develop screen at 1:1 with [tool] selected.
   Future<DevelopHarness> start(WidgetTester tester, DevelopTool tool, {List<MaskComponent> components = const []}) async {
     final h = await DevelopHarness.pump(tester);
     h.c.read(developToolProvider.notifier).set(tool);
@@ -52,7 +53,8 @@ void main() {
   Offset at(DevelopHarness h) => Offset(h.transform.getTranslation().x, h.transform.getTranslation().y);
   EditDocument doc(DevelopHarness h) => h.c.read(documentProvider).doc!;
 
-  /// 慢慢拖 [by]（停住再抬起，没有惯性）；[midway] 在拖到一半时做
+  /// Drags slowly by [by] and stops before the release, so there is no fling. [midway] runs in the
+  /// middle of the drag.
   Future<void> drag(
     DevelopHarness h,
     Offset from, {
@@ -74,7 +76,8 @@ void main() {
   }
 
   const brush = BrushComponent(id: NodeId('c'));
-  // 起点在画面正中：按 1:1 看时手柄就在预览区正中
+  // It starts in the center of the picture, so at 1:1 the handle is in the center of the preview
+  // area.
   const gradient = LinearGradientComponent(id: NodeId('c'), start: Vec2(3000, 2000), end: Vec2(3300, 2000));
 
   for (final (name, tool, components, picker) in [
@@ -91,7 +94,7 @@ void main() {
         await h.settle();
       }
       if (tool == DevelopTool.spotRemove) {
-        // 先取样，之后落笔就会画
+        // Take a sample first, so that a pointer down afterwards paints.
         await tester.sendKeyDownEvent(LogicalKeyboardKey.altLeft);
         await tester.tapAt(h.rect.center + const Offset(80, 80), kind: PointerDeviceKind.mouse);
         await tester.sendKeyUpEvent(LogicalKeyboardKey.altLeft);
@@ -110,7 +113,8 @@ void main() {
       expect(h.c.read(pickedColorProvider), isNull);
       expect(h.c.read(previewPanHoldProvider), isFalse);
 
-      // 对照：不按空格时，同样的拖动画面不动、是它们接的
+      // For comparison: without the space bar, the same drag does not move the picture, and they
+      // take it.
       if (picker) return;
       final t2 = at(h);
       await drag(h, h.rect.center + (components.contains(gradient) ? at(h) - t : Offset.zero));
@@ -176,7 +180,7 @@ void main() {
     await drag(h, h.rect.center, midway: () => tester.sendKeyUpEvent(_space));
     expect((at(h) - t - _delta).distance, lessThan(1));
     expect(identical(doc(h), before), isTrue);
-    // 下一次落下又是画
+    // The next pointer down paints again.
     await drag(h, h.rect.center);
     expect(identical(doc(h), before), isFalse);
     await h.finish();
@@ -221,7 +225,7 @@ void main() {
     await h.finish();
   }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
 
-  /// 触摸板双指滑动 [_delta]
+  /// Swipes with two fingers on the trackpad by [_delta].
   Future<void> swipe(DevelopHarness h, {bool end = true}) async {
     final g = await h.tester.createGesture(kind: PointerDeviceKind.trackpad);
     final from = h.rect.center;
@@ -259,7 +263,7 @@ void main() {
     await drag(h, h.rect.center, midway: () => swipe(h));
     expect(at(h), t);
     expect((doc(h).locals.single.components.single as BrushComponent).strokes.single.points.length, 9);
-    // 滑到一半应用离开：没有收到结束也不留着
+    // The app is left in the middle of the swipe: nothing remains although no end arrives.
     final g = await tester.createGesture(kind: PointerDeviceKind.trackpad);
     await g.panZoomStart(h.rect.center);
     await tester.pump();
@@ -318,7 +322,7 @@ void main() {
     await drag(h, h.rect.center);
     expect(at(h), t, reason: '画面不动');
     expect(strokes().single.mode, StrokeMode.paint);
-    // 下一次按 Alt 时引擎先补一个松开
+    // The engine sends the missing release before the next press of Alt.
     await tester.sendKeyUpEvent(_space);
     await tester.sendKeyUpEvent(LogicalKeyboardKey.altLeft);
     await tester.sendKeyDownEvent(LogicalKeyboardKey.altLeft);

@@ -1,4 +1,5 @@
-// 切换照片时，没有编辑过的照片等自己解码完，按自己的尺寸建文档，不用前一张的
+// After a photo change, a photo without edits waits until it is decoded and gets a document with
+// its own size, not that of the previous photo.
 import 'dart:convert';
 import 'dart:io';
 
@@ -11,7 +12,8 @@ import 'package:e4pix/services/export/sidecar_service.dart';
 import 'package:e4pix/services/image/source_probe.dart';
 import 'package:e4pix/state/providers.dart';
 
-/// 解码由测试给：换照片之后，新的解码完之前还是前一张的结果
+/// The test provides the decoded image. After a photo change it stays that of the previous photo
+/// until the new one is decoded.
 class _Decoded extends ImageNotifier {
   @override
   Future<DecodedImageState?> build() async => null;

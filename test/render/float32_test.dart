@@ -1,10 +1,13 @@
-// 只依赖 uniform 的商在 Dart 里算（`lib/render/float32.dart`；阶段 6 审查的收尾，第 13 项和它的同类）。
+// Quotients of uniforms computed in Dart (`lib/render/float32.dart`).
 //
-// GPU 上的 `a / b` 不是精确舍入的除法（手机的 Adreno、开发机的 Windows GPU 上像 a·rcp(b)，约 15% 的除数上差一个
-// 末位），主机的软件光栅化器是精确的。原来在 shader 里除的几处（warp 的比例、局部的饱和度 / 自然饱和度、降噪的
-// 1 / (2σ²)）改成这里算好的 uniform；除数只有两三个值的（warp 和颗粒在足迹里取样点的间距）在 shader 里直接写成
-// 常数。这里核对：算出来的就是「float32 的精确舍入的商」，也就是除法精确的后端原来在 shader 里得到的那个数
-// （主机上的像素因此一个都不变），以及各处的特殊值。
+// GPUs do not round `a / b` correctly: many compute a·rcp(b), which is off by one ulp for some
+// divisors, while the software rasterizer of the host is exact. Quotients that depend only on
+// uniforms (scale of the warp, saturation and vibrance of local adjustments, 1 / (2σ²) of denoise)
+// are therefore computed here and passed in; where the divisor has only two or three values
+// (spacing of the samples in a footprint, for warp and grain) the shader selects a constant.
+//
+// The tests check that each helper returns the correctly rounded float32 quotient, the value an
+// exact backend would get in the shader, and the special values.
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
@@ -14,7 +17,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:e4pix/core/registry/local_params.dart';
 import 'package:e4pix/render/float32.dart';
 
-/// 参照：用 Float32List 逐步算（每一步都舍入成 float32）
+/// Reference: every step goes through a Float32List and is rounded to float32.
 final _r = Float32List(3);
 double _divRef(double a, double b) {
   _r[0] = a;
@@ -37,7 +40,8 @@ void main() {
     }
     expect(f32(0.1), isNot(0.1), reason: '0.1 不是 float32 的数');
     expect(f32(0.5), 0.5);
-    // 这次的毛病：a·rcp(b)（倒数精确舍入、再乘）在这些除数上不等于精确舍入的商
+    // For these divisors a·rcp(b) (correctly rounded reciprocal, then multiplied) differs from the
+    // correctly rounded quotient.
     for (final w in const [6048.0, 4024.0, 7952.0]) {
       expect(f32Div(w, w), 1.0);
       expect(f32Mul(w, f32Div(1, w)), isNot(1.0), reason: '$w');
@@ -74,8 +78,8 @@ void main() {
   });
 
   test('取样点的间距 1 / n 在 shader 里是常数，不是除法（warp：n = 1、2；颗粒：n = 2、3、4）', () {
-    // 除以 1、2、4 的结果与乘 1、0.5、0.25 逐位相同（2 的幂），所以主机上的像素不变；n = 3 只在 LOD 的比例
-    // 不是 2 的幂时出现（现在没有这样的层）
+    // Dividing by 1, 2 and 4 is bit-identical to multiplying by 1, 0.5 and 0.25, which are powers
+    // of 2. n = 3 only occurs when the scale of a LOD is not a power of 2.
     for (final x in const [0.5, 1.5, 2.5, 3.5]) {
       expect(f32Div(x, 1), f32Mul(x, 1.0));
       expect(f32Div(x, 2), f32Mul(x, 0.5));
@@ -97,8 +101,9 @@ void main() {
         if (d.uniformName != null) d.key: d.uniformDivisor,
     };
     expect(divisors, {'exposure': 1, 'temperatureShift': 1, 'tint': 1, 'saturation': 100, 'vibrance': 100});
-    // 除数在 shader 里原来是字面常量（`uSaturation / 100.0`）：主机的软件光栅化器把它编译成「乘以 0.01」，
-    // 所以这里也这样算（f32DivByConst）——用精确舍入的商（f32Div）的话，主机上有像素差 1 级
+    // The divisor stands for a literal constant (`uSaturation / 100.0`), which the host's software
+    // rasterizer compiles to a multiplication by 0.01. Use f32DivByConst for the same result; the
+    // exact quotient (f32Div) would change some host pixels by 1 level.
     _r[0] = 1.0;
     _r[1] = 100.0;
     _r[2] = _r[0] / _r[1];
@@ -111,7 +116,7 @@ void main() {
     }
     expect(f32DivByConst(0, 100), 0.0);
     expect(f32DivByConst(30, 100), isNot(f32Div(30, 100)), reason: '30 ÷ 100：乘以倒数与精确的商差一个末位');
-    // 不除的：原来的值舍入成 float32（写 uniform 时本来就这样）
+    // Values without a division are rounded to float32, as writing a uniform does anyway.
     expect(f32DivByConst(0.8, 1), f32(0.8));
     expect(f32DivByConst(-3, 1), -3.0);
   });

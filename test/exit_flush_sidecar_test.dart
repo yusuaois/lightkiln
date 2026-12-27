@@ -1,19 +1,19 @@
-// 进后台、退出时立即把等着的保存写盘（阶段 6 审查的收尾，最后一轮第 3 项）
+// Saves that are still waiting are written at once when the app goes to the background or exits. A
+// save after a commit is debounced by 500 ms (`SidecarWriter`), and a process in the background can
+// be killed at any time.
 //
-// 修改提交之后的保存是防抖的（`SidecarWriter`，500 ms）。进了后台的进程随时可能被冻结或杀掉（Android 从最近任务
-// 划掉、系统回收内存）；确认退出之后 Windows 的窗口马上关、Android 的 activity 马上 finish。原来这两种时候只提交
-// 事务，保存还在防抖里等着：最后 500 ms 之内的修改丢了。
+// - hidden, paused, detached: commit the open transaction, then write every pending save.
+// - Exit, once confirmed (window close on Windows through `didRequestAppExit`, back on Android
+//   through the `PopScope` of `DevelopScreen`, both through `AppExitGuard.confirmExit`): commit,
+//   write, and exit only when the write is done.
+// - Whatever could not be saved before is tried again at both moments.
+// - A failed write is reported as usual (`SidecarService.notices`, a snack bar). On exit there is
+//   no time to read it, so a dialog asks whether to exit anyway when something is still not saved
+//   or the writes take longer than 15 seconds.
 //
-// 规则：
-//   - 生命周期变成 hidden / paused / detached：提交开着的事务，然后把等着的保存全部立即写盘（不等防抖）；
-//   - 退出确认之后（Windows 关窗口走 `didRequestAppExit`，Android 返回键 / 手势走 `DevelopScreen` 的 `PopScope`，
-//     两条路都只经过 `AppExitGuard.confirmExit`）：提交、写盘、**写完才退出**；
-//   - 以前没存上的，进后台、退出时都再试一次；
-//   - 写盘失败不是静默的：照平时的规则提示（`SidecarService.notices`，界面上是提示条）。退出时提示条来不及看，
-//     所以还有没存上的、或者 15 秒还没写完，就另外问一次「仍然退出？」。
-//
-// 真实的 `DocumentNotifier`、`SidecarSyncNotifier`、文件读写。测试在 `testWidgets` 的假时钟里：防抖的 500 ms
-// 计时器是假的，这里**从不推进假时钟**（`pump()` 不带时长），所以磁盘上出现了这次修改只能是因为立即写了盘。
+// Uses the real `DocumentNotifier`, `SidecarSyncNotifier` and file access under the fake clock of
+// `testWidgets`. The clock is never advanced here (`pump()` has no duration), so the debounce timer
+// cannot fire and an edit on disk means it was written at once.
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -38,7 +38,7 @@ void main() {
   late Directory dir;
 
   setUp(() async {
-    // 自动保存开着；退出不弹确认（弹窗的那一条单独测）
+    // Auto-save is on. Exiting shows no confirmation, which has a test of its own.
     SharedPreferences.setMockInitialValues({'skip_exit_confirm': true});
     SourceProbe.debugClear();
     SourceProbe.debugOverride = (_) async => _grid;
@@ -57,13 +57,14 @@ void main() {
     });
   });
 
-  /// 让真实的异步（文件读写、isolate）走一段，再把假时钟区里排着的微任务走完。**假时钟不动**
+  /// Lets real async work (file access, isolates) run for a moment, then the queued microtasks of
+  /// the fake clock zone. Does not move the fake clock.
   Future<void> step(WidgetTester tester) async {
     await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 10)));
     await tester.pump();
   }
 
-  /// 等 [done] 成立（真实时间，最多 [seconds] 秒）
+  /// Waits for [done] in real time, at most [seconds] seconds.
   Future<bool> until(WidgetTester tester, bool Function() done, {int seconds = 10}) async {
     final sw = Stopwatch()..start();
     while (!done()) {
@@ -73,7 +74,8 @@ void main() {
     return true;
   }
 
-  /// 导入并选中一张（假字节的）图，等它的 sidecar 状态和「不再询问」的偏好读完
+  /// Imports and selects a photo with fake content, then waits until its sidecar state and the "do
+  /// not ask again" preference are read.
   Future<String> open(WidgetTester tester, String name) async {
     final path = p.join(dir.path, name);
     await tester.runAsync(() async {
@@ -98,7 +100,8 @@ void main() {
   EditDocument Function(EditDocument) setExposure(double v) =>
       (d) => d.copyWith(develop: d.develop.copyWith(exposure: v));
 
-  /// 磁盘上现在的 sidecar 里的曝光（文件不存在、正在写时为 null）。**不**催保存
+  /// The exposure in the sidecar on disk, null when the file is missing or being written. Does not
+  /// trigger a save.
   double? exposureOnDisk(String path) {
     final f = File(SidecarService.sidecarPath(path));
     try {
@@ -112,7 +115,8 @@ void main() {
     }
   }
 
-  /// 发出退出请求（Windows 关窗口时引擎问的那一次），等到有答复。[onDialog]：弹窗出来之后要做的（点哪个按钮）
+  /// Sends an exit request, as the engine does when the window is closed on Windows, and waits for
+  /// the answer. [onDialog] runs once the dialog is up, to tap a button.
   Future<AppExitResponse> requestExit(WidgetTester tester, {Future<void> Function()? onDialog}) async {
     AppExitResponse? response;
     tester.binding.handleRequestAppExit().then((r) => response = r);
@@ -140,7 +144,7 @@ void main() {
         reason: '进后台时立即写盘（假时钟没有走：防抖的计时器不可能到点）',
       );
 
-      // 回到前台再改、再进后台：同样
+      // The same after returning to the foreground, editing again and leaving again.
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       docs().apply(setExposure(-0.3));
       tester.binding.handleAppLifecycleStateChanged(state);
@@ -171,7 +175,7 @@ void main() {
     expect(exposureOnDisk(path), isNull);
 
     expect(await requestExit(tester), AppExitResponse.exit);
-    // 答应退出的时候已经在磁盘上了（这里没有再等）
+    // Already on disk when the exit is granted: nothing waits here.
     expect(exposureOnDisk(path), 1.2);
   });
 
@@ -236,11 +240,11 @@ void main() {
     final notices = <SidecarNotice>[];
     final sub = SidecarService.notices.listen(notices.add);
     addTearDown(sub.cancel);
-    // sidecar 的位置上是一个目录：写不进去
+    // A folder in place of the sidecar makes the write fail.
     Directory(SidecarService.sidecarPath(path)).createSync();
     docs().apply(setExposure(0.6));
 
-    // 第一次：问「仍然退出？」，选取消 → 不退出
+    // First time: Cancel in the second dialog does not exit.
     var response = await requestExit(
       tester,
       onDialog: () async {
@@ -253,7 +257,7 @@ void main() {
     expect(notices, isNotEmpty, reason: '失败按平时的规则报出来（界面上是提示条）');
     expect(notices.every((n) => n.rawPath == path), isTrue);
 
-    // 再改一次、再退出：还是写不进去，再问；选「仍然退出」→ 退出
+    // Edit and exit again: the write still fails, and choosing to exit anyway exits.
     docs().apply(setExposure(0.65));
     response = await requestExit(
       tester,
@@ -265,7 +269,7 @@ void main() {
     );
     expect(response, AppExitResponse.exit);
 
-    // 没有新的修改，也还是没存上：再问，原因再提示一次
+    // Without a new edit it is still not saved: asked again, with the reason reported once more.
     notices.clear();
     response = await requestExit(
       tester,
@@ -278,7 +282,8 @@ void main() {
     expect(response, AppExitResponse.cancel);
     expect(notices.map((n) => n.rawPath), [path]);
 
-    // 进后台时的失败同样走平时的提示（同一路径连续的相同失败只提示一次是阶段 2 的规则，这里换一个原因看）
+    // A failure on going to the background is reported the same way. Repeated identical failures of
+    // one path are reported once, so this uses another cause.
     notices.clear();
     Directory(SidecarService.sidecarPath(path)).deleteSync();
     File(SidecarService.sidecarPath(path)).writeAsStringSync('{"someone else wrote this": true}');
@@ -312,7 +317,8 @@ void main() {
   testWidgets('写入一直没有结果：15 秒之后问；取消之后接着写，写成了', (tester) async {
     final path = await open(tester, 'a.jpg');
     await pumpGuard(tester);
-    // 还没有文档的照片只打了星：写的时候要先读出尺寸，让它一直读不完
+    // A photo without a document that has only a rating: its size is probed before the write, and
+    // this probe never ends.
     final probe = Completer<SourceInfo?>();
     SourceProbe.debugClear();
     SourceProbe.debugOverride = (_) => probe.future;
@@ -335,16 +341,17 @@ void main() {
   });
 
   test('退出的两条路（Windows 关窗口、Android 返回键 / 手势）都只经过 AppExitGuard.confirmExit', () {
-    // Android 的返回键 / 手势在 DevelopScreen 的 PopScope 里：整个 DevelopScreen 搭不进测试，这里从源码上核对它
-    // 调的是 confirmExit（确认 + 提交 + 写盘），而不是只弹确认框
+    // Android back is handled by the PopScope of DevelopScreen, which is too large for this test.
+    // The source shows that it calls confirmExit (confirm, commit, write) and not only a dialog.
     final screen = File('lib/screens/develop_screen.dart').readAsStringSync();
     final popScope = screen.substring(screen.indexOf('onPopInvokedWithResult'));
     expect(popScope, contains('await AppExitGuard.confirmExit('));
     expect(RegExp(r'confirmed\)\s*SystemNavigator\.pop\(\)').hasMatch(popScope), isTrue);
-    // 确认框不能单独调用（不带保存）
+    // The confirmation dialog cannot be called on its own, without the save.
     final guard = File('lib/widgets/app/app_exit_guard.dart').readAsStringSync();
     expect(guard, contains('static Future<bool> _showExitConfirmDialog('));
-    // lib/ 里没有别的地方能绕过它直接退出；「重启并更新」存好编辑才退出，见 update_flow_test.dart
+    // Nothing else in lib/ may exit directly. "Restart and update" exits only after saving, see
+    // update_flow_test.dart.
     final direct = RegExp(r'SystemNavigator\.pop\(|exitApplication\(|\bexit\(\d');
     final hits = [
       for (final f in Directory('lib').listSync(recursive: true).whereType<File>())

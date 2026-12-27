@@ -1,5 +1,6 @@
-// 给人看的格式名：能导入的每一种都有；RAW 一律叫 RAW，写法不同的同一种格式名字一样，大小写不管。
-// 开始页上的格式列表：能导入的都在，一种只列一次
+// Format names for people: every importable format has one, all RAW formats are called RAW,
+// spellings of one format share a name, and case does not matter. The list on the start page has
+// every importable format, each only once.
 import 'package:e4pix/core/constants/raw_formats.dart';
 import 'package:flutter_test/flutter_test.dart';
 

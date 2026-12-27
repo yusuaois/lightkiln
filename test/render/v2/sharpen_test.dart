@@ -1,12 +1,12 @@
-// 锐化按 shader 审计 Q7 改写之后的绝对语义（阶段 6 子步骤 e）。设备上也跑（设备套件的 develop 组）。
-//
-// ① 彩色边缘：只锐化亮度（rgb += ΔY，= YCbCr 里只改 Y），输出的色度与输入相同，不出彩色晕边。
-//    旧实现三个通道分别锐化，这份源图上（不算通道被钳的像素）色度最多变 29 级，新的是 0。
-// ② 过冲有上界：灰阶台阶上，超出 3×3 邻域亮度范围的部分软压缩到 L = 0.02 + 0.15·(max − min) 以内；离边缘 2 px
-//    以外（邻域里只有一种亮度）的晕边不超过 0.02（5 级）。旧实现在半径 3 时过冲约 0.15、宽 3 px。
-// ③ 频率响应（关掉晕边限制，只量线性的部分）：半径 2–3 px 时竖条纹的增益随频率单调不减，与 Dart 侧的核
-//    （1 + A·(1 − H(ω))）一致——没有旁瓣。旧核是 3×3 按半径拉开，H(ω) = (1 + cos rω) / 2，r = 2.6 时
-//    0.19 周 / 像素处增益最大、0.38 周 / 像素处回到 1。
+// Properties of sharpen. Also runs on devices (develop group of the device suite).
+// - Color edges: only the luma is sharpened (rgb += ΔY, which changes only Y in YCbCr), so the
+//   chroma of the output equals the input and there are no colored halos.
+// - Limited overshoot: at a gray step, what exceeds the luma range of the 3×3 neighborhood is
+//   softly compressed to within L = 0.02 + 0.15·(max − min). More than 2 px from the edge, where
+//   the neighborhood has a single luma, halos are at most 0.02 (5 levels).
+// - Frequency response with the halo limit off, to measure only the linear part: with a radius of
+//   2–3 px the gain of vertical stripes does not decrease with frequency and equals 1 + A·(1 −
+//   H(ω)) of the kernel in Dart, so there are no side lobes.
 
 import 'dart:async';
 import 'dart:math' as math;
@@ -55,7 +55,7 @@ void main() {
   setUpAll(() async => shaders = await loadShaderRegistry());
   tearDown(() => debugSharpenHaloLimit = null);
 
-  /// 导出（L0）一次，返回结果和源图的像素
+  /// Exports once (L0) and returns the pixels of the result and of the source.
   Future<(Rgba8, Rgba8)> sharpen(ui.Image src, DevelopParams d) async {
     final info = SourceInfo(src.width, src.height);
     final r = await DocRenderExecutor(shaders).render(
@@ -74,7 +74,8 @@ void main() {
 
   test('① 彩色边缘：只锐化亮度，色度不变', () async {
     const w = 256, h = 64;
-    // 红 | 蓝绿，亮度差 0.09；第二条边是暗红 | 浅黄（亮度差大）
+    // Red | teal with a luma difference of 0.09. The second edge is dark red | light yellow, with a
+    // large luma difference.
     final src = await _image(w, h, (x, y) {
       if (y < 32) return x < 128 ? [0.75, 0.20, 0.15] : [0.15, 0.45, 0.70];
       return x < 129 ? [0.45, 0.08, 0.10] : [0.95, 0.85, 0.40];
@@ -84,7 +85,8 @@ void main() {
     var maxDc = 0.0, maxDy = 0.0, clipped = 0;
     for (var y = 4; y < h - 4; y++) {
       for (var x = 4; x < w - 4; x++) {
-        // 通道被钳到 0 / 255 的像素（暗红一侧的 G 只有 20 级，下冲会把它压到 0）色度必然变，不算
+        // Where a channel is clipped to 0 / 255 the chroma has to change, so such pixels do not
+        // count (G of the dark red side is only 20 and the undershoot takes it to 0).
         if ([0, 1, 2].any((c) => out.at(x, y, c) == 0 || out.at(x, y, c) == 255)) {
           clipped++;
           continue;
@@ -98,7 +100,7 @@ void main() {
     print('① 色度最大变化 ${maxDc.toStringAsFixed(2)} 级，亮度最大变化 ${maxDy.toStringAsFixed(1)} 级，$clipped 个像素有通道被钳');
     expect(maxDy, greaterThan(8), reason: '边缘处的亮度应当被锐化');
     expect(clipped, lessThan(4 * (h - 8)), reason: '被钳的像素只应在第二条边的暗侧几列');
-    // 8 位取整：每个通道 ±0.5 级，色度 ≤ 0.6 级
+    // 8-bit rounding: ±0.5 levels per channel, chroma ≤ 0.6 levels.
     expect(maxDc, lessThanOrEqualTo(1.0), reason: '色度不应改变（只锐化亮度）');
   });
 
@@ -114,7 +116,7 @@ void main() {
       final want = x < 128 ? 51 : 204;
       final d = (row[x] - want).abs();
       expect(d, lessThanOrEqualTo(lim + 1), reason: 'x = $x：过冲 $d 级超过上限 ${lim.toStringAsFixed(1)}');
-      // 离边缘 2 px 以外：3×3 邻域里只有一种亮度，晕边 ≤ base
+      // More than 2 px from the edge the 3×3 neighborhood has a single luma: halo ≤ base.
       if (x < 126 || x > 129) far = math.max(far, d);
     }
     // ignore: avoid_print
@@ -128,7 +130,7 @@ void main() {
     test('③ 频率响应：半径 $radius，竖条纹的增益随频率单调、与核一致（没有旁瓣）', () async {
       debugSharpenHaloLimit = (base: 100.0, rel: 0.0);
       const w = 512, band = 32;
-      final freqs = [for (var i = 1; i <= 15; i++) 0.03 * i]; // 0.03 .. 0.45 周 / 像素
+      final freqs = [for (var i = 1; i <= 15; i++) 0.03 * i]; // 0.03 .. 0.45 cycles per pixel.
       final h = band * freqs.length;
       final src = await _image(w, h, (x, y) {
         final f = freqs[y ~/ band];
@@ -140,7 +142,8 @@ void main() {
       src.dispose();
       final k = sharpenKernel(radius, 1);
       double amp(Rgba8 a, int y, double f) {
-        // 最小二乘拟合 a·sin + b·cos + c（中间部分，避开左右边）
+        // Least-squares fit of a·sin + b·cos + c in the middle part, away from the left and right
+        // edge.
         var ss = 0.0, sc = 0.0, cc = 0.0, ys = 0.0, yc = 0.0, s1 = 0.0, c1 = 0.0, y1 = 0.0;
         var n = 0;
         for (var x = 40; x < w - 40; x++) {
@@ -156,7 +159,7 @@ void main() {
           y1 += v;
           n++;
         }
-        // 去掉均值后解 2×2
+        // Remove the mean and solve 2×2.
         final sss = ss - s1 * s1 / n, ssc = sc - s1 * c1 / n, scc = cc - c1 * c1 / n;
         final sys = ys - y1 * s1 / n, syc = yc - y1 * c1 / n;
         final det = sss * scc - ssc * ssc;

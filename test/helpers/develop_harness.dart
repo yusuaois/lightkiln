@@ -1,4 +1,6 @@
-// 真的开发页（DevelopScreen）摆进测试里：图像不解码、主预览不画，其余（文档、照片列表、快捷键、焦点、预览区的手势）都是真的
+// Puts the real develop page (DevelopScreen) into a test. Images are not decoded and the main
+// preview is not drawn; everything else is real (document, photo list, shortcuts, focus, gestures
+// on the preview area).
 import 'dart:async';
 import 'dart:io';
 import 'dart:ui' as ui;
@@ -42,13 +44,15 @@ class _NoRender extends ViewportRenderNotifier {
   void detachBase() {}
 }
 
-/// 不连相机（真的那个在容器释放时还要读自己的状态）
+/// Never connects to a camera. The real one still reads its own state when the container is
+/// disposed.
 class _NoCamera extends CameraNotifier {
   @override
   CameraState build() => const CameraState();
 }
 
-/// 不听换图、换 shader（真的那个在容器释放时还要读自己的状态）
+/// Does not listen for image or shader changes. The real one still reads its own state when the
+/// container is disposed.
 class _Thumbnails extends ThumbnailRenderer {
   @override
   ThumbnailRenderState build() => const ThumbnailRenderState();
@@ -61,14 +65,17 @@ class DevelopHarness {
   final SourceInfo source;
   final ProviderContainer c;
 
-  /// 列表里的两张照片；开着的是 [a]
+  /// The two photos in the list. [a] is the open one.
   final String a, b;
 
-  /// 摆出开发页。[size] 是窗口的逻辑尺寸，[source] 是照片的尺寸，[viewport] 是主预览的替身，[overrides] 是另外要换掉的
+  /// Pumps the develop page.
+  ///
+  /// [size] is the logical window size, [source] the size of the photo, [viewport] the stand-in for
+  /// the main preview and [overrides] the additional provider overrides.
   static Future<DevelopHarness> pump(
     WidgetTester tester, {
     Size size = const Size(1400, 900),
-    // 系统字号的倍数。用真的字体时给真的那个数
+    // Multiplier of the system font size. Pass the real one when using real fonts.
     double textScale = 0.5,
     SourceInfo source = const SourceInfo(6000, 4000),
     Map<String, Object> prefs = const {},
@@ -76,7 +83,7 @@ class DevelopHarness {
     List<Override> overrides = const [],
   }) async {
     SharedPreferences.setMockInitialValues({'sidecar_enabled': false, ...prefs});
-    // 启动时查更新，先要问现在是哪个版本
+    // The update check at startup asks for the current version.
     PackageInfo.setMockInitialValues(
       appName: 'e4pix',
       packageName: 'e4pix',
@@ -84,7 +91,8 @@ class DevelopHarness {
       buildNumber: '1',
       buildSignature: '',
     );
-    // 打开镜头那一页就去读镜头库，要问放在哪里：主机上没有人答。一直不答，它就停在那里
+    // Opening the lens page reads the lens database and asks where it is stored. Nothing answers on
+    // the host, so the page would wait forever.
     const paths = MethodChannel('plugins.flutter.io/path_provider');
     final messenger = tester.binding.defaultBinaryMessenger;
     messenger.setMockMethodCallHandler(paths, (_) => Completer<Object?>().future);
@@ -145,7 +153,8 @@ class DevelopHarness {
         container: c,
         child: MaterialApp(
           theme: appTheme(customColorScheme(0xFF888888)),
-          // 测试字体的每个字都是方的，比真的宽得多：缩小，面板才摆得下
+          // Every glyph of the test font is a square, much wider than a real one. Shrink the text
+          // so that the panels fit.
           builder: (context, child) => MediaQuery(
             data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(textScale)),
             child: child!,
@@ -159,7 +168,8 @@ class DevelopHarness {
     return h;
   }
 
-  /// 调度器的宽限期按真的时钟算：真的等一下，再让假时钟的定时器走完
+  /// Lets the scheduler's grace period pass on the real clock, then runs the timers of the fake
+  /// clock.
   Future<void> settle() async {
     for (var i = 0; i < 12; i++) {
       await tester.pump(const Duration(milliseconds: 50));
@@ -168,7 +178,8 @@ class DevelopHarness {
     await tester.pump(const Duration(milliseconds: 60));
   }
 
-  /// 真的读写文件、解码在真的时钟里走，画面在假时钟里动：轮流来，到 [done]
+  /// Alternates between the real clock, on which files are read and decoded, and the fake clock, on
+  /// which frames run, until [done].
   Future<void> until(bool Function() done) async {
     for (var i = 0; i < 300 && !done(); i++) {
       await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
@@ -177,7 +188,8 @@ class DevelopHarness {
     expect(done(), isTrue);
   }
 
-  /// 画过的测试最后调用：主预览不渲染，松手后留着的笔迹要到期限才去掉
+  /// Call last in a test that painted: the main preview does not render, so a trace kept after
+  /// release goes away only when its deadline passes.
   Future<void> finish() async {
     await tester.pump(const Duration(seconds: 30));
     await settle();

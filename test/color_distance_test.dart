@@ -1,4 +1,5 @@
-// 颜色的距离（颜色范围用）：换算的系数、两种距离、「范围」换成阈值和羽化、选上多少
+// Color distance, used by color ranges: conversion coefficients, the two metrics, threshold and
+// feather from the range value, and how much is selected.
 
 import 'dart:math' as math;
 
@@ -12,8 +13,9 @@ double _d(ColorMetric m, List<double> p, List<double> s) => colorDistance(m, _f(
 
 void main() {
   group('ycc 的换算', () {
-    // ITU-R BT.709-6 第 3 节：E'Y = 0.2126 E'R + 0.7152 E'G + 0.0722 E'B，
-    // E'CB = (E'B − E'Y) / 1.8556，E'CR = (E'R − E'Y) / 1.5748；1.8556 = 2·(1 − 0.0722)，1.5748 = 2·(1 − 0.2126)
+    // ITU-R BT.709-6, section 3: E'Y = 0.2126 E'R + 0.7152 E'G + 0.0722 E'B, E'CB = (E'B − E'Y) /
+    // 1.8556, E'CR = (E'R − E'Y) / 1.5748, with 1.8556 = 2 · (1 − 0.0722) and 1.5748 = 2 · (1 −
+    // 0.2126).
     test('系数是 BT.709 的：三个权重加起来是 1，纯蓝、纯红的色差是 0.5，黄、青是 −0.5', () {
       const m = ColorMetric.ycc;
       expect(_f(m, [1, 1, 1]).x, closeTo(1, 1e-15));
@@ -56,24 +58,25 @@ void main() {
     }
     expect(_d(ColorMetric.srgb, [0, 0, 0], [1, 1, 1]), closeTo(1, 1e-15));
     expect(_d(ColorMetric.srgb, [1, 1, 1], [0, 0, 0]), closeTo(1, 1e-15));
-    // srgb 就是 RGB 的直线距离除以 √3
+    // srgb is the Euclidean RGB distance divided by √3.
     expect(_d(ColorMetric.srgb, [0.2, 0.4, 0.8], [0.5, 0.1, 0.7]), closeTo(math.sqrt((0.09 + 0.09 + 0.01) / 3), 1e-15));
   });
 
   test('ycc 的两个权重：明暗的差只算一成，颜色跟着明暗缩放一半', () {
     expect((ColorMetric.ycc.lumaWeight, ColorMetric.ycc.follow), (0.1, 0.5));
     expect((ColorMetric.srgb.lumaWeight, ColorMetric.srgb.follow), (1, 0));
-    // 两种灰：只有明暗的差，d = √0.1 · 差
+    // Two grays differ only in lightness: d = √0.1 · difference.
     expect(_d(ColorMetric.ycc, [0.8, 0.8, 0.8], [0.3, 0.3, 0.3]), closeTo(math.sqrt(0.1) * 0.5, 1e-15));
-    // 同一个颜色亮一倍：颜色那两项只剩一半的差（λ = 0.5 时 g = 1.5，像素的色差是色样的 2 倍）
+    // The same color twice as bright: half of the chroma difference remains. With λ = 0.5, g = 1.5,
+    // and the pixel has twice the chroma of the sample.
     final s = _f(ColorMetric.ycc, [0.2, 0.3, 0.45]), p = _f(ColorMetric.ycc, [0.4, 0.6, 0.9]);
     final want = math.sqrt(0.1 * (p.x - s.x) * (p.x - s.x) + 0.25 * (s.u * s.u + s.v * s.v));
     expect(colorDistance(ColorMetric.ycc, p, s), closeTo(want, 1e-15));
   });
 
   test('ycc 对另算的一份：20 对颜色，差不到 1e-12', () {
-    // 值是照 ycc 的式子（λ 0.5、w 0.1）用 Python 另算的；里面有明暗差得多的、
-    // 色样的明暗不到 0.02 的、纯黑、纯白
+    // Computed in Python from the ycc formula (λ 0.5, w 0.1). Includes pairs far apart in
+    // lightness, samples with a lightness below 0.02, pure black and pure white.
     const pairs = <(List<double>, List<double>, double)>[
       ([0.5, 0.5, 0.5], [0.5, 0.5, 0.5], 0.0),
       ([0.2, 0.4, 0.8], [0.25, 0.45, 0.75], 0.061027253523858314),
@@ -99,7 +102,7 @@ void main() {
     for (final (p, s, want) in pairs) {
       expect(_d(ColorMetric.ycc, p, s), closeTo(want, 1e-12), reason: '$p 对 $s');
     }
-    // 很暗的色样：缩放时按 0.02 算，不拿更小的数去除
+    // For a very dark sample the scale divides by 0.02, never by less.
     expect(_f(ColorMetric.ycc, [0.01, 0.01, 0.03]).x, lessThan(kColorFollowFloor));
     expect(kColorFollowFloor, 0.02);
   });

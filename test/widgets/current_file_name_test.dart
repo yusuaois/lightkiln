@@ -1,5 +1,7 @@
-// 当前照片的文件名：横的布局写在顶栏右端，竖的布局写在星级那一行的右端，直方图旁边那一页写在第一行。
-// 不把按钮挤进菜单，不让哪一行变高；没有拍摄信息、打不开的照片也只写一遍
+// The file name of the current photo. The horizontal layout shows it at the right end of the top
+// bar, the vertical layout at the right end of the row with the rating, and the page next to the
+// histogram in the first line. It neither pushes buttons into the menu nor makes a row higher. It
+// also appears only once without shooting info and for a photo that cannot be opened.
 import 'dart:ui' as ui;
 
 import 'package:e4pix/core/models/tethered_shot.dart';
@@ -64,7 +66,7 @@ void main() {
   const exif = 'ILCE-7M4 · ISO 200 · 1/500 · f/5.6 · 35mm';
 
   group('开发页', () {
-    /// 顶栏上、信息栏上写着的文件名
+    /// The file names shown in the top bar and in the info bar.
     List<String> inside<T>(WidgetTester tester) => [
       for (final w in tester.widgetList<FileNameText>(
         find.descendant(of: find.byType(T), matching: find.byType(FileNameText)),
@@ -91,7 +93,7 @@ void main() {
           expect(inside<ImageInfoBar>(tester), portrait ? [file] : isEmpty);
           expect(find.text(file), findsOneWidget);
         }
-        // 两处都靠右，离边 8（顶栏自己的边距另算）
+        // Both places are right-aligned, 8 from the edge. The margin of the top bar comes on top.
         final bar = tester.getRect(portrait ? find.byType(ImageInfoBar) : find.byType(DevelopTopBar));
         final inset = portrait ? 16 : (size.shortestSide < 600 ? 8 : 16);
         expect(tester.getRect(find.text('b.jpg')).right, closeTo(bar.right - inset - 8, 0.5));
@@ -102,7 +104,7 @@ void main() {
     testWidgets('顶栏：按钮都放得下、还剩得够才写，按钮一个都不动', (tester) async {
       if (!await loadRoboto(tester)) return;
       final h = await DevelopHarness.pump(tester);
-      // 每个按钮在哪里、有没有收进菜单的
+      // Where each button is, and whether some went into the menu.
       Future<(List<Rect>, bool)> bar(double width, {required bool name}) async {
         await h.c.read(activeFilePathProvider.notifier).set(name ? h.a : null);
         await tester.pumpWidget(
@@ -159,7 +161,8 @@ void main() {
     });
   });
 
-  /// 单独摆出来的一块：[width] 宽，照片叫 [name]，开好了没有、有没有拍摄信息由 [image] 说
+  /// One part laid out on its own, [width] wide, for a photo called [name]. [image] tells whether
+  /// it is loaded and has shooting info.
   Future<_Image> pump(
     WidgetTester tester,
     Widget child, {
@@ -203,7 +206,7 @@ void main() {
           builder: (context, app) =>
               MediaQuery(data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(scale)), child: app!),
           home: Material(
-            // 高由里面的定，和开发页上一样
+            // The content determines the height, as on the develop screen.
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [SizedBox(width: width, child: child)],
@@ -216,7 +219,8 @@ void main() {
     return notifier;
   }
 
-  /// 画面上写着的字和它们的位置，从上到下、从左到右（翻到左边去的那一页不算）
+  /// The texts on screen and their positions, from top to bottom and left to right. The page
+  /// scrolled off to the left does not count.
   List<(String, Rect)> written(WidgetTester tester) => [
     for (final e in find.byType(Text).evaluate())
       if (tester.getRect(find.byWidget(e.widget)) case final rect when rect.left >= 0) ((e.widget as Text).data!, rect),

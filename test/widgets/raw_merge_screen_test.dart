@@ -1,4 +1,6 @@
-// 选中几张 RAW 点「合成 HDR」：问存成什么，合成 DNG 加进列表；做不了时说明原因，不留文件。混着选的、只选普通图片的走融合
+// Merging selected RAW files to HDR: asks for the format, merges a DNG and adds it to the list.
+// When it cannot be done, it gives the reason and leaves no file. A mixed selection, or one with
+// only ordinary images, uses the exposure fusion.
 import 'dart:async';
 import 'dart:io';
 
@@ -24,7 +26,8 @@ import '../helpers/hdr_scenes.dart';
 
 const _w = 160, _h = 120;
 
-/// 暗的场景：中间调要提亮，自动设置算得出东西
+/// A dark scene whose midtones need brightening, so that the auto settings have something to
+/// compute.
 final _dark = List.filled(194, 0)..[80] = 1000;
 
 void main() {
@@ -34,7 +37,8 @@ void main() {
   int? memory;
   var aligned = true;
 
-  /// 摆出开发页，照片所在的文件夹里再放 [names] 这几个文件（RAW 是空壳，png 是同一个场景的两档曝光）
+  /// Lays out the develop screen and adds the files [names] to the folder of the photo. The RAW
+  /// files are empty shells, and the PNG files are two exposures of the same scene.
   Future<List<String>> pump(
     WidgetTester tester,
     List<String> names, {
@@ -82,7 +86,7 @@ void main() {
     return paths;
   }
 
-  /// 选中 [paths] 点「合成 HDR」
+  /// Selects [paths] and taps the merge button.
   Future<void> choose(WidgetTester tester, List<String> paths) async {
     final selection = h.c.read(exportSelectionNotifierProvider.notifier);
     if (!h.c.read(exportSelectionNotifierProvider).multiSelectMode) selection.toggleMode();
@@ -99,7 +103,7 @@ void main() {
 
   bool shown(String text) => find.textContaining(text).evaluate().isNotEmpty;
 
-  /// 等到提示 [notice] 出来（一句一行），再等它收起
+  /// Waits for the message [notice], one sentence per line, and then until it closes.
   Future<void> notice(WidgetTester tester, String notice) async {
     await h.until(() => find.widgetWithText(SnackBar, notice).evaluate().isNotEmpty);
     await h.settle();
@@ -128,7 +132,8 @@ void main() {
       await h.until(() => h.c.read(activeShotPathProvider) == p.join(p.dirname(h.a), 'x_HDR.dng'));
       expect(listed(), {'a.jpg', 'b.jpg', 'x.NEF', 'y.NEF', 'z.NEF', 'x_HDR.dng'});
       expect(files(), {...before, 'x_HDR.dng'});
-      // 合好了就退出多选：画面上是合出来的那一张，导出、同步不该还冲着原来选的几张
+      // A finished merge leaves multi-select: the new photo is shown, and export and sync must no
+      // longer apply to the photos selected before.
       expect(h.c.read(exportSelectionNotifierProvider).multiSelectMode, isFalse);
       expect(h.c.read(exportSelectionNotifierProvider).selectedPaths, isEmpty);
       expect(tempFiles(), 0);
@@ -165,7 +170,7 @@ void main() {
     expect(find.byType(SnackBar), findsNothing);
     expect(files(), before);
     expect(listed(), {'a.jpg', 'b.jpg', 'x.NEF', 'y.NEF'});
-    // 没合成：选着的还是那几张
+    // Not merged: the same photos are still selected.
     final selection = h.c.read(exportSelectionNotifierProvider);
     expect(selection.multiSelectMode, isTrue);
     expect(selection.selectedPaths, paths.toSet());
@@ -210,7 +215,7 @@ void main() {
   testWidgets('做不了的：各说各的原因，列表和文件夹不变', (tester) async {
     final paths = await pump(tester, ['x.NEF', 'y.NEF']);
     final before = files();
-    // Windows 上说得出是哪个盘
+    // On Windows the message names the drive.
     final diskFull = Platform.isWindows ? 'rawMergeDriveFull' : 'rawMergeDiskFull';
     for (final (notices, arrange) in <(String, void Function())>[
       ('rawMergeMismatch', () => native.infos['y.NEF'] = FakeRawMergeNative.info(model: 'Y')),
@@ -284,7 +289,7 @@ void main() {
   });
 
   group('走融合的', () {
-    /// RAW 解出来的是同一个场景的两档曝光
+    /// The RAW files decode to two exposures of the same scene.
     void fakeDecode() {
       RawFullDecoder.debugDecode = (path, {required ahd}) => (
         result: Future.value((

@@ -1,16 +1,23 @@
-// 宽照片（`core/wide.frag`：白以上还有内容的线性 DNG）从像素到画面。
+// Wide-range photos (`core/wide.frag`, a linear DNG with content above white) from pixels to
+// picture:
 //
-// ① 宽图收成 8 位：[0, 1] 四舍五入，比白亮的都是白；
-// ② 不比白亮的照片：换成宽图之后，几何、降噪、修饰、锐化出来的画面与普通照片只差取整；
-// ③ 白以上的内容还在：整张亮 3 EV 的宽图把曝光拉回 −3，等于原来那张；全局 +2 EV 之后局部 −2 EV 拉得回来；
-//    高光 −100 时比白亮 16 倍的也看得见层次；恢复历史画面、修饰搬的也是白以上的内容；
-// ④ 整层一次渲染、一块一块渲染、预览那样只拿着缩小的一层，像素逐位相同；
-// ⑤ 涂抹中的画面 ≡ 提交之后从头渲染；
-// ⑥ 像素已经放掉的宽照片不出图（不会照 8 位的那张渲染）；
-// ⑦ 是不是宽照片由像素说了算，编辑记录里写的是别的解码器也一样；
-// ⑧ 整层放不进一张纹理的照片：分批画的 tile、涂抹中的画面，与放得下时逐位相同。
+// - Reducing a wide image to 8 bits rounds [0, 1], and everything brighter than white is white.
+// - A photo without anything brighter than white gives the same picture as a wide image, except for
+//   rounding, after geometry, denoise, retouch and sharpen.
+// - Content above white stays. A wide image 3 EV brighter equals the original after exposure −3, a
+//   local −2 EV recovers a global +2 EV, highlights −100 shows detail up to 16 times white, and
+//   history restore and retouch carry content above white.
+// - Rendering the whole layer, rendering by tiles, and holding only a reduced level like the
+//   preview are bit-identical.
+// - The live picture while painting matches the cold render after the commit.
+// - A wide-range photo whose pixels are gone gives no picture, instead of rendering its 8-bit
+//   image.
+// - The pixels decide whether a photo is wide-range, not the decoder in the edit record.
+// - When the whole layer does not fit in a texture, tiles drawn in batches and the live picture are
+//   bit-identical to one that fits.
 //
-// 别的渲染测试也能整套换到宽照片上跑：环境变量 `E4PIX_WIDE`（`doc_v2_samples.dart`）
+// Other render tests can also run on wide-range photos, with the environment variable `E4PIX_WIDE`
+// (see `doc_v2_samples.dart`).
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
@@ -55,7 +62,7 @@ void main() {
   });
   tearDownAll(() => image.dispose());
 
-  /// [photo] 每个像素在线性光里亮 [ev] 档的宽图
+  /// A wide image with every pixel of [photo] brighter by [ev] stops in linear light.
   Uint8List brighter(double ev) => wideBytes(kW, kH, (x, y) {
     final i = (y * kW + x) * 4;
     double at(int c) => _encode(_decode(photo[i + c] / 255) * math.pow(2, ev));
@@ -98,7 +105,7 @@ void main() {
     snapshots: snapshots,
   );
 
-  /// 盖住整张照片的画笔
+  /// A brush that covers the whole photo.
   BrushComponent everywhere(String id) => BrushComponent(
     id: NodeId(id),
     strokes: [
@@ -164,7 +171,7 @@ void main() {
     });
 
     test('高光 −100：比白亮 16 倍的也看得见层次', () async {
-      // 横向从白到白的 16 倍，按档均匀
+      // From white to 16 times white from left to right, even in stops.
       final ramp = wideSource(
         wideBytes(kW, kH, (x, y) {
           final v = _encode(math.pow(2, 4 * x / (kW - 1)).toDouble());
@@ -186,7 +193,7 @@ void main() {
     });
 
     test('仿制、修复、恢复历史画面搬的是白以上的内容', () async {
-      // 左半是白的 8 倍，右半是中灰
+      // The left half is 8 times white, the right half middle gray.
       final halves = wideSource(
         wideBytes(kW, kH, (x, y) {
           final v = x < kW ~/ 2 ? _encode(8) : 0.5;
@@ -222,26 +229,28 @@ void main() {
       expect(at(cloned, 300, 128), bright);
       expect(at(cloned, 330, 60), dark);
 
-      // 不透明度一半：编码值的中点，亮的一头没有先剪到白
+      // Half opacity gives the midpoint of the encoded values; the bright side is not clipped to
+      // white first.
       final half = _encode(_decode((_encode(8) + 0.5) / 2) * math.pow(2, -4)) * 255;
       final faint = await render(withStroke(stroke('clone', right, fromLeft), layer: 0.5), halves);
       expect(at(faint, 300, 128), closeTo(half, 1.5));
 
-      // 修复：两边都是平的，修出来就是目标那一侧
+      // Heal: both sides are flat, so the result is the target side.
       final healed = await render(
         withStroke(stroke('heal', const Vec2(80, 128), const OffsetToolData(Vec2(0, 70)))),
         halves,
       );
       expect(at(healed, 80, 128), closeTo(bright, 1));
 
-      // 先仿制，历史画笔再恢复成没有仿制的
+      // Clone first, then restore the state without the clone with the history brush.
       final undone = withStroke(stroke('clone', right, fromLeft)).appendRetouchStroke(
         stroke('history', right, const HistoryToolData(snapshotId: NodeId('h'))),
         newLayerId: const NodeId('r2'),
       );
       expect(at(await render(undone, halves), 300, 128), closeTo(dark, 1));
 
-      // 恢复成压过曝光的那一刻：当前的 0 EV 是一片白，盖住的地方是快照的画面
+      // Restore a state with reduced exposure: the current 0 EV is all white, and the covered part
+      // shows the snapshot picture.
       final restored = await render(
         wideDoc(
           locals: [
@@ -295,7 +304,7 @@ void main() {
         );
         expect(listEquals(joined, whole), isTrue, reason: 'L$lod，一块一块');
 
-        // 预览：手里是缩小一半的那一层，全尺寸的像素挂在上面
+        // Preview: holds a level of half the size, with the full-size pixels attached.
         final shown = await wideShown(shaders, bytes, kW, kH, level: 1);
         expect(
           listEquals(
@@ -425,7 +434,7 @@ void main() {
   });
 
   group('⑧ 整层放不进一张纹理', () {
-    // 源图的区域按 512 对齐：三格放得下，整层放不下
+    // Source regions align to 512: three cells fit, the whole layer does not.
     const w = 1600, h = 300, limit = 3100;
     late Uint8List bytes;
     late CanonicalSource big;
@@ -445,13 +454,13 @@ void main() {
       GpuLimits.debugMaxTextureSize = null;
     });
 
-    /// 不裁切、只校正镜头：各处的 tile 合起来读整层
+    /// No crop, only lens correction, so that the tiles together read the whole layer.
     EditDocument uncropped(String name) {
       final docs = sampleDocs(w, h);
       return onWide(docs[name]!.copyWith(geometry: docs['lens']!.geometry));
     }
 
-    /// 从照片的另一头仿制过来
+    /// Clones from the other end of the photo.
     EditDocument far(EditDocument d) => d.appendRetouchStroke(
       RetouchStroke(
         stroke: strokeOf('s_far', const [Vec2(90, 150), Vec2(120, 170)], radius: 20),
@@ -527,7 +536,8 @@ void main() {
       final layer = DocRenderExecutor.outputLayer(base, DocPurpose.viewport, 1);
       final images = <TileId, ui.Image>{};
       await executor().renderTiles(req(base), layer.tiles, (id, image) => images[id] = image);
-      // 缓存里什么都没有：落笔时各处的规范层都要现备
+      // Nothing is cached, so the canonical layers of all places are prepared at the start of the
+      // stroke.
       final session = await executor().beginLive(
         req(base),
         apply: place.apply,

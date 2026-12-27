@@ -1,4 +1,5 @@
-// 裁剪里选比例：只换框，转过的、翻转的、拉直的都留着；框在画面上真的是那个比例
+// Choosing an aspect ratio in the crop changes only the frame and keeps rotation, flips and
+// straightening. The frame really has that ratio in the picture.
 import 'package:e4pix/core/document/document.dart';
 import 'package:e4pix/core/models/crop_params.dart';
 import 'package:e4pix/state/providers.dart';
@@ -14,7 +15,7 @@ void main() {
     CropParams.identity,
   ]) {
     testWidgets('转 ${before.orientation * 90}°，拉直 ${before.straighten}°', (tester) async {
-      // 和 harness 里那张图（8 × 6）同一个宽高比
+      // The same aspect ratio as the image in the harness (8 × 6).
       const source = SourceInfo(800, 600);
       final h = await DevelopHarness.pump(tester, source: source);
       h.c.read(cropDraftProvider.notifier).reset(before);

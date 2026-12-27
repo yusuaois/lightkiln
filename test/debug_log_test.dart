@@ -1,4 +1,5 @@
-// 调试日志：关着就谁都不写；启动只读文件末尾；后台 Isolate 写进文件的行读回来，不丢也不重
+// The debug log: nothing is written while it is off, startup reads only the end of the file, and
+// lines written by background isolates are read back without loss or duplicates.
 import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
@@ -29,7 +30,8 @@ void main() {
     );
   });
 
-  /// 新的服务，读同一个文件。测试完了放开日志文件：Windows 上还开着就删不掉临时目录
+  /// A new service on the same file. Closes the log file at the end of the test, since Windows
+  /// cannot delete the temp folder while it is open.
   DebugLogService create({bool enabled = true}) {
     SharedPreferences.setMockInitialValues({'debug_log_enabled': enabled});
     final service = DebugLogService();
@@ -37,14 +39,14 @@ void main() {
     return service;
   }
 
-  /// 打开应用
+  /// Starts the app.
   Future<DebugLogService> start({bool enabled = true}) async {
     final service = create(enabled: enabled);
     await service.ensureLoaded();
     return service;
   }
 
-  /// 在后台 Isolate 里照应用的办法记一条
+  /// Logs a message from a background isolate the way the app does.
   Future<void> background(DebugLogService service, String message) {
     final path = service.logFilePath;
     return Isolate.run(() {
@@ -55,7 +57,7 @@ void main() {
 
   List<String> messages(DebugLogService service) => [for (final e in service.entries) e.message];
 
-  /// 文件里现在有的各行（不带时间）
+  /// Lines now in the file, without their timestamps.
   List<String> written() => [
     if (log.existsSync())
       for (final l in log.readAsLinesSync()) l.substring(l.indexOf('] ') + 2),
@@ -79,7 +81,8 @@ void main() {
     await background(service, 'worker again');
     expect(written(), hasLength(2));
 
-    // 关掉之后不再占着文件：删得掉，再打开时写进新的文件
+    // Once switched off, the file is closed: it can be deleted, and switching on again writes a new
+    // one.
     log.deleteSync();
     service.enabled = true;
     service.add('again');
@@ -179,7 +182,7 @@ void main() {
     expect(kept.last, line(count - 1));
     expect(kept.first, line(count - kept.length));
 
-    // 接着写、接着读，都对得上
+    // Writing and reading go on correctly.
     service.add('new');
     await background(service, 'worker');
     await service.syncNewEntriesFromDisk();
@@ -206,7 +209,7 @@ void main() {
         await service.syncNewEntriesFromDisk();
         expect(messages(service)..sort(), ['[RawBridge] 解码 照片.ARW', '[Sidecar] 存好了']);
       }
-      // 之后的也都读得到
+      // Later messages are read back too.
       await background(service, '再来一条');
       service.add('main');
       await background(service, '最后一条');

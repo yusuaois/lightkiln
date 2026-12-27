@@ -1,31 +1,46 @@
-// 仿制、历史画笔涂抹中的画面（阶段 7c）：修饰工具的 overlay 把「到目前为止的这一笔」交给预览区的调度
-// （`ViewportRenderNotifier` 的 live* 接口，与局部画笔同一套），画面上是真实的结果。这里看 overlay 这一头
-// （预览区那一头在 viewport_live_stroke_test.dart「修饰笔画」，会话本身在 render/v2/live_session_test.dart）：
+// The picture while painting with clone and the history brush. The overlay of the retouch tools
+// passes the stroke so far to the scheduling of the preview area (the live* interface of
+// `ViewportRenderNotifier`, shared with the local brush), so the screen shows the real result. This
+// file covers the overlay side; see viewport_live_stroke_test.dart for the preview area and
+// render/v2/live_session_test.dart for the session.
 //
-// ① 仿制：落笔 → liveStart；每个点 → liveUpdate，交出去的每个版本与松手时提交的是**同一笔**（id、半径、硬度，点是
-//    提交的那一笔的前缀）；抬起 → 先 liveCommit、再提交进文档（那一刻文档里还没有这一笔）；提交的修饰笔画就是
-//    liveStart 返回的放法放进去的那一条（取样偏移 = 源 − 落点）；overlay 自己不画示意；
-// ② 提前备：取样之后、第一笔之前偏移还没有定，不报（那一笔落笔时现开）；对齐之后报，之后每一笔用的是同一个偏移；
-//    重新取样又不报（修复与仿制共用取样：同样不报）；历史画笔选了历史源就报；overlay 卸载时收回；
-// ③ 历史画笔：第一次用这个源时放法把快照一起写进文档（与涂抹中每帧的画面同一份文档）；源快照引用的快照（从那条
-//    历史的文档里传递地找）一起写进去：跳回去之后选后面一条作源时，源快照里的历史画笔也能用；撤销一次连笔带快照
-//    一起撤掉；当前文档里已有的同 id 快照不换；备好之后源被改写了（污点修复的写回）就重新报，这一笔写进文档的是改写后的；
-// ④ 修复（7c 第二个会话）也走实时会话，只是结果不逐帧（放法之外带着 `lags` 和估的外圈 `retouchReach`）；
-//    对齐之后提前报。污点修复（第三个会话）同样逐点交给预览区，但只出笔迹（`traceOnly`），提交没有源点的一笔；
-// ⑤ 放弃（认定之前第二根手指、指针取消）→ liveCancel，不提交；画到一半被卸载 / 换了工具 → 认定了的照样
-//    liveCommit + 提交；
-// ⑥ 半径按第一个点处的局部尺度（透视下各处尺度不同：涂抹中每帧的宽度不能跟着变）；
-// ⑦ 只读：不走实时会话，什么都不提交；落笔之后才变成只读的一笔被拒绝提交：对齐偏移、取样点都不动；
-// ⑧ 污点修复：松手之后 overlay 马上卸载，源点照样搜到、写回——写回由 `SpotHealResolver` 做，与 overlay 的生命周期
-//    无关（真的解析器、真的执行器和搜索）。
-// ⑨ 落点在几何定义域之外（强桶形校正下空的角）、再走进来的一笔：在第一个落进来的点上开会话 / 出笔迹，与从那个点
-//    落笔的一笔相同；四种工具提交进文档的这一笔与改之前（a2bba7e，旧的 `_commit`）逐项相同（点、压力、时间差、硬度、
-//    偏移 / 快照 / pending、历史的标签、层），只有半径改按第一个落进来的点处的局部尺度（那时按整笔中间那个点）。
-//    参照是在改之前的代码上记下的（fixtures/retouch_outside_start/head_a2bba7e.json；记录的开关
-//    E4PIX_RECORD_OUTSIDE=1 只在那份代码上用过，之后不要重录：半径的规则变了）。整笔都在定义域之外：什么都不提交。
+// - Clone: the pointer down calls liveStart and every point liveUpdate. Every version sent is a
+//   prefix of the committed stroke, with the same id, radius and hardness. The release calls
+//   liveCommit first and then commits to the document. The committed stroke is the one that the
+//   placement returned by liveStart puts in, with offset = source − pointer down. The overlay draws
+//   no indicator of its own.
+// - Prepare in advance: between sampling and the first stroke the offset is unknown, so nothing is
+//   announced and the session opens at the pointer down. Once aligned it is announced, and every
+//   later stroke uses the same offset. Sampling again stops this. The history brush announces once
+//   a source is chosen. Unmounting the overlay withdraws it.
+// - History brush: at the first use of a source, the placement writes the snapshot into the
+//   document together with the stroke. Snapshots referenced by the source snapshot are written too,
+//   found transitively in the document of that history entry, so that history brush strokes inside
+//   it work after a jump back. One undo removes the stroke and the snapshots. An existing snapshot
+//   with the same id is not replaced. When the source is rewritten after preparing (spot heal
+//   results), it is announced again and the rewritten one is committed.
+// - Heal uses a live session too, but its result does not update every frame (`lags`, with the
+//   estimated ring in `retouchReach`). Spot heal also sends every point, but shows only the trace
+//   (`traceOnly`) and commits a stroke without a source.
+// - Giving up (second finger before confirmation, pointer cancel) calls liveCancel and commits
+//   nothing. When the overlay is unmounted or the tool changes in the middle of a stroke, a
+//   confirmed stroke is still committed.
+// - The radius follows the local scale at the first point. Under a keystone the scale varies, and
+//   the width must not change from frame to frame.
+// - Read-only: no live session and no commit. A stroke refused because the document became
+//   read-only after the pointer down changes neither the aligned offset nor the sample point.
+// - Spot heal: the source is found and written back even if the overlay is unmounted right after
+//   the release, since `SpotHealResolver` does it.
+// - A stroke that starts outside the domain of the geometry (an empty corner under strong barrel
+//   correction) and then enters it behaves like one that starts at the first point inside. For all
+//   four tools the committed stroke equals the reference in every item except the radius, which now
+//   follows the first point inside instead of the middle point. Do not record the reference
+//   (fixtures/retouch_outside_start/head_a2bba7e.json) again, since the rule for the radius has
+//   changed. A stroke entirely outside commits nothing.
 //
-// 真实控件、真实手势、真实 DocumentNotifier；预览区的调度换成只记调用的替身（helpers/fake_viewport.dart）。
-// 显示坐标 × 2 = C 坐标（没有几何时）。
+// Real widgets, gestures and DocumentNotifier. A stand-in that only records calls replaces the
+// scheduling of the preview area (helpers/fake_viewport.dart). Display coordinates × 2 = C
+// coordinates when there is no geometry.
 
 import 'dart:convert';
 import 'dart:io';
@@ -93,7 +108,8 @@ void main() {
   late ProviderContainer c;
   late Directory dir;
 
-  /// 测试的最后（还在假时钟区里）删掉临时目录（[deleteTempDirIn]）
+  /// Deletes the temp folder at the end of the test, still inside the fake clock zone (see
+  /// [deleteTempDirIn]).
   void testWithDir(String description, WidgetTesterCallback body) => testWidgets(description, (tester) async {
     await body(tester);
     await deleteTempDirIn(tester, dir);
@@ -132,7 +148,8 @@ void main() {
 
   EditDocument doc() => c.read(documentProvider).doc!;
 
-  /// 落下、移动 [moves] 次（每次 12 px：三次就过了拖动阈值）。不抬起
+  /// Pointer down and [moves] moves of 12 px each (three exceed the drag threshold). Does not
+  /// release.
   Future<TestGesture> begin(WidgetTester tester, {int moves = 8, int pointer = 1, Offset at = _down}) async {
     final g = await tester.startGesture(at, kind: PointerDeviceKind.touch, pointer: pointer);
     await tester.pump();
@@ -144,7 +161,8 @@ void main() {
   }
 
   testWithDir('⑧ 污点修复：松手之后 overlay 马上卸载，源点照样搜到、写回', (tester) async {
-    // 这一条要真的解析器、执行器和搜索：另建一个容器，给它源图和 shader
+    // This case needs the real resolver, executor and search: a separate container with a source
+    // image and shaders.
     late ShaderRegistry shaders;
     late ui.Image image;
     await tester.runAsync(() async {
@@ -164,7 +182,7 @@ void main() {
     c.listen(documentProvider, (_, _) {});
     c.listen(spotHealResolverProvider, (_, _) {});
     vp = FakeViewport.of(c)..docNow = () => c.read(documentProvider).doc;
-    // 假时钟的区域里等不到真的 isolate：打分就地算（结果相同）
+    // The fake clock zone cannot wait for a real isolate, so score in place, with the same result.
     DocRenderExecutor.spotScoreInIsolate = false;
     addTearDown(() => DocRenderExecutor.spotScoreInIsolate = true);
     var searches = 0;
@@ -174,14 +192,15 @@ void main() {
     await tester.pumpWidget(_host(c, tool));
     final g = await begin(tester, moves: 4);
     await g.up();
-    // 松手之后马上卸载（换了工具 / 收起了修饰面板）
+    // Unmount right after the release (tool changed or retouch panel closed).
     tool.value = null;
     await tester.pump();
     expect(find.byType(RetouchOverlay), findsNothing);
     final id = doc().retouchStrokes.single.id;
     bool pending() => (doc().retouchStrokes.single.data as SpotHealData).isPending;
     expect(pending(), isTrue, reason: '提交的是没有源点的一笔');
-    // 真实的异步（GPU、读回）与假时钟区里排着的微任务交替走
+    // Alternate between real async work (GPU, readback) and the microtasks queued in the fake clock
+    // zone.
     for (var i = 0; i < 3000 && pending(); i++) {
       await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 5)));
       await tester.pump();
@@ -227,10 +246,11 @@ void main() {
     expect(live.rejected, isFalse);
     expect(rs.toolId, 'clone');
     expect((rs.data as OffsetToolData).offset, const Vec2(600 - 200, 120 - 300), reason: '偏移 = 源点 − 落点');
-    // 放法放进去的就是这一条：把同一笔交给 liveStart 返回的放法，得到内容相同的文档
+    // The placement puts in exactly this one: passing the same stroke to the placement returned by
+    // liveStart gives a document of equal content.
     final again = live.intent.placement.apply(live.docAtCommit!, s);
     expect(again.retouchStrokes.single, rs);
-    // 提交的笔画：C 坐标 = 显示 × 2；笔刷大小 2% × 800
+    // The committed stroke: C coordinates = display × 2, brush size 2% × 800.
     expect(s.radius, closeTo(0.02 * 800, 1e-6));
     expect(s.hardness, 0.8);
     expect(s.points.length, 9);
@@ -256,20 +276,22 @@ void main() {
     await tester.pump();
     expect(vp.armed, isNull);
 
-    // 第一笔定下对齐偏移
+    // The first stroke fixes the aligned offset.
     var g = await begin(tester);
     await g.up();
     await tester.pump();
     await tester.pump();
     expect(vp.armed, isNotNull, reason: '对齐之后：把会话备好');
-    // 提前报的那一份也带着笔迹的颜色：落笔时预览区可能直接用它（会话是按它开的）
+    // What is announced in advance has the trace color too, since the preview area may use it
+    // directly at the pointer down.
     expect(vp.armed!.traceColor, vp.strokes.single.intent.traceColor);
     expect(vp.armed!.traceColor, isNotNull);
     final key = vp.armed!.placement.key;
     expect(key, vp.strokes.single.intent.placement.key, reason: '备的就是刚才那一笔用的偏移');
     expect(vp.armOwner, isNotNull);
 
-    // 第二笔从别处落下：偏移不变（取样点跟着光标走）
+    // The second stroke starts elsewhere with the same offset (the sample point follows the
+    // pointer).
     g = await begin(tester, at: const Offset(60, 220), pointer: 2);
     expect(vp.strokes.last.intent.placement.key, key);
     await g.up();
@@ -278,19 +300,20 @@ void main() {
     expect(strokes, hasLength(2));
     expect((strokes[1].data as OffsetToolData).offset, (strokes[0].data as OffsetToolData).offset);
 
-    // 重新取样：偏移又没有定
+    // Sampling again: the offset is unknown again.
     c.read(retouchToolProvider.notifier).setSource(const Vec2(100, 500));
     await tester.pump();
     await tester.pump();
     expect(vp.armed, isNull);
 
-    // 修复：与仿制共用取样，刚重新取样、偏移还没有定——同样不报（对齐之后报，见 ④）
+    // Heal shares the sample point with clone. After sampling again its offset is unknown too, so
+    // nothing is announced.
     tool.value = RetouchToolKind.heal;
     await tester.pump();
     await tester.pump();
     expect(vp.armed, isNull);
 
-    // 历史画笔：没有历史源时不报；选了就报
+    // History brush: nothing is announced without a history source, only once one is chosen.
     tool.value = RetouchToolKind.history;
     await tester.pump();
     await tester.pump();
@@ -301,7 +324,7 @@ void main() {
     expect(vp.armed, isNotNull);
     expect(vp.armed!.placement.key, ('retouch', 'history', c.read(historyPanelProvider).brushSource));
 
-    // 卸载：收回
+    // Unmounting withdraws it.
     tool.value = null;
     await tester.pump();
     await tester.pump();
@@ -345,12 +368,14 @@ void main() {
       toolVersion: 1,
       data: const HistoryToolData(snapshotId: hx),
     );
-    // 一条：一笔历史画笔，源是文档里的快照 h_x；再一条：改曝光
+    // One entry with a history brush stroke whose source is snapshot h_x in the document, then one
+    // that changes the exposure.
     final start = c.read(documentProvider).index;
     c.read(documentProvider.notifier).apply((d) => d.withSnapshot(hx, x).appendRetouchStroke(ref));
     c.read(documentProvider.notifier).apply((d) => d.copyWith(develop: d.develop.copyWith(exposure: 0.5)));
     final last = c.read(documentProvider).index;
-    // 跳回开头（后面的条目还在），选最后一条作源：当前文档里没有 h_x
+    // Jump back to the start, with the later entries still there, and choose the last entry as
+    // source. The current document has no h_x.
     c.read(historyPanelProvider.notifier).revertTo(start);
     expect(doc().snapshots, isEmpty);
     c.read(historyPanelProvider.notifier).selectBrushSource(last);
@@ -365,16 +390,17 @@ void main() {
     final d = doc();
     expect(d.snapshots.keys, [source.snapshotId, hx]);
     expect(identical(d.snapshots[hx], x), isTrue);
-    // 源快照里那一笔历史画笔的引用能用了（文档里、源快照的子文档里）
+    // The reference of the history brush stroke inside the source snapshot works, in the document
+    // and in the sub-document of the snapshot.
     expect(source.snapshot.retouch.readableStrokes.single.data, const HistoryToolData(snapshotId: hx));
     expect(d.snapshotRefStatus(hx), SnapshotRefStatus.ok);
     expect(d.snapshotDocument(source.snapshotId)!.snapshotRefStatus(hx), SnapshotRefStatus.ok);
-    // 第二笔：快照都在了，不再写
+    // Second stroke: the snapshots are there, so nothing more is written.
     final g2 = await begin(tester, at: const Offset(60, 220), pointer: 2);
     await g2.up();
     await tester.pump();
     expect(identical(doc().snapshots, d.snapshots), isTrue);
-    // 撤销两次：两笔和两个快照一起撤掉，回到跳回去的那一条
+    // Two undos remove both strokes and both snapshots, back to the entry jumped to.
     c.read(documentProvider.notifier).undo();
     expect(doc().snapshots.keys, [source.snapshotId, hx]);
     c.read(documentProvider.notifier).undo();
@@ -411,7 +437,7 @@ void main() {
     await g.up();
     await tester.pump();
     expect(doc().snapshots[source.snapshotId], now.snapshot);
-    // 没有改到源的改写：不重新报
+    // A rewrite that does not touch the source: not announced again.
     final after = vp.arms;
     c.read(historyPanelProvider.notifier).followRewrite((d) => d.withSpotHealOffset(spot.id, const Vec2(9, 0)), const {});
     await tester.pump();
@@ -433,7 +459,7 @@ void main() {
     );
     c.read(documentProvider.notifier).apply((d) => d.withSnapshot(hx, x).appendRetouchStroke(ref));
     c.read(historyPanelProvider.notifier).selectBrushSource(c.read(documentProvider).index);
-    // 当前文档里的 h_x 换成更新的一份（选源之后）
+    // After choosing the source, replace h_x in the current document by a newer one.
     final newer = HistorySnapshot(label: 'x', at: DateTime.utc(2000), fromRevision: 1, develop: const DevelopParams(exposure: -0.4));
     c.read(documentProvider.notifier).apply((d) => d.withSnapshot(hx, newer));
     final source = c.read(historyPanelProvider).brushSource!;
@@ -513,7 +539,7 @@ void main() {
     final tool = ValueNotifier<RetouchToolKind?>(RetouchToolKind.clone);
     await tester.pumpWidget(_host(c, tool));
     await tester.pump();
-    // 第一笔定下偏移
+    // The first stroke fixes the offset.
     final g = await begin(tester);
     await g.up();
     Future<void> to(RetouchToolKind t, double radius, double hardness) async {
@@ -560,7 +586,8 @@ void main() {
     final live = vp.strokes.single;
     expect(live.intent.placement.local, isNull);
     expect(live.intent.lags, isTrue, reason: '修复的结果不逐帧：预览区先出笔迹，结果算完一次换一次');
-    // 笔的半径 0.02 × 800 = 16 个 C 像素，膜的外圈 0.5 × 16 + 4 = 12：28，向上取到 16 的整倍数
+    // The brush radius is 0.02 × 800 = 16 C pixels and the ring of the membrane 0.5 × 16 + 4 = 12:
+    // together 28, rounded up to a multiple of 16.
     expect(live.intent.retouchReach, 32);
     expect(live.intent.traceColor, isNotNull);
     expect(live.updates, hasLength(9), reason: '落点 + 每个移动事件各交一次');
@@ -581,7 +608,7 @@ void main() {
       expect(u.points.length, i + 1);
     }
     await tester.pump();
-    // 对齐之后：提前报，同一个偏移、同样的外圈
+    // Once aligned it is announced, with the same offset and ring.
     expect(vp.armed, isNotNull, reason: '对齐之后：把会话备好');
     expect(vp.armed!.lags, isTrue);
     expect(vp.armed!.retouchReach, 32);
@@ -593,7 +620,8 @@ void main() {
     expect(vp.armed, isNull, reason: '污点修复没有可备的：不报');
     final n = vp.strokes.length;
     g = await begin(tester, pointer: 2, at: const Offset(80, 60));
-    // 污点修复（阶段 7c 第三段）：同样逐点交给预览区，但只出笔迹、不开会话（traceOnly）；overlay 自己不画示意
+    // Spot heal also sends every point, but shows only the trace and opens no session (traceOnly).
+    // The overlay draws no indicator of its own.
     expect(vp.strokes, hasLength(n + 1), reason: '污点修复的一笔也交给预览区（它画笔迹）');
     expect(vp.strokes.last.intent.traceOnly, isTrue);
     expect(vp.strokes.last.intent.lags, isFalse);
@@ -613,7 +641,7 @@ void main() {
     await tester.pumpWidget(_host(c, tool));
     await tester.pump();
 
-    // 认定之前第二根手指落下
+    // A second finger goes down before confirmation.
     var g = await begin(tester, moves: 2);
     final g2 = await tester.startGesture(const Offset(300, 200), kind: PointerDeviceKind.touch, pointer: 7);
     await tester.pump();
@@ -625,15 +653,16 @@ void main() {
     expect(doc().retouchStrokes, isEmpty);
     expect(c.read(retouchToolProvider).alignedOffset, isNull, reason: '放弃的一笔不定下对齐偏移');
 
-    // 指针被取消
+    // Pointer canceled.
     g = await begin(tester, moves: 6, pointer: 3);
     await g.cancel();
     await tester.pump();
-    await tester.pump(StrokeOwnership.leaveWait); // 取消之后等这么久看是不是离开应用，才作废
+    await tester.pump(StrokeOwnership.leaveWait); // A canceled stroke is discarded only after this wait, in case the app is being left.
     expect(vp.strokes.last.cancelled, isTrue);
     expect(doc().retouchStrokes, isEmpty);
 
-    // 画到一半换了工具（同一个 overlay）：这一笔画到这里为止，按原来的工具提交
+    // The tool changes in the middle of a stroke (same overlay): the stroke ends here and is
+    // committed with the old tool.
     g = await begin(tester, moves: 6, pointer: 4);
     final live = vp.strokes.last;
     tool.value = RetouchToolKind.heal;
@@ -648,7 +677,7 @@ void main() {
     await tester.pump();
     expect(doc().retouchStrokes, hasLength(1), reason: '之后的抬起不再产生笔画');
 
-    // 画到一半 overlay 被卸载
+    // The overlay is unmounted in the middle of a stroke.
     tool.value = RetouchToolKind.clone;
     await tester.pump();
     await tester.pump();
@@ -698,7 +727,7 @@ void main() {
 
   testWithDir('⑦ 只读：不走实时会话，什么都不提交', (tester) async {
     await open(tester);
-    // 文档的源图网格与这张图对不上：只读
+    // The source grid of the document does not match this photo: read-only.
     c.read(documentProvider.notifier).applyLoaded(const EditDocument(source: SourceInfo(1000, 600)));
     expect(c.read(documentProvider).readOnly, isTrue);
     c.read(retouchToolProvider.notifier).setSource(const Vec2(600, 120));
@@ -724,7 +753,8 @@ void main() {
     final docs = c.read(documentProvider.notifier);
     const mismatch = EditDocument(source: SourceInfo(1000, 600));
 
-    // 取样之后的第一笔：涂抹中重新读到的 sidecar 与这张图的网格对不上
+    // First stroke after sampling: a sidecar read again while painting does not match the grid of
+    // this photo.
     var g = await begin(tester);
     docs.applyLoaded(mismatch);
     expect(c.read(documentProvider).readOnly, isTrue);
@@ -736,7 +766,8 @@ void main() {
     expect(c.read(retouchToolProvider).alignedOffset, isNull, reason: '没有提交的一笔不定下对齐偏移');
     expect(c.read(retouchToolProvider).source, const Vec2(600, 120), reason: '取样点不动');
 
-    // 能改了：这一笔定下对齐偏移，取样点停在终点对应的位置
+    // Editable again: this stroke fixes the aligned offset, and the sample point rests at the
+    // position matching the end.
     docs.applyLoaded(const EditDocument(source: _grid));
     expect(c.read(documentProvider).readOnly, isFalse);
     await tester.pump();
@@ -747,7 +778,7 @@ void main() {
     final aligned = c.read(retouchToolProvider);
     expect(aligned.alignedOffset, const Vec2(600 - 200, 120 - 300));
 
-    // 对齐之后的一笔被拒绝：偏移和取样点都不动
+    // A stroke refused after alignment: neither the offset nor the sample point moves.
     g = await begin(tester, pointer: 3, at: const Offset(60, 220));
     docs.applyLoaded(mismatch);
     expect(c.read(documentProvider).readOnly, isTrue);
@@ -762,14 +793,17 @@ void main() {
   });
 
   group('⑨ 从几何定义域之外落笔、再走进来', () {
-    // 强桶形校正（k1 = −0.3）：输出的四个角没有原像。从左上角沿对角线往里走，前面一段的点被采样器丢掉
+    // Strong barrel correction (k1 = −0.3): the four corners of the output have no preimage. The
+    // stroke goes inward along the diagonal from the top left corner, and the sampler drops its
+    // first points.
     const lens = DocumentGeometry(lens: LensCorrectionParams(distortionEnabled: true, distortionK1: -0.3));
     const start = Offset(2, 2), step = Offset(6, 4.5);
     const moves = 24;
     final refFile = File(p.join('test', 'fixtures', 'retouch_outside_start', 'head_a2bba7e.json'));
     final record = Platform.environment['E4PIX_RECORD_OUTSIDE'] == '1';
 
-    /// 落点、各个移动事件的显示坐标里第一个有原像的（采样器留下的第一个点）
+    /// The first display position with a preimage among the pointer down and the moves, which is
+    /// the first point the sampler keeps.
     Offset firstInside(EditDocument d) {
       final chain = d.chain;
       final view = ViewTransform(outputSize: chain.sizeOf(GeoSpace.output), displaySize: _size);
@@ -791,7 +825,8 @@ void main() {
         'data': switch (rs.data) {
           OffsetToolData(:final offset) => {'offset': [offset.x, offset.y]},
           SpotHealData(:final isPending) => {'spotPending': isPending},
-          // 快照的 id 每次运行都不同：记「是不是选的那个历史源」（meta 的 snapshotIsSource）
+          // Snapshot ids differ in every run, so record whether it is the chosen history source
+          // (snapshotIsSource in meta).
           HistoryToolData(:final snapshotId) => {'snapshot': snapshotId != null},
           _ => {'other': '${rs.data}'},
         },
@@ -846,7 +881,8 @@ void main() {
           'snapshotIsSource': snapId != null && rs.data == HistoryToolData(snapshotId: NodeId(snapId)),
         };
         if (record) {
-          // 改之前（a2bba7e）按那时的行为记下参照：E4PIX_RECORD_OUTSIDE=1 时跑一遍，写进 fixtures（只在那份代码上用过）
+          // E4PIX_RECORD_OUTSIDE=1 recorded the reference into fixtures. It was meant only for the
+          // code before the rule for the radius changed.
           final all = refFile.existsSync()
               ? (jsonDecode(refFile.readAsStringSync()) as Map<String, Object?>)
               : <String, Object?>{};
@@ -857,7 +893,7 @@ void main() {
           return;
         }
         final want = (jsonDecode(refFile.readAsStringSync()) as Map<String, Object?>)[tool.name]! as Map<String, Object?>;
-        // 与改之前提交的逐项相同，半径除外
+        // Every item equals the reference except the radius.
         for (final k in got.keys) {
           if (k == 'radius') continue;
           expect(got[k], want[k], reason: '$k 与改之前不同');
@@ -865,7 +901,8 @@ void main() {
         for (final k in meta.keys) {
           expect(meta[k], want[k], reason: '$k 与改之前不同');
         }
-        // 半径：现在按第一个落进来的点处的局部尺度（§3.5.34 规则 8，与从那个点落笔的一笔相同）；改之前按整笔中间那个点
+        // The radius now follows the local scale at the first point inside, like a stroke that
+        // starts there. The reference used the middle point of the stroke.
         final chain = doc().chain;
         final s = rs.stroke;
         final rOut = 0.02 * chain.outputSize.width;
@@ -876,8 +913,10 @@ void main() {
         expect(want['radius']! as double, closeTo(atMid, 1e-6), reason: '改之前按中间那个点');
         expect(atFirst / atMid, greaterThan(1.5), reason: '这份几何下两处的尺度确实不同');
 
-        // 预览区：在第一个落进来的点上开（与从那个点落笔的一笔相同），交出去的每个版本是提交的那一笔的前缀；
-        // 笔迹（显示坐标的点）从那个点开始；松手时 liveCommit 一次、交的就是提交的那一笔，没有放弃、没有被拒
+        // The preview area opens at the first point inside, like for a stroke that starts there,
+        // and every version sent is a prefix of the committed stroke. The trace (points in display
+        // coordinates) starts at that point. The release calls liveCommit once with the committed
+        // stroke, and nothing is given up or refused.
         final live = vp.strokes.single;
         expect(vp.log.where((e) => e == 'start'), hasLength(1));
         expect(vp.log.where((e) => e == 'commit'), hasLength(1));
@@ -905,7 +944,7 @@ void main() {
       final toolN = ValueNotifier<RetouchToolKind?>(RetouchToolKind.clone);
       await tester.pumpWidget(_host(c, toolN));
       await tester.pump();
-      // 只在空的角里来回
+      // Moves back and forth only in the empty corner.
       var g = await tester.startGesture(start, kind: PointerDeviceKind.touch);
       await tester.pump();
       for (var i = 0; i < 8; i++) {
@@ -916,7 +955,7 @@ void main() {
       await tester.pump();
       expect(vp.strokes, isEmpty);
       expect(doc().retouchStrokes, isEmpty);
-      // 走进来之后（认定之后）指针被取消
+      // The pointer is canceled after entering, when the stroke is confirmed.
       g = await tester.startGesture(start, kind: PointerDeviceKind.touch, pointer: 2);
       await tester.pump();
       for (var i = 0; i < moves; i++) {
@@ -926,7 +965,7 @@ void main() {
       expect(vp.strokes, hasLength(1));
       await g.cancel();
       await tester.pump();
-      await tester.pump(StrokeOwnership.leaveWait); // 取消之后等这么久看是不是离开应用，才作废
+      await tester.pump(StrokeOwnership.leaveWait); // A canceled stroke is discarded only after this wait, in case the app is being left.
       expect(vp.strokes.single.cancelled, isTrue);
       expect(doc().retouchStrokes, isEmpty);
       await tester.pump(const Duration(seconds: 1));

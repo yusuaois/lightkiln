@@ -1,55 +1,78 @@
-// 阶段 7（无极画笔交互）的基线：`"s7": true` 时 s8_perf_main.dart 打开合成文档之后跑这里的场景，
-// 不跑原来的 1 / 4 / 7（5、2、6 照旧跑：文档先旋转 90° 并带拉直，与阶段 6 的数字同一个条件）。
+// Brush interaction scenarios: with `"s7": true`, s8_perf_main.dart opens the synthetic document
+// and runs these instead of its scenarios 1 / 4 / 7. Scenarios 5, 2 and 6 still run, so the
+// document is first rotated by 90° and straightened.
 //
-// 只用公开的 provider 和 overlay 的 painter 上公开给测试看的字段。**局部画笔从阶段 7b 起没有示意**（涂抹中画面上是
-// 真实的效果，由预览区的实时会话出）：它的「示意」各项量的是**真实结果**——画面上的实时结果里这一笔已经有几个点
-// （`ViewportRenderNotifier.debugLiveShownPoints`）。字段名不变（hintLatency…、downToFirstHintFrameMs、
-// strokeFirstHintFrameMs），与 7b 之前的基线（它自己那一版脚本，量示意）按同一个名字对照。修饰工具到 7c 之前仍是示意。
-// 量的东西（`docs/plan/07-stage7-plan.md` 第 1 节「基线」）：
-//   1 画一笔的延迟：指针事件 → **包含这个点的示意 / 真实结果**上屏（不是「下一帧」）；
-//   2 涂抹期间界面线程 / 栅格线程的帧时间；
-//   3 松手 → 最终画面上屏（局部画笔、仿制、修复、污点修复；污点修复的搜索单列）；
-//   4 松手前最后一帧示意与提交后最终画面的差（`"s7Diff": true`，截屏比较）；
-//   5 拖渐变手柄时蒙版提示落后手柄多少；
-//   6 界面线程上的准备（CPU 采样：连画、按住撤销、连续平移这三段里界面线程的时间花在哪些函数上）；
-//   7 拖滑块时粗一层的第一步：刚平移完 / 刚改完 / 空闲之后；
-//   8 连画 10 笔、按住撤销。
+// Uses only public providers and the fields that overlay painters expose for tests. The local brush
+// draws no hint of its own, because the live session of the preview shows the real effect. Its
+// "hint" values therefore measure the real result, by the number of points of the stroke it
+// contains (`ViewportRenderNotifier.debugLiveShownPoints`). The field names (hintLatency…,
+// downToFirstHintFrameMs, strokeFirstHintFrameMs) stay the same, so results compare by name with a
+// baseline that draws hints.
+//
+// Measures:
+// - Latency of a stroke: pointer event → a hint or real result that contains this point is on
+//   screen, not merely the next frame.
+// - Frame times of the UI and raster threads while painting.
+// - Up → final picture on screen (local brush, clone, heal, spot heal; the search of spot heal on
+//   its own).
+// - Difference between the last hint before up and the final picture after the commit (`"s7Diff":
+//   true`, by screenshots).
+// - How far the mask hint lags behind the handle when dragging a gradient.
+// - Preparation on the UI thread: a CPU profile by function for quick strokes, holding undo and
+//   continuous panning.
+// - First step at the coarser level when dragging a slider: right after panning, right after an
+//   edit, and after idling.
+// - 10 quick strokes, and holding undo.
 part of 's8_perf_main.dart';
 
 final bool _s7 = (_cfg['s7'] as bool?) ?? const bool.fromEnvironment('S7');
 
-/// `"s7Only": "stroke,gradient"`：只跑这些子项（stroke / gradient / coarse / multi / undo / ready / prep / pan / fit / diff /
-/// afterpan / hold / clone / clonepan / heal / healpan / spot / spotmax / spotgeom / history）。diff、pan、afterpan、hold、
-/// clonepan、heal、healpan、spot、spotmax、spotgeom、history 要点名才跑（修复的那两组是 7c 第二个会话加的：不进默认的一套，原来各行的先后和落笔时的文档不变；
-/// 污点修复的四组是第三个会话加的：`spot` = 脚本原来的那一笔，1:1 和适应窗口各一笔；`spotmax` = 放到最大、半径
-/// ≤ 8 个 C 像素（搜索的 frame 是全尺寸），一笔短的、一笔脚本原来那样的；`spotdrag` = 1:1 松手之后马上拖曝光，
-/// 对照同一份里没有在途搜索的拖动；`spot5` = 1:1 连着画 5 笔。每一笔 / 每一组量完就撤销；`history` 是第四个会话上半加的
-/// 历史画笔，照仿制那几组：1:1 和适应窗口各有选中后的第一笔、备好的笔每份 8 笔、连画 10 笔——源是「改曝光之前」那一条
-/// 历史，开始时改一次曝光、之后不改回；`spotgeom` 是同一次加的带几何校正的污点修复（几何由 `"s7Geom"` 选：`persp` /
-/// `lens` / 默认的旋转 + 拉直），1:1 和 4 倍各点一下 ×5、0.5 s 一笔 ×5）；`restore`：恢复历史画面的画笔（[_restore1to1]、
-/// [_restoreFit]），要点名才跑，与同一份里的 `stroke`、`multi`、`ready` 比；`resize`：改大小之后的下一笔（[_resizeGroup]），
-/// 要点名才跑，`"s7ResizeTools": "dodge,local"` 只跑这几支画笔；`long`：一笔画很久，每 200 个点一段的帧时间
-/// （[_longGroup]），要点名才跑；`range`：拖范围组件的滑块（[s7Range]：明亮度范围的上端、颜色范围的「范围」1 个 /
-/// 4 个颜色，1:1 和适应窗口各一遍），要点名才跑；`restroke`：改画过的一笔的大小，和拖「数量」对照（[s7Restroke]，
-/// 1:1 和适应窗口各 `"s7RestrokeReps"` 遍，默认 3），要点名才跑；`gate`：自动蒙版关着、开着各画同样的几笔（[_gateGroup]），
-/// 要点名才跑
+/// `"s7Only": "stroke,gradient"` runs only the named groups.
+///
+/// The default groups are stroke, gradient, coarse, multi, undo, ready, clone, prep and fit. The
+/// others run only when named, so that the order of the default rows and the document at the start
+/// of each stroke stay the same:
+/// - pan, diff, afterpan, hold, clonepan, heal, healpan, fitb, fitprep, rel, m3inv, maskshot.
+/// - spot: spot heal with the usual stroke, at 1:1 and in fit view.
+/// - spotmax: at maximum zoom with a radius of at most 8 C pixels, where the search frame is full
+///   size; a short and a usual stroke.
+/// - spotdrag: drags exposure right after up at 1:1, compared with a drag without a pending search.
+/// - spot5: 5 quick spot heal strokes at 1:1.
+/// - spotgeom: spot heal with geometry correction (`"s7Geom"`), at 1:1 and 4×, 5 taps and 5 strokes
+///   of 0.5 s each.
+/// - history: history brush, with the first stroke after selecting, ready strokes and 10 quick
+///   strokes, at 1:1 and in fit view. Its source is the history entry before an exposure change
+///   made at the start.
+/// - restore: brush of a history restore ([_restore1to1], [_restoreFit]), to compare with stroke,
+///   multi and ready.
+/// - resize: next stroke after a size change ([_resizeGroup]); `"s7ResizeTools": "dodge,local"`
+///   limits the brushes.
+/// - long: very long strokes, with frame times per 200 points ([_longGroup]).
+/// - range: drags the sliders of range components ([s7Range]).
+/// - restroke: changes the size of a painted stroke, compared with dragging Amount ([s7Restroke],
+///   `"s7RestrokeReps"` times, 3 by default).
+/// - gate: the same strokes with Auto Mask off and on ([_gateGroup]).
+///
+/// Spot strokes are undone after each measurement.
 final Set<String> _s7Only = ((_cfg['s7Only'] as String?) ?? '').split(',').where((e) => e.isNotEmpty).toSet();
 bool _s7Has(String k) => _s7Only.isEmpty
     ? !const {'diff', 'pan', 'afterpan', 'fitb', 'fitprep', 'clonepan', 'heal', 'healpan', 'history', 'restore'}
           .contains(k)
     : _s7Only.contains(k);
 
-/// `"s7Geom": "none"`：不先旋转 90° + 拉直（默认与 S8 相同：先跑场景 5）；`"persp"` / `"lens"`：换成透视（垂直、水平各 25）/
-/// 镜头的畸变校正（k1 = −0.08）
+/// `"s7Geom"`: `"none"` skips the default rotation by 90° + straighten, `"persp"` uses perspective
+/// (vertical and horizontal 25), and `"lens"` a lens distortion correction (k1 = −0.08).
 final String _s7Geom = (_cfg['s7Geom'] as String?) ?? 's8';
 
-/// `"s7ArmWaitMs": 1000`：画一笔的场景（`s7_stroke_*`）里，选中 / 切换到工具之后多等这么久再落笔。默认 0：选中后 4 帧
-/// 就落笔——量到的是「刚选中 / 刚切换工具后的第一笔」，这时界面线程还在做选中触发的准备（阶段 7a：Windows 上这一笔的
-/// 第一帧比稳定下来的笔晚一两帧）。**默认的做法保留，不要为了数字好看改成多等**；带这个开关再跑一遍得到的是
-/// 「稳定下来的笔」，两种分开报
+/// `"s7ArmWaitMs": 1000`: extra wait between selecting a tool and the down event in the stroke
+/// scenarios (`s7_stroke_*`).
+///
+/// By default the stroke starts 4 frames after selecting, which measures the first stroke after a
+/// tool change, while the UI thread still prepares for the selection. Keep this default; a run with
+/// the wait measures a settled stroke and is reported separately.
 final int _s7ArmWaitMs = (_cfg['s7ArmWaitMs'] as int?) ?? 0;
 
-// ── 每帧的钩子：这一帧画完之后看 painter 手里是什么 ──
+// ---- Hook per frame: what the painter holds after the frame is drawn ----
 
 void Function(int t)? _frameHook;
 bool _frameHookInstalled = false;
@@ -57,16 +80,19 @@ bool _frameHookInstalled = false;
 void _installFrameHook() {
   if (_frameHookInstalled) return;
   _frameHookInstalled = true;
-  // 排在 WidgetsBinding 自己的持久回调（build / layout / paint）之后：这一帧的 painter 已经换好
+  // Runs after the persistent callback of WidgetsBinding (build / layout / paint), so the painter
+  // of this frame is in place.
   SchedulerBinding.instance.addPersistentFrameCallback((_) => _frameHook?.call(_now()));
 }
 
-/// 帧回调里记的时刻 [t] 所在的那一帧栅格化完成的时刻；那一帧没有报上来（构建了但没有栅格化：被丢掉）时为 null。
+/// Time when the frame that contains the frame callback time [t] finished rasterizing, or null when
+/// it was not reported (built but dropped before rasterizing).
 ///
-/// 帧回调排在 `drawFrame` 之后，而引擎记的 buildFinish 是 `render()` 那一刻：之后还有 flushSemantics 和
-/// finalizeTree（这一帧有控件卸载 / 换掉时不止 0.3 ms，手机上常见）。原来按「t 落在 [buildStart, buildFinish] ± 0.3 ms」
-/// 找，这种帧就找不到，`downToFirstHintFrameMs` 成了 null（7a 的手机 / 平板轮次里约三分之一）。现在取「buildStart 不晚于
-/// t 的最后一帧」，它的 buildFinish 比 t 早 [_frameTailMaxUs] 以上才算 t 那一帧没有报上来。[tailUs] 给出 t − buildFinish
+/// The frame callback runs after `drawFrame`, while buildFinish of the engine is the time of
+/// `render()`, before flushSemantics and finalizeTree. When widgets unmount in a frame, the gap can
+/// be several milliseconds, so matching [t] against [buildStart, buildFinish] misses it. This takes
+/// the last frame whose buildStart is not later than [t], and treats it as not reported only when
+/// its buildFinish is more than [_frameTailMaxUs] earlier. [tailUs] receives t − buildFinish.
 int? _rasterDoneOfFrameAt(int t, {void Function(int tailUs)? tailUs}) {
   ui.FrameTiming? best;
   var bestStart = -1 << 62;
@@ -84,12 +110,14 @@ int? _rasterDoneOfFrameAt(int t, {void Function(int tailUs)? tailUs}) {
   return best.timestampInMicroseconds(ui.FramePhase.rasterFinish) + _clockOffset;
 }
 
-/// 帧回调比那一帧的 buildFinish 最多晚多少还算同一帧（微秒）。120 Hz 下相邻两帧的 buildFinish 隔 8.3 ms
+/// Largest delay of the frame callback after buildFinish that still counts as the same frame, in
+/// microseconds. At 120 Hz adjacent frames are 8.3 ms apart.
 const _frameTailMaxUs = 4000;
 
 // ── overlay ──
 
-/// 局部调整 / 修饰工具 overlay 里那个 CustomPaint 的渲染对象（它的本地坐标就是 overlay 的显示坐标）
+/// Render object of the CustomPaint in the overlay of local adjustments or retouch tools. Its local
+/// coordinates are the display coordinates of the overlay.
 RenderCustomPaint? _overlayPaint({required bool retouch}) {
   RenderCustomPaint? found;
   void inner(Element e) {
@@ -121,16 +149,18 @@ RenderCustomPaint? _overlayPaint({required bool retouch}) {
 
 Rect _globalRectOf(RenderBox box) => MatrixUtils.transformRect(box.getTransformTo(null), Offset.zero & box.size);
 
-/// 全局坐标 → 规范空间 C（与 overlay 自己的 `_toC` 相同的换算）
+/// Converts global coordinates to canonical space C, like `_toC` of the overlay.
 Vec2? _globalToCanon(RenderBox paintBox, Offset global) {
   final chain = c.read(documentProvider).doc!.chain;
   final view = ViewTransform(outputSize: chain.sizeOf(GeoSpace.output), displaySize: paintBox.size);
   return chain.toCanonical(view.displayToOutput(paintBox.globalToLocal(global)));
 }
 
-/// 这一帧的示意盖到 overlay 本地坐标的哪个 x（合成的笔画 x 单调增）；没有示意时为 null。
-/// 局部画笔（阶段 7b 起）：画面上的真实结果里这一笔已经有几个点，换成第几个事件的 x（[localX]：各个事件的 x）
-/// 与 [_hintMaxX] 相同，但局部画笔看的是画面上的**反馈**（真实结果或者笔迹，7b 第四段）包含到第几个点
+/// Largest x, in local overlay coordinates, that the feedback of this frame covers, or null without
+/// feedback. The x of synthetic strokes increases monotonically.
+///
+/// Like [_hintMaxX], but for the local brush it takes the feedback on screen (real result or
+/// trace): the number of points it contains gives the x of that event in [localX].
 double? _feedbackMaxX(CustomPainter? painter, List<double> localX) {
   if (painter is LocalMaskOverlayPainter || _retouchIsLive(painter)) {
     final n = c.read(viewportRenderProvider.notifier).debugFeedbackShownPoints;
@@ -139,13 +169,15 @@ double? _feedbackMaxX(CustomPainter? painter, List<double> localX) {
   return _hintMaxX(painter, localX);
 }
 
-/// 修饰工具的这一笔正由预览区的实时会话出画面（阶段 7c 起的仿制、历史画笔：落笔到松手占着实时那一档，overlay 不画
-/// 示意）。7c 之前的代码、修复和污点修复：不是，看 overlay 自己画的示意
+/// Whether the live session of the preview shows the current stroke of the retouch tool.
+///
+/// It then holds the live lane from down to up, and the overlay draws no hint. Otherwise the hint
+/// drawn by the overlay counts.
 bool _retouchIsLive(CustomPainter? painter) =>
     // ignore: invalid_use_of_visible_for_testing_member
     painter is RetouchOverlayPainter && c.read(viewportRenderProvider.notifier).debugHoldsLiveLane;
 
-/// [recs] 里第一帧有内容的那一帧画完，距 [down] 多少毫秒（与「刚平移完」的口径相同）
+/// Milliseconds from [down] until the first frame of [recs] with content is drawn.
 double? _firstFrameMs(List<(int, double?)> recs, int down) {
   for (final r in recs) {
     if (r.$2 == null) continue;
@@ -160,18 +192,21 @@ double? _hintMaxX(CustomPainter? painter, List<double> localX) {
     final n = c.read(viewportRenderProvider.notifier).debugLiveShownPoints;
     return n <= 0 || localX.isEmpty ? null : localX[math.min(n, localX.length) - 1];
   }
-  // 修饰工具的 overlay 自己不画这一笔（阶段 7c 起由预览区画）：没有交给预览区时没有示意
+  // The overlay of retouch tools does not draw the stroke itself, so there is no hint unless the
+  // preview draws it.
   return null;
 }
 
-// ── 合成指针事件 ──
+// ---- Synthetic pointer events ----
 
 typedef _Synth = ({List<int> at, List<double> lagMs, int down, int up});
 
 PointerDeviceKind get _strokeKind => _s7Stylus ? PointerDeviceKind.stylus : PointerDeviceKind.touch;
 
-/// 120 Hz 合成触摸事件画一笔（`"s7Stylus": true` 时是笔的事件）：[n] 个事件，第 i 个在全局坐标 [pos]`(i)`。落下后
-/// 立即移动。[beforeUp]：最后一个事件之后、抬笔之前做的事（手指还按着）
+/// Paints a stroke with synthetic touch events at 120 Hz, or pen events with `"s7Stylus": true`:
+/// [n] events, event i at global position [pos]`(i)`, moving right after down.
+///
+/// [beforeUp] runs after the last event and before up, with the finger still down.
 Future<_Synth> _synthStroke(
   Offset Function(int i) pos,
   int n, {
@@ -179,7 +214,8 @@ Future<_Synth> _synthStroke(
   Future<void> Function()? beforeUp,
 }) async {
   final at = <int>[], lag = <double>[];
-  // 压力的场景（`"s7Pressure"`）：一笔里 0.2 → 0.8 → 0.2，范围 [0, 1]；否则照旧是 1、范围 [1, 1]（没有压力的设备）
+  // Pressure scenario (`"s7Pressure"`): 0.2 → 0.8 → 0.2 within a stroke, range [0, 1]. Otherwise
+  // always 1 with range [1, 1], a device without pressure.
   final pressed = _s7Pressure != null;
   final pMin = pressed ? 0.0 : 1.0;
   double pressure(int i) => pressed ? 0.2 + 0.6 * (1 - (2 * i / math.max(1, n - 1) - 1).abs()) : 1.0;
@@ -219,7 +255,8 @@ Future<_Synth> _synthStroke(
   return (at: at, lagMs: lag, down: down, up: up);
 }
 
-/// 每个事件 → 包含它的示意上屏：帧回调记下的 [recs]（时刻、示意盖到的 x）里第一帧「晚于事件、而且盖到了这个点」
+/// Latency from each event until a hint that contains it is on screen: the first frame in [recs]
+/// (time, x covered by the hint) that is later than the event and covers its point.
 List<double> _hintLatency(List<int> eventAt, List<double> localX, List<(int, double?)> recs) {
   final out = <double>[];
   var j = 0;
@@ -230,7 +267,8 @@ List<double> _hintLatency(List<int> eventAt, List<double> localX, List<(int, dou
       j++;
     }
     if (j >= recs.length) break;
-    // 那一帧被丢掉了（没有栅格化）：这个点是随后第一帧真正画出来的帧上屏的
+    // That frame was dropped before rasterizing, so the point appeared with the next frame that was
+    // really drawn.
     int? done;
     for (var k = j; k < recs.length && done == null; k++) {
       final x = recs[k].$2;
@@ -243,7 +281,8 @@ List<double> _hintLatency(List<int> eventAt, List<double> localX, List<(int, dou
   return out;
 }
 
-/// 原来的口径（S8 场景 3）：每个事件之后第一个 vsync 的那一帧栅格化完成（示意里有没有这个点不管）
+/// Latency from each event until the frame of the first vsync after it is rasterized, whether or
+/// not the hint contains the point.
 List<double> _nextFrameLatency(List<int> eventAt) {
   final fs = [..._timings]..sort((a, b) => a.timestampInMicroseconds(ui.FramePhase.vsyncStart)
       .compareTo(b.timestampInMicroseconds(ui.FramePhase.vsyncStart)));
@@ -259,11 +298,12 @@ List<double> _nextFrameLatency(List<int> eventAt) {
   return lat;
 }
 
-// ── 文档里有没有这一笔 ──
+// ---- Whether the document has the stroke ----
 
 enum S7Tool { local, clone, heal, spotHeal, history, restore, dodge }
 
-/// 画进局部调整的蒙版的画笔：局部画笔、恢复历史画面和减淡走同一条路（同一个 overlay）
+/// Whether [t] paints into the mask of a local adjustment: the local brush, history restore and
+/// dodge share one path and one overlay.
 bool _paintsLocal(S7Tool t) => t == S7Tool.local || t == S7Tool.restore || t == S7Tool.dodge;
 
 RetouchToolKind _kindOf(S7Tool t) => switch (t) {
@@ -286,7 +326,7 @@ int _localStrokes(EditDocument? d, NodeId id) {
   return l.components.whereType<BrushComponent>().fold(0, (n, b) => n + b.strokes.length);
 }
 
-/// 最后一条修饰笔画是不是还没选定源点的污点修复
+/// Whether the last retouch stroke is a spot heal without a source.
 bool _lastSpotPending(EditDocument? d) {
   if (d == null) return false;
   RetouchStroke? last;
@@ -296,7 +336,8 @@ bool _lastSpotPending(EditDocument? d) {
   return last != null && last.data == SpotHealData.pending;
 }
 
-/// 等画面上完整显示的文档（`shownDoc`）满足 [has]；返回状态变成这样的时刻（Timeline 微秒），超时 0
+/// Waits until the fully shown document (`shownDoc`) satisfies [has]. Returns the time of that
+/// state in Timeline microseconds, or 0 on timeout.
 Future<int> _whenShown(bool Function(EditDocument d) has, {int timeoutMs = 60000}) async {
   bool ok() {
     final d = c.read(viewportRenderProvider).shownDoc;
@@ -315,16 +356,19 @@ Future<int> _whenShown(bool Function(EditDocument d) has, {int timeoutMs = 60000
 
 int? _msFrom(int t0, int? t) => t == null || t == 0 ? null : ((t - t0) / 1000).round();
 
-/// 状态在 [change] 变了之后，显示它的那一帧画完，距 [t0] 多少毫秒
+/// Milliseconds from [t0] until the frame that shows the state change at [change] is drawn.
 int? _onScreenMs(int t0, int change) {
   if (change == 0) return null;
   final r = firstFrameDoneAfter(change);
   return r == null ? null : ((r - t0) / 1000).round();
 }
 
-// ── 1 / 2 / 3：画一笔 ──
+// ---- Painting a stroke ----
 
-/// 选好工具、算出可画的区域。局部画笔选第 [localIndex] 个带画笔的局部调整；仿制 / 修复顺便取好样
+/// Selects a tool and computes the area that can be painted.
+///
+/// The local brush selects local adjustment number [localIndex] among those with a brush; clone /
+/// heal also set their source.
 Future<({RenderCustomPaint paint, Rect area, NodeId? local, DevelopTool toolBefore})?> _armTool(
   S7Tool tool, {
   int localIndex = 0,
@@ -334,7 +378,7 @@ Future<({RenderCustomPaint paint, Rect area, NodeId? local, DevelopTool toolBefo
   if (_paintsLocal(tool)) {
     final page = tool == S7Tool.restore && _placeByToolNext ? _restoreTool : null;
     if (tool == S7Tool.dodge) {
-      // 减淡，没有选中的项：每一笔都由工具新建一个局部调整
+      // Dodge without a selected item: every stroke makes the tool create a local adjustment.
       final st = c.read(documentProvider);
       _placed = (local: local = _byTool, index: st.index, before: st.doc!);
       c.read(developToolProvider.notifier).set(DevelopTool.dodgeBurn);
@@ -363,8 +407,10 @@ Future<({RenderCustomPaint paint, Rect area, NodeId? local, DevelopTool toolBefo
   return (paint: paint, area: _globalRectOf(paint).intersect(vr).deflate(40), local: local, toolBefore: toolBefore);
 }
 
-/// 历史画笔的源：还没有选时，先改一次曝光（+0.5，进历史），把改之前的那一条设为源——画上去的是没改曝光的样子，
-/// 与当前的画面不同。这一次改动之后不改回（`history` 只在点名时跑，排在 1:1 和适应窗口各自的最后）
+/// Sets the source of the history brush if there is none yet.
+///
+/// Changes exposure by +0.5 as a history entry and takes the entry before it, so that painting
+/// shows a visible difference. The change stays, because the `history` group runs last in its view.
 void _ensureHistorySource() {
   if (c.read(historyPanelProvider).brushSource != null) return;
   final docs = c.read(documentProvider.notifier);
@@ -378,7 +424,7 @@ void _disarmTool(DevelopTool before) {
   c.read(developToolProvider.notifier).set(before);
 }
 
-/// 仿制 / 修复的取样点：落点往图里偏一段（C 像素）
+/// Sets the clone / heal source a few C pixels from the stroke, towards the inside of the image.
 void _setSourceNear(RenderCustomPaint paint, Offset firstGlobal) {
   final c0 = _globalToCanon(paint, firstGlobal);
   final doc = c.read(documentProvider).doc!;
@@ -388,12 +434,8 @@ void _setSourceNear(RenderCustomPaint paint, Offset firstGlobal) {
   c.read(retouchToolProvider.notifier).setSource(Vec2(c0.x + dx, c0.y + dy));
 }
 
-/// 画一笔（[seconds] 秒、横向占可画区域的 [span]），量延迟、帧时间、松手 → 最终画面。
-///
-/// [waitReady]（局部画笔，7b 后半段加的，你 2026-11-26 定的）：选中之后**等实时会话备好**再落笔（按会话的状态等，
-/// 不按固定的时间）——这是「稳定下来的笔」（判据：手机 ≤ 50 ms、Windows ≤ 33 ms）。不等的（选中 4 帧后落笔）是
-/// 「刚选中工具后的第一笔」（7b 的判据：手机 ≤ 100 ms、Windows ≤ 50 ms）。[afterReady]：备好之后、落笔之前做的事
-/// 缓存现在多大（MB）：预算、总量、画笔覆盖率、其中画笔工具指着的组件留着的那几块（7b 第四段，办法 1）
+/// Current cache size in MB: budget, total, brush coverage, and the blocks held for the component
+/// that the brush tool points at.
 Map<String, Object?> _cacheStats() {
   final cache = c.read(renderCacheProvider);
   double mb(int b) => _r(b / (1 << 20));
@@ -402,12 +444,14 @@ Map<String, Object?> _cacheStats() {
     'mb': mb(cache.bytes),
     'coverageMb': mb(cache.bytesOf(CacheKind.coverage)),
     'heldMb': mb(cache.heldCoverageBytes),
-    // 画笔工具指着时留着的检查点（实时会话各个目标的 `warp` 结果、别的组件在输出空间的覆盖率）
+    // Checkpoints held while the brush tool points at a component: the `warp` results of the live
+    // session targets and the coverage of other components in output space.
     'heldCkMb': mb(cache.heldEntryBytes),
   };
 }
 
-/// 备好的 / 正在用的效果会话里，检查点还没备好的目标数和目标数（`[缺的, 一共]`；没有会话时 null）
+/// Targets of the effect session that is ready or in use whose checkpoints are not prepared, as
+/// `[missing, total]`, or null without a session.
 List<int>? _unpinned() {
   final s = c.read(viewportRenderProvider.notifier).debugLiveSession;
   return s == null ? null : [s.debugUnpinnedTargets, s.debugTargets];
@@ -430,17 +474,23 @@ Future<Map<String, Object?>> s7Stroke(
 
 typedef _Armed = ({RenderCustomPaint paint, Rect area, NodeId? local, DevelopTool toolBefore});
 
-/// 污点修复的一笔（7c 第三个会话）：松手 → 最终画面各段花在哪里。量完就撤销：各笔都画在原来的文档上、后面的场景看到的
-/// 文档不变，而且同一处没有上一笔留在缓存里的补丁。
+/// Measures the parts between up and the final picture for a spot heal stroke.
 ///
-/// [shortRadii]：给了就是画面中间一条短直线，长 = 这么多个笔的半径（屏幕上）；不给是 `_strokeOnce` 原来的那条正弦线
-/// （横向占可画区域的 [span]）。[maxRadiusC]：落进文档的半径（C 像素）超过它时，把污点修复的笔刷调小到落在它以内
-/// （放到最大的那一种要半径 ≤ 8：搜索的 frame 才是全尺寸），量完改回去。
+/// Undoes the stroke afterwards, so that every stroke starts from the original document and no
+/// patch of an earlier stroke is cached for the same place. With [shortRadii] the stroke is a short
+/// horizontal line in the center of the picture, that many brush radii long on screen; without it,
+/// the usual sine curve of `_strokeOnce` over [span] of the area. If the radius in the document
+/// would exceed [maxRadiusC] C pixels, the spot heal brush is made smaller for the measurement.
 ///
-/// 多出来的字段：`zoom`、`brushRadius`（用的笔刷大小，相对输出宽度）、`strokeRadiusC`（落进文档的半径）、
-/// `searchToFinalOnScreenMs`（源点写回 → 最终画面上屏）、`spotSearches`（这一笔引出的每一次搜索：起止相对松手的毫秒、
-/// 搜索的 frame、渲染 / 读回 / 打分各多久——经垫片 `spot_probe.dart` 读，产品代码没有打点时是空的）、`undone`、
-/// `searchFrames`（松手 → 最终画面上屏这段时间里的帧：帧数、build / raster / 合计 p90、最长帧——「搜索期间的帧时间」）
+/// Extra fields:
+/// - `zoom`, `brushRadius` (relative to the output width), `strokeRadiusC` (radius in the
+///   document).
+/// - `searchToFinalOnScreenMs`: from writing the source back to the final picture on screen.
+/// - `spotSearches`: start and end of each search relative to up, its frame, and the time for
+///   render / readback / scoring, read through `spot_probe.dart`.
+/// - `undone`.
+/// - `searchFrames`: frames between up and the final picture on screen, with count, p90 of build /
+///   raster / total, and the longest frame.
 Future<Map<String, Object?>> s7SpotStroke(
   String suffix, {
   required double seconds,
@@ -456,7 +506,8 @@ Future<Map<String, Object?>> s7SpotStroke(
   final zoom = c.read(zoomScaleProvider);
   final doc = c.read(documentProvider).doc!;
   final chain = doc.chain;
-  // 落进文档的半径（overlay 的算法）：相对输出宽度 ÷ 缩放 → 输出像素 → C 像素（按画面中间的局部尺度估）
+  // Radius in the document, as the overlay computes it: relative to the output width ÷ zoom →
+  // output pixels → C pixels, with the local scale at the center of the picture.
   final mid = _globalToCanon(arm.paint, arm.area.center);
   final scale = mid == null ? 1.0 : (chain.similarityAt(mid)?.scale ?? 1.0);
   double radiusC(RetouchBrush b) => b.radius / zoom * chain.outputSize.width / math.max(scale, 1e-9);
@@ -479,21 +530,25 @@ Future<Map<String, Object?>> s7SpotStroke(
       seconds: seconds,
       span: span,
       waitReady: false,
-      // 屏幕上笔的半径 = 相对大小 × 图在画面里的宽度（缩放之前）× 缩放 ÷ 缩放
+      // Brush radius on screen = relative size × width of the image in the picture before zoom; the
+      // zoom cancels out.
       shortPx: shortRadii == null ? null : shortRadii * brush.radius * box.width,
     );
-    // 松手 → 最终画面上屏这段时间里的帧（搜索、写回、写回之后的渲染都在这里面）
+    // Frames between up and the final picture on screen, which includes the search, the write-back
+    // and the render after it.
     final up0 = row['upUs'] as int?, fin0 = row['upToFinalOnScreenMs'] as int?;
     if (up0 != null && fin0 != null) {
       final fs = frameStats(up0, up0 + fin0 * 1000);
       searchFrames = {
         for (final k in ['frames', 'build_p90', 'raster_p90', 'total_p90', 'maxFrame', 'maxTotal', 'overBudget', 'longFrames'])
           k: fs[k],
-        // 这一段里的帧、大的 pass、上传、界面线程被占住的时段（时间从松手算）：看最长的那几帧在做什么
+        // Frames, large passes, uploads and blocked periods of the UI thread in this period,
+        // relative to up, to see what the longest frames do.
         'timeline': timelineBetween(up0, up0 + fin0 * 1000, up0),
       };
     }
-    // 别的渲染循环（直方图、缩略图……）各自引出的搜索可能还没完：等到 1.5 s 里没有新的一条记下来（最多 20 s）
+    // Searches started by other render loops (histogram, thumbnails, …) may still run. Wait until
+    // none is recorded for 1.5 s, at most 20 s.
     var seen = spotSearchProbe().length, quietSince = _now();
     final limit = _now() + 20000000;
     while (_now() < limit && _now() - quietSince < 1500000) {
@@ -515,7 +570,8 @@ Future<Map<String, Object?>> s7SpotStroke(
   for (final s in doc.retouchStrokes) {
     last = s;
   }
-  // 这一笔已经撤销了：半径从笔刷设置算（与 overlay 同一个式子，局部尺度按画面中间）
+  // The stroke is already undone, so the radius comes from the brush settings with the same formula
+  // as the overlay.
   return {
     ...row,
     'zoom': _r(zoom),
@@ -536,13 +592,17 @@ Future<Map<String, Object?>> s7SpotStroke(
     ],
     'undone': undone,
     'searchFrames': searchFrames,
-    // 写回之后整层修饰结果的合成（适应窗口的基层、直方图……各自一条）
+    // How the retouched whole layer was composed after the write-back, one entry each for the base
+    // in fit view, the histogram, ….
     'layerReuses': spotLayerProbe().skip(layer0).toList(),
   };
 });
 
-/// 拖曝光 1 s（与 [_dragAfter] 同一种拖法），马上开始，不等画面清晰：拖动开始 → 第一次画面更新（可见的 tile 换了）
-/// 要多久、1 s 里更新了几次、拖动中的帧
+/// Drags exposure for 1 s like [_dragAfter], but starts at once without waiting for a sharp
+/// picture.
+///
+/// Measures the time until the first picture update (visible tiles change), the number of updates
+/// in 1 s, and the frames.
 Future<Map<String, Object?>> _dragNow(String what, {int? since}) async {
   final docs = c.read(documentProvider.notifier);
   var updates = 0;
@@ -579,12 +639,14 @@ Future<Map<String, Object?>> _dragNow(String what, {int? since}) async {
     'frames': fs['frames'], 'raster_p90': fs['raster_p90'], 'total_p90': fs['total_p90'],
     'maxFrame': fs['maxFrame'], 'maxTotal': fs['maxTotal'],
     'work': workBetween(tDrag, tEnd),
-    // 从 [since]（松手）到第一次更新之后 100 ms 的时间线，时间从拖动开始算
+    // Timeline from [since] (up) to 100 ms after the first update, relative to the start of the
+    // drag.
     if (since != null) 'timeline': timelineBetween(since, (firstTime ?? tEnd) + 100000, tDrag),
   };
 }
 
-/// 回到第 [index] 条历史（画这几笔之前），等画面上的文档回到 [count] 笔修饰、可见区域清晰
+/// Returns to history entry [index], before these strokes, and waits until the shown document has
+/// [count] retouch strokes again and the visible area is sharp.
 Future<void> _backTo(int index, int count) async {
   final docs = c.read(documentProvider.notifier);
   if (c.read(documentProvider).index != index) docs.jumpTo(index);
@@ -593,7 +655,7 @@ Future<void> _backTo(int index, int count) async {
   await frames(2);
 }
 
-/// [d] 里 id 为 [id] 的污点修复已经有源点了
+/// Whether the spot heal with [id] in [d] has a source.
 bool _spotResolvedIn(EditDocument d, NodeId id) {
   for (final s in d.retouchStrokes) {
     if (s.id == id) return !(s.data is SpotHealData && (s.data as SpotHealData).isPending);
@@ -601,10 +663,13 @@ bool _spotResolvedIn(EditDocument d, NodeId id) {
   return false;
 }
 
-/// 污点修复松手之后、源点写回之前马上拖曝光（7c 第三个会话；1:1）：拖动开始 → 第一次画面更新要多久。同一份里等这一笔
-/// 修好之后再拖一次作对照（没有在途的搜索）。判据：有搜索时不比没有时晚一帧以上。7c 之前的代码里每个渲染都先等这一笔
-/// 的搜索，拖动的第一次更新跟着它晚；拖动中写回被拒绝时源点就丢了（`resolvedAfterDrag`：15 s 里等没等到修好的画面）。
-/// 量完回到画之前
+/// Drags exposure at 1:1 between the up event of a spot heal and the write-back of its source, and
+/// measures the time until the first picture update.
+///
+/// A second drag after the stroke is resolved, without a pending search, serves for comparison. A
+/// pending search must not delay the first update by more than one frame. `resolvedAfterDrag` tells
+/// whether the resolved picture appears within 15 s, as a write-back rejected during the drag must
+/// not lose the source. Returns to the earlier document at the end.
 Future<Map<String, Object?>> s7SpotDrag() => scenario('s7_spot_drag', () async {
   final arm = await _armTool(S7Tool.spotHeal);
   if (arm == null) return {'error': 'overlay not found'};
@@ -624,7 +689,7 @@ Future<Map<String, Object?>> s7SpotDrag() => scenario('s7_spot_drag', () async {
     await sleep(800);
     final synth = await _synthStroke(pos, 20, pointer: 61);
     committed = _retouchCount(c.read(documentProvider).doc) > before;
-    // 松手之后的下一帧开始拖
+    // Start dragging in the next frame after up.
     SchedulerBinding.instance.scheduleFrame();
     await SchedulerBinding.instance.endOfFrame;
     final probe0 = spotSearchProbe().length;
@@ -633,7 +698,7 @@ Future<Map<String, Object?>> s7SpotDrag() => scenario('s7_spot_drag', () async {
     final at = await _whenShown(resolved, timeoutMs: 15000);
     resolvedAfter = at != 0;
     upToResolvedOnScreenMs = at == 0 ? null : _onScreenMs(synth.up, at);
-    // 这一笔的搜索各段（时间从松手算）
+    // Parts of the search for this stroke, relative to up.
     withSearch['spotSearches'] = [
       for (final e in spotSearchProbe().skip(probe0))
         {
@@ -663,9 +728,12 @@ Future<Map<String, Object?>> s7SpotDrag() => scenario('s7_spot_drag', () async {
   };
 });
 
-/// 连着画 5 笔污点修复（7c 第三个会话；1:1）：每笔 20 个事件（0.17 s）、笔与笔之间隔 200 ms、位置分开。记每一笔
-/// 「松手 → 那一笔修好的画面上屏」（`upToResolvedOnScreenMs`，按画的先后）、修好的先后（`order`：第几笔先出来）。
-/// 量完回到画之前
+/// Paints 5 quick spot heal strokes at 1:1 at separate places, 20 events (0.17 s) each and 200 ms
+/// apart.
+///
+/// Records for each stroke the time from up until its resolved picture is on screen
+/// (`upToResolvedOnScreenMs`, in painting order) and the order in which they are resolved
+/// (`order`). Returns to the earlier document at the end.
 Future<Map<String, Object?>> s7Spot5() => scenario('s7_spot5', () async {
   final arm = await _armTool(S7Tool.spotHeal);
   if (arm == null) return {'error': 'overlay not found'};
@@ -722,7 +790,8 @@ Future<Map<String, Object?>> s7Spot5() => scenario('s7_spot5', () async {
     'lastUpToAllShownMs': ups.isEmpty || !allShown
         ? null
         : _onScreenMs(ups.last, [for (final id in ids) shownAt[id]!].reduce(math.max)),
-    // 各笔的搜索（按搜的先后；时间从第一笔松手算）：同一缩放下第 2 笔起源图那一层在不在缓存里、各段多久
+    // Searches of the strokes, in search order and relative to the first up: whether the source
+    // level is cached from the second stroke on at the same zoom, and the time of each part.
     'spotSearches': [
       for (final e in spotSearchProbe().skip(probe0))
         {
@@ -735,13 +804,23 @@ Future<Map<String, Object?>> s7Spot5() => scenario('s7_spot5', () async {
   };
 });
 
-/// 带几何校正时的污点修复（第四个会话上半的测量，只量）：同一缩放下在不同位置连着 5 笔，每一笔等它修好上屏、
-/// 再停 0.8 s 才画下一笔（各笔的各段分得开）；量完撤回到画之前。[seconds] 0.1 = 点一下（4 个半径长的短线）、
-/// 0.5 = 脚本原来那样的一笔（5 个半径长）。几何由 `"s7Geom"` 定（`persp` 透视、`lens` 镜头校正、默认旋转 + 拉直）。
+/// Spot heal with geometry correction: 5 strokes at different places at the same zoom. Each waits
+/// until the previous one is resolved on screen and another 0.8 s, so that their parts stay
+/// separate. Returns to the earlier document at the end.
 ///
-/// 每一笔：落进文档的半径和搜索的 frame、搜之前那一层在不在缓存里、各段（渲染 / 其中源图那一层 / 补丁数、读回、
-/// 打分）、松手 → 修好上屏；之后缓存里「搜索用的源图层」（尺寸不是金字塔某一层的源图条目）的个数和字节数、这一笔
-/// 期间的淘汰数；松手 → 修好上屏这段里各类条目的未命中 / 存入（视口重画的 tile 有没有因为被挤掉而重算）；可用内存
+/// [seconds] 0.1 is a tap (a short line of 4 radii), 0.5 a usual stroke (5 radii). `"s7Geom"` sets
+/// the geometry: `persp`, `lens`, or rotation + straighten by default.
+///
+/// Records for each stroke:
+/// - The radius in the document, the search frame, and whether its level was cached before the
+///   search.
+/// - The time for render (of which the source level, and the number of patches), readback and
+///   scoring, and from up until resolved on screen.
+/// - Count and bytes of the source levels for searches in the cache (source entries whose size is
+///   not a pyramid level) and the evictions.
+/// - Misses and stores by kind of entry until resolved on screen, to see whether evicted viewport
+///   tiles are computed again.
+/// - Available memory.
 Future<Map<String, Object?>> s7SpotGeom(String tag, {required double seconds}) => scenario('s7_spotgeom_$tag', () async {
   final arm = await _armTool(S7Tool.spotHeal);
   if (arm == null) return {'error': 'overlay not found'};
@@ -754,7 +833,8 @@ Future<Map<String, Object?>> s7SpotGeom(String tag, {required double seconds}) =
   final area = arm.area;
   final cache = c.read(renderCacheProvider);
   final src = c.read(documentProvider).doc!.source;
-  // 金字塔各层的尺寸：不在里面的源图条目是搜索用的（frame 由半径定）
+  // Sizes of the pyramid levels. A source entry of another size belongs to a search, whose frame
+  // depends on the radius.
   final levels = <(int, int)>{
     for (var m = 0, w = src.width, h = src.height; m < 12; m++, w = (w + 1) ~/ 2, h = (h + 1) ~/ 2) (w, h),
   };
@@ -785,7 +865,8 @@ Future<Map<String, Object?>> s7SpotGeom(String tag, {required double seconds}) =
       if ((a[k] ?? 0) != (b[k] ?? 0)) k.name: (a[k] ?? 0) - (b[k] ?? 0),
   };
   final rows = <Map<String, Object?>>[];
-  // 各笔松手的时刻、修好的画面进状态的时刻：上屏的帧要等帧时间送到才算得出，最后一起算
+  // Time of up and of the state with the resolved picture for each stroke. The frame on screen is
+  // known only after the frame timings arrive, so it is computed at the end.
   final shownAt = <(int, int)>[];
   try {
     await waitFor(_hiResReady, timeoutMs: 30000);
@@ -805,7 +886,8 @@ Future<Map<String, Object?>> s7SpotGeom(String tag, {required double seconds}) =
       }
       final rs = d.retouchStrokes.last;
       final id = rs.id;
-      // 搜索做完（源点写回文档）的那一刻起，到修好的画面上屏：这一段里视口重画的未命中 / 存入
+      // Misses and stores of the viewport redraw, from the end of the search (source written back)
+      // until the resolved picture is on screen.
       var resolvedAt = 0;
       Map<CacheKind, int>? miss0, put0;
       final sub = c.listen(documentProvider.select((s) => s.doc), (_, doc) {
@@ -857,34 +939,31 @@ Future<Map<String, Object?>> s7SpotGeom(String tag, {required double seconds}) =
   return {'zoom': _r(c.read(zoomScaleProvider)), 'seconds': seconds, 'strokes': rows, 'geom': _s7Geom};
 });
 
-/// `"s7ReadyStrokes": 8`：备好的笔（`s7_stroke_local_ready` / `_ready_fit`）每份画几笔
+/// `"s7ReadyStrokes": 8`: number of ready strokes per run (`s7_stroke_local_ready` / `_ready_fit`).
 final int _s7ReadyStrokes = (_cfg['s7ReadyStrokes'] as int?) ?? 8;
 
-/// 备好的笔，每份 [count] 笔（2026-12-07 起；之前每份一笔，一个样本定不了「第一帧 ≤ 50 ms」这一行）。
+/// Paints [count] ready strokes: wait until the session is ready and stays so for two frames → down
+/// → paint → wait for the final picture on screen.
 ///
-/// 每一笔都是：等「备好」成立并稳住两帧 → 落笔 → 画完 → 等最终画面上屏。**第 1 笔与原来的单笔完全一样**（同样的等法、
-/// 同一条路径），这一行原有的字段（`downToFirstHintFrameMs`、`during`、`ms`、`work`、帧的统计……）仍是它的数，旧的出表
-/// 脚本照常读。**每一笔量完就撤销、再画下一笔，只有最后一笔留在文档里**（撤之前先等这一笔之后的备料做完）：落笔时的
-/// 文档都是原来的那一份；第 2 笔起前面都是「撤销 → 重新备好」，各笔之间只差先后和 [_readyShift] 那几个像素。场景结束时文档是
-/// 「原来的 + 最后一笔」、历史里多一条——与原来的单笔之后相同，后面的场景看到的不变。
-/// （留第 1 笔、撤后面的也试过：第 2 笔前面没有撤销，它落下时已经空闲了两秒、预加载正在交活，与另外几笔不是一种情形。）
+/// Every stroke except the last is undone after its measurement and once its preparation is over,
+/// so all strokes start from the same document and the scenario ends with the original document +
+/// one stroke. The plain fields of the row (`downToFirstHintFrameMs`, `during`, `ms`, `work`, frame
+/// statistics, …) are those of stroke 1.
 ///
-/// **第 2–8 笔各自错开几个像素**（[_readyShift]，2026-12-10 起）：之前各笔走同一条路径，撤销之后重画的一笔与上一笔只差
-/// 每个点的 dt（整毫秒），常常完全相同——指纹相同，松手之后补存覆盖率（`LivePromotion.coverageStored`）就整块命中上一笔
-/// 存下的那一块、不用画，「松手 → 下一笔能备好」量到的是命中的比例。真实的使用里下一笔从来不会与上一笔指纹相同。每一笔记下
-/// 「补存那一段」（`storeMs`：松手之后第一个 `promoted` 到它之后的 `liveEnd`）和那一段里提交的渲染工作（`storeWork`）：
-/// 命中时那一段约为 0、里面什么也没交
+/// Strokes 2 and later shift by a few pixels ([_readyShift]). Otherwise a repeated stroke often has
+/// the same fingerprint as the undone one, and storing its coverage after up
+/// (`LivePromotion.coverageStored`) would hit the cache, which never happens in real use. `storeMs`
+/// is the time from the first `promoted` after up to the next `liveEnd`, and `storeWork` the render
+/// work submitted in it; both are about 0 on such a hit.
 ///
-/// 合起来的数在 `readyStrokes` 里：各笔的第一帧（落笔 → 第一帧真实结果上屏）、头 6 个事件的延迟、落笔时备好了没有、
-/// 视口在忙什么（备料 / 预加载 / 晋升）、落笔前 100 ms 里交了多少 GPU 的活、落笔距各种空闲任务上一次开始 / 做完多久；
-/// 中位数、最大值、≤ 33 / ≤ 50 ms 的笔数、> 50 / > 66 ms 的笔数（判据：手机中位数 ≤ 50、> 66 的不多于 1 笔；
-/// Windows 33 / 50）
+/// `readyStrokes` summarizes all strokes: the first frame with the real result, the latency of the
+/// first 6 events, whether the session was ready at down, what the viewport was busy with
+/// (preparation / prefetch / promotion), GPU work in the 100 ms before down, time since each idle
+/// task last started or ended, and median, maximum and counts of the first frame.
 ///
-/// [tool]：`S7Tool.clone`（阶段 7c）——**仿制的取样偏移已经定下来**（之前画过一笔，`s7_stroke_clone_sampled`）时的笔：
-/// 不重新取样，其余同上。7c 之前的代码里仿制没有实时会话，「备好」永远不成立：等不到就照常落笔（[_readyTimeoutMs]），
-/// 那几行量的是示意
-///
-/// [base]：整组再错开多少（全局逻辑像素）
+/// [tool] can be `S7Tool.clone` with a known source offset, which is then not set again. When the
+/// session never becomes ready, the stroke starts anyway after [_readyTimeoutMs] and the values are
+/// those of the hint. [base] shifts the whole group, in global logical pixels.
 Future<Map<String, Object?>> s7ReadyStrokes({
   required String suffix,
   int? count,
@@ -901,9 +980,10 @@ Future<Map<String, Object?>> s7ReadyStrokes({
   final a = arm;
   if (a == null) return first;
   final rows = [first];
-  // 每一笔之后撤掉了没有（最后一笔留着：null）
+  // Whether each stroke was undone (null for the last one, which stays).
   final undone = <bool?>[];
-  // 撤销之后画面上的效果、蒙版提示各是第几笔的文档（每次状态更新记一条）：撤销 → 效果换上、撤销 → 蒙版提示换上
+  // Which stroke count the effect and the mask hint on screen have after an undo, one entry per
+  // state update: undo → effect swapped, undo → mask hint swapped.
   final undoAt = <(int, int)>[];
   final shownLog = <(int, int?, int?)>[];
   final vpn = c.read(viewportRenderProvider.notifier);
@@ -913,8 +993,9 @@ Future<Map<String, Object?>> s7ReadyStrokes({
     void note() =>
         shownLog.add((t, _strokesOrNull(tool, s.shownDoc, a.local), _strokesOrNull(tool, _maskShownDoc(vpn, s), a.local)));
     note();
-    // 蒙版 tile 换上的那一次通知之后，同一段同步代码里才记下它们是哪份文档的（之后不再通知）：这一段走完再读一次，
-    // 时刻仍是通知的那一刻
+    // The document of the mask tiles is recorded in the same synchronous code after the
+    // notification that swaps them, without another notification. Read once more after that code;
+    // the time is still that of the notification.
     scheduleMicrotask(note);
   });
   try {
@@ -930,8 +1011,9 @@ Future<Map<String, Object?>> s7ReadyStrokes({
     _disarmTool(a.toolBefore);
   }
   await sleep(1200);
-  // 每次撤销：到效果 / 蒙版提示换成撤销之后的文档上屏多久（ms；下一笔落笔之前没有换上的为 null），到下一笔的会话
-  // 备好（之后两帧里没有重开的那一次）多久
+  // For every undo, in ms: until the effect / mask hint of the document after the undo is on screen
+  // (null when not before the next down), and until the session of the next stroke is ready without
+  // reopening in the next two frames.
   final undoEffect = <int?>[], undoMask = <int?>[], undoReady = <int?>[];
   for (final (tU, want) in undoAt) {
     final next = rows.map((r) => r['tDownUs'] as int?).whereType<int>().where((t) => t > tU).firstOrNull;
@@ -957,8 +1039,11 @@ Future<Map<String, Object?>> s7ReadyStrokes({
 
 int? _strokesOrNull(S7Tool tool, EditDocument? d, NodeId? local) => d == null ? null : _strokesOf(tool, d, local);
 
-/// 画面上的蒙版提示是哪份文档的：放大着、显示蒙版 tile（不是只按整图）时是 tile 上一次全是当前内容时的那一份，否则是
-/// 整图的那一份（晋升出来的、涂抹中的为 null）。之前的产品代码读不到：null
+/// Document of the mask hint on screen, or null for a promoted or live one, or when this version of
+/// the app does not expose it.
+///
+/// Zoomed in with mask tiles shown, it is the document for which all tiles were last up to date;
+/// otherwise that of the base.
 EditDocument? _maskShownDoc(ViewportRenderNotifier vpn, ViewportRenderState s) {
   if (_noMaskApi) return null;
   try {
@@ -972,20 +1057,29 @@ EditDocument? _maskShownDoc(ViewportRenderNotifier vpn, ViewportRenderState s) {
   }
 }
 
-/// 这份产品代码读不到 7d 的蒙版提示的结构（基线）：第一次读不到之后不再试（每次状态更新都抛一次异常，落在量的笔里）
+/// Whether this version of the app lacks the mask hint structure. After the first failure it is not
+/// tried again, because an exception on every state update would disturb the measured strokes.
 bool _noMaskApi = false;
 
-/// 备好的笔的第 [k] 笔（从 0 起）相对第 1 笔错开多少（全局逻辑像素）：第 1 笔不动，之后每笔向右下多错开 3 / 2 px（第 8 笔
-/// 21 / 14 px）。各笔的点在 C 里因此都不同，指纹互不相同。可画的区域（[_armTool]：画面与预览区的交集再缩 40 px）里笔左右
-/// 各留 15 %、上下各留 20 %，错开的量远小于它：笔仍在可见的区域里，仍在落笔前备好的那一块里
+/// Shift of ready stroke [k] (from 0) relative to the first, in global logical pixels: 3 to the
+/// right and 2 down per stroke.
+///
+/// The points in C, and so the fingerprints, are all different. The shift is far smaller than the
+/// margin of the stroke in the paintable area of [_armTool], so it stays in the visible area and in
+/// the block prepared before down.
 Offset _readyShift(int k) => Offset(3.0 * k, 2.0 * k);
 
-/// `"s7OverLocals": 1` / `2`：备好的笔落笔之前，给排在第一个画笔局部调整后面的这么多个局部调整各加一笔（不计时），
-/// 盖住备好的笔要走的那一片：这一笔的补丁上压着这么多个别的局部调整。每个视图（1:1、适应窗口）各加一次
+/// `"s7OverLocals": 1` / `2`: before the ready strokes, adds a stroke to this many local
+/// adjustments after the first one with a brush, covering the path of the ready strokes. The patch
+/// of the stroke then lies below that many other local adjustments. Done once per view and not
+/// timed.
 final int _s7OverLocals = (_cfg['s7OverLocals'] as int?) ?? 0;
 
-/// 盖住备好的笔要走的那一片的一笔（C 坐标的点、半径）。备好的笔走可画区域宽度的 15–85 %、上下 ±0.3 高度的正弦
-/// （[_strokeOnce]），之后几笔再错开 [_readyShift]：沿中线从 10 % 到 90 % 画一笔，半径是 0.45 个区域高度
+/// Points (in C) and radius of a stroke that covers the path of the ready strokes.
+///
+/// Ready strokes follow a sine from 15 to 85 % of the width of the paintable area and ±0.3 of its
+/// height ([_strokeOnce]), plus [_readyShift]. This stroke follows the center line from 10 to 90 %,
+/// with a radius of 0.45 times the height.
 Future<({List<Vec2> points, double radius, String? error})> _readyPathCover() async {
   final arm = await _armTool(S7Tool.local);
   if (arm == null) return (points: const <Vec2>[], radius: 0.0, error: 'overlay not found');
@@ -1004,7 +1098,7 @@ Future<({List<Vec2> points, double radius, String? error})> _readyPathCover() as
   return (points: pts, radius: mid.distanceTo(top), error: null);
 }
 
-/// [_s7OverLocals]：给后面的几个局部调整各加一笔（[_readyPathCover]）
+/// Adds a stroke to each of the next [_s7OverLocals] local adjustments ([_readyPathCover]).
 Future<Map<String, Object?>> _overReadyPath() async {
   final (points: pts, :radius, :error) = await _readyPathCover();
   if (error != null) return {'error': error};
@@ -1025,16 +1119,20 @@ Future<Map<String, Object?>> _overReadyPath() async {
   return {'overLocals': added, 'overRadiusC': _r(radius), 'overPoints': pts.length};
 }
 
-/// 等「备好」最多等多久：局部画笔 30 s（N 大的时候备已提交的覆盖率要几秒）；修饰工具 3 s——备的只是一张合成图，
-/// 而 7c 之前的代码里它没有实时会话、永远等不到。等不到过一次之后只等 300 ms（基线的轮次里每一笔都要等）
+/// Longest wait for a ready session: 30 s for a local brush, whose committed coverage takes seconds
+/// with many strokes, and 3 s for retouch tools, which prepare only a composite. After one timeout
+/// it is 300 ms, for versions where retouch tools have no live session.
 int _readyTimeoutMs(S7Tool tool) => _paintsLocal(tool) ? 30000 : (_retouchNeverReady ? 300 : 3000);
 bool _retouchNeverReady = false;
 
 int _strokesOf(S7Tool tool, EditDocument? d, NodeId? local) =>
     _paintsLocal(tool) ? _localStrokes(d, local!) : _retouchCount(d);
 
-/// 撤掉刚画的那一笔：先等它之后的备料做完，撤销，等画面回到没有它的文档。返回文档里是不是少了这一笔。
-/// [log]：记下撤销的时刻和撤销之后的笔数
+/// Undoes the last stroke after its preparation is over, and waits until the picture shows the
+/// document without it.
+///
+/// Returns whether the document lost the stroke. [log] receives the time of the undo and the stroke
+/// count after it.
 Future<bool> _undoStroke(S7Tool tool, NodeId? local, {List<(int, int)>? log}) async {
   final vpn = c.read(viewportRenderProvider.notifier);
   final ready = await waitFor(() => vpn.debugLiveReady, timeoutMs: _readyTimeoutMs(tool));
@@ -1061,7 +1159,8 @@ Map<String, Object?> _readySummary(List<Map<String, Object?>> rows) {
   List<Object?> col(String k) => [for (final r in rows) r[k]];
   return {
     'count': rows.length,
-    // 落笔 → 第一帧真实结果上屏，各笔（null：整笔没有出真实结果，算进 > 66）
+    // Down → first frame with the real result on screen, per stroke; null when the stroke never
+    // showed one.
     'firstFrameMs': first,
     'median': _median(got), 'max': got.isEmpty ? null : _r(got.reduce(math.max)),
     'le33': got.where((v) => v <= 33).length, 'le50': got.where((v) => v <= 50).length,
@@ -1080,27 +1179,32 @@ Map<String, Object?> _readySummary(List<Map<String, Object?>> rows) {
     'traceFrames': col('traceFrames'),
     'readyAtDown': col('liveReadyAtDown'), 'readyWaitMs': col('readyWaitMs'), 'unpinnedAtDown': col('unpinnedAtDown'),
     'underlayWaitMs': col('underlayWaitMs'), 'underlaysAtDown': col('underlaysAtDown'),
-    // 落笔那一刻视口里还没完的工作（`debugBusy`：备料 = 选中的覆盖率 / 实时会话的准备；预加载（安排了还没结束的也算）；晋升）
+    // Unfinished work of the viewport at down (`debugBusy`): preparation (coverage of the selection
+    // / live session), prefetch (also when only scheduled), promotion.
     'busyAtDown': col('busyAtDown'),
     'workBeforeDown': col('workBeforeDown'), 'lastWorkBeforeDownMs': col('lastWorkBeforeDownMs'),
     'sinceJobMs': col('sinceJobMs'),
     'eventsAroundDown': col('eventsAroundDown'),
     'upToFinalOnScreenMs': col('upToFinalOnScreenMs'), 'promotionMs': col('promotionMs'),
     'realAtUp': col('realAtUp'), 'upToNextReadyMs': col('upToNextReadyMs'),
-    // 2026-12-10 起：各笔错开多少（[_readyShift]）、松手之后「补存那一段」（ms）和那一段里的渲染工作、松手之后的事件
+    // Shift of each stroke ([_readyShift]), time and render work of storing the coverage after up,
+    // and events after up.
     'shiftPx': col('shiftPx'), 'storeMs': col('storeMs'), 'storeWork': col('storeWork'),
     'eventsAfterUp': col('eventsAfterUp'),
     'realUpdates': col('realUpdates'),
     'realUpdateGap_p50': col('realUpdateGap_p50'), 'realUpdateGap_p90': col('realUpdateGap_p90'),
     'feedbackLatency_p50': col('feedbackLatency_p50'), 'feedbackLatency_p90': col('feedbackLatency_p90'),
-    // 7d 开头的 a：各笔每帧两个会话的工作（[_frameWorkSummary]）
+    // Work of both sessions per frame for each stroke ([_frameWorkSummary]).
     'perFrame': col('perFrame'), 'maskShown': col('maskShown'), 'liveWork': col('liveWork'),
     if (_s7Only.contains('restore')) ...{'firstFrames': col('firstFrames'), 'cacheAtDown': col('cacheAtDown')},
   };
 }
 
-/// 画面上的真实结果换了几次（结果里这一笔的点数变多的帧，[recs] 是帧回调记的）、相邻两次上屏的间隔。逐帧出结果的
-/// 笔这就是帧间隔；结果不逐帧的修复（7c 第二个会话：上一次算完再算下一次）是**两次更新的间隔**
+/// How often the real result on screen changed (frames of [recs] with more points of the stroke)
+/// and the time between changes.
+///
+/// For strokes with a result per frame this is the frame interval, for heal, which starts the next
+/// update after the last is done, the interval between two updates.
 Map<String, Object?> _realUpdateStats(List<(int, double?)> recs) {
   final at = <int>[];
   double? last;
@@ -1119,9 +1223,13 @@ Map<String, Object?> _realUpdateStats(List<(int, double?)> recs) {
   };
 }
 
-/// 「松手 → 下一笔能备好」：从建出来那一刻（抬笔事件刚派发完）起每 4 ms 看一次「备好」（`debugLiveReady`：同一工具
-/// 在同一处再开的会话 `readyToStart` 成立），[stableAt] 是第一段**稳住两帧**（34 ms）的「备好」开始的时刻。与「稳定
-/// 下来的笔」落笔前的等法是同一个判断（那里是等到成立、再走两帧、仍然成立）；这里不另外催帧，免得改变松手之后的帧
+/// Measures the time from up until the next stroke can be ready.
+///
+/// From its creation right after the up event it checks `debugLiveReady` every 4 ms, that is,
+/// whether a session reopened by the same tool at the same place would be `readyToStart`.
+/// [stableAt] is the start of the first ready period that lasts two frames (34 ms). This is the
+/// same criterion as before a ready stroke, but it requests no frames, so the frames after up stay
+/// as they are.
 class _ReadyWatch {
   _ReadyWatch(this.vpn) {
     _timer = Timer.periodic(const Duration(milliseconds: 4), (_) => _tick());
@@ -1132,13 +1240,14 @@ class _ReadyWatch {
   late final Timer _timer;
   int? _runStart;
 
-  /// 第一段稳住的「备好」开始的时刻（Timeline 微秒）；还没有时为 null
+  /// Start of the first stable ready period in Timeline microseconds, or null when there is none
+  /// yet.
   int? stableAt;
 
-  /// 「备好」成立之后又不成立了几次（会话重开）
+  /// How often the session stopped being ready again, because it reopened.
   var flips = 0;
 
-  /// 7d 第二个会话：这期间「为什么还不算备好」（`debugNotReadyWhy`）每次变了的时刻和新的原因
+  /// Time and new value of each change of the reason for not being ready (`debugNotReadyWhy`).
   final trail = <(int, String?)>[];
 
   void _tick() {
@@ -1158,7 +1267,8 @@ class _ReadyWatch {
   void stop() => _timer.cancel();
 }
 
-/// 7d 第二个会话：这时落笔为什么不算备好（`ViewportRenderNotifier.debugNotReadyWhy`；之前的产品代码没有：`?`）
+/// Why a stroke that starts now would not be ready (`ViewportRenderNotifier.debugNotReadyWhy`), or
+/// `?` when this version of the app does not have it.
 String? _notReadyWhy(ViewportRenderNotifier vpn) {
   try {
     final dynamic d = vpn;
@@ -1168,8 +1278,10 @@ String? _notReadyWhy(ViewportRenderNotifier vpn) {
   }
 }
 
-/// 新建一个局部调整的那一笔，各个目标的底图在落笔之前备好没有（`LiveSession.lacksUnderlays`；不换底的会话总是备好）；
-/// 没有备好的会话、产品代码里没有这个标志时为 null
+/// Whether the underlays of all targets are prepared for a stroke that creates a local adjustment
+/// (`LiveSession.lacksUnderlays`). Always true for a session that does not change its underlay.
+///
+/// Null without a ready session, or when this version of the app does not have the flag.
 bool? _underlaysReady(ViewportRenderNotifier vpn) {
   try {
     final dynamic s = vpn.debugLiveSession;
@@ -1179,8 +1291,9 @@ bool? _underlaysReady(ViewportRenderNotifier vpn) {
   }
 }
 
-/// 一共出了几帧「真实结果留着、它之后新加的那一段画成笔迹」（`ViewportRenderNotifier.debugTailFrames`）；产品代码里
-/// 没有这个数时为 null
+/// Number of frames so far that kept the real result and drew the newer part of the stroke as a
+/// trace (`ViewportRenderNotifier.debugTailFrames`), or null when this version of the app does not
+/// have it.
 int? _tailFramesNow(ViewportRenderNotifier vpn) {
   try {
     final dynamic d = vpn;
@@ -1190,8 +1303,9 @@ int? _tailFramesNow(ViewportRenderNotifier vpn) {
   }
 }
 
-/// 7d 第二个会话：正在用的效果 / 蒙版提示的会话一共整块画了几个目标（`LiveSession.debugFullTargets`，「还没有底图的
-/// 目标」）；之前的产品代码读不到蒙版那一个：null
+/// Number of targets that the effect / mask hint session in use has drawn in full because they had
+/// no underlay (`LiveSession.debugFullTargets`), or null where this version of the app does not
+/// have it.
 (int?, int?) _fullTargetsNow(ViewportRenderNotifier vpn) {
   final e = vpn.debugLiveSession?.debugFullTargets;
   int? m;
@@ -1221,8 +1335,9 @@ Future<Map<String, Object?>> _strokeOnce(
     final vpn0 = c.read(viewportRenderProvider.notifier);
     final t0 = _now();
     final limit = _readyTimeoutMs(tool);
-    // 备好的那一刻可能正好有一帧在等它：再走两帧。这两帧里会话可以又重开一次（overlay 的蒙版提示换了一张图、重新报
-    // 上来）：那就接着等——要量的是落笔时备好的笔，落在重开的那几帧里的不是
+    // A frame may be waiting for the session at the moment it becomes ready, so go two frames
+    // further. The session can reopen in these frames, when the overlay reports a new mask hint
+    // image. Then wait again, because the stroke should start with a ready session.
     for (var i = 0; i < 40; i++) {
       final ready = await waitFor(() => vpn0.debugLiveReady, timeoutMs: limit);
       if (!_paintsLocal(tool) && ready == null) _retouchNeverReady = true;
@@ -1231,7 +1346,7 @@ Future<Map<String, Object?>> _strokeOnce(
       await frames(2);
       if (vpn0.debugLiveReady || readyWaitMs >= limit) break;
     }
-    // 底图排在「备好」之后备：再等它，至多 2 秒
+    // Underlays are prepared after the session is ready; wait for them at most 2 more seconds.
     if (_underlaysReady(vpn0) == false) {
       final t1 = _now();
       await waitFor(() => _underlaysReady(vpn0) != false, timeoutMs: 2000);
@@ -1241,10 +1356,11 @@ Future<Map<String, Object?>> _strokeOnce(
   await afterReady?.call();
   final paint = arm.paint, area = arm.area, local = arm.local;
   final n = math.max(8, (seconds * 120).round());
-  // [shift]：整笔错开（[_readyShift]）
+  // [shift] moves the whole stroke ([_readyShift]).
   Offset pos(int i) {
     final t = i / (n - 1);
-    // [shortPx]：画面中间一条这么长（屏幕上的逻辑像素）的短直线（擦一个灰尘点那样的一笔）
+    // [shortPx]: a short line of this length in the center of the picture, in logical pixels on
+    // screen, like removing a speck of dust.
     if (shortPx != null) return Offset(area.center.dx - shortPx / 2 + shortPx * t, area.center.dy) + shift;
     return Offset(
       area.left + area.width * (0.15 + span * t),
@@ -1252,7 +1368,7 @@ Future<Map<String, Object?>> _strokeOnce(
     ) + shift;
   }
 
-  // [sample] 为 false：仿制的取样偏移已经定下来（对齐），不重新取样
+  // Without [sample] the source offset of clone is already set (aligned) and stays.
   if (sample && (tool == S7Tool.clone || tool == S7Tool.heal)) {
     _setSourceNear(paint, pos(0));
     await frames(2);
@@ -1270,7 +1386,8 @@ Future<Map<String, Object?>> _strokeOnce(
   final frameWork = <_FrameWork>[];
   var workPrev = _liveWorkNow(vpnF);
   Object? rectsPrev = vpnF.debugLiveSession?.debugLastRects;
-  // 7d 第二个会话：涂抹中两个会话整块画了几个目标（取每帧看到的最大值：会话是这一笔的）
+  // Number of targets that both sessions drew in full while painting. Takes the largest value over
+  // all frames, because the session belongs to this stroke.
   int? fullEff, fullMask;
   _frameHook = (t) {
     recs.add((t, _hintMaxX(paint.painter, localX)));
@@ -1278,7 +1395,8 @@ Future<Map<String, Object?>> _strokeOnce(
     final (fe, fm) = _fullTargetsNow(vpnF);
     if (fe != null) fullEff = math.max(fullEff ?? 0, fe);
     if (fm != null) fullMask = math.max(fullMask ?? 0, fm);
-    // 7d 开头的 a：这一帧两个会话各自的工作，效果那一侧这一次画了几块补丁（脏矩形碰到几个目标）
+    // Work of each session in this frame, and the number of patches the effect drew this time
+    // (targets touched by the dirty rectangle).
     final now = _liveWorkNow(vpnF);
     final rects = vpnF.debugLiveSession?.debugLastRects;
     final pieces = rects != null && !identical(rects, rectsPrev) ? rects.length : null;
@@ -1301,7 +1419,9 @@ Future<Map<String, Object?>> _strokeOnce(
   final checks0 = LiveSession.debugKeptChecks, checkMs0 = LiveSession.debugKeptCheckMs;
   final marks0 = LiveSession.debugKeptMarks;
   vpn.debugLastPromotionMs = null;
-  // 落笔那一刻：视口里还没完的工作、调度器里登记着的渲染任务数
+  // At down: unfinished work of the viewport and the number of render tasks registered in the
+  // scheduler.
+  //
   // ignore: invalid_use_of_visible_for_testing_member
   final busyAtDown = vpn.debugBusy;
   // ignore: invalid_use_of_visible_for_testing_member
@@ -1309,10 +1429,11 @@ Future<Map<String, Object?>> _strokeOnce(
   final whyAtDown = _notReadyWhy(vpn);
   final synth = await _synthStroke(pos, n, pointer: pointer);
   final up = synth.up;
-  // 松手那一刻画面上是不是真实结果（2026-12-08 起的口径）：抬笔事件已经派发（overlay 调过 `liveCommit`）。是 = 这一笔
-  // 出过实时会话的帧，而且松手时没有留着的笔迹（留着笔迹的、修复的结果还差一截而末尾是笔迹的、不走会话的工具都不是）。
-  // 是的笔，松手时画面不变，「松手 → 最终画面」量到的只是状态包含这一笔之后碰巧构建的下一帧：出表时那一行只报，
-  // 另看「松手 → 下一笔能备好」
+  // Whether the picture shows the real result at up, after the up event is dispatched and the
+  // overlay has called `liveCommit`: the stroke had frames of the live session and no trace is
+  // left. Then the picture does not change at up, and "up → final picture" only measures the next
+  // frame that happens to be built after the state contains the stroke. For such strokes, "up →
+  // next stroke ready" is the value to look at.
   final tracesAtUp = c.read(viewportRenderProvider).liveTraces.length;
   final realAtUp = tracesAtUp == 0 && vpn.debugLiveFrames - liveFrames0 > 0;
   final nextReady = realAtUp ? _ReadyWatch(vpn) : null;
@@ -1321,7 +1442,8 @@ Future<Map<String, Object?>> _strokeOnce(
   _frameHook = null;
   final committed = has(c.read(documentProvider).doc!);
 
-  // 松手之后：画面上完整显示的文档里有这一笔（污点修复：先是没选定源点的，再是选定之后的）
+  // After up: the fully shown document contains the stroke. A spot heal appears first without a
+  // source and then resolved.
   int? resolvedAt;
   var shownPending = 0, shownFinal = 0;
   int? previewMs;
@@ -1340,7 +1462,8 @@ Future<Map<String, Object?>> _strokeOnce(
   }
   final work = workBetween(up, _now());
   await sleep(1300);
-  // 松手 → 下一笔能备好：多数时候上面那 1.3 s 里已经有了；备料慢的（N 大、适应窗口）接着等
+  // Up → next stroke ready is usually known within the 1.3 s above. Wait longer when the
+  // preparation is slow, as with many strokes or in fit view.
   if (nextReady != null && committed && nextReady.stableAt == null) {
     final left = _readyTimeoutMs(tool) - ((_now() - up) / 1000).round();
     if (left > 0) await waitFor(() => nextReady.stableAt != null, timeoutMs: left);
@@ -1349,10 +1472,12 @@ Future<Map<String, Object?>> _strokeOnce(
   final hint = _hintLatency(synth.at, localX, recs);
   final next = _nextFrameLatency(synth.at);
   final during = frameStats(synth.down, up);
-  // 松手那一帧：松手之后 150 ms 里最长的帧（晋升、整张另存都在这里）
+  // Frame of the up event: the longest frame in the 150 ms after it, which includes the promotion
+  // and detaching whole images.
   final release = frameStats(up, up + 150000);
   final firstHint = recs.where((r) => r.$2 != null).map((r) => r.$1).firstOrNull;
-  // 第一次画出示意的那一帧上屏；那一帧被丢掉时是随后第一帧画出来的（带着示意的）帧
+  // The first frame that draws a hint is on screen, or the next one that is really drawn if it was
+  // dropped.
   int? firstHintDone;
   final firstHintTails = <int>[];
   var hintFramesDropped = 0;
@@ -1362,9 +1487,11 @@ Future<Map<String, Object?>> _strokeOnce(
     if (firstHintDone != null) break;
     hintFramesDropped++;
   }
-  // 落笔前 100 ms 里交给 GPU 的活、最后一次交活距落笔多久；预览区的时间线里各种空闲任务上一次开始 / 做完距落笔多久
-  // （`start` / `resume` / `done`：选中的覆盖率；`ckstart` / `ckdone`：检查点；`open`：会话开出来；`promoted` /
-  // `liveEnd`：上一笔的晋升），落笔前 3 s 到落笔后 0.3 s 的事件（毫秒，相对落笔）
+  // GPU work submitted in the 100 ms before down, time since the last submission, and time since
+  // each idle task in the timeline of the preview last started or ended: coverage of the selection
+  // (`start` / `resume` / `done`), checkpoints (`ckstart` / `ckdone`), session opened (`open`),
+  // promotion of the previous stroke (`promoted` / `liveEnd`). Also the events from 3 s before to
+  // 0.3 s after down, in milliseconds relative to down.
   final before100 = workBetween(synth.down - 100000, synth.down);
   int? lastWork;
   for (final e in _passes) {
@@ -1379,9 +1506,11 @@ Future<Map<String, Object?>> _strokeOnce(
     if (ms <= 0) sinceJob[e.$1.split(' ').first] = (-ms).round();
     if (ms >= -3000 && ms <= 300) around.add('${e.$1}@${ms.toStringAsFixed(1)}');
   }
-  // 松手之后的事件（毫秒，相对松手；头 24 个）。「补存那一段」= 松手之后第一个 `promoted`（晋升换进画面）到它之后第一个
-  // `liveEnd`（实时那一档放开）：局部画笔在规范层上补画这一笔、存回覆盖率，修饰工具存规范空间那一侧（都是
-  // `LivePromotion.coverageStored`）。要存的在缓存里整块命中时这一段约为 0，`storeWork` 里没有笔画光栅化、没有 pass
+  // The first 24 events after up, in milliseconds. Storing the coverage lasts from the first
+  // `promoted` (promotion swapped into the picture) to the next `liveEnd` (live lane released): a
+  // local brush draws the stroke on the canonical layer and stores the coverage, a retouch tool
+  // stores its side in canonical space (both `LivePromotion.coverageStored`). When the cache
+  // already has it, this takes about 0 and `storeWork` has no stroke rasterization and no passes.
   final afterUp = <String>[];
   double? promotedAt, liveEndAt;
   for (final e in vpn.debugSelEvents) {
@@ -1397,7 +1526,8 @@ Future<Map<String, Object?>> _strokeOnce(
       : workBetween(up + (promotedAt * 1000).round(), up + (liveEndAt * 1000).round());
   return {
     'shiftPx': [_r(shift.dx), _r(shift.dy)],
-    // 落笔的时刻（Timeline 微秒；[s7ReadyStrokes] 用它给撤销之后的「换上」划界）
+    // Time of down in Timeline microseconds; [s7ReadyStrokes] uses it to delimit the swaps after an
+    // undo.
     'tDownUs': synth.down,
     'eventsAfterUp': afterUp,
     'storeMs': promotedAt == null || liveEndAt == null ? null : _r(liveEndAt - promotedAt),
@@ -1410,36 +1540,43 @@ Future<Map<String, Object?>> _strokeOnce(
     'workBeforeDown': {for (final k in ['passes', 'passMP', 'strokeRasters', 'uploads']) k: before100[k]},
     'lastWorkBeforeDownMs': lastWork == null ? null : _r((synth.down - lastWork) / 1000),
     'sinceJobMs': sinceJob, 'eventsAroundDown': around,
-    // 落笔时会话里检查点不全的目标：[缺的, 一共]。「备好」成立时缺的应当是 0
+    // Targets whose checkpoints are missing at down, as [missing, total]. None should be missing
+    // when the session is ready.
     'unpinnedAtDown': unpinnedAtDown,
-    // 底图：「备好」之后又等了多久（等「备好」的那两帧里就备完了时为 null），落笔时备好没有
+    // Underlays: extra wait after the session was ready (null when they were done within the two
+    // frames of that wait), and whether they were prepared at down.
     'underlayWaitMs': underlayWaitMs, 'underlaysAtDown': underlaysAtDown,
     'cacheAtDown': cacheAtDown,
-    // 7b 第四段：落笔 → 第一帧反馈（真实结果或者笔迹）、反馈的延迟、这一笔出了几帧笔迹
+    // Down → first frame with feedback (real result or trace), latency of the feedback, and number
+    // of trace frames.
     'downToFirstFeedbackMs': _firstFrameMs(fb, synth.down),
     'feedbackLatency_p50': _r(_pct(_hintLatency(synth.at, localX, fb), .5)),
     'feedbackLatency_p90': _r(_pct(_hintLatency(synth.at, localX, fb), .9)),
     'traceFrames': vpn.debugTraceFrames - trace0,
-    // 真实结果出过之后、只有末尾一段是笔迹的帧（不算在 traceFrames 里）
+    // Frames after the first real result in which only the last part is a trace (not included in
+    // traceFrames).
     'tailFrames': tail0 == null ? null : _tailFramesNow(vpn)! - tail0,
     'release': {for (final k in ['frames', 'maxFrame', 'maxTotal']) k: release[k]},
     'promotionMs': vpn.debugLastPromotionMs == null ? null : _r(vpn.debugLastPromotionMs!),
-    // 留下来的图查栅格化失败：松手时等了几次、一共多少毫秒；涂抹中定底图时排了几个标记（不等）
+    // Checks of kept images for rasterization failure: number of waits at up and their
+    // milliseconds, and marks queued without waiting when settling underlays while painting.
     'keptChecks': LiveSession.debugKeptChecks - checks0, 'keptCheckMs': _r(LiveSession.debugKeptCheckMs - checkMs0),
     'keptMarks': LiveSession.debugKeptMarks - marks0,
     'areaPx': '${area.width.round()}x${area.height.round()}',
     'dispatchLag_p50': _r(_pct(synth.lagMs, .5)), 'dispatchLag_p90': _r(_pct(synth.lagMs, .9)),
-    // 包含这个点的示意上屏（新口径）
+    // A hint that contains the point is on screen.
     'hintLatency_p50': _r(_pct(hint, .5)), 'hintLatency_p90': _r(_pct(hint, .9)),
     'hintLatency_max': hint.isEmpty ? null : _r(hint.reduce(math.max)), 'hintLatencyEvents': hint.length,
-    // 事件之后的下一帧（S8 场景 3 的口径，光标圈）
+    // Next frame after the event, for the cursor ring.
     'latency_p50': _r(_pct(next, .5)), 'latency_p90': _r(_pct(next, .9)),
-    // 落笔 → 第一帧示意上屏（拖动阈值、第一次光栅化）
+    // Down → first hint on screen (drag threshold, first rasterization).
     'downToFirstHintMs': firstHint == null ? null : _onScreenMs(synth.down, firstHint - 1),
-    // 同一件事的精确口径：第一次画出示意的**那一帧**栅格化完成。上面那个取的是「那一帧之后才开始构建的第一帧」，多算一帧
-    // （60 Hz 下约 16.7 ms）；留着是为了与阶段 7 之前的基线可比。再记下头几个事件各自的延迟（事件 → 包含它的示意上屏）
+    // The same, exactly: the frame that first draws a hint is rasterized. The value above takes the
+    // first frame that starts building after it, which is one frame more, and stays for comparison
+    // with older baselines. Also the latency of the first events.
     'downToFirstHintFrameMs': firstHintDone == null ? null : _r((firstHintDone - synth.down) / 1000),
-    // 第一次画出示意的那一帧之前丢了几帧（构建了没栅格化）；帧回调比那一帧的 buildFinish 晚多少（ms，见 _rasterDoneOfFrameAt）
+    // Frames dropped (built but not rasterized) before the first hint, and how much later than
+    // buildFinish the frame callback ran, in ms (see [_rasterDoneOfFrameAt]).
     'firstHintFramesDropped': hintFramesDropped,
     'firstHintFrameTailMs': firstHintTails.isEmpty ? null : _r(firstHintTails.first / 1000),
     'firstEventsHintLatency': [for (final v in hint.take(6)) _r(v)],
@@ -1448,13 +1585,16 @@ Future<Map<String, Object?>> _strokeOnce(
         k: during[k],
     },
     'hiResTilesAtDown': hiAtDown.tiles.length, 'hiResCompleteAtDown': hiAtDown.complete,
-    // 局部画笔：实时会话出了几帧，其中几帧的结果没有赶上发起它的那一帧（晚一帧上屏）
+    // Local brush: frames of the live session, and how many missed the frame that started them and
+    // appeared one frame later.
     'liveFrames': vpn.debugLiveFrames - liveFrames0, 'liveLateFrames': vpn.debugLiveLateFrames - liveLate0,
-    // 这一笔在笔尖周围备了几块已提交的覆盖率、每块那一帧多等了多少毫秒
+    // Milliseconds each frame waited to prepare a block of committed coverage around the tip.
     'tipBlockMs': [for (final v in vpn.debugTipBlockMs.skip(tip0)) _r(v)],
     'upToFinalStateMs': _msFrom(up, shownFinal), 'upToFinalOnScreenMs': _onScreenMs(up, shownFinal),
-    // 松手那一刻画面上是不是真实结果、那一刻画面上的笔迹数；是的笔：松手 → 同一工具在同一处再开的会话备好并稳住两帧
-    // （null：没有等到，或者这一笔没有提交成），这期间「备好」成立又不成立了几次
+    // Whether the picture shows the real result at up, and the number of traces then. For such
+    // strokes: up → a session reopened by the same tool at the same place is ready for two frames
+    // (null when that never happened or the stroke was not committed), and how often it stopped
+    // being ready.
     'realAtUp': realAtUp, 'tracesAtUp': tracesAtUp,
     'upToNextReadyMs': !committed || nextReady?.stableAt == null ? null : _r((nextReady!.stableAt! - up) / 1000),
     'nextReadyFlips': nextReady?.flips,
@@ -1462,11 +1602,13 @@ Future<Map<String, Object?>> _strokeOnce(
     if (tool == S7Tool.spotHeal) ...{
       'upToSearchDoneMs': _msFrom(up, resolvedAt),
       'upToPendingOnScreenMs': _onScreenMs(up, shownPending),
-      // 松手的时刻（Timeline 微秒）：[s7SpotStroke] 把各次搜索的起止换成相对松手的毫秒
+      // Time of up in Timeline microseconds; [s7SpotStroke] uses it to give search times relative
+      // to up.
       'upUs': up,
     },
     'workUpToFinal': work,
-    // 7b 第六段 b：两个会话各自 update 了几次、提交了几个 pass、多少 MP（含拼整图）；拼整图的次数和 MP；涂抹期间的工作
+    // For each session: updates, submitted passes and MP (including the assembly of the whole
+    // image), number and MP of the assemblies, and the work while painting.
     'liveWork': {
       for (final e in vpn.debugLiveWork.entries)
         e.key: [e.value[0] - work0[e.key]![0], e.value[1] - work0[e.key]![1], _r((e.value[2] - work0[e.key]![2]) / 1e6)],
@@ -1478,8 +1620,10 @@ Future<Map<String, Object?>> _strokeOnce(
     'maskSkips': vpn.debugMaskSkips - skips0,
     'maskShown': c.read(maskOverlayVisibleProvider),
     'perFrame': _frameWorkSummary(frameWork, synth.down, up),
-    // 7d 第二个会话：落笔时为什么不算备好；两个会话整块画了几个目标（效果、蒙版提示）；头几帧两侧的 pass 和界面线程上
-    // 提交它们用的时间；松手之后「为什么还不算备好」的变化（相对松手，ms）；落笔前后、松手之后视口的每一批
+    // Why the session was not ready at down; targets each session drew in full (effect, mask hint);
+    // passes of both sides in the first frames and the UI thread time to submit them; changes of
+    // the reason for not being ready after up, in ms; every batch of the viewport around down and
+    // after up.
     'notReadyAtDown': whyAtDown,
     'fullTargets': [fullEff, fullMask],
     'firstFrames': [
@@ -1493,8 +1637,11 @@ Future<Map<String, Object?>> _strokeOnce(
   };
 }
 
-/// 一帧里实时会话的工作（帧回调时与上一帧的差）：`effect` / `mask` 各是 [update 次数, pass 数, 像素, 界面线程上提交
-/// pass 的微秒]；[pieces]：效果的会话这一帧画了几块（`LiveSession.debugLastRects`；没有新的一次 update 时为 null）
+/// Work of the live sessions in one frame, as the difference to the previous frame callback.
+///
+/// `effect` / `mask` are [updates, passes, pixels, microseconds on the UI thread to submit the
+/// passes]. [pieces] is the number of blocks the effect session drew in this frame
+/// (`LiveSession.debugLastRects`), or null without a new update.
 class _FrameWork {
   final int t;
   final List<int> effect, mask;
@@ -1509,7 +1656,8 @@ class _FrameWork {
 
 List<int> _minus(List<int> a, List<int> b) => [for (var i = 0; i < a.length; i++) a[i] - b[i]];
 
-/// 帧回调时刻 [t] 所在的那一帧的 `FrameTiming`（与 [_rasterDoneOfFrameAt] 同一个找法）；没有报上来时为 null
+/// `FrameTiming` of the frame that contains the frame callback time [t], found like in
+/// [_rasterDoneOfFrameAt], or null when it was not reported.
 ui.FrameTiming? _frameTimingAt(int t) {
   ui.FrameTiming? best;
   var bestStart = -1 << 62;
@@ -1525,8 +1673,9 @@ ui.FrameTiming? _frameTimingAt(int t) {
   return tail > _frameTailMaxUs ? null : best;
 }
 
-/// 7d 开头的 a：落笔到松手之间每帧两个会话的 pass（每次 update 几个、多少 MP、界面线程上提交用了多久）、效果那一侧每帧
-/// 画了几块补丁（脏矩形碰到几个目标），以及「这一帧蒙版那一侧也更新了 / 没有更新」两类帧的栅格化时间
+/// Summarizes the frames between down and up: passes of both sessions (per update, MP, time on the
+/// UI thread to submit them), patches of the effect per frame (targets touched by the dirty
+/// rectangle), and raster times separately for frames with and without a mask update.
 Map<String, Object?> _frameWorkSummary(List<_FrameWork> fw, int t0, int t1) {
   final frames = [for (final f in fw) if (f.t >= t0 && f.t <= t1) f];
   Map<String, Object?> side(List<int> Function(_FrameWork f) of) {
@@ -1564,19 +1713,30 @@ Map<String, Object?> _frameWorkSummary(List<_FrameWork> fw, int t0, int t1) {
   };
 }
 
-// ── 松手的探针：松手 → 晋升换进画面这一段，逐帧记画面上有没有这一笔 ──
+// ---- Probe at up: whether every frame shows the stroke between up and the promotion ----
 
-/// `"s7Only": "rel"` 才跑（次数 `"s7RelReps"`）；只读状态，不改 app 的行为。[where]：`1to1`（tile）/ `fit`（只有基层）。
-/// [secondAfterMs]：松手之后这么多毫秒落下第二笔（上一笔还在晋升时落笔）。
+/// Runs only with `"s7Only": "rel"` (`"s7RelReps"` times). Reads the state and does not change the
+/// app.
 ///
-/// 判据：`hiddenFramesOnScreen`（松手之后 500 ms 里上了屏、画面上却没有这一笔的帧）= 0。涂抹中的实时画面被撤掉、
-/// 晋升出来的还没有换上的那几帧就是它（Windows 适应窗口量到过每次松手 1–3 帧）。
+/// [where] is `1to1` (tiles) or `fit` (base only). With [secondAfterMs] a second stroke starts that
+/// many milliseconds after up, while the first is still being promoted. `hiddenFramesOnScreen`, the
+/// frames shown in the 500 ms after up without the stroke, must be 0. Such frames appear when the
+/// live picture is removed before the promoted one replaces it.
 ///
-/// 每一帧画完（持久的帧回调，排在 build / paint 之后）记下这一帧构建时的状态；状态每变一次另记一次。状态的代码：
-/// L = `liveBase` 不为 null（涂抹中的那一张，或者晋升之后留着的那一张：都带着这一笔）；B = 基层的文档里有这一笔；
-/// T = `liveTiles` 不空；A = `tiles` 这张表在落笔之后换过（晋升换进去了）；S = `shownDoc` 里有这一笔；
-/// M = `liveMask` 不为 null；t = 有笔迹；`p<n>` = 画面上的反馈（笔迹或者真实结果）包含这一笔的前 n 个点。
-/// 画面上有这一笔：适应窗口 = L 或 B；1:1 = T 或 A 或 S
+/// Records the state at the end of each frame (persistent frame callback after build / paint) and
+/// at every state change, with these codes:
+/// - L: `liveBase` is not null (the live image, or the one kept after promotion; both contain the
+///   stroke).
+/// - B: the document of the base contains the stroke.
+/// - T: `liveTiles` is not empty.
+/// - A: `tiles` was replaced after down (promotion swapped in).
+/// - S: `shownDoc` contains the stroke.
+/// - M: `liveMask` is not null.
+/// - t: there is a trace.
+/// - `p<n>`: the feedback on screen (trace or real result) contains the first n points of the
+///   stroke.
+///
+/// The picture shows the stroke with L or B in fit view, and with T, A or S at 1:1.
 Future<Map<String, Object?>> s7ReleaseProbe(String where, bool mask, int rep, {int? secondAfterMs}) => scenario(
   's7_release_probe_${where}_${mask ? 'm' : 'e'}${secondAfterMs == null ? '' : '_2nd$secondAfterMs'}_$rep',
   () async {
@@ -1628,12 +1788,12 @@ Future<Map<String, Object?>> s7ReleaseProbe(String where, bool mask, int rep, {i
       final s2 = await _synthStroke((i) => pos(i * 2) + const Offset(0, 36), 24, pointer: 8);
       secondDown = s2.down;
     }
-    // 不另外催帧：只看 app 自己出的帧
+    // Do not request frames; look only at those of the app.
     await sleep(600);
     _frameHook = null;
     sub.close();
     final promotionMs = vpn.debugLastPromotionMs;
-    await sleep(1500); // FrameTiming 批量送达
+    await sleep(1500); // FrameTimings arrive in batches.
     String rel(int t) => ((t - up) / 1000).toStringAsFixed(1);
     final events = [
       for (final e in vpn.debugSelEvents)
@@ -1661,7 +1821,8 @@ Future<Map<String, Object?>> s7ReleaseProbe(String where, bool mask, int rep, {i
         hiddenTo = done;
       }
     }
-    // 第二笔：落下之后第一帧画面上有它的点（笔迹或真实结果）/ 有它的点、没有笔迹（真实结果），距落下的毫秒数
+    // Second stroke: milliseconds from its down to the first frame that shows its points (trace or
+    // real result), or shows them without a trace (real result).
     double? secondFirst({required bool real}) {
       if (secondDown == null) return null;
       for (final r in recs) {
@@ -1685,20 +1846,25 @@ Future<Map<String, Object?>> s7ReleaseProbe(String where, bool mask, int rep, {i
       'strokeCommitted': has(c.read(documentProvider).doc),
       'promotionMs': promotionMs == null ? null : _r(promotionMs),
       'visibleBeforeUp': lastVisBeforeUp,
-      // 松手之后 500 ms 里，构建时画面上没有这一笔的帧数；其中真的栅格化了（上屏了）的；这一段在屏幕上持续了多久
+      // Frames built without the stroke in the 500 ms after up, how many of them were rasterized
+      // (on screen), and how long this lasted on screen.
       'hiddenFrames': hidden, 'hiddenFramesOnScreen': hiddenShown,
       'hiddenOnScreenMs': hiddenFrom == null || hiddenTo == null ? null : _r((hiddenTo - hiddenFrom) / 1000),
       'selEvents': events,
-      // 状态的变化（相对松手的毫秒：代码）；各帧（帧回调的时刻 > 那一帧栅格化完成的时刻：代码；x = 没有栅格化）
+      // State changes (ms relative to up: code), and frames (time of the frame callback > time when
+      // the frame was rasterized: code; x = not rasterized).
       'states': [for (final s in states) if (s.$1 >= up - 40000) '${rel(s.$1)}:${s.$2.isEmpty ? '-' : s.$2}'],
       'framesAroundUp': frameLog.take(60).toList(),
     };
   },
 );
 
-/// 连着点三下（局部画笔，1:1，等会话备好再点第一下；每一下按住约 60 ms、动不到 3 px，抬起之后隔 [gapMs] 点下一下）：
-/// 每一下落下 → 第一帧画面上有它的点的毫秒数、那一帧是不是笔迹（下一下落下之前没有出来的为 null）。
-/// `"s7Only": "rel"` 的最后跑，只记
+/// Taps three times in a row with the local brush at 1:1, after waiting for a ready session. Each
+/// tap lasts about 60 ms, moves less than 3 px, and the next follows [gapMs] after up.
+///
+/// Records for each tap the milliseconds from down to the first frame that shows its points, and
+/// whether that frame is a trace (null when it does not appear before the next down). Runs at the
+/// end of `"s7Only": "rel"`, for the record only.
 Future<Map<String, Object?>> s7TripleTap(int rep, {int gapMs = 60}) => scenario('s7_triple_tap_$rep', () async {
   await frames(3);
   final arm = await _armTool(S7Tool.local);
@@ -1720,7 +1886,7 @@ Future<Map<String, Object?>> s7TripleTap(int rep, {int gapMs = 60}) => scenario(
   }
   await sleep(600);
   _frameHook = null;
-  await sleep(1500); // FrameTiming 批量送达
+  await sleep(1500); // FrameTimings arrive in batches.
   final first = <double?>[], trace = <bool?>[];
   for (var k = 0; k < 3; k++) {
     final from = downs[k], to = k < 2 ? downs[k + 1] : null;
@@ -1743,9 +1909,14 @@ Future<Map<String, Object?>> s7TripleTap(int rep, {int gapMs = 60}) => scenario(
   };
 });
 
-/// M3「紧跟着换」：1:1、蒙版提示开，局部画笔指着带画笔的局部调整，等备好画一笔；之后 [count] 次：等会话备好，改一处让
-/// 可见的蒙版 tile 全都换键、缓存里没有的（这个局部调整反转一次、第一个画笔组件的不透明度每次不同），记下改完 → 下一笔的
-/// 会话备好（与「撤销 → 下一笔备好」同一个口径），再画那一笔（之后撤掉）。`"s7Only": "m3inv"` 点名才跑
+/// Measures how long the next session takes to be ready after all visible mask tiles change, at 1:1
+/// with the mask hint on.
+///
+/// Paints one ready stroke with the local brush. Then, [count] times: waits for a ready session,
+/// inverts the local adjustment and gives its first brush component a new opacity, so that every
+/// visible mask tile gets a key that is not cached, records the time until the next session is
+/// ready (by the same criterion as undo → next stroke ready), and paints that stroke, which is
+/// undone afterwards. Runs only with `"s7Only": "m3inv"`.
 Future<Map<String, Object?>> s7InvertThenReady({int count = 6}) => scenario('s7_invert_then_ready', () async {
   final maskBefore = c.read(maskOverlayVisibleProvider);
   c.read(maskOverlayVisibleProvider.notifier).set(true);
@@ -1789,7 +1960,7 @@ Future<Map<String, Object?>> s7InvertThenReady({int count = 6}) => scenario('s7_
   return {'count': count, 'editToReadyMs': editToReady, 'downToFirstHintFrameMs': first, 'liveReadyAtDown': readyAtDown};
 });
 
-// ── 改大小之后的下一笔（`"s7Only"` 里点名 `resize`）──
+// ---- Next stroke after a size change (`"s7Only"`: `resize`) ----
 
 double _toolRadius(S7Tool tool) => _paintsLocal(tool)
     ? c.read(brushSettingsProvider).radius
@@ -1804,8 +1975,12 @@ void _setToolRadius(S7Tool tool, double radius) {
   }
 }
 
-/// [tool] 在手、备好之后：不改大小、改一步（×1.2 / ÷1.2，再走两帧）各落 [count] 笔，两种交替；每一笔之后撤销，大小改回来，
-/// 等备好再画下一笔。落笔时还算不算备好、落笔 → 第一帧反馈、其中出了几帧笔迹。开头的一笔不计（仿制、修复由它定下取样的偏移）
+/// Paints [count] strokes each without and with a size step (×1.2 / ÷1.2, then two frames) before
+/// down, alternating, with [tool] in hand and ready.
+///
+/// Each stroke is undone, the size is restored, and the next one waits until ready. Records whether
+/// the session still counts as ready at down, the time from down to the first feedback, and the
+/// trace frames. An uncounted stroke at the start sets the source offset for clone and heal.
 Future<Map<String, Object?>> s7ResizeThenStroke(S7Tool tool, String view, {int count = 5}) =>
     scenario('s7_resize_${tool.name}_$view', () async {
       _retouchNeverReady = false;
@@ -1877,8 +2052,12 @@ Future<Map<String, Object?>> s7ResizeThenStroke(S7Tool tool, String view, {int c
       };
     });
 
-/// [tool] 备好之后连着改大小：[steps] 步，每 33 ms 一步（×1.2，到了上限就往回走），共 [reps] 遍。这期间的帧（build、raster 里
-/// 长的那个；`maxTotal` 是 vsync 到栅格化结束）、会话重开了几次、停下之后多久又备好
+/// Changes the size continuously once [tool] is ready: [steps] steps of ×1.2, one every 33 ms,
+/// turning back at the limit, [reps] times.
+///
+/// Records the frames (the longer of build and raster; `maxTotal` is from vsync to the end of
+/// rasterization), how often the session reopened, and how long it takes to be ready again after
+/// the last step.
 Future<Map<String, Object?>> s7ResizeContinuous(S7Tool tool, String view, {int steps = 25, int reps = 3}) =>
     scenario('s7_resize_run_${tool.name}_$view', () async {
       _retouchNeverReady = false;
@@ -1935,8 +2114,11 @@ Future<Map<String, Object?>> s7ResizeContinuous(S7Tool tool, String view, {int s
       return {'tool': tool.name, 'view': view, 'steps': steps, 'reps': out};
     });
 
-/// 改大小的一组：局部画笔、仿制、修复、减淡（没有选中的项）各自的下一笔；修复连着改，仿制照样改一遍作对照（它不重开会话）。
-/// 修复、仿制连着改之前已经由前面的一笔定下取样的偏移
+/// Size change group: the next stroke with local brush, clone, heal, and dodge without a selected
+/// item; continuous changes with heal, and with clone for comparison, which does not reopen its
+/// session.
+///
+/// An earlier stroke has set the source offset of heal and clone.
 Future<void> _resizeGroup(String view, Future<void> Function(Future<Map<String, Object?>> Function() s) run) async {
   final only = (_cfg['s7ResizeTools'] as String?)?.split(',');
   bool wanted(S7Tool t) => only == null || only.contains(t.name);
@@ -1950,14 +2132,16 @@ Future<void> _resizeGroup(String view, Future<void> Function(Future<Map<String, 
   }
 }
 
-// ── 画得很久的一笔（`"s7Only"` 里点名 `long`）──
+// ---- Very long strokes (`"s7Only"`: `long`) ----
 
-/// `"s7LongBox": 110`：来回涂的那一块的边长（逻辑像素，默认 300；大片的那一笔不受影响）。同样的点数，块越小、笔越粗
-/// （`"brushRadius"`），压在笔尖底下的笔迹越多
+/// `"s7LongBox": 110`: edge of the area to scribble in, in logical pixels (300 by default; the wide
+/// stroke ignores it). With the same number of points, a smaller area or a larger brush
+/// (`"brushRadius"`) leaves more of the stroke below the tip.
 final double _s7LongBox = ((_cfg['s7LongBox'] as num?) ?? 300).toDouble();
 
-/// 在 [box] 里来回涂的 [n] 个点：横着一趟 [sweep] 个事件（两头慢、中间快），同时往下挪 [gap]（除得尽时；否则略小）；
-/// 到底之后沿直线回到顶上接着涂，中间不抬手。从中间一行的边上开始
+/// Returns [n] points that scribble in [box]: each pass has [sweep] events, slow at the ends and
+/// fast in the middle, and moves down by [gap] (or slightly less to fit). At the bottom a straight
+/// line returns to the top without lifting. Starts at the edge of a middle row.
 List<Offset> _scrubPath(Rect box, int n, {required double gap, required int sweep}) {
   final rows = math.max(2, (box.height / gap).ceil()), down = rows * sweep;
   Offset at(double row) =>
@@ -1972,8 +2156,11 @@ List<Offset> _scrubPath(Rect box, int n, {required double gap, required int swee
   ];
 }
 
-/// [t0, t1) 里开始的帧：帧时间（build、raster 里长的那个）、超过一帧的帧数、build 和 raster 的 p90；[passes]（每一帧画完的
-/// 时刻、比上一帧多了几个笔画的中间 pass）在这一段里的总数和每帧的个数
+/// Summarizes the frames that start in [t0, t1): frame time (the longer of build and raster),
+/// frames over budget, and p90 of build and raster.
+///
+/// [passes] has the time of each frame callback and how many intermediate stroke passes were added
+/// since the previous frame; the result has their total and the number per frame.
 Map<String, Object?> _longSegment(int t0, int t1, List<(int, int)> passes) {
   final fs = [
     for (final f in _timings)
@@ -1994,9 +2181,13 @@ Map<String, Object?> _longSegment(int t0, int t1, List<(int, int)> passes) {
   };
 }
 
-/// [tool] 备好之后画 [count] 笔、每笔 [points] 个点（120 Hz，一直不抬手），每笔画完撤销、等备好再画下一笔。在画面中间
-/// 300 × 300 逻辑像素（[_s7LongBox]）的一块里来回涂（[wide]：900 × 600，横扫快一倍；画面没有这么大时收进画面里），
-/// 相邻两趟隔一个笔的半径。每 200 个点一段（[_longSegment]），`last200` 是最后 200 个点。x 不单调，不报延迟
+/// Paints [count] strokes of [points] points each (120 Hz, never lifting) once [tool] is ready,
+/// undoing each and waiting until ready again.
+///
+/// Scribbles in an area of 300 × 300 logical pixels ([_s7LongBox]) in the center of the picture, or
+/// with [wide] 900 × 600 at twice the speed, limited to the picture; passes are one brush radius
+/// apart. Reports every 200 points ([_longSegment]), and the last 200 as `last200`. There is no
+/// latency, because x is not monotonic.
 Future<Map<String, Object?>> s7LongStroke(
   S7Tool tool,
   String view, {
@@ -2016,7 +2207,7 @@ Future<Map<String, Object?>> s7LongStroke(
     if (arm == null) return {'error': 'overlay not found'};
     final local = arm.local, area = arm.area;
     final vpn = c.read(viewportRenderProvider.notifier);
-    // 仿制的取样偏移由开头不计的一笔定下
+    // An uncounted stroke at the start sets the source offset of clone.
     if (!_paintsLocal(tool)) {
       final row = await _strokeOnce(tool, arm, seconds: 0.5, span: 0.4, waitReady: false, pointer: 160);
       if (row['strokeCommitted'] == true) await _undoStroke(tool, local);
@@ -2027,7 +2218,7 @@ Future<Map<String, Object?>> s7LongStroke(
       width: math.min(wide ? 900 : _s7LongBox, area.width),
       height: math.min(wide ? 600 : _s7LongBox, area.height),
     );
-    // 约 1500 逻辑像素每秒，大片的 3000
+    // About 1500 logical pixels per second, 3000 for the wide stroke.
     final sweep = math.max(8, (box.width / (wide ? 25 : 12.5)).round());
     List<int> lengths(EditDocument d) => [
       if (_paintsLocal(tool))
@@ -2071,7 +2262,8 @@ Future<Map<String, Object?>> s7LongStroke(
       int from(int i) => i >= points ? synth.up : synth.at[i];
       strokes.add({
         'strokeCommitted': committed,
-        // 提交的那一笔有几个点（文档里最长的一笔）；少于事件数：有的点落在没有原像的地方
+        // Points of the committed stroke (the longest in the document). Fewer than the events when
+        // some points have no preimage.
         'pointsCommitted': committed ? lengths(doc).reduce(math.max) : null,
         'liveReadyAtDown': ready, 'notReadyAtDown': why,
         'liveFrames': live, 'liveLateFrames': late, 'traceFrames': trace, 'tailFrames': tail,
@@ -2095,8 +2287,10 @@ Future<Map<String, Object?>> s7LongStroke(
   }
 });
 
-/// 画得很久的一组。500、2000 点各两笔，蒙版提示开着；N = 0 时另加：蒙版提示关着的 2000 点两笔，1:1 的 5000 点一笔、仿制
-/// 2000 点一笔，适应窗口的大片来回扫 2000 点一笔
+/// Group of very long strokes: two each of 500 and 2000 points with the mask hint on.
+///
+/// With N = 0 also: two of 2000 points without the mask hint, at 1:1 one of 5000 points and one
+/// clone stroke of 2000, and in fit view one wide stroke of 2000.
 Future<void> _longGroup(
   String label,
   String view,
@@ -2118,11 +2312,17 @@ Future<void> _longGroup(
   }
 }
 
-// ── 7b 第六段 b：适应窗口每帧的代价，分项 ──
+// ---- Cost per frame in fit view, by part ----
 
-/// 适应窗口、等会话备好的一笔，按 [variant] 开关分项（`fitb` 点名才跑）：`n` 照常；`na` 整层的目标不拼整图、不换上屏
-/// （`LiveSession.debugNoAssemble`，画面不对）；`lf` 基层用 `FilterQuality.low` 显示（没有 mipmap，画面不同）；`nx` 蒙版提示
-/// 每帧都更新（隔帧之前的做法，`ViewportRenderNotifier.maskEveryOtherFrame` = false）。[mask]：蒙版提示开 / 关
+/// Paints a ready stroke in fit view with one part switched by [variant] (only when `fitb` is
+/// named), and the mask hint on or off by [mask].
+///
+/// - `n`: as usual.
+/// - `na`: whole-layer targets are neither assembled nor shown (`LiveSession.debugNoAssemble`; the
+///   picture is wrong).
+/// - `lf`: the base is drawn with `FilterQuality.low`, without mipmaps, so the picture differs.
+/// - `nx`: the mask hint updates every frame instead of every other one
+///   (`ViewportRenderNotifier.maskEveryOtherFrame` = false).
 Future<Map<String, Object?>> s7FitVariant(bool mask, String variant) async {
   final maskBefore = c.read(maskOverlayVisibleProvider);
   c.read(maskOverlayVisibleProvider.notifier).set(mask);
@@ -2141,7 +2341,8 @@ Future<Map<String, Object?>> s7FitVariant(bool mask, String variant) async {
   }
 }
 
-/// 一个 pass 在 GPU 上多久：画 [reps] 次，每次之后读回一个像素（Impeller 上 `toImage` 在提交时就返回）。返回中位数（ms）
+/// Median time of one GPU pass in ms. Draws it [reps] times and reads back a pixel after each,
+/// because on Impeller `toImage` returns on submission.
 Future<double> _gpuMs(int reps, ui.Image? Function() make) async {
   final ts = <double>[];
   for (var i = 0; i < reps; i++) {
@@ -2163,8 +2364,11 @@ Future<double> _gpuMs(int reps, ui.Image? Function() make) async {
   return _r(ts[ts.length ~/ 2]);
 }
 
-/// 适应窗口：基层那一张整图（[w]×[h]）拼一次（逐字节拷贝，与 `LiveSession._merge` 同样的画法）、拷成新图后缩小显示
-/// （medium 要生成 mipmap / low 不要）在 GPU 上各多久。每样减去「1×1 的 pass + 读回」的往返
+/// Measures GPU time in fit view for one assembly of the base image ([w]×[h], copied byte for byte
+/// like `LiveSession._merge`), and for drawing a new copy reduced with medium (which generates
+/// mipmaps) or low quality.
+///
+/// The round trip of a 1×1 pass + readback is subtracted from each.
 Future<Map<String, Object?>> s7FitProbes() => scenario('s7_fit_gpu_probes', () async {
   final base = c.read(viewportRenderProvider).base;
   if (base == null) return {'error': 'no base'};
@@ -2210,8 +2414,11 @@ Future<Map<String, Object?>> s7FitProbes() => scenario('s7_fit_gpu_probes', () a
   };
 });
 
-/// Windows 适应窗口：选中工具时整层的覆盖率备料（缓存里的覆盖率先清掉）在栅格线程上占多久、分几次交出去。每 4 ms 往
-/// 栅格线程上送一个 1×1 的读回（`toImageSync` + `toByteData`），它等多久就是那一刻栅格线程上排着多少活
+/// Measures on Windows in fit view how long preparing the coverage of the whole layer occupies the
+/// raster thread after a tool is selected, and in how many parts it is submitted.
+///
+/// Clears the cached coverage first. Every 4 ms it sends a 1×1 readback (`toImageSync` +
+/// `toByteData`) to the raster thread; its wait is the work queued at that moment.
 Future<Map<String, Object?>> s7FitPrepOccupancy() => scenario('s7_fit_prep_occupancy', () async {
   final cache = c.read(renderCacheProvider);
   cache.clearKind(CacheKind.coverage);
@@ -2275,16 +2482,18 @@ Future<Map<String, Object?>> s7FitPrepOccupancy() => scenario('s7_fit_prep_occup
   };
 });
 
-// ── 刚平移到没看过的区域就落笔 ──
+// ---- Stroke right after panning to a new area ----
 
-/// 刚平移到没看过的区域就落笔（清晰的 tile 还没到齐）：落笔 → 第一帧**真实结果**上屏。只报，不作判据（你 2026-11-25
-/// 定的：手机 N = 500、1:1，至少 8 次；p90 ≤ 100 ms 就照现在的做法，超过再定方案）。
+/// Starts a stroke right after panning to a new area, before all sharp tiles are there, and
+/// measures the time from down to the first frame with the real result. For the record only.
 ///
-/// 这时实时会话的目标里有还没有图的 tile，第一帧要把它们整块画出来（§3.5.33 规则 8）。每次跳到一块新的区域——四个角和
-/// 四条边的中点，相邻两次的视口不相交（手机 1:1 时内容是视口的 3 倍多；窗口大的桌面上会有重叠，看 `missingAtDown`）——
-/// 停两帧就落笔，画 0.4 秒。每一笔记：落笔 → 第一帧真实结果上屏、落笔时视口里缺几个 tile、落笔 → 这一屏变清晰
+/// The live session then has targets without an image, which the first frame must draw in full.
+/// Each stroke jumps to another area, the four corners and the middle of the four edges, whose
+/// viewports do not overlap unless the window is large (see `missingAtDown`). It starts after two
+/// frames and lasts 0.4 s. Records the time to the first real result, the tiles missing in the
+/// viewport at down, and the time until the view is sharp.
 ///
-/// [tool]：`S7Tool.clone`（阶段 7c）——取样偏移已经定下来的仿制，行名 `s7_stroke_after_pan_clone_x8`
+/// [tool] can be `S7Tool.clone` with a known source offset, in row `s7_stroke_after_pan_clone_x8`.
 Future<Map<String, Object?>> s7StrokeAfterPan({S7Tool tool = S7Tool.local}) =>
     scenario('s7_stroke_after_pan_${tool == S7Tool.local ? '' : '${tool.name}_'}x8', () async {
   final (tc, vp) = _viewer()!;
@@ -2293,9 +2502,9 @@ Future<Map<String, Object?>> s7StrokeAfterPan({S7Tool tool = S7Tool.local}) =>
   if (arm == null) return {'error': 'overlay not found'};
   final paint = arm.paint, local = arm.local;
   final box = c.read(hiResDisplaySizeProvider)!;
-  // 可以平移到的最远处（视口坐标）
+  // Farthest pan positions, in viewport coordinates.
   final mx = math.max(0.0, (box.width * s - vp.width) / 2), my = math.max(0.0, (box.height * s - vp.height) / 2);
-  // 相邻两次离得远：角、对角、边的中点交替
+  // Neighbors in the list are far apart: corners, opposite corners and middles of edges alternate.
   final spots = [
     Offset(mx, my), Offset(-mx, -my), Offset(mx, -my), Offset(-mx, my),
     Offset(0, my), Offset(0, -my), Offset(mx, 0), Offset(-mx, 0),
@@ -2339,7 +2548,7 @@ Future<Map<String, Object?>> s7StrokeAfterPan({S7Tool tool = S7Tool.local}) =>
     await _whenShown(has, timeoutMs: 30000);
     await waitFor(_hiResReady, timeoutMs: 30000);
     final tSharp = _now();
-    await sleep(1200); // FrameTiming 批量送达
+    await sleep(1200); // FrameTimings arrive in batches.
     int? firstDone;
     for (final r in recs) {
       if (r.$2 == null) continue;
@@ -2349,7 +2558,8 @@ Future<Map<String, Object?>> s7StrokeAfterPan({S7Tool tool = S7Tool.local}) =>
     first.add(firstDone == null ? null : _r((firstDone - synth.down) / 1000));
     firstFeedback.add(_firstFrameMs(fb, synth.down));
     traces.add(vpn.debugTraceFrames - trace0);
-    // 这一笔的事件（落笔、第一个点、第一帧笔迹……），相对落笔的毫秒（两个时钟按现在的差换算）
+    // Events of this stroke (down, first point, first trace frame, …) in ms relative to down,
+    // converted by the current difference between the two clocks.
     final off = _now() - monotonicNow().inMicroseconds;
     events.add([
       for (final e in vpn.debugSelEvents) if (e.$2 >= evFrom)
@@ -2367,13 +2577,14 @@ Future<Map<String, Object?>> s7StrokeAfterPan({S7Tool tool = S7Tool.local}) =>
   final got = [for (final v in first) ?v];
   return {
     'strokes': spots.length, 'events': n,
-    // 落笔 → 显示第一帧真实结果的那一帧画完，各笔
+    // Down → the frame with the first real result is drawn, per stroke.
     'downToFirstFrameMs': first,
-    // 7b 第四段：落笔 → 第一帧反馈（真实结果或者笔迹）；各笔出了几帧笔迹
+    // Down → first frame with feedback (real result or trace), and trace frames per stroke.
     'downToFirstFeedbackMs': firstFeedback, 'traceFrames': traces, 'strokeEvents': events,
     'first_p50': _r(_pct(got, .5)), 'first_p90': _r(_pct(got, .9)),
     'first_max': got.isEmpty ? null : _r(got.reduce(math.max)),
-    // 落笔时视口里还缺几个 tile / 这一屏一共几个；落笔时是不是已经清晰（应该都是 false）
+    // Tiles missing at down / tiles in the viewport, and whether it was already sharp at down
+    // (should always be false).
     'missingAtDown': missing, 'visibleTiles': visible, 'completeAtDown': completeAtDown,
     'downToSharpMs': sharp,
     'maxFrameDuringStrokes': _r(maxFrame),
@@ -2381,13 +2592,13 @@ Future<Map<String, Object?>> s7StrokeAfterPan({S7Tool tool = S7Tool.local}) =>
   };
 });
 
-// ── 8：连画 10 笔、按住撤销 ──
+// ---- 10 quick strokes, holding undo ----
 
-/// 连画 [count] 笔：每笔 0.3 s、间隔 150 ms，落点各不相同。每一笔：松手 → 包含它的画面上屏
+/// Paints [count] quick strokes of 0.3 s, 150 ms apart and at different places, and measures for
+/// each the time from up until the picture contains it.
 ///
-/// [sample] 为 false：仿制的取样偏移已经定下来（对齐），不重新取样——每一笔落笔前会话都可以是备好的
-///
-/// [shift]：整组错开多少（全局逻辑像素）
+/// Without [sample] the source offset of clone is already set (aligned) and stays, so a session can
+/// be ready before every stroke. [shift] moves the whole group, in global logical pixels.
 Future<Map<String, Object?>> s7Multi(
   S7Tool tool, {
   int count = 10,
@@ -2415,7 +2626,7 @@ Future<Map<String, Object?>> s7Multi(
   }
   int countOf(EditDocument? d) => _paintsLocal(tool) ? _localStrokes(d, local!) : _retouchCount(d);
   final base = countOf(c.read(documentProvider).doc);
-  // 画面上完整显示的文档每换一次：时刻、里面有几笔
+  // Time of each change of the fully shown document, and its stroke count.
   final shownLog = <(int, int)>[];
   final sub = c.listen(viewportRenderProvider.select((s) => s.shownDoc), (_, d) => shownLog.add((_now(), countOf(d))));
   final recs = <(int, double?)>[];
@@ -2425,7 +2636,8 @@ Future<Map<String, Object?>> s7Multi(
   var cur = 0;
   _installFrameHook();
   final fbRecs = <(int, double?)>[];
-  // 晚一帧的实时帧（`debugLiveLateFrames` 在这一帧之前加了）：这一帧的时刻、第几笔
+  // Late live frames (`debugLiveLateFrames` rose before this frame): time of the frame and stroke
+  // number.
   var late0 = vpn0.debugLiveLateFrames;
   final lateAt = <(int, int)>[];
   _frameHook = (t) {
@@ -2437,7 +2649,8 @@ Future<Map<String, Object?>> s7Multi(
       lateAt.add((t, cur));
     }
   };
-  // 画面上的蒙版提示是清晰的蒙版 tile（不是只按整图）、画面上是全部笔画的文档的时刻：停笔 → 清晰的蒙版 tile 上屏
+  // Times when the mask hint shows sharp mask tiles (not only the base) and the picture shows all
+  // strokes: last up → sharp mask tiles on screen.
   final sharpLog = <int>[];
   final subSharp = c.listen(viewportRenderProvider, (_, s) {
     if (_maskTilesShown(s) && !_maskWholeOf(vpn0) && countOf(s.shownDoc) >= base + count) sharpLog.add(_now());
@@ -2463,7 +2676,7 @@ Future<Map<String, Object?>> s7Multi(
     downAt.add((monotonicNow() - armAt).inMilliseconds);
     final lf0 = vpn.debugLiveFrames;
     final synth = await _synthStroke((i) => pos(k, i), n, pointer: 20 + k);
-    // 松手那一刻画面上是不是真实结果（见 [_strokeOnce]）
+    // Whether the picture shows the real result at up (see [_strokeOnce]).
     realAtUp.add(c.read(viewportRenderProvider).liveTraces.isEmpty && vpn.debugLiveFrames - lf0 > 0);
     ups.add(synth.up);
     allAt.add(synth.at);
@@ -2478,7 +2691,8 @@ Future<Map<String, Object?>> s7Multi(
   await sleep(1300);
   subSharp.close();
   final sharpAt = sharpLog.where((t) => t >= tLastUp).firstOrNull;
-  // 晚一帧的那几帧：第几笔、离这一笔落笔多久、那一帧前 50 ms 到后 20 ms 视口的时间线和提交的 pass
+  // The late frames: stroke number, time since its down, and the viewport timeline and submitted
+  // passes from 50 ms before to 20 ms after the frame.
   final offLate = _now() - monotonicNow().inMicroseconds;
   final lateFrames = [
     for (final (t, k) in lateAt)
@@ -2498,14 +2712,15 @@ Future<Map<String, Object?>> s7Multi(
       },
   ];
   for (var k = 0; k < count; k++) {
-    // 每一笔只看它自己那一段时间里的帧（下一笔落下之前）
+    // Every stroke looks only at the frames of its own period, before the next down.
     final until = k + 1 < count ? allAt[k + 1].first : tAll;
     final mine = [for (final r in recs) if (r.$1 >= allAt[k].first && r.$1 <= until) r];
     final lat = _hintLatency(allAt[k], allX[k], mine);
     final fbLat = _hintLatency(allAt[k], allX[k], [for (final r in fbRecs) if (r.$1 >= allAt[k].first && r.$1 <= until) r]);
     firstFeedback.add(fbLat.isEmpty ? null : _r(fbLat.first));
     hint.addAll(lat);
-    // 这一笔的「落笔 → 第一帧示意」（精确口径：画出落点的那一帧栅格化完成）
+    // Down → first hint of this stroke, exactly: the frame that draws the first point is
+    // rasterized.
     firstHint.add(lat.isEmpty ? null : _r(lat.first));
     next.addAll(_nextFrameLatency(allAt[k]));
   }
@@ -2516,9 +2731,9 @@ Future<Map<String, Object?>> s7Multi(
   }
   final fs = frameStats(t0, tAll);
   _disarmTool(arm.toolBefore);
-  // 选中的局部调整的覆盖率备料（7b 第四段，你的第 3 条）：从选中到第一次做完多久；每次松手（实时那一档结束）之后
-  // 停着的备料多久接着做
-  // 按时间取，不按下标：列表满了会删掉前一半
+  // Preparation of coverage for the selected local adjustment: time from selecting until it is
+  // first done, and how long after each up (end of the live lane) the paused preparation continues.
+  // Selects by time instead of index, because a full list drops its first half.
   final ev = [for (final e in vpn.debugSelEvents) if (e.$2 >= armAt) e];
   int ms(Duration d) => (d - armAt).inMilliseconds;
   final doneAt = [for (final e in ev) if (e.$1 == 'done') ms(e.$2)];
@@ -2540,30 +2755,33 @@ Future<Map<String, Object?>> s7Multi(
     'upToLiveEndMs': upToLiveEnd, 'liveEndToResumeMs': liveEndToResume,
     'readyAtDown': readyAtDown, 'readyFromStroke': readyFrom < 0 ? null : readyFrom + 1,
     'unpinnedAtDown': unpinnedAtDown,
-    // 各笔松手那一刻画面上是不是真实结果：是的笔，下面的「松手 → 上屏」不表示画面变化（只报）；连画时「下一笔能
-    // 备好」看的是 `readyAtDown`（下一笔 150 ms 后就落下）
+    // Whether the picture shows the real result at up for each stroke. If so, "up → on screen"
+    // below does not mean a change of the picture. For quick strokes, `readyAtDown` tells whether
+    // the next stroke was ready, since it starts 150 ms later.
     'realAtUp': realAtUp,
     'upToOnScreenMs': perStroke,
     'upToOnScreen_p50': _r(_pct([for (final v in perStroke) if (v != null) v.toDouble()], .5)),
     'upToOnScreen_max': perStroke.whereType<int>().fold<int>(0, math.max),
     'lastUpToAllOnScreenMs': _onScreenMs(tLastUp, shownLog.isEmpty ? 0 : shownLog.lastWhere((e) => e.$2 >= base + count, orElse: () => (0, 0)).$1),
     'hintLatency_p50': _r(_pct(hint, .5)), 'hintLatency_p90': _r(_pct(hint, .9)),
-    // 每一笔的落笔 → 第一帧示意（精确口径）。第 1 笔是刚选中工具后的第一笔；**第 2 笔起是「连着画的笔」**：工具早就
-    // 选好了、画面一直在出帧、两笔之间只隔 150 ms（空闲 500 ms 才开始的预加载撞不上），但上一笔的最终渲染还在进行。
-    // 7a 量到的（N = 500）：Windows 3–21 ms；手机中位数 27–34 ms、个别 35–50 ms（上一笔的渲染占着 GPU）。
-    // 不要用「选中后等一会儿再落笔」（"s7ArmWaitMs"）来量稳定下来的笔：等 1 秒正好撞上预加载（手机上第一帧 70–117 ms，
-    // 落笔时一次 14.4 MP 的源图上传正在进行），等 6 秒是空闲之后的第一帧（手机 38–54 ms；合成的事件没有系统对真实触摸的加速，
-    // 原因没有查）。见 docs/plan/07-stage7-plan.md 第 0 节「7a」
-    // 字段名里的 steady 是加这个字段时的叫法，含义是上面说的「第 2 笔起」
+    // Down → first hint of each stroke (exact). Stroke 1 is the first after selecting a tool. From
+    // stroke 2 on (`steady` in the field names) the tool has long been selected, frames keep
+    // coming, and prefetch, which starts after 500 ms of idling, does not interfere, but the final
+    // render of the previous stroke still runs.
+    //
+    // Do not measure settled strokes with `"s7ArmWaitMs"`: a wait of 1 s collides with prefetch,
+    // and a wait of several seconds measures the first frame after idling.
     'strokeFirstHintFrameMs': firstHint,
-    // 7b 第四段：每一笔的落笔 → 第一帧反馈（真实结果或者笔迹）；一共出了几帧笔迹
+    // Down → first feedback of each stroke (real result or trace), and the total number of trace
+    // frames.
     'strokeFirstFeedbackMs': firstFeedback, 'traceFrames': vpn.debugTraceFrames - trace0,
     'steadyFirstHint_p50': _r(_pct([for (final v in firstHint.skip(1)) ?v], .5)),
     'steadyFirstHint_max': firstHint.skip(1).whereType<double>().fold<double>(0, math.max),
     'latency_p50': _r(_pct(next, .5)), 'latency_p90': _r(_pct(next, .9)),
     'liveFrames': vpn.debugLiveFrames - liveFrames0, 'liveLateFrames': vpn.debugLiveLateFrames - liveLate0,
     'lateFrames': lateFrames,
-    // 最后一笔松手 → 清晰的蒙版 tile（全部笔画的文档）上屏；松手后 1.3 s 里没有的为 null（适应窗口没有 tile）
+    // Last up → sharp mask tiles of the document with all strokes on screen; null when not within
+    // 1.3 s after up (fit view has no tiles).
     'lastUpToSharpMaskMs': sharpAt == null ? null : _onScreenMs(tLastUp, sharpAt),
     'tipBlockMs': [for (final v in vpn.debugTipBlockMs.skip(tip0)) _r(v)],
     'build_p50': fs['build_p50'], 'build_p90': fs['build_p90'], 'raster_p50': fs['raster_p50'], 'raster_p90': fs['raster_p90'],
@@ -2573,42 +2791,58 @@ Future<Map<String, Object?>> s7Multi(
   };
 });
 
-// ── 恢复历史画面的画笔（`"s7Only"` 里点名 `restore`）──
+// ---- Brush of a history restore (`"s7Only"`: `restore`) ----
 //
-// 刚设源后的第一笔（`s7_stroke_restore`、`_2`、`_3`）由工具自己放：历史里留一条曝光不同的，设成源、切到工具的页面，
-// 没有选中就落笔（`placedBy: tool`）；没有这个工具的旧代码里照下面的办法（`placedBy: script`）。
+// In the first strokes after setting a source (`s7_stroke_restore`, `_2`, `_3`) the tool places the
+// history restore itself: leave a history entry with another exposure, set it as the source, switch
+// to the page of the tool and paint without a selection (`placedBy: tool`). In versions without
+// this tool the script places it as below (`placedBy: script`).
 //
-// 别的各组脚本自己把它放进文档：一次编辑里在最后面加一个局部调整（一个空的画笔组件），效果是恢复历史画面时连同它引用的
-// 快照一起写进去（合成的快照 a：当前文档、曝光 −0.5；每次都是新的快照、曝光各差 0.01，没有备过）。之后与局部画笔
-// 是同一条路。对照是同样放法、效果换成曝光 +0.5 的参数局部调整。每一组量完回到放它之前的那一条历史。
-// 各组整笔错开一点（`shift` / `base`）：画笔的覆盖率按内容记键，同样的一笔会命中别的组存下的那一份
+// In the other groups the script adds a local adjustment with an empty brush component at the end
+// in one edit. The effect is a history restore, written together with the snapshot it refers to
+// (synthetic snapshot a: the current document with exposure −0.5; a new snapshot every time, 0.01
+// apart, never prepared). From there it takes the same path as a local brush. For comparison, the
+// same is placed with a parametric effect of exposure +0.5. Each group returns to the earlier
+// history entry at the end.
+//
+// The strokes of the groups are shifted a little (`shift` / `base`), because brush coverage is
+// keyed by content and the same stroke would hit the coverage stored by another group.
 
-/// `"s7RestoreFirst": true`：有对照紧挨着的各组里恢复历史画面先跑、对照后跑（默认对照先）
+/// `"s7RestoreFirst": true`: runs the history restore before its comparison in groups that have
+/// one; by default the comparison runs first.
 final bool _s7RestoreFirst = (_cfg['s7RestoreFirst'] as bool?) ?? false;
 
-/// 下一次选局部画笔（[_armTool]）时先放一个参数局部调整、选中它（对照）
+/// Whether the next selection of the local brush ([_armTool]) first places and selects a parametric
+/// local adjustment, for comparison.
 bool _placeParamsNext = false;
 
-/// 工具栏上的「恢复历史画面」；旧代码里没有
+/// History restore in the toolbar; older versions do not have it.
 final DevelopTool? _restoreTool = DevelopTool.values.where((t) => t.name == 'historyRestore').firstOrNull;
 
-/// 下一次选恢复历史画面（[_armTool]）时由工具自己放，不由脚本放；没有这个工具时不起作用
+/// Whether the tool places the item itself, instead of the script, when history restore is selected
+/// next ([_armTool]). No effect in versions without this tool.
 bool _placeByToolNext = false;
 
-/// 代表「工具用第一笔新建的那一个」：它的 id 到提交才有（[_madeByTool]）
+/// Stands for the item that the tool creates with its first stroke, whose id is known only after
+/// the commit ([_madeByTool]).
 const _byTool = NodeId('l_by_tool');
 
-/// 现在放着的局部调整（[_byTool]：工具放的）和放它之前的历史下标、文档
+/// The placed local adjustment ([_byTool]: placed by the tool), with the history index and the
+/// document before it.
 ({NodeId local, int index, EditDocument before})? _placed;
 var _placedSnapshots = 0;
 
-/// 为快照准备的时间（`installExecTrace` 的 `subRuns`）：第几个快照、是不是它第一次用、同步的微秒、全部的微秒、子执行
-/// 状态个数、读没读快照的画面。「第一次用」：从放好到它的第一笔量完（第一笔撤掉、或者第二笔提交）
+/// Preparation time per snapshot (`subRuns` of `installExecTrace`): snapshot number, whether it is
+/// used for the first time, synchronous and total microseconds, number of child executions, and
+/// whether the snapshot picture is read. First use lasts until the first stroke is measured
+/// (undone, or the second one committed).
 final _placedPrep = <(int, bool, int, int, int, bool)>[];
 var _placedFirstUse = false;
 
-/// 放一个新的局部调整（[tool] 是 `restore`：恢复历史画面和它的快照；否则是对照），返回它的 id。[strokes]：它的蒙版
-/// 上已经有的笔画
+/// Places a new local adjustment and returns its id: for [tool] `restore` a history restore with
+/// its snapshot, otherwise the one for comparison.
+///
+/// [strokes] are already on its mask.
 NodeId _placeLocal(S7Tool tool, {List<Stroke> strokes = const []}) {
   _placeParamsNext = false;
   final st = c.read(documentProvider);
@@ -2633,7 +2867,8 @@ NodeId _placeLocal(S7Tool tool, {List<Stroke> strokes = const []}) {
   return id;
 }
 
-/// 工具新建的那一个（放它之前的文档里没有的第一个）；还没有提交时是 null
+/// The item created by the tool (the first that was not in the document before), or null before the
+/// commit.
 NodeId? _madeByTool(EditDocument? d) {
   final before = _placed?.before;
   if (d == null || before == null) return null;
@@ -2643,7 +2878,9 @@ NodeId? _madeByTool(EditDocument? d) {
   return null;
 }
 
-/// 历史里留一条曝光 −0.5 的（每次再差 0.01）、当前文档改回来，把那一条设成源。两次编辑在同一段同步代码里，画面不重算
+/// Leaves a history entry with exposure −0.5 (0.01 further each time), restores the current
+/// document and sets that entry as the source. Both edits happen in the same synchronous code, so
+/// nothing renders in between.
 NodeId _sourceForTool() {
   _placeByToolNext = false;
   final st = c.read(documentProvider);
@@ -2660,7 +2897,10 @@ NodeId _sourceForTool() {
   return _byTool;
 }
 
-/// 回到放它之前的那一条历史，等画面换回来；工具放的那一种连源也清掉。返回文档是不是原来的那一个对象
+/// Returns to the history entry before the item was placed and waits for the picture; also clears
+/// the source for one placed by the tool.
+///
+/// Returns whether the document is the same object as before.
 Future<bool> _unplace() async {
   final p = _placed;
   if (p == null) return false;
@@ -2688,7 +2928,8 @@ Map<String, Object?> _prepStats(Iterable<(int, bool, int, int, int, bool)> rows)
 
 double? _r3(double? v) => v == null ? null : (v * 1000).round() / 1000;
 
-/// 一个视图里的各组：装上钩子、跑 [body]、取下、出一行为快照准备用了多久的汇总
+/// Runs the groups of a view in [body] with the hooks installed, and prints a summary of the time
+/// to prepare snapshots.
 Future<void> _restoreGroup(String label, String view, Future<void> Function() body) async {
   _placedPrep.clear();
   final traced = installExecTrace(
@@ -2719,7 +2960,8 @@ Future<void> _restoreGroup(String label, String view, Future<void> Function() bo
 
 typedef _RunRow = Future<void> Function(Future<Map<String, Object?>> Function() s);
 
-/// 备好的笔：对照（`s7_stroke_local_ready_new`）和恢复历史画面（`s7_stroke_restore_ready`）紧挨着
+/// Ready strokes of the comparison (`s7_stroke_local_ready_new`) and of the history restore
+/// (`s7_stroke_restore_ready`), one right after the other.
 Future<void> _restoreReadyPair(String fit, _RunRow run) async {
   for (final restore in [_s7RestoreFirst, !_s7RestoreFirst]) {
     await run(() async {
@@ -2734,8 +2976,9 @@ Future<void> _restoreReadyPair(String fit, _RunRow run) async {
   }
 }
 
-/// 1:1：刚设源（或刚放好、选中）4 帧后的第一笔 3 次；备好的笔（对照、恢复历史画面）；连画 10 笔；恢复历史画面的蒙版盖住备好的笔
-/// 要走的那一片时原来的局部画笔备好的笔（`s7_stroke_local_ready_over`）
+/// At 1:1: the first stroke 4 frames after setting the source (or placing and selecting), three
+/// times; ready strokes with their comparison; 10 quick strokes; and ready strokes of the plain
+/// local brush below a history restore whose mask covers their path (`s7_stroke_local_ready_over`).
 Future<void> _restore1to1(String label, _RunRow run) => _restoreGroup(label, '1to1', () async {
   for (var k = 1; k <= 3; k++) {
     await run(() async {
@@ -2767,7 +3010,8 @@ Future<void> _restore1to1(String label, _RunRow run) => _restoreGroup(label, '1t
   });
 });
 
-/// 适应窗口：备好的笔、连画 10 笔，各有对照（`s7_multi_local_x10_new_fit`）紧挨着
+/// In fit view: ready strokes and 10 quick strokes, each right after its comparison
+/// (`s7_multi_local_x10_new_fit`).
 Future<void> _restoreFit(String label, _RunRow run) => _restoreGroup(label, 'fit', () async {
   await _restoreReadyPair('_fit', run);
   for (final restore in [_s7RestoreFirst, !_s7RestoreFirst]) {
@@ -2781,7 +3025,10 @@ Future<void> _restoreFit(String label, _RunRow run) => _restoreGroup(label, 'fit
   }
 });
 
-/// 按住撤销：每 33 ms 撤销一次、共 [count] 次（不等画面），再同样重做。每一步：这一步的文档（或更后面的）多久上屏
+/// Holds undo: one undo every 33 ms, [count] times, without waiting for the picture, then redo in
+/// the same way.
+///
+/// Records for each step when its document, or that of a later step, is on screen.
 Future<Map<String, Object?>> s7HoldUndo({int count = 10}) => scenario('s7_hold_undo_x$count${_profiling ? '_prof' : ''}', () async {
   final docs = c.read(documentProvider.notifier);
   Future<Map<String, Object?>> run(void Function() step, String name) async {
@@ -2805,7 +3052,7 @@ Future<Map<String, Object?>> s7HoldUndo({int count = 10}) => scenario('s7_hold_u
     await frames(2);
     sub.close();
     await sleep(1300);
-    // 第 i 步：画面换成它的文档、或者更后面某一步的文档的时刻
+    // Time when the picture changes to the document of step i or a later one.
     final per = <int?>[];
     for (var i = 0; i < count; i++) {
       int? change;
@@ -2840,7 +3087,7 @@ Future<Map<String, Object?>> s7HoldUndo({int count = 10}) => scenario('s7_hold_u
   return {...u, ...r, 'hiResComplete': tileState(c).complete, 'hiResTiles': tileState(c).tiles.length};
 });
 
-// ── 6：视口事件（连续平移 2 s）时界面线程在做什么 ──
+// ---- UI thread during viewport events (2 s of continuous panning) ----
 
 Future<Map<String, Object?>> s7PanProfile() => scenario('s7_pan_2s_profile', () async {
   final (tc, vp) = _viewer()!;
@@ -2861,7 +3108,7 @@ Future<Map<String, Object?>> s7PanProfile() => scenario('s7_pan_2s_profile', () 
   return {'viewEvents': events, ...uiGapsBetween(t0, t1), 'cpu': await _cpuProfile(t0, t1)};
 });
 
-// ── 6：CPU 采样（VM service；脚本连自己） ──
+// ---- CPU profile (VM service; the script connects to itself) ----
 
 VmService? _vm;
 String? _vmIsolate;
@@ -2893,7 +3140,8 @@ Future<bool> _profilerReady() async {
   }
 }
 
-/// 采样只在专门的那几遍里开着（[runS7] 的 `prep`）：开着的时候每毫秒打断一次界面线程，别的场景的数字不带着它
+/// Whether the profiler is on. It runs only in the separate `prep` runs of [runS7], because it
+/// interrupts the UI thread every millisecond.
 bool _profiling = false;
 
 Future<void> _setProfiler(bool on) async {
@@ -2907,8 +3155,8 @@ Future<void> _setProfiler(bool on) async {
   }
 }
 
-/// [t0, t1] 里主 isolate（界面线程）的 CPU 采样：一共忙了多久、e4pix 自己的函数按「含调用的时间」排的前几名、
-/// 所有函数按「自身时间」排的前几名
+/// CPU profile of the main isolate (UI thread) in [t0, t1]: total busy time, top functions of e4pix
+/// by inclusive time, and top functions overall by self time.
 Future<Map<String, Object?>> _cpuProfile(int t0, int t1) async {
   if (!_profiling) return {'off': true, if (_vmError != null) 'error': _vmError};
   try {
@@ -2936,7 +3184,8 @@ Future<Map<String, Object?>> _cpuProfile(int t0, int t1) async {
       return '$f';
     }
 
-    // 函数属于哪个库：沿 owner 往上找（闭包的 owner 是外层函数）。AOT 里 resolvedUrl 是空的
+    // Library of a function, found by following owner upwards (a closure is owned by its outer
+    // function). resolvedUrl is empty in AOT.
     String libOf(int i) {
       Object? o = fns[i].function;
       for (var d = 0; d < 8 && o is FuncRef; d++) {
@@ -2952,7 +3201,8 @@ Future<Map<String, Object?>> _cpuProfile(int t0, int t1) async {
     final all = [for (var i = 0; i < fns.length; i++) i];
     final ours = all.where((i) => incl[i] > 0 && libOf(i).startsWith('package:e4pix/')).toList()
       ..sort((a, b) => incl[b].compareTo(incl[a]));
-    // 性能脚本自己（定时器、合成事件）占的时间：从「忙」里单列出来
+    // Time of the perf script itself (timers, synthetic events), reported separately from the busy
+    // time.
     var harness = 0;
     for (var i = 0; i < fns.length; i++) {
       final n = nameOf(i);
@@ -2965,7 +3215,7 @@ Future<Map<String, Object?>> _cpuProfile(int t0, int t1) async {
       'periodUs': period,
       'busyMs': ms(total),
       'harnessTimersMs': ms(harness),
-      // 名字 含调用 / 自身（毫秒）
+      // Name, inclusive / self (ms).
       'e4pixInclusive': [
         for (final i in ours.take(45)) '${libOf(i).split('/').last.replaceAll('.dart', '')}:${nameOf(i)} ${ms(incl[i])} / ${ms(self[i])}',
       ],
@@ -2976,9 +3226,10 @@ Future<Map<String, Object?>> _cpuProfile(int t0, int t1) async {
   }
 }
 
-// ── 7：拖滑块时粗一层的第一步 ──
+// ---- First step at the coarser level when dragging a slider ----
 
-/// 在 1:1 下：[prepare] 做完、可见区域一清晰就开始拖曝光 1 s。量第一次画面更新要多久、拖动中更新了几次
+/// Runs [prepare] at 1:1 and drags exposure for 1 s as soon as the visible area is sharp. Measures
+/// the time until the first picture update and the number of updates.
 Future<Map<String, Object?>> _dragAfter(String what, Future<void> Function() prepare, {int idleMs = 0}) async {
   final docs = c.read(documentProvider.notifier);
   await prepare();
@@ -3035,36 +3286,36 @@ Future<Map<String, Object?>> s7CoarseFirstStep() => scenario('s7_coarse_first_st
   final maxX = math.max(0.0, (box.width * s - vp.width) / 2);
   final step = math.min(vp.width * 0.9, maxX / 2);
   final cases = <Map<String, Object?>>[];
-  // 空闲 3 s 之后（备好了的对照）
+  // After idling for 3 s, for comparison with everything prepared.
   cases.add(await _dragAfter('idle3s', () async {}, idleMs: 3000));
   await sleep(300);
-  // 刚平移到新区域、一清晰就拖
+  // Right after panning to a new area, as soon as it is sharp.
   cases.add(await _dragAfter('afterPanNew', () async {
     tc.value = _zoomAbout(vp, s, pan: Offset(-step, 0));
     await sleep(50);
   }));
   await sleep(300);
-  // 刚平移回看过的地方就拖
+  // Right after panning back to an area already seen.
   cases.add(await _dragAfter('afterPanBack', () async {
     tc.value = _zoomAbout(vp, s);
     await sleep(50);
   }));
   await sleep(300);
-  // 刚提交一次修改（改一下对比度）、一清晰就拖
+  // Right after committing an edit (contrast), as soon as it is sharp.
   cases.add(await _dragAfter('afterEdit', () async {
     docs.apply((d) => d.copyWith(develop: d.develop.copyWith(contrast: d.develop.contrast + 7)));
     await sleep(50);
   }));
   await sleep(300);
-  // 停 500 ms（预加载刚要开始）就拖
+  // After a pause of 500 ms, when prefetch is about to start.
   cases.add(await _dragAfter('idle500ms', () async {}, idleMs: 500));
   return {'cases': cases, 'dragCoarse': ViewportRenderNotifier.dragCoarserTiles};
 });
 
-// ── 蒙版提示的截屏（7d 的新旧对比图，`"s7Only": "maskshot"`）──
+// ---- Screenshot of the mask hint, to compare versions (`"s7Only": "maskshot"`) ----
 
-/// 画笔工具指着第一个带画笔的局部调整、蒙版提示开着，等画面和蒙版提示都安静下来，把预览区截一张屏存成
-/// `S8_WORK/maskshot_<name>.png`（两边用同一份脚本：基线上蒙版提示是 overlay 画的，新的是视口画的）
+/// Selects the first local adjustment with a brush with the mask hint on, waits until picture and
+/// hint are idle, and saves a screenshot of the preview as `S8_WORK/maskshot_<name>.png`.
 Future<Map<String, Object?>> s7MaskShot(String name) => scenario('s7_maskshot_$name', () async {
   final arm = await _armTool(S7Tool.local);
   if (arm == null) return {'error': 'no brush local'};
@@ -3072,7 +3323,8 @@ Future<Map<String, Object?>> s7MaskShot(String name) => scenario('s7_maskshot_$n
   c.read(maskOverlayVisibleProvider.notifier).set(true);
   await waitFor(() => _maskParts(_overlayPaint(retouch: false)) != null, timeoutMs: 20000);
   await waitFor(_hiResReady, timeoutMs: 60000);
-  // 整图的蒙版提示被 tile 盖住时推迟 500 ms 才画；再等它和别的收尾
+  // The mask hint of the base is drawn 500 ms late when tiles cover it; wait for that and other
+  // final work.
   await sleep(2500);
   final rect = _viewerGlobalRect();
   final shot = rect == null ? null : await _grab(rect);
@@ -3088,15 +3340,19 @@ Future<Map<String, Object?>> s7MaskShot(String name) => scenario('s7_maskshot_$n
   return {'shot': file, 'w': shot?.w, 'h': shot?.h, 'maskParts': _maskParts(arm.paint)?.length};
 });
 
-// ── 5：拖渐变手柄 ──
+// ---- Dragging a gradient handle ----
 
-/// 加一个横向的线性渐变（曝光 +1），拖着它的中段横向平移 1.5 s。每帧记：手柄画在哪里（painter 手里的文档）、
-/// 蒙版提示的图是哪一张；拖完把每张蒙版图中间那一行读回来，找 50% 的位置。指针匀速，所以位置差 ÷ 速度 = 落后的时间
+/// Adds a horizontal linear gradient (exposure +1) and drags its middle sideways for 1.5 s.
+///
+/// Records for each frame where the handle is drawn (document of the painter) and which image the
+/// mask hint shows. Afterwards it reads back the middle row of each mask image and finds the 50%
+/// position. The pointer moves at constant speed, so distance ÷ speed = time the hint lags behind.
 Future<Map<String, Object?>> s7Gradient(String name) => scenario('s7_gradient_drag_$name', () async {
   final docs = c.read(documentProvider.notifier);
   final toolBefore = c.read(developToolProvider);
   final vr = _viewerGlobalRect()!;
-  // 先借一个已有的局部调整把 overlay 显示出来，拿到显示坐标
+  // Select an existing local adjustment first, so that the overlay shows and gives the display
+  // coordinates.
   final any = _brushLocal(0);
   if (any == null) return {'error': 'no local'};
   c.read(developToolProvider.notifier).set(DevelopTool.local);
@@ -3109,7 +3365,8 @@ Future<Map<String, Object?>> s7Gradient(String name) => scenario('s7_gradient_dr
   }
   final area = _globalRectOf(paint).intersect(vr).deflate(40);
   final y = area.center.dy;
-  // 两个端点离中点要比手柄的命中半径（overlay 本地坐标 14 px，不随缩放变）远，不然按在中点上命中的是端点
+  // Both ends must be farther from the middle than the hit radius of a handle (14 px in local
+  // overlay coordinates, independent of zoom), or pressing the middle hits an end.
   final zoomNow = _globalRectOf(paint).width / paint.size.width;
   final half = math.max(area.width * 0.10, 22 * zoomNow);
   final mid0 = area.left + area.width * 0.36;
@@ -3135,7 +3392,7 @@ Future<Map<String, Object?>> s7Gradient(String name) => scenario('s7_gradient_dr
   paint = _overlayPaint(retouch: false)!;
   final box = paint;
   final w = box.size.width;
-  // 输出归一化的 x：显示坐标 ÷ 显示宽度
+  // Normalized output x: display coordinate ÷ display width.
   double uOf(Offset global) => box.globalToLocal(global).dx / w;
   final rowV = box.globalToLocal(g0).dy / box.size.height;
 
@@ -3145,9 +3402,10 @@ Future<Map<String, Object?>> s7Gradient(String name) => scenario('s7_gradient_dr
   Offset pos(int i) => Offset(from.dx + travel * i / (n - 1), y);
   final u0 = uOf(pos(0)), u1 = uOf(pos(n - 1));
 
-  // 每帧：时刻、手柄中点的 u、蒙版图的序号
+  // Per frame: time, u of the middle of the handle, and index of the mask image.
   final frameLog = <(int, double?, int)>[];
-  // 7d 开头的 c：蒙版图换了的时刻（帧回调）、它的尺寸（整图的蒙版提示：认它的 pass）；tile 换了的时刻
+  // Time of each change of the mask image (frame callback) and its size, which identifies the pass
+  // of the base mask hint; times of tile changes.
   (int, int)? maskSize;
   final maskTimes = <int>[], tileTimes = <int>[];
   final strips = <ui.Image>[];
@@ -3170,8 +3428,9 @@ Future<Map<String, Object?>> s7Gradient(String name) => scenario('s7_gradient_dr
       final whole = parts.length == 1 && parts.single.$2 == _unitRect;
       if (whole) maskSize ??= (parts.single.$1.width, parts.single.$1.height);
       maskTimes.add(t);
-      // 中间那一行留着（整图一张时缩成 512×1，与 7d 之前相同；有 tile 时 2048×1：1:1 时一个 tile 只占输出宽度的一小段），
-      // 拖完再读回。粗的先画、细的盖在上面，与画面上一样
+      // Keep the middle row and read it back after the drag: 512×1 for a single base image, 2048×1
+      // with tiles, as a tile at 1:1 covers only a short part of the output width. Coarse images
+      // are drawn first and fine ones on top, as on screen.
       final sw = whole ? 512.0 : 2048.0;
       final rec = ui.PictureRecorder();
       final canvas = Canvas(rec);
@@ -3182,8 +3441,9 @@ Future<Map<String, Object?>> s7Gradient(String name) => scenario('s7_gradient_dr
           img,
           Rect.fromLTWH(0, row, img.width.toDouble(), 1),
           Rect.fromLTWH(r.left * sw, 0, r.width * sw, 1),
-          // 换掉下面的（与画面一样每个像素只由一张图定）：混合的话 tile 透明度不到 1 的地方会透出下面那张（被盖住的
-          // 整图没有跟着更新），50% 的位置一直在拖动之前那里
+          // Replace what is below, because on screen each pixel comes from one image only. Blending
+          // would let the covered base, which is not updated, show through where the opacity of a
+          // tile is below 1.
           Paint()
             ..filterQuality = FilterQuality.low
             ..blendMode = BlendMode.src,
@@ -3201,8 +3461,9 @@ Future<Map<String, Object?>> s7Gradient(String name) => scenario('s7_gradient_dr
     tileTimes.add(_now());
   });
   final gPrev = _gen;
-  // `"s7DragShot": true`（7d 第二个会话）：拖到一半截一张预览区的屏、松手之后再截一张（拖动中蒙版提示是整图、松手后变清晰的
-  // 对比图）。拖动中的那一张在帧回调里排上（不等它），文件名 maskshot_drag_<缩放>_mid / _after
+  // `"s7DragShot": true`: takes a screenshot of the preview in the middle of the drag and one after
+  // up, to compare the base mask hint with the sharp one. The first is queued in the frame callback
+  // without waiting. Files: maskshot_drag_<zoom>_mid / _after.
   final dragShot = _cfg['s7DragShot'] == true;
   Future<({Uint8List px, int w, int h})?>? midShot;
   final shotRect = _viewerGlobalRect();
@@ -3231,7 +3492,7 @@ Future<Map<String, Object?>> s7Gradient(String name) => scenario('s7_gradient_dr
     save(await _grab(shotRect), 'after');
   }
 
-  // 每张蒙版图的 50% 位置
+  // 50% position of each mask image.
   final uMask = <double?>[];
   for (final s in strips) {
     final bd = await s.toByteData(format: ui.ImageByteFormat.rawRgba);
@@ -3254,7 +3515,7 @@ Future<Map<String, Object?>> s7Gradient(String name) => scenario('s7_gradient_dr
     uMask.add(cross);
   }
 
-  // 指针匀速：位置 u 是在什么时刻经过的
+  // Time when the pointer passes position u, at constant speed.
   final tStart = synth.at[1], tEnd = synth.at.last;
   double timeAt(double u) => tStart + (u - u0) / (u1 - u0) * (tEnd - tStart);
   final handleLag = <double>[], maskLag = <double>[], behind = <double>[];
@@ -3271,10 +3532,11 @@ Future<Map<String, Object?>> s7Gradient(String name) => scenario('s7_gradient_dr
     if (hl != null && ml != null) behind.add(ml - hl);
   }
   final fs = frameStats(synth.down, synth.up);
-  // 7d 第二个会话：拖动中每一批（蒙版 tile、效果 tile 各一段）和整图的蒙版提示的时间线
+  // Timeline of each batch during the drag (mask tiles and effect tiles separately) and of the base
+  // mask hint.
   final vp = _vpBatches(synth.down, synth.up + 300000);
   final probe = _cfg['s7MaskProbe'] == true ? await _wholeMaskProbe(id, comp) : null;
-  // 复原：删掉这个局部调整
+  // Restore the document by deleting this local adjustment.
   docs.apply((d) => d.removeLocal(id));
   _disarmTool(toolBefore);
   c.read(maskOverlayVisibleProvider.notifier).set(maskBefore);
@@ -3294,22 +3556,28 @@ Future<Map<String, Object?>> s7Gradient(String name) => scenario('s7_gradient_dr
   };
 });
 
-// ── 5b：拖范围的滑块 ──
+// ---- Dragging a range slider ----
 
-/// 加一个只有范围组件的局部调整（曝光 +1），蒙版提示开着，把它的一个数匀速拖 2 s（和面板一样取到 0.01）。[kind]：`lum` =
-/// 明亮度范围的上端（0.30 → 0.90），`color1` / `color4` = 颜色范围的「范围」（0.20 → 0.80），颜色是在看得见的那一块里
-/// 取的 1 个 / 4 个。
+/// Adds a local adjustment with only a range component (exposure +1) and drags one of its values at
+/// constant speed for 2 s with the mask hint on, in steps of 0.01 like the panel.
 ///
-/// 蒙版提示画到哪个数了是从图上认的：拖完之后（还算在拖）把这个数停在 13 个位置，各等蒙版提示不再变，记看得见的那一块
-/// 蒙版的平均值；拖动中每一帧画面上蒙版的平均值对回去，就是它画的是哪个数，再查这个数是什么时刻写进文档的。平均值
-/// 几乎不随这个数变的那几段对不回去，不计（`samples` 是计进去的帧数）
+/// [kind] is `lum` for the upper end of a luminance range (0.30 → 0.90), or `color1` / `color4` for
+/// the range of a color range (0.20 → 0.80) with 1 / 4 colors sampled in the visible area.
+///
+/// The image tells which value the mask hint shows. After the drag, still marked as dragging, the
+/// value stops at 13 positions, each waits until the hint no longer changes, and the mean of the
+/// visible mask is recorded. The mean of every frame during the drag maps back to a value, and from
+/// there to the time when that value was written to the document. Ranges where the mean hardly
+/// depends on the value cannot be mapped and do not count (`samples` is the number of counted
+/// frames).
 Future<Map<String, Object?>> s7Range(String name, String kind) => scenario('s7_range_drag_${kind}_$name', () async {
   const seconds = 2.0, steps = 12;
   final v0 = kind == 'lum' ? 0.30 : 0.20, v1 = v0 + 0.60;
   final docs = c.read(documentProvider.notifier);
   final toolBefore = c.read(developToolProvider);
   final vr = _viewerGlobalRect()!;
-  // 先借一个已有的局部调整把 overlay 显示出来，拿到显示坐标
+  // Select an existing local adjustment first, so that the overlay shows and gives the display
+  // coordinates.
   final any = _brushLocal(0);
   if (any == null) return {'error': 'no local'};
   c.read(developToolProvider.notifier).set(DevelopTool.local);
@@ -3321,7 +3589,7 @@ Future<Map<String, Object?>> s7Range(String name, String kind) => scenario('s7_r
     _disarmTool(toolBefore);
     return {'error': 'overlay not found'};
   }
-  // 看得见的那一块，归一化的输出坐标
+  // Visible area in normalized output coordinates.
   Rect visibleOf(RenderCustomPaint box) {
     final g = _globalRectOf(box).intersect(vr);
     Offset n(Offset p) {
@@ -3393,8 +3661,8 @@ Future<Map<String, Object?>> s7Range(String name, String kind) => scenario('s7_r
     labelKeys: const ['local'],
   );
 
-  /// 画面上这几张蒙版图在看得见的那一块里的样子，缩成 128 × 128（拖完再读回来求平均）。粗的先画、细的盖在上面，
-  /// 与画面上一样
+  /// The visible area of these mask images, reduced to 128 × 128 and read back after the drag for
+  /// the mean. Coarse images are drawn first and fine ones on top, as on screen.
   ui.Image shot(List<(ui.Image, Rect)> parts) {
     const n = 128.0;
     final rec = ui.PictureRecorder();
@@ -3428,7 +3696,7 @@ Future<Map<String, Object?>> s7Range(String name, String kind) => scenario('s7_r
     return sum / (bd.lengthInBytes ~/ 4) / 255;
   }
 
-  // 每帧：时刻、蒙版图的序号
+  // Per frame: time and index of the mask image.
   final frameLog = <(int, int)>[];
   (int, int)? maskSize;
   final maskTimes = <int>[], tileTimes = <int>[];
@@ -3454,7 +3722,7 @@ Future<Map<String, Object?>> s7Range(String name, String kind) => scenario('s7_r
     tileTimes.add(_now());
   });
   final gPrev = _gen;
-  // 这个数是什么时刻写进文档的
+  // Time when each value was written to the document.
   final setAt = <(int, double)>[(_now(), v0)];
   c.read(isUserDraggingSliderProvider.notifier).set(true);
   final tDrag = _now();
@@ -3475,7 +3743,8 @@ Future<Map<String, Object?>> s7Range(String name, String kind) => scenario('s7_r
   closeTiles();
   final dragShots = shots.length;
 
-  // 对照表：还算在拖（画法和拖动中一样），每个位置等蒙版提示换过、又 500 ms 不再变
+  // Lookup table, still marked as dragging so that drawing is the same: at each position wait until
+  // the mask hint has changed and then stayed for 500 ms.
   Future<void> maskSettled() async {
     final before = lastViz;
     var seen = before;
@@ -3514,7 +3783,7 @@ Future<Map<String, Object?>> s7Range(String name, String kind) => scenario('s7_r
     final m = s == null ? null : await meanOf(s);
     if (m != null) calib.add((v, m));
   }
-  // 平均值 → 这个数：只认对照表里单调、相邻两格差得够多的那几段
+  // Mean → value, only in monotonic parts of the table with enough difference between neighbors.
   double? valueOf(double m) {
     for (var k = 1; k < calib.length; k++) {
       final (va, ma) = calib[k - 1];
@@ -3526,7 +3795,7 @@ Future<Map<String, Object?>> s7Range(String name, String kind) => scenario('s7_r
     return null;
   }
 
-  // 这个数是什么时刻写进文档的（两次写之间按直线）
+  // Time when a value was written to the document, linear between two writes.
   double? timeOf(double v) {
     for (var k = 1; k < setAt.length; k++) {
       final (ta, va) = setAt[k - 1];
@@ -3548,7 +3817,7 @@ Future<Map<String, Object?>> s7Range(String name, String kind) => scenario('s7_r
   }
   final fs = frameStats(tDrag, tEnd);
   final vp = _vpBatches(tDrag, tEnd + 300000);
-  // 复原：删掉这个局部调整
+  // Restore the document by deleting this local adjustment.
   docs.apply((d) => d.removeLocal(id));
   _disarmTool(toolBefore);
   c.read(maskOverlayVisibleProvider.notifier).set(maskBefore);
@@ -3567,9 +3836,10 @@ Future<Map<String, Object?>> s7Range(String name, String kind) => scenario('s7_r
   };
 });
 
-// ── 5c：改画过的一笔 ──
+// ---- Changing a painted stroke ----
 
-/// 改哪一个画笔组件里的笔画：第一个有画笔的局部调整；还没有笔画时先画一笔横在照片中间的
+/// Brush component whose strokes are changed: that of the first local adjustment with a brush.
+/// Without any stroke, it first paints one across the middle of the photo.
 Future<({NodeId local, BrushComponent brush})?> _restrokeTarget() async {
   final local = _brushLocal(0);
   if (local == null) return null;
@@ -3593,13 +3863,13 @@ Future<({NodeId local, BrushComponent brush})?> _restrokeTarget() async {
   return (local: local, brush: brush());
 }
 
-/// 预览区到现在往覆盖率上画过多少笔
+/// Number of strokes the preview has drawn on the coverage so far.
 int _strokesDrawn() {
   final ex = c.read(viewportRenderProvider.notifier).debugExecutor; // ignore: invalid_use_of_visible_for_testing_member
   return ex?.debugStrokesDrawn ?? 0; // ignore: invalid_use_of_visible_for_testing_member
 }
 
-/// [s] 的各个点在输出里的位置（归一化到 0..1）
+/// Positions of the points of [s] in the output, normalized to 0..1.
 List<Offset> _strokeOnOutput(Stroke s) {
   final chain = c.read(documentProvider).doc!.chain, out = chain.sizeOf(GeoSpace.output);
   return [
@@ -3608,7 +3878,8 @@ List<Offset> _strokeOnOutput(Stroke s) {
   ];
 }
 
-/// 1:1 时把画面移到 [brush] 的笔画最集中的地方；返回看得见的那一块（归一化的输出坐标）
+/// At 1:1, moves the picture to where the strokes of [brush] are densest. Returns the visible area
+/// in normalized output coordinates.
 Future<Rect> _restrokeView(BrushComponent brush) async {
   final (tc, vp) = _viewer()!;
   final box = c.read(hiResDisplaySizeProvider)!, s = _oneToOne();
@@ -3632,10 +3903,14 @@ Future<Rect> _restrokeView(BrushComponent brush) async {
   );
 }
 
-/// 蒙版提示开着，停 3 s，再拖 2 s，每帧写一次。[what]：`amount` = 「数量」（对照），`tolerance` = 自动蒙版的容差（组件要
-/// 带着它的参数），`last` / `middle` = [visible] 里最后一笔 / 中间一笔的大小（选中着它，100 → 200 → 50 → 100 %，对数匀速，
-/// 取到 1 %）。松手停在一个拖动中没有过的数，量完撤销。
-/// 每一遍的数差千分之一：不按内容命中上一遍的缓存。`"s7RestrokeSelect": false`：不选中那一笔，画面上没有它的轮廓
+/// Pauses for 3 s with the mask hint on, then drags a value for 2 s with one write per frame.
+///
+/// [what] is `amount` for comparison, `tolerance` for that of Auto Mask (the component must have
+/// its parameters), or `last` / `middle` for the size of the last / middle stroke in [visible],
+/// which is selected and goes 100 → 200 → 50 → 100 %, evenly in the logarithm and in steps of 1 %.
+/// It ends at a value not used during the drag and is undone afterwards. Repetitions differ by a
+/// thousandth, so that they do not hit the cache by content. `"s7RestrokeSelect": false` leaves the
+/// stroke unselected, without its outline in the picture.
 Future<Map<String, Object?>> s7Restroke(
   String zoom,
   String what,
@@ -3663,7 +3938,7 @@ Future<Map<String, Object?>> s7Restroke(
   await sleep(3000);
   if (!fit) await waitFor(_hiResReady, timeoutMs: 60000);
 
-  /// 正在改的那个数
+  /// The value being changed.
   double valueIn(EditDocument d) {
     final l = d.localById(local)!, comp = l.componentById(brush.id)! as BrushComponent;
     if (tolerance) return comp.refine!.tolerance;
@@ -3685,7 +3960,7 @@ Future<Map<String, Object?>> s7Restroke(
           c.read,
         ).editStroke(local, brush.id, stroke.id, (s) => s.copyWith(radius: stroke.radius * v * off));
 
-  /// 拖到 [t]（0..1）时的数
+  /// Value at drag position [t] (0..1).
   double at(double t) {
     final x = t < 0.25 ? 4 * t : (t < 0.75 ? 2 - 4 * t : 4 * t - 4);
     return amount ? 0.6 + 0.4 * x : (100 * math.pow(2, x)).round() / 100;
@@ -3731,7 +4006,7 @@ Future<Map<String, Object?>> s7Restroke(
   final shown = await _whenShown((d) => valueIn(d) == end, timeoutMs: 30000);
   if (!fit) await waitFor(_hiResReady, timeoutMs: 30000);
   final sharpMs = shown == 0 ? null : _msFrom(tUp, _now());
-  await sleep(1300); // FrameTiming 批量送达
+  await sleep(1300); // FrameTimings arrive in batches.
   final fs = frameStats(tDrag, tUp);
 
   docs.undo();
@@ -3757,7 +4032,8 @@ Future<Map<String, Object?>> s7Restroke(
   };
 });
 
-/// [s7Restroke] 的三样 × [reps] 遍，次序每一遍轮换；先 1:1，再适应窗口
+/// Runs the three kinds of [s7Restroke] [reps] times in rotating order, first at 1:1 and then in
+/// fit view.
 Future<void> _restrokeGroup(int reps, Future<void> Function(Future<Map<String, Object?>> Function() s) run) async {
   final target = await _restrokeTarget();
   if (target == null) return run(() async => {'scenario': 's7_restroke', 'error': 'no brush'});
@@ -3784,11 +4060,12 @@ Future<void> _restrokeGroup(int reps, Future<void> Function(Future<Map<String, O
   }
 }
 
-// ── 5d：自动蒙版 ──
+// ---- Auto Mask ----
 
 EdgeRefine _gateRefine(double tolerance) => EdgeRefine(tolerance: tolerance, edgeStrength: 0.5);
 
-/// 每个画笔组件带上 / 去掉自动蒙版的参数（容差 0.15），等画面换上
+/// Adds the Auto Mask parameters (tolerance 0.15) to every brush component, or removes them, and
+/// waits for the picture.
 Future<void> _setGate(bool on) async {
   c.read(documentProvider.notifier).apply((d) {
     var next = d;
@@ -3807,9 +4084,12 @@ Future<void> _setGate(bool on) async {
   await sleep(1500);
 }
 
-/// 自动蒙版关着、开着各一遍（`_nogate` / `_gate`），1:1 和适应窗口：选中之后马上落的第一笔（另有带降噪的一遍）、备好的笔、
-/// 连画 10 笔、拖「数量」和（开着时）容差、来回涂 500 和 2000 点。每一行另记这一项里读回过几次参照色取的那一层、取过几个
-/// 点的参照色
+/// Runs with Auto Mask off and on (`_nogate` / `_gate`), at 1:1 and in fit view: the first stroke
+/// right after selecting (also with denoise), ready strokes, 10 quick strokes, dragging Amount and,
+/// when on, tolerance, and scribbles of 500 and 2000 points.
+///
+/// Every row also records how often the level for reference colors was read back, and for how many
+/// points a reference color was taken.
 Future<void> _gateGroup(
   Future<void> Function() recenter,
   Future<void> Function(Future<Map<String, Object?>> Function() s) run,
@@ -3861,9 +4141,9 @@ Future<void> _gateGroup(
   }
 }
 
-// ── 4：松手前最后一帧示意 对 提交后的最终画面（截屏比较） ──
+// ---- Last hint before up against the final picture after the commit (screenshots) ----
 
-/// 预览区的截屏（物理像素，RGBA）
+/// Screenshot of the preview (physical pixels, RGBA).
 const _unitRect = Rect.fromLTWH(0, 0, 1, 1);
 
 bool _sameImages(List<ui.Image> a, List<ui.Image>? b) {
@@ -3874,10 +4154,12 @@ bool _sameImages(List<ui.Image> a, List<ui.Image>? b) {
   return true;
 }
 
-/// 蒙版提示现在显示的那几张图和各自在输出空间里盖住的范围（归一化到 0..1；粗的在前、细的在后，整图那一张最前）。
-/// 7d 起蒙版提示由视口出，在视口的状态里（整图 `maskBase`，涂抹中 `liveMask`；tile `maskTiles`，涂抹中这一笔改到的
-/// `liveMaskTiles`）；7d 之前是局部调整 overlay 的 painter 手里的那一张（`maskViz`）。两边用同一份脚本：动态地读（两边
-/// 都能编译），读不到新的结构时走原来的读法。没有显示蒙版提示时为 null
+/// Images of the current mask hint and the part of output space each covers (normalized to 0..1),
+/// coarse before fine with the base first, or null when no hint shows.
+///
+/// The hint is in the viewport state (base `maskBase`, `liveMask` while painting; tiles
+/// `maskTiles`, `liveMaskTiles` for those changed by the stroke). In older versions it is the
+/// `maskViz` image of the overlay painter. Dynamic reads let one script compile for both.
 List<(ui.Image, Rect)>? _maskParts(RenderCustomPaint? paint) {
   final dynamic st = c.read(viewportRenderProvider);
   try {
@@ -3908,7 +4190,7 @@ List<(ui.Image, Rect)>? _maskParts(RenderCustomPaint? paint) {
   }
 }
 
-/// 画面上有蒙版提示的 tile（7d 起；之前没有这一项：false）
+/// Whether tiles of the mask hint are on screen; false for versions without them.
 bool _maskTilesShown(ViewportRenderState s) {
   if (_noMaskApi) return false;
   try {
@@ -3920,7 +4202,7 @@ bool _maskTilesShown(ViewportRenderState s) {
   }
 }
 
-/// 蒙版提示现在只按整图显示（7d 第二个会话起；之前没有这一项：false）
+/// Whether the mask hint currently shows only its base; false for versions without this.
 bool _maskWholeOf(ViewportRenderNotifier vpn) {
   if (_noMaskApi) return false;
   try {
@@ -3932,7 +4214,7 @@ bool _maskWholeOf(ViewportRenderNotifier vpn) {
   }
 }
 
-/// 涂抹中蒙版提示的 tile 都放掉了（7d 之前没有这一项：算放掉了）
+/// Whether the live tiles of the mask hint are all released; true for versions without them.
 bool _noLiveMaskTiles(ViewportRenderState s) {
   final dynamic d = s;
   try {
@@ -3942,8 +4224,9 @@ bool _noLiveMaskTiles(ViewportRenderState s) {
   }
 }
 
-/// 7d 开头的 c：拖手柄期间（落下 → 抬起后 300 ms）tile 换了的时刻、蒙版提示换了的时刻（相对落下，ms），相邻两次 tile 更新
-/// 之间隔多久（拖动中一批接一批：约等于每一批用了多久），以及尺寸等于整图蒙版提示的 pass 提交的时刻（它的渲染排在哪里）
+/// Times of tile changes and mask hint changes from down to 300 ms after up when dragging a handle
+/// (ms relative to down), the time between tile updates, which is about the time of each batch, and
+/// when passes of the size of the base mask hint were submitted.
 Map<String, Object?> _dragTimeline(int down, int up, (int, int)? maskSize, List<int> maskTimes, List<int> tileTimes) {
   final end = up + 300000;
   double rel(int t) => _r((t - down) / 1000);
@@ -3971,10 +4254,14 @@ Map<String, Object?> _dragTimeline(int down, int up, (int, int)? maskSize, List<
   };
 }
 
-/// 视口的时间线（`debugSelEvents`）里 [from]..[to]（Timeline 微秒）的每一批可见的 tile 和每一次整图的蒙版提示。事件是
-/// 7d 第二个会话加的：`vb` 一批开始、`vbm` 这一批的蒙版提示 tile 画完、`vbe` 效果的 tile 画完、`vbx` 这一批结束；`mb0` /
-/// `mb1` 整图的蒙版提示开始画 / 换上。每一批一行：开始（相对 [from]，ms）、开始到第一个 pass、蒙版那一段（ms、画了几个 /
-/// 缓存里有几个 tile、pass 数）、效果那一段（同样）、收尾。基线的产品代码没有这些事件：全是空的
+/// Batches of visible tiles and renders of the base mask hint in [from]..[to] (Timeline
+/// microseconds) of the viewport timeline (`debugSelEvents`).
+///
+/// Events: `vb` a batch starts, `vbm` its mask tiles are done, `vbe` its effect tiles are done,
+/// `vbx` it ends; `mb0` / `mb1` the base mask hint starts / is swapped in. Each batch has a line
+/// with its start (ms relative to [from]), the time to its first pass, the mask part (ms, tiles
+/// drawn / cached, passes), the effect part (likewise) and the rest. Empty for versions without
+/// these events.
 Map<String, Object?> _vpBatches(int from, int to) {
   final vpn = c.read(viewportRenderProvider.notifier);
   final off = _now() - monotonicNow().inMicroseconds;
@@ -4050,9 +4337,13 @@ Map<String, Object?> _vpBatches(int from, int to) {
   };
 }
 
-/// 整图的蒙版提示（`maskView`，长边 ≤ 1024 px 的那一层）把渐变平移 [k] 步、每步画一张要几个 pass、多久（读回 1×1 为止），
-/// 和可见的蒙版提示 tile 的内容键（`DocRenderExecutor.tileKeys`，不渲染）算一次在界面线程上要多久。用的是视口的缓存、
-/// 单独的执行器；在空闲时量（拖动之后），`"s7MaskProbe": true` 才量
+/// Measures the base mask hint (`maskView`, a layer with a long edge of at most 1024 px): moves the
+/// gradient by [k] steps, draws each, and records passes and time until a 1×1 readback. Also
+/// measures the UI thread time to compute the content keys of the visible mask tiles once
+/// (`DocRenderExecutor.tileKeys`, without rendering).
+///
+/// Uses the cache of the viewport with a separate executor, while idle after the drag, and only
+/// with `"s7MaskProbe": true`.
 Future<Map<String, Object?>> _wholeMaskProbe(NodeId id, NodeId comp, {int k = 8}) async {
   final shaders = c.read(shaderRegistryProvider).value;
   final src = c.read(previewSourceProvider);
@@ -4130,7 +4421,8 @@ Future<({Uint8List px, int w, int h})?> _grab(Rect global) async {
   return bd == null ? null : (px: bd.buffer.asUint8List(), w: w, h: h);
 }
 
-/// 两张同样大小的截屏之间变了的像素（任一通道差超过 [thr]），去掉 [skip] 这些圆（光标圈、取样点的标记）
+/// Pixels that differ between two screenshots of the same size by more than [thr] in any channel,
+/// without the circles in [skip] (cursor ring, source marker).
 Uint8List _changed(Uint8List a, Uint8List b, int w, int h, List<(Offset, double)> skip, {int thr = 10}) {
   final m = Uint8List(w * h);
   for (var y = 0; y < h; y++) {
@@ -4155,7 +4447,7 @@ Uint8List _changed(Uint8List a, Uint8List b, int w, int h, List<(Offset, double)
   return m;
 }
 
-/// 到 [m] 里最近的置位像素的距离（两遍 3-4 chamfer，÷ 3 得像素）
+/// Distance to the closest set pixel of [m], as a two-pass 3-4 chamfer divided by 3 to give pixels.
 Float32List _distanceTo(Uint8List m, int w, int h) {
   const inf = 1 << 28;
   final d = Int32List(w * h);
@@ -4195,7 +4487,8 @@ Float32List _distanceTo(Uint8List m, int w, int h) {
   return out;
 }
 
-/// 示意的范围 [mh] 与最终的范围 [mf]、两张截屏 [hint] / [fin] 的差
+/// Compares the area of the hint [mh] with the final area [mf], and the screenshots [hint] and
+/// [fin].
 Map<String, Object?> _compare(Uint8List mh, Uint8List mf, Uint8List hint, Uint8List fin, int w, int h, double dpr) {
   var ah = 0, af = 0, inter = 0;
   var sxh = 0.0, syh = 0.0, sxf = 0.0, syf = 0.0;
@@ -4228,7 +4521,8 @@ Map<String, Object?> _compare(Uint8List mh, Uint8List mf, Uint8List hint, Uint8L
   }
   if (ah == 0 || af == 0) return {'hintPx': ah, 'finalPx': af, 'error': 'empty footprint'};
   final union = ah + af - inter;
-  // 一边的范围里的像素到另一边的范围有多远（范围内部为 0，所以只有伸出去的部分算数）
+  // Distance from pixels of one area to the other area. It is 0 inside, so only the parts that
+  // stick out count.
   final dToF = _distanceTo(mf, w, h), dToH = _distanceTo(mh, w, h);
   final outH = <double>[], outF = <double>[];
   for (var i = 0; i < w * h; i++) {
@@ -4239,11 +4533,13 @@ Map<String, Object?> _compare(Uint8List mh, Uint8List mf, Uint8List hint, Uint8L
   final cx = sxh / ah - sxf / af, cy = syh / ah - syf / af;
   return {
     'hintPx': ah, 'finalPx': af, 'iou': _r(inter / union),
-    // 位置：范围的质心差、一边伸出另一边最远多少（物理像素；÷ dpr 是逻辑像素）
+    // Position: distance between the centroids, and how far one area sticks out of the other
+    // (physical pixels; ÷ dpr gives logical pixels).
     'centroidShiftPx': _r(math.sqrt(cx * cx + cy * cy)),
     'hintBeyondFinal_max': _r(mx(outH)), 'hintBeyondFinal_p95': _r(_pct(outH, .95)),
     'finalBeyondHint_max': _r(mx(outF)), 'finalBeyondHint_p95': _r(_pct(outF, .95)),
-    // 颜色：两个范围的并集里，示意与最终每个像素（三个通道里最大的）差多少级
+    // Color: difference per pixel between hint and final in levels (largest of the three channels),
+    // in the union of both areas.
     'maxDiff': maxDiff, 'meanDiff': _r(sumDiff / union), 'over16Share': _r(big / union),
     'dpr': dpr,
   };
@@ -4260,7 +4556,8 @@ DocumentGeometry _diffGeometry(String g) => switch (g) {
   _ => DocumentGeometry.identity,
 };
 
-/// 一种几何、一支工具、一个缩放：画一笔（按住不放）→ 截示意；松手、等最终画面 → 截最终；与落笔前的截屏比
+/// One geometry, tool and zoom: paint a stroke and hold it → screenshot of the hint; lift, wait for
+/// the final picture → final screenshot; compare with the screenshot before down.
 Future<Map<String, Object?>> _diffCase(String geom, S7Tool tool, bool oneToOne, EditDocument clean) async {
   final docs = c.read(documentProvider.notifier);
   docs.applyLoaded(clean.copyWith(geometry: _diffGeometry(geom)));
@@ -4271,7 +4568,8 @@ Future<Map<String, Object?>> _diffCase(String geom, S7Tool tool, bool oneToOne, 
   if (oneToOne) {
     final s = _oneToOne();
     final box = c.read(hiResDisplaySizeProvider)!;
-    // 靠近左上角（镜头、透视的局部比例与中心差得最多的地方）
+    // Near the top left corner, where the local scale of lens and perspective differs most from the
+    // center.
     final pan = Offset(math.max(0.0, (box.width * s - vp.width) / 2) * 0.8, math.max(0.0, (box.height * s - vp.height) / 2) * 0.8);
     tc.value = _zoomAbout(vp, s, pan: pan);
     await waitFor(_hiResReady, timeoutMs: 30000);
@@ -4315,17 +4613,18 @@ Future<Map<String, Object?>> _diffCase(String geom, S7Tool tool, bool oneToOne, 
     _ => 20.0,
   };
   final synth = await _synthStroke(pos, n, pointer: 11, beforeUp: () async {
-    // 手指按着不动：等示意把最后几个点画进去
+    // Hold still, so that the hint gets the last points.
     await sleep(350);
     await frames(2);
     sHint = await _grab(clip);
   });
   await _whenShown(has, timeoutMs: 30000);
-  // 示意清掉（修饰：等的那一笔换成了结果；局部画笔：包含这一笔的蒙版出来了）
+  // The hint is cleared: a retouch stroke is replaced by its result, a local brush by a mask that
+  // contains the stroke.
   await waitFor(() {
     final p = paint.painter;
-    // 涂抹中的画面都换成了正常渲染的（实时的 tile、松手后留着的基层和蒙版提示都放掉了）：局部画笔和修饰工具
-    // （阶段 7c 起修饰笔画也走预览区的实时会话，overlay 不再自己画示意）
+    // Normal rendering has replaced the live picture: live tiles, and the base and mask hint kept
+    // after up, are released. Applies to local brush and retouch tools.
     if (p is LocalMaskOverlayPainter || p is RetouchOverlayPainter) {
       final s = c.read(viewportRenderProvider);
       return s.liveTiles.isEmpty && s.liveBase == null && s.liveMask == null && _noLiveMaskTiles(s);
@@ -4342,12 +4641,13 @@ Future<Map<String, Object?>> _diffCase(String geom, S7Tool tool, bool oneToOne, 
     return {'geom': geom, 'tool': tool.name, 'zoom': oneToOne ? '1:1' : 'fit', 'error': 'grab failed'};
   }
   final dpr = WidgetsBinding.instance.renderViews.first.flutterView.devicePixelRatio;
-  // 截屏里的坐标：全局逻辑像素 → 物理像素、减去截屏的左上角
+  // Coordinates in the screenshot: global logical pixels → physical pixels − top left corner of the
+  // screenshot.
   Offset inGrab(Offset g) => Offset(g.dx * dpr - (clip.left * dpr).floorToDouble(), g.dy * dpr - (clip.top * dpr).floorToDouble());
-  // 显示坐标里的半径 → 屏幕上的物理像素（overlay 在缩放之下）
+  // Radius in display coordinates → physical pixels on screen, as the overlay is below the zoom.
   final scale = _globalRectOf(paint).width / paint.size.width;
-  // 光标圈画在缩放之下：它的线宽（1.2 个显示单位）在屏幕上跟着缩放变粗（手机 1:1 时约 19 个物理像素），整圈都要排除。
-  // 原来只留了 6 px：圈的外沿露在外面，被算成「示意伸出最终 70 px」的一小块（S8-T14「阶段 7 之前的基线」第 4 项）
+  // The cursor ring is drawn below the zoom, so its line width (1.2 display units) grows with it.
+  // Exclude the whole ring, or its outer edge counts as a hint that sticks out of the final area.
   final rPx = (radius + 1.0) * scale * dpr + 6;
   final end = pos(n - 1);
   final skip = <(Offset, double)>[
@@ -4358,7 +4658,8 @@ Future<Map<String, Object?>> _diffCase(String geom, S7Tool tool, bool oneToOne, 
     ],
   ];
   final mh = _changed(hh.px, h0.px, h0.w, h0.h, skip), mf = _changed(hf.px, h0.px, h0.w, h0.h, skip);
-  // 只看这一笔附近（路径外扩 1.5 倍半径 + 14 px）：画面上别处也会变（直方图、别的局部调整的提示），不算在这一笔头上
+  // Look only near the stroke (path extended by 1.5 times the radius + 14 px), as other parts of
+  // the picture also change, such as the histogram and hints of other local adjustments.
   final band = Uint8List(h0.w * h0.h);
   final rb = radius * scale * dpr * 1.5 + 14;
   for (var i = 0; i < n; i++) {
@@ -4378,8 +4679,9 @@ Future<Map<String, Object?>> _diffCase(String geom, S7Tool tool, bool oneToOne, 
       mf[i] = 0;
     }
   }
-  // `"s7DiffDump": true`：把三张截屏和两张「变了的像素」（限定范围之后）存成原始字节，主机上出差异图
-  // （查「示意伸出最终」那一块是什么用的；文件名里是 缩放_几何_工具）
+  // `"s7DiffDump": true`: saves the three screenshots and both images of changed pixels (after
+  // limiting the area) as raw bytes, for difference images on the host. The file name is
+  // zoom_geometry_tool.
   if ((_cfg['s7DiffDump'] as bool?) ?? false) {
     final stem = p.join(_work, 'diff_${oneToOne ? 'one' : 'fit'}_${geom}_${tool.name}');
     File('${stem}_s0.rgba').writeAsBytesSync(h0.px);
@@ -4420,10 +4722,14 @@ Future<void> s7Diff(String label) async {
   await sleep(500);
 }
 
-// ── 入口 ──
+// ---- Entry ----
 
-/// 放大到 1:1 后小步平移、每到一处画几笔，重复 [places] 处（`"s7Only": "hold"`）：画笔工具指着的组件的已提交覆盖率
-/// 在缓存里留着多少（`TileCache.heldCoverageBytes`）。每到一处先等清晰、等会话备好（最多 [readyMs]），再画 [per] 笔
+/// Pans in small steps at 1:1 and paints a few strokes at each of [places] places (`"s7Only":
+/// "hold"`), to see how much committed coverage the cache holds for the component that the brush
+/// tool points at (`TileCache.heldCoverageBytes`).
+///
+/// At each place it waits until the view is sharp and the session is ready (at most [readyMs]),
+/// then paints [per] strokes.
 Future<Map<String, Object?>> s7StepPanHold({int places = 14, int per = 3, int readyMs = 8000}) =>
     scenario('s7_step_pan_hold_x$places', () async {
       final (tc, vp) = _viewer()!;
@@ -4433,7 +4739,8 @@ Future<Map<String, Object?>> s7StepPanHold({int places = 14, int per = 3, int re
       final paint = arm.paint, local = arm.local;
       final box = c.read(hiResDisplaySizeProvider)!;
       final mx = math.max(0.0, (box.width * s - vp.width) / 2);
-      // 一步五分之一个视口（相邻两处的范围大部分重叠），到头就停在最远处
+      // A step is a fifth of the viewport, so neighboring places overlap for the most part; stops
+      // at the farthest position.
       final step = math.min(vp.width * 0.2, mx <= 0 ? 0.0 : 2 * mx / (places - 1));
       final vpn = c.read(viewportRenderProvider.notifier);
       final cache = c.read(renderCacheProvider);
@@ -4471,33 +4778,40 @@ Future<Map<String, Object?>> s7StepPanHold({int places = 14, int per = 3, int re
       _disarmTool(arm.toolBefore);
       return {
         'places': places, 'strokesPerPlace': per, 'stepPx': _r(step),
-        // 每一处画完之后：留着的覆盖率、覆盖率一共、缓存一共（MB）
+        // After the strokes of each place: held coverage, total coverage and total cache (MB).
         'heldMbAt': held, 'coverageMbAt': coverage, 'cacheMbAt': total,
         'heldMb_max': held.isEmpty ? null : held.reduce(math.max),
         'heldMb_last': held.isEmpty ? null : held.last,
-        // 每一处落笔前会话备好了没有；那几笔一共出了几帧笔迹
+        // Whether the session was ready before the strokes of each place, and how many trace frames
+        // they had.
         'readyBeforeStrokes': readyAt, 'traceFrames': traces,
-        // 每到一处等「备好」等了多久（ms）；每一笔落笔时备好了没有、会话里检查点不全的目标数（一处 [per] 笔，
-        // 第 2 笔起不等备好：上一笔上屏之后 4 帧就落）
+        // Wait for a ready session at each place (ms), and for each stroke whether it was ready at
+        // down and how many targets had missing checkpoints. From the second stroke of a place on
+        // there is no wait; it starts 4 frames after the previous one is on screen.
         'readyWaitMsAt': readyWait, 'readyAtStrokes': readyAtStroke, 'unpinnedAtStrokes': unpinnedAtStroke,
       };
     });
 
 Future<void> runS7(String label) async {
   if (label == 'empty') return;
-  // `"s7TipMargin": 256`：实时会话在笔尖周围备已提交覆盖率的那一块外扩多少（规范层像素，默认 LiveSession.kTipMargin）
+  // `"s7TipMargin": 256`: margin of the block of committed coverage that the live session prepares
+  // around the tip, in canonical layer pixels (LiveSession.kTipMargin by default).
   final tip = _cfg['s7TipMargin'] as int?;
   if (tip != null) LiveSession.debugTipMargin = tip;
-  // `"s7KeptCheck": true`：Impeller 上也查实时会话留下来的图有没有栅格化失败（那里默认不查，
-  // `LiveSession.checkKeptOnImpeller`；量这项核对的代价：同一个包里开 / 关交替）
+  // `"s7KeptCheck": true`: also checks the images kept by the live session for rasterization
+  // failure on Impeller, where this is off by default (`LiveSession.checkKeptOnImpeller`), to
+  // measure the cost of the check.
   LiveSession.checkKeptOnImpeller = (_cfg['s7KeptCheck'] as bool?) ?? false;
-  // `"s7SkipKeptCheck": true`：哪个后端上都不查（Skia 上默认是查的）
+  // `"s7SkipKeptCheck": true`: skips this check on every backend; on Skia it is on by default.
   LiveSession.debugSkipKeptCheck = (_cfg['s7SkipKeptCheck'] as bool?) ?? false;
-  // `"s7SkipFrameInputs": true`：只是不留画补丁时的中间图（留下来的图和补丁照常查）
+  // `"s7SkipFrameInputs": true`: only drops the intermediate images of patches; kept images and
+  // patches are still checked.
   LiveSession.debugSkipFrameInputs = (_cfg['s7SkipFrameInputs'] as bool?) ?? false;
-  // `"spotWholeLayer": false`：污点修复的搜索强制按区域（true：强制整层；不给：按规则）——在 app 里对照两条路
+  // `"spotWholeLayer": false` forces the search of spot heal to run by region, true by whole layer;
+  // by default the rule decides. Compares both paths in the app.
   setSpotWholeLayer(_cfg['spotWholeLayer'] as bool?);
-  // `"s7Mask": false`：画笔场景里蒙版提示关着（不给：app 的默认值，开着）。同一笔蒙版提示开 / 关的对照（7d 开头的 a）
+  // `"s7Mask": false`: turns the mask hint off in the brush scenarios (default of the app: on), to
+  // compare the same strokes with and without it.
   final mask = _cfg['s7Mask'] as bool?;
   if (mask != null) c.read(maskOverlayVisibleProvider.notifier).set(mask);
   Future<void> run(Future<Map<String, Object?>> Function() s) async {
@@ -4513,7 +4827,8 @@ Future<void> runS7(String label) async {
     return;
   }
   if (_s7Geom == 'persp' || _s7Geom == 'lens') {
-    // 带几何校正的污点修复（`spotgeom`）：透视（垂直、水平各 25）/ 镜头的畸变校正（k1 = −0.08），代替旋转 + 拉直
+    // Spot heal with geometry correction (`spotgeom`): perspective (vertical and horizontal 25) or
+    // lens distortion correction (k1 = −0.08) instead of rotation + straighten.
     await run(() => scenario('5_geometry_$_s7Geom', () async {
       final g0 = _gen;
       c.read(documentProvider.notifier).apply(
@@ -4544,7 +4859,7 @@ Future<void> runS7(String label) async {
     return;
   }
   if (_s7Only.contains('maskshot')) {
-    // 蒙版提示的新旧对比图（7d）：1:1 和放到最大各截一张屏
+    // Mask hint for comparing versions: one screenshot at 1:1 and one at maximum zoom.
     await run(() => s7MaskShot('1to1'));
     tc.value = _zoomAbout(vp, 8.0);
     await waitFor(_hiResReady, timeoutMs: 60000);
@@ -4553,13 +4868,15 @@ Future<void> runS7(String label) async {
     await recenter();
   }
   if (_s7Only.contains('spot')) {
-    // 污点修复，脚本原来的那一笔（1:1；默认的一套里它排在局部画笔、仿制、修复的三笔后面，这里单独跑）
+    // Spot heal with the usual stroke at 1:1. The default set runs it after local brush, clone and
+    // heal; here it runs alone.
     await run(() => s7SpotStroke('_1to1', seconds: 0.5));
     await sleep(1500);
   }
   if (_s7Only.contains('spotmax')) {
-    // 放到预览允许的最大缩放（`PreviewZoomView` 的上限 8 倍），半径 ≤ 8 个 C 像素（搜索的 frame 是全尺寸）：
-    // 一笔短的（4 个半径长，擦一个灰尘点那样）、一笔脚本原来那样的（0.5 s，横向占可画区域的 0.15）
+    // At the maximum zoom of the preview (8×, limit of `PreviewZoomView`) with a radius of at most
+    // 8 C pixels, where the search frame is full size: a short stroke of 4 radii, like removing a
+    // speck of dust, and a usual one (0.5 s, 0.15 of the width).
     tc.value = _zoomAbout(vp, 8.0);
     await waitFor(_hiResReady, timeoutMs: 60000);
     await sleep(800);
@@ -4570,17 +4887,19 @@ Future<void> runS7(String label) async {
     await recenter();
   }
   if (_s7Only.contains('spotdrag')) {
-    // 污点修复松手之后马上拖曝光，对照没有在途搜索的拖动（1:1）
+    // Drag exposure right after up of a spot heal, compared with a drag without a pending search
+    // (1:1).
     await run(s7SpotDrag);
     await sleep(1500);
   }
   if (_s7Only.contains('spot5')) {
-    // 连着画 5 笔污点修复（1:1）
+    // 5 quick spot heal strokes at 1:1.
     await run(s7Spot5);
     await sleep(1500);
   }
   if (_s7Only.contains('spotgeom')) {
-    // 带几何校正时的污点修复：1:1 和 4 倍（frame 在手里的缩小图和全尺寸之间），各点一下 ×5、0.5 s 一笔 ×5
+    // Spot heal with geometry correction at 1:1 and at 4×, where the frame lies between the reduced
+    // image at hand and full size: 5 taps and 5 strokes of 0.5 s each.
     for (final (tag, zoom) in [('1to1', 0.0), ('x4', 4.0)]) {
       tc.value = _zoomAbout(vp, zoom == 0 ? s : zoom);
       await waitFor(_hiResReady, timeoutMs: 60000);
@@ -4622,8 +4941,9 @@ Future<void> runS7(String label) async {
     await recenter();
   }
   if (_s7Only.contains('rel')) {
-    // 松手的探针：松手时画面上有没有这一笔。先 1:1（和「晋升中落下一笔」），再适应窗口（蒙版提示关 / 开）。
-    // 每一种 "s7RelReps" 次（默认 5）
+    // Probe at up: whether the picture shows the stroke. First at 1:1, with a second stroke during
+    // promotion, then in fit view, with the mask hint off / on, `"s7RelReps"` times each (5 by
+    // default).
     final reps = (_cfg['s7RelReps'] as int?) ?? 5;
     for (final mask in const [false, true]) {
       for (var rep = 0; rep < reps; rep++) {
@@ -4649,7 +4969,8 @@ Future<void> runS7(String label) async {
       await run(() => s7ReleaseProbe('fit', false, rep, secondAfterMs: 0));
       await sleep(1500);
     }
-    // 落在存回去那一段里的第二笔（松手之后 60 / 90 ms）、连着点三下：放在最后，前面各份的先后不变
+    // A second stroke while the coverage is being stored (60 / 90 ms after up), and three taps in a
+    // row. At the end, so that the order of the earlier runs stays the same.
     await recenter();
     for (final gap in const [60, 90]) {
       for (var rep = 0; rep < 2; rep++) {
@@ -4707,15 +5028,17 @@ Future<void> runS7(String label) async {
     await sleep(1000);
   }
   if (_s7Has('ready')) {
-    // 稳定下来的笔（1:1）：选中之后等会话备好再落笔，每份 8 笔（s7ReadyStrokes）
+    // Settled strokes at 1:1: wait for a ready session after selecting, 8 strokes per run
+    // (s7ReadyStrokes).
     await recenter();
     if (_s7OverLocals > 0) out({'n': label, 'event': 'overLocals', 'view': '1to1', ...await _overReadyPath()});
     await run(() => s7ReadyStrokes(suffix: '_ready'));
     await sleep(1500);
   }
   if (_s7Has('clone')) {
-    // 仿制（阶段 7c，1:1）：取样之后的第一笔（偏移落笔时才定，没有可备的：只报）；偏移定下来之后备好的笔每份 8 笔；
-    // 连画（第 2 笔起偏移是定的）。刚平移完就落笔另算一项（`"s7Only"` 里写 `clonepan`）
+    // Clone at 1:1: the first stroke after setting the source, whose offset is known only at down,
+    // so nothing can be prepared (for the record only); 8 ready strokes with a known offset; quick
+    // strokes. Strokes right after panning are a separate group (`clonepan`).
     await recenter();
     await run(() => s7Stroke(S7Tool.clone, seconds: 2, span: 0.7, suffix: '_sampled'));
     await sleep(1500);
@@ -4732,9 +5055,11 @@ Future<void> runS7(String label) async {
     await recenter();
   }
   if (_s7Has('heal')) {
-    // 修复（7c 第二个会话，1:1）：与仿制同样的几种——取样之后的第一笔（偏移落笔时才定，会话落笔时现开）；偏移
-    // 定下来之后备好的笔每份 8 笔；连画。结果不逐帧：先出笔迹，结果算完一次换一次（`realUpdateGap_*` 是两次更新的
-    // 间隔）。基线（496ff47）里修复没有实时会话：那几行量的是 overlay 的示意
+    // Heal at 1:1, as for clone: the first stroke after setting the source, whose session opens at
+    // down; 8 ready strokes with a known offset; quick strokes. The result does not update every
+    // frame: a trace comes first, and each finished result replaces it (`realUpdateGap_*` is the
+    // time between updates). In versions without a live session for heal, these rows measure the
+    // hint of the overlay.
     await recenter();
     await run(() => s7Stroke(S7Tool.heal, seconds: 2, span: 0.7, suffix: '_sampled'));
     await sleep(1500);
@@ -4751,7 +5076,8 @@ Future<void> runS7(String label) async {
     await recenter();
   }
   if (_s7Has('history')) {
-    // 历史画笔（1:1）：选中后的第一笔（选了源就提前备：这一笔落下时会话可能还在备）；备好的笔每份 8 笔；连画 10 笔
+    // History brush at 1:1: the first stroke after selecting, whose session may still be preparing
+    // at down; 8 ready strokes; 10 quick strokes.
     await recenter();
     await run(() => s7Stroke(S7Tool.history, seconds: 2, span: 0.7, suffix: '_first'));
     await sleep(1500);
@@ -4765,7 +5091,8 @@ Future<void> runS7(String label) async {
     await _restore1to1(label, run);
   }
   if (_s7Has('prep')) {
-    // 界面线程的时间花在哪里：开着采样把连画、按住撤销、连续平移各再跑一遍（这几遍的延迟数字不作基线）
+    // Where the UI thread spends its time: runs quick strokes, holding undo and continuous panning
+    // once more with the profiler on. Their latency values are not a baseline.
     await _setProfiler(true);
     await run(() => s7Multi(S7Tool.local));
     await sleep(1500);
@@ -4775,11 +5102,11 @@ Future<void> runS7(String label) async {
     await _setProfiler(false);
     await sleep(800);
   }
-  // 回到适合窗口：拖渐变、撤销 / 重做（场景 6，与 S8 相同）
+  // Back to fit view: dragging a gradient, undo / redo (scenario 6).
   tc.value = Matrix4.identity();
   await sleep(1200);
   if (_s7Only.contains('spot')) {
-    // 污点修复，适应窗口
+    // Spot heal in fit view.
     await sleep(1200);
     await run(() => s7SpotStroke('_fit', seconds: 0.5));
     await sleep(1500);
@@ -4798,7 +5125,7 @@ Future<void> runS7(String label) async {
     await run(s6UndoRedo);
   }
   if (_s7Has('fitb')) {
-    // 7b 第六段 b：适应窗口每帧的代价分项（每样两遍，交替）
+    // Cost per frame in fit view by part, two alternating runs each.
     await sleep(1200);
     await run(s7FitProbes);
     for (var rep = 0; rep < 2; rep++) {
@@ -4819,7 +5146,8 @@ Future<void> runS7(String label) async {
     }
   }
   if (_s7Has('ready')) {
-    // 适应窗口：稳定下来的笔（等会话备好）、连着画的笔（只报：第 2–10 笔的落笔 → 第一帧）
+    // Fit view: settled strokes with a ready session, and quick strokes (down → first frame of
+    // strokes 2–10, for the record only).
     await sleep(1200);
     if (_s7OverLocals > 0) out({'n': label, 'event': 'overLocals', 'view': 'fit', ...await _overReadyPath()});
     await run(() => s7ReadyStrokes(suffix: '_ready_fit'));
@@ -4828,7 +5156,7 @@ Future<void> runS7(String label) async {
     await sleep(1500);
   }
   if (_s7Has('clone')) {
-    // 仿制，适应窗口
+    // Clone in fit view.
     await sleep(1200);
     await run(() => s7Stroke(S7Tool.clone, seconds: 2, span: 0.7, suffix: '_sampled_fit'));
     await sleep(1500);
@@ -4838,7 +5166,7 @@ Future<void> runS7(String label) async {
     await sleep(1500);
   }
   if (_s7Has('heal')) {
-    // 修复，适应窗口
+    // Heal in fit view.
     await sleep(1200);
     await run(() => s7Stroke(S7Tool.heal, seconds: 2, span: 0.7, suffix: '_sampled_fit'));
     await sleep(1500);
@@ -4848,7 +5176,7 @@ Future<void> runS7(String label) async {
     await sleep(1500);
   }
   if (_s7Has('history')) {
-    // 历史画笔，适应窗口
+    // History brush in fit view.
     await sleep(1200);
     await run(() => s7Stroke(S7Tool.history, seconds: 2, span: 0.7, suffix: '_first_fit'));
     await sleep(1500);

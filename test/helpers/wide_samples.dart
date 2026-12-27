@@ -9,13 +9,14 @@ import 'package:e4pix/render/graph/v2/passes.dart';
 import 'package:e4pix/render/source_pixels.dart';
 import 'package:e4pix/render/source_pyramid.dart';
 
-/// 宽图存的上限（`core/wide.frag` 的 TOP）
+/// Largest value a wide-range image can store (TOP in `core/wide.frag`).
 final double kWideTop = 1.055 * math.pow(16, 1 / 2.4) - 0.055;
 
 SourceInfo wideSourceOf(int w, int h) =>
     SourceInfo(w, h, orientation: const SourceOrientation.libraw(0), decoder: const SourceDecoder.wide('0.22.0'));
 
-/// 宽图的字节：第 (x, y) 个像素的三个编码值由 [at] 给（1 = 白）
+/// Bytes of a wide-range image. [at] gives the three encoded values of pixel (x, y), where 1 is
+/// white.
 Uint8List wideBytes(int w, int h, (double, double, double) Function(int x, int y) at) {
   final out = Uint8List(w * h * 8)..fillRange(0, w * h * 8, 255);
   for (var y = 0, o = 0; y < h; y++) {
@@ -31,13 +32,13 @@ Uint8List wideBytes(int w, int h, (double, double, double) Function(int x, int y
   return out;
 }
 
-/// 8 位的 [rgba] 换成宽图，每个编码值乘 [gain]
+/// Converts the 8-bit [rgba] to a wide-range image, multiplying every encoded value by [gain].
 Uint8List widened(Uint8List rgba, int w, int h, {double gain = 1}) => wideBytes(w, h, (x, y) {
   final i = (y * w + x) * 4;
   return (rgba[i] / 255 * gain, rgba[i + 1] / 255 * gain, rgba[i + 2] / 255 * gain);
 });
 
-/// 宽图 [img] 的第 (x, y) 个像素第 c 个通道的编码值
+/// Reads the encoded value of channel c of pixel (x, y) from the bytes of a wide-range image.
 double Function(int x, int y, int c) wideReader(Uint8List bytes, int w) => (x, y, c) {
   final o = (y * w + x) * 8 + c;
   return (bytes[o] * 256 + bytes[o + 4]) * kWideTop / 65535;
@@ -49,7 +50,8 @@ Future<Uint8List> bytesOf(ui.Image image) async =>
 CanonicalSource wideSource(Uint8List bytes, int w, int h) =>
     CanonicalSource.fromPixels(SourcePixels.copyOf(bytes, w, h, wide: true), wideSourceOf(w, h));
 
-/// 打开着的宽照片：界面上那张 8 位图，全尺寸的像素和宽的那一层（金字塔的第 [level] 层）挂在它上面
+/// Mimics an open wide-range photo: the 8-bit image shown in the UI, with the full-size pixels and
+/// the wide pyramid level [level] attached.
 Future<ui.Image> wideShown(ShaderRegistry shaders, Uint8List bytes, int w, int h, {int level = 0}) async {
   final pixels = SourcePixels.copyOf(bytes, w, h, wide: true);
   final image = await narrowImage(shaders, pixels.level = await pyramidLevelFromPixels(shaders, pixels, level));
@@ -57,5 +59,5 @@ Future<ui.Image> wideShown(ShaderRegistry shaders, Uint8List bytes, int w, int h
   return image;
 }
 
-/// [doc] 换到宽照片上
+/// Returns [doc] on a wide-range photo.
 EditDocument onWide(EditDocument doc) => doc.copyWith(source: wideSourceOf(doc.source.width, doc.source.height));

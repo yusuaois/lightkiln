@@ -1,4 +1,5 @@
-// HDR 对齐、融合的测试用的画面：算出来的纹理和天空，相机转过之后的样子也是直接算的，不经过取样
+// Scenes for the HDR alignment and fusion tests: computed textures and skies. The view after the
+// camera has turned is computed directly too, without resampling.
 
 import 'dart:math' as math;
 import 'dart:typed_data';
@@ -11,13 +12,14 @@ const identity3 = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
 
 List<double> translation(double x, double y) => [1, 0, x, 0, 1, y, 0, 0, 1];
 
-/// 绕画面中心放大 [k] 倍
+/// Zooms by [k] about the image center.
 List<double> zoomed(double k, int w, int h) {
   final x = (w - 1) / 2, y = (h - 1) / 2;
   return [k, 0, x - k * x, 0, k, y - k * y, 0, 0, 1];
 }
 
-/// 相机从参考的位置左右、上下、绕光轴转了这么多度（[focal]：等效焦距，毫米）：参考 → 源
+/// Maps the reference view to a camera turned by [pan], [tilt] and [roll] degrees. [focal] is the
+/// equivalent focal length in millimeters.
 List<double> cameraTurn(int w, int h, double focal, double pan, double tilt, double roll) {
   final [a, b, c] = [
     for (final v in [pan, tilt, roll]) v * math.pi / 180,
@@ -37,14 +39,14 @@ List<double> inverse(List<double> m) {
   return [for (final v in out) v / out[8]];
 }
 
-/// 整数格点上的伪随机数，0–1
+/// Pseudorandom value at an integer lattice point, 0–1.
 double lattice(int x, int y, int seed) {
   var h = (x * 374761393 + y * 668265263 + seed * 1442695041) & 0xffffffff;
   h = ((h ^ (h >> 13)) * 1274126177) & 0xffffffff;
   return ((h ^ (h >> 16)) & 0xffff) / 65535;
 }
 
-/// 格点之间平滑过渡的噪声，0–1
+/// Noise that interpolates smoothly between lattice points, 0–1.
 double noise(double x, double y, int seed) {
   final xi = x.floor(), yi = y.floor();
   final fx = x - xi, fy = y - yi;
@@ -54,7 +56,8 @@ double noise(double x, double y, int seed) {
   return top * (1 - v) + bottom * v;
 }
 
-/// 一张纹理：[toScene] 把像素变到场景的坐标，在那里算亮度，乘 [gain]（曝光）。回 0–255
+/// Texture in 0–255. [toScene] maps pixels to scene coordinates, where the luminance is evaluated
+/// and multiplied by [gain] (exposure).
 Uint8List texture(int w, int h, {List<double> toScene = identity3, double gain = 1}) {
   final out = Uint8List(w * h);
   for (var y = 0, i = 0; y < h; y++) {
@@ -70,7 +73,7 @@ Uint8List texture(int w, int h, {List<double> toScene = identity3, double gain =
   return out;
 }
 
-/// 灰度 → 不透明的 RGBA
+/// Gray to opaque RGBA.
 Uint8List grayRgba(Uint8List gray) {
   final out = Uint8List(gray.length * 4);
   for (var i = 0; i < gray.length; i++) {
@@ -79,7 +82,8 @@ Uint8List grayRgba(Uint8List gray) {
   return out;
 }
 
-/// 灰度 → 三个通道不一样的 RGBA：融合按饱和度给的权重，要有颜色才有数
+/// Gray to RGBA with different channels. The fusion weights by saturation, which is zero without
+/// color.
 Uint8List tinted(Uint8List gray) {
   final out = Uint8List(gray.length * 4);
   for (var i = 0; i < gray.length; i++) {
@@ -89,7 +93,7 @@ Uint8List tinted(Uint8List gray) {
   return out;
 }
 
-/// 平滑的天空，曝光加 [stops] 档
+/// Smooth sky, exposed [stops] stops brighter.
 Uint8List sky(int w, int h, double stops) {
   final out = Uint8List(w * h * 4);
   for (var y = 0, i = 0; y < h; y++) {
@@ -102,7 +106,8 @@ Uint8List sky(int w, int h, double stops) {
   return out;
 }
 
-/// 平滑的图上不该有的起伏（和绿通道同单位）：8×8 平均成小图，减去小图上 15×15 的平均，离边 12 格以内不看，差最大的
+/// Largest ripple on an image that should be smooth, in units of the green channel: averages 8×8
+/// blocks into a small image, subtracts its 15×15 mean, and ignores 12 cells along the border.
 double ripple(Uint8List rgba, int width, int height) {
   final w = width ~/ 8, h = height ~/ 8;
   final small = Float64List(w * h);
@@ -126,7 +131,7 @@ double ripple(Uint8List rgba, int width, int height) {
   return worst;
 }
 
-/// 四角和中心，[matrix] 和 [truth] 最多差多少像素
+/// Largest distance in pixels between [matrix] and [truth] at the four corners and the center.
 double cornerError(List<double> matrix, List<double> truth, int w, int h) {
   final x = w - 1.0, y = h - 1.0;
   return [

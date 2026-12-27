@@ -1,5 +1,6 @@
-// 记在文档对象上的修饰层计划和键的计算器：同一份文档、同样的请求再来时取到已有的；文档、规范层的 frame、底图、
-// 输出层、截断点变了时不取旧的；取到的与现建的对每个 tile 给出同样的键。
+// The retouch plan and the keyer stored on the document object: the same request for the same
+// document takes the existing ones. A changed document, canonical frame, base, output layer or cut
+// does not take an old one. What is taken gives every tile the same key as a new one.
 import 'dart:ui' as ui;
 
 import 'package:flutter_test/flutter_test.dart';
@@ -29,7 +30,8 @@ void main() {
     image = await photoLikeSource(_w, _h);
     other = await photoLikeSource(_w, _h);
     final all = sampleDocs(_w, _h)['everything']!;
-    // 带降噪：底图的键里有降噪的做法（拖动途中的请求与正式的不同）
+    // With denoise, whose method is part of the key of the base and differs between transient and
+    // final requests.
     doc = all.copyWith(develop: all.develop.copyWith(denoiseLuma: 0.4));
     TileLayer.debugTileEdge = 64;
     TileLayer.debugSingleTileMaxEdge = 64;
@@ -52,7 +54,7 @@ void main() {
         maskLocal: mask,
       );
 
-  /// 现建的键（不经过文档上记的）
+  /// Keys computed anew, without what is stored on the document.
   Map<String, int> fresh(DocRenderRequest r, {Iterable<TileId>? tiles}) {
     DocRenderExecutor.debugDocMemo = false;
     try {
@@ -62,7 +64,8 @@ void main() {
     }
   }
 
-  /// 算一遍 [r] 的键：与现建的相同；返回这一遍有没有取到已有的键的计算器
+  /// Computes the keys of [r], checks that they match new ones, and returns whether an existing
+  /// keyer was taken.
   bool taken(DocRenderRequest r, String what, {Iterable<TileId>? tiles}) {
     final before = DocRenderExecutor.debugKeyerMemoHits;
     final got = ex.debugKeys(r, tiles: tiles);
@@ -79,7 +82,7 @@ void main() {
     expect(tiles.length, greaterThan(4));
     expect(taken(req(d), '前两个 tile', tiles: tiles.take(2)), isTrue);
     expect(taken(req(d), '后面的 tile', tiles: tiles.skip(2)), isTrue);
-    // 没有记的时候不取
+    // Without the memo nothing is taken.
     DocRenderExecutor.debugDocMemo = false;
     final before = DocRenderExecutor.debugKeyerMemoHits;
     ex.debugKeys(req(d));
@@ -93,7 +96,7 @@ void main() {
     expect(taken(base, '原来的'), isFalse);
     final keys0 = ex.debugKeys(base);
 
-    // 文档：调色、画笔的一笔、修饰的一笔
+    // Document: develop, a brush stroke, a retouch stroke.
     final brush = d.locals.firstWhere((l) => l.components.any((c) => c is BrushComponent));
     final comp = brush.components.whereType<BrushComponent>().first;
     final edited = <String, EditDocument>{
@@ -122,19 +125,20 @@ void main() {
       expect(taken(req(e.value), '文档变了（${e.key}）'), isFalse, reason: e.key);
       expect(ex.debugKeys(req(e.value)), isNot(keys0), reason: '${e.key}：键没有变');
     }
-    // 输出层（规范层的 frame 跟着变）
+    // Output layer, which also changes the canonical frame.
     expect(taken(req(d, lod: 1), 'LOD 1'), isFalse);
     expect(taken(req(d, lod: 2), 'LOD 2'), isFalse);
-    // 底图：换一张源图；拖动途中的请求（规范层比全尺寸粗时降噪的做法不同）
+    // Base: another source, and a transient request, which denoises differently when the canonical
+    // layer is coarser than full size.
     expect(taken(req(d, source: other), '换源图'), isFalse);
     expect(taken(req(d, lod: 3), 'LOD 3'), isFalse);
     expect(taken(req(d, lod: 3, transient: true), '拖动途中'), isFalse);
     expect(ex.debugKeys(req(d, lod: 3, transient: true)), isNot(ex.debugKeys(req(d, lod: 3))));
-    // 截断点：蒙版显示（同一个 frame、同一份底图：计划是同一个）
+    // Cut: the mask view, with the same frame and base and therefore the same plan.
     final plans = DocRenderExecutor.debugPlanMemoHits;
     expect(taken(req(d, mask: brush.id), '蒙版显示'), isFalse);
     expect(DocRenderExecutor.debugPlanMemoHits, greaterThan(plans), reason: '同一份文档、frame、底图的计划应当取到已有的');
-    // 调试开关：抖动关掉
+    // Debug switch: dither off.
     final dither = debugDisableDither;
     debugDisableDither = !dither;
     try {
@@ -142,14 +146,15 @@ void main() {
     } finally {
       debugDisableDither = dither;
     }
-    // 变回来：原来的那一个还在，键没有变
+    // Change back: the original keyer is still there and the keys are the same.
     expect(taken(base, '变回来'), isTrue);
     expect(ex.debugKeys(base), keys0);
   });
 
   test('④ 修饰层的计划跟着修饰层对象：只改调色的文档取到已有的；修饰层、快照表换了不取', () {
     final d = doc.copyWith(revision: doc.revision + 50);
-    /// 第一次算 [x] 的键时有没有取到已有的计划（键与现建的相同）
+    /// Whether computing the keys of [x] for the first time took an existing plan. The keys must
+    /// match new ones.
     bool planTaken(EditDocument x, String what) {
       final before = DocRenderExecutor.debugPlanMemoHits;
       final got = ex.debugKeys(req(x));

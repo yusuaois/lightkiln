@@ -1,6 +1,5 @@
-// 快速涂抹时的笔画（5c 手测 C1：仿制快速涂抹变成一串离散的圆球）：点很稀（两点相距 20 倍半径）的仿制笔画按折线
-// 光栅化，整段都是源的内容（连续）。
-// （原来在 live_stroke_raster_test.dart 里，与涂抹中的示意 LiveStrokeRaster 放在一起；示意删了之后挪到这里，用例不变。）
+// Fast strokes with sparse points: a clone stroke whose points are 20 radii apart is rasterized as
+// a polyline, so the source shows continuously along it and not as separate dots.
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
@@ -43,7 +42,8 @@ void main() {
             id: const NodeId('r_main'),
             strokes: [
               RetouchStroke(
-                // 两个点相距 260 px、半径 12：快速涂抹时指针事件之间就有这么远
+                // Two points 260 px apart with radius 12, as between pointer events of a fast
+                // stroke.
                 stroke: strokeOf('s_fast', const [Vec2(60, y), Vec2(320, y)], radius: 12, hardness: 0.8),
                 toolId: 'clone',
                 toolVersion: 1,

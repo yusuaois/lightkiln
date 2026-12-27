@@ -1,7 +1,10 @@
-// 改渲染的前后逐位比：改之前跑一次记下每份文档的像素，改之后再跑一次，一个字节都不能变。
+// Compares pixels bit for bit before and after a change of the renderer: run once before the change
+// to record every document and once after it.
 //
-//   E4PIX_BASELINE=<文件>  文件不存在：把哈希写进去；存在：和里面的比。没有这个环境变量就跳过
-// 哈希跟着机器和 Flutter 版本走：只能同一台机器上前后比，不提交
+//   E4PIX_BASELINE=<file>  Writes the hashes if the file does not exist, otherwise compares with
+//                          it. Skipped without this variable.
+// The hashes depend on the machine and the Flutter version, so compare only on the same machine and
+// do not commit the file.
 import 'dart:io';
 import 'dart:ui' as ui;
 
@@ -29,7 +32,7 @@ void main() {
     final bytes = (await image.toByteData())!.buffer.asUint8List();
     final pixels = SourcePixels.copyOf(bytes, kW, kH);
     final whole = CanonicalSource(image, sourceOf(kW, kH));
-    // 只带一张缩小图，细的层级从全尺寸的像素上传
+    // The source has only a small image, and finer levels are uploaded from the full-size pixels.
     final small = await photoLikeSource(kW ~/ 2, kH ~/ 2);
     final tiled = CanonicalSource(small, sourceOf(kW, kH), pixels: pixels);
     addTearDown(() {

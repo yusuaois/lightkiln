@@ -1,5 +1,7 @@
-// 自动蒙版的开关和「容差」：画笔组件里有笔画时显示并改它的，一次拖动是一步历史；没有时是画笔自己的，第一笔写进组件；
-// 之后画的一笔不改组件。真的开发页
+// The switch and the tolerance of the auto mask. With strokes in the brush component they show and
+// change that component, and one drag is one history step. Without strokes they belong to the
+// brush, and the first stroke writes them to the component; later strokes do not change it. Uses
+// the real develop screen.
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -56,7 +58,7 @@ void main() {
     await h.settle();
   }
 
-  /// 按住「容差」拖，途中的每一步都改了文档
+  /// Drags the tolerance slider. Every step on the way changes the document.
   Future<void> drag(DevelopHarness h, {void Function()? each}) async {
     final slider = find.descendant(
       of: tolerance,

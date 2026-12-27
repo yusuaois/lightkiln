@@ -1,5 +1,7 @@
-// 缩略图条上的格式：只标不是 RAW 的；和旗标、多选的勾、星级不叠在一起；多选时压暗了也看得清。
-// 文件名：鼠标停一会儿、手指长按出来，点按照旧选中
+// Format labels on the filmstrip: only files that are not RAW have one. They do not overlap the
+// flag, the check mark of multi-select or the rating, and stay readable when multi-select dims the
+// image. The file name appears after the mouse rests for a moment or on a long press, and a tap
+// still selects.
 import 'dart:ui' as ui;
 
 import 'package:e4pix/core/models/tethered_shot.dart';
@@ -21,7 +23,7 @@ void main() {
   final chosen = <String>[];
   setUp(chosen.clear);
 
-  /// 每张都有五颗星和旗标，图是纯白的
+  /// Every photo has five stars and a flag, and its image is pure white.
   Future<void> strip(WidgetTester tester, Axis axis, {bool multiSelect = false, double textScale = 1}) async {
     final vertical = axis == Axis.vertical;
     tester.view.physicalSize = (vertical ? const Size(96, 560) : const Size(980, 92)) * tester.view.devicePixelRatio;
@@ -67,7 +69,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 200));
   }
 
-  /// 每个标签写着什么、在哪里
+  /// The text and position of each label.
   Map<String, Rect> labels(WidgetTester tester) => {
     for (final e in find.byType(FormatLabel).evaluate())
       if (tester.getRect(find.byWidget(e.widget)) case final rect when !rect.isEmpty)
@@ -173,7 +175,7 @@ void main() {
         await tester.pump();
       }
 
-      /// 整个露在外面
+      /// Completely visible.
       bool shown(WidgetTester tester, int i) {
         final thumb = inside('$i.jpg', find.byType(Text));
         if (thumb.evaluate().isEmpty) return false;
@@ -274,7 +276,7 @@ void main() {
 
   testWidgets('多选时没选中的图压暗，格式的字不暗', (tester) async {
     if (!await loadRoboto(tester)) return;
-    // 字的亮度、图的亮度
+    // The brightness of the text and of the image.
     Future<(int, int)> brightness() async {
       final boundary = tester.renderObject<RenderRepaintBoundary>(
         find.ancestor(of: find.byType(TetherThumbStrip), matching: find.byType(RepaintBoundary)).first,

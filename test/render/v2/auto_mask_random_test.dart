@@ -1,20 +1,32 @@
-// 自动蒙版（带颜色门的画笔）的随机测试，比 render_cache_random_test 里带门的两个种子重。
+// Random test of Auto Mask (brushes with a color gate), heavier than the gated seeds of
+// render_cache_random_test.
 //
-// 源图 1056×384：长边超过 1024，参照色取的是第 1 层，不是全尺寸的规范层；做成长条是为了整图的对照便宜。起始文档
-// 三个画笔组件共 60 笔（两个带门、一个不带，有擦除）。每一步随机做一件事：
-//   开 / 关自动蒙版、改容差（含 0、0.01、1）；往带门的组件里加 / 删 / 改 / 插一笔；
-//   实时的一笔：画进画笔组件，或者仿制（碰到带门的笔画时只出笔迹）；三种节奏；四次里一次从照片外面落笔、步子大、
-//   笔尖大；有时连着画几笔，不等上一笔的覆盖率存回去；随机提交 / 放弃；
-//   `RandomEditSession` 的一步（调色、降噪、修饰、几何、撤销 / 重做、缩放、平移……）。
-// 每一步：带缓存的 tile ≡ 从头画的 tile（五步里一步是拖动途中的请求）。隔几步（6、10、24、12 步各一样）：tile ≡ 整图、
-// 整图带缓存 ≡ 从头画、逐块导出 ≡ 预览、蒙版显示带缓存 ≡ 从头画。实时的一笔：各个目标最后显示的 ≡ 提交后的文档从头画。
+// The source is 1056×384. Its long side is over 1024, so reference colors come from level 1 and not
+// from the full-size canonical layer, and the strip keeps whole-image comparisons cheap. The
+// document starts with 60 strokes in three brush components, two of them gated, with erasing
+// strokes among them. Each step does one of these at random:
+// - Auto Mask on or off, another tolerance (0, 0.01 and 1 included), or a stroke added, deleted,
+//   changed or inserted in a gated component.
+// - A live stroke into a brush component, or a clone stroke, which shows only a trace where it
+//   meets gated strokes. Three timings. One in four starts outside the photo with large spacing and
+//   a large tip. Sometimes several in a row, without waiting for the coverage of the previous one
+//   to be stored. Committed or canceled at random.
+// - A step of `RandomEditSession`: develop, denoise, retouch, geometry, undo / redo, zoom, pan.
 //
-// **从头画的那一边每次换一批对象**（[_fresh]）：参照色、修饰的计划、键的计算器都记在笔画、修饰层、文档对象上，
-// 两边用同一批对象的话，参照色的键少一样输入时两边取到同一份旧的，比不出来。
+// After every step, cached tiles match cold ones; one step in five requests them as during a drag.
+// Every few steps, tiles match the whole image, the cached whole image and the cached mask view
+// match cold ones, and tiled export matches the preview. After a live stroke, what each target
+// showed last matches a cold render of the committed document.
 //
-// 种子固定（失败时报种子、第几步、做了什么）。偶数的种子缓存只有 900 KB，一直在淘汰。
-// 步数 AUTO_MASK_STEPS（默认 16）× 两个种子；AUTO_MASK_SEEDS 另加种子（逗号分开）；
-// AUTO_MASK_HISTORY_SEEDS：起始文档带恢复历史画面、快照里的画笔也带门的种子（慢，默认没有）。
+// The cold side **always uses new objects** ([_fresh]). Reference colors, retouch plans and key
+// calculators are memoized on strokes, layers and documents. With shared objects, a key that lacks
+// an input would give both sides the same outdated value.
+//
+// Seeds are fixed; a failure prints seed, step and edits. Even seeds have a cache of only 900 KB,
+// which evicts all the time. AUTO_MASK_STEPS sets the steps (default 16) of the two seeds.
+// AUTO_MASK_SEEDS adds seeds, separated by commas. AUTO_MASK_HISTORY_SEEDS adds seeds whose
+// document starts with a history restore with gated brushes in the snapshot (slow, none by
+// default).
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
@@ -58,7 +70,8 @@ int _differing(Uint8List a, Uint8List b) {
   return n;
 }
 
-/// 同一份文档，另一批对象（笔画、修饰层、局部调整、文档都是新建的）
+/// Returns the same document built from new objects: strokes, retouch layers, local adjustments and
+/// the document itself.
 EditDocument _fresh(EditDocument d) {
   final f = d.retarget(d.source);
   expect(f, d, reason: '换一批对象之后还是同一份文档');
@@ -109,7 +122,8 @@ void main() {
         ),
       ],
     );
-    // 画笔组件、笔画是同一批对象：只有文档别的部分在变
+    // The brush component and its strokes stay the same objects. Only the rest of the document
+    // changes.
     final brush = localOf(
       local.value,
       [BrushComponent(id: const NodeId('c_a'), strokes: strokes, refine: const EdgeRefine(tolerance: 0.06))],
@@ -142,7 +156,7 @@ void main() {
       final a = await mask(ex, d);
       final b = await mask(plain, _fresh(d));
       expect(_differing(a, b), 0, reason: name);
-      // 这一步确实改了蒙版：不然上面那一条什么都没比
+      // The step must change the mask, otherwise the comparison above proves nothing.
       if (last != null) expect(_differing(a, last), greaterThan(0), reason: '$name：蒙版应当跟着变');
       last = a;
     }
@@ -151,7 +165,7 @@ void main() {
   Future<void> session(int seed, {bool history = false}) async {
     final boot = math.Random(seed * 7919);
     double r(double a, double b) => a + (b - a) * boot.nextDouble();
-    // 集中在一块 400×300 的区域里，互相压着；擦除的混在里面
+    // Within an area of 400×300 so that they overlap, with erasing strokes among them.
     Stroke many(int i, double ox, double oy) {
       var p = Vec2(ox + r(0, 400), oy + r(0, 300));
       final pts = <Vec2>[p];
@@ -220,7 +234,8 @@ void main() {
       ],
     );
 
-    // 恢复历史画面：快照里的画笔也带门（快照的修饰层、降噪与当前文档的不同）
+    // A history restore with gated brushes in the snapshot, whose retouch layers and denoise differ
+    // from the current document.
     EditDocument historyStart() {
       final d = withAutoMask(historyRestoreDocs(_w, _h)[seed % 3 == 0 ? 'nested' : 'restore']!);
       return d.copyWith(
@@ -258,7 +273,7 @@ void main() {
           if (c is BrushComponent) (local: l.id, comp: c),
     ];
 
-    /// 自动蒙版的开关、容差
+    /// Switches Auto Mask on or off, or changes the tolerance.
     void autoMask() {
       final all = brushes();
       if (all.isEmpty) return s.brush();
@@ -275,7 +290,7 @@ void main() {
       );
     }
 
-    /// 带门的组件里加几笔 / 删一笔 / 改一笔 / 在中间插一笔
+    /// Adds, deletes, changes or inserts strokes in a gated component.
     void gatedBrush() {
       final gated = [
         for (final b in brushes())
@@ -344,7 +359,7 @@ void main() {
       }
     }
 
-    /// 从头画：可见的 tile ≡ 整图上的那一块
+    /// Cold visible tiles match the same part of the whole image.
     Future<void> tileVsWhole(int i, Map<TileId, Uint8List> cold, List<TileId> ids) async {
       final layer = DocRenderExecutor.outputLayer(s.doc, DocPurpose.viewport, s.lod);
       if (layer.isSingle) return;
@@ -370,10 +385,11 @@ void main() {
       }
     }
 
-    /// 逐块导出 ≡ 整图预览
+    /// Tiled export matches the whole-image preview.
     Future<void> exportVsPreview(int i) async {
       final lod = s.rnd.nextInt(2);
-      // 导出先给还没有源点的污点修复搜源点：预览那一边用同一份搜好的文档
+      // Export first searches source points for spot heals without one, so the preview uses the
+      // document with the same results.
       final resolved = (await plain.resolvePendingSpotHeals(s.doc, source)).document;
       final want = await plain.render(
         DocRenderRequest(document: _fresh(resolved), purpose: DocPurpose.viewport, source: source, outputLod: lod),
@@ -393,10 +409,11 @@ void main() {
       }
     }
 
-    // 没有等的「覆盖率存回去」
+    // Coverage stores that were not awaited.
     final stores = <Future<void>>[];
 
-    /// 实时的一笔：画进一个画笔组件，或者仿制。开不了会话时为 false
+    /// Paints a live stroke into a brush component, or a clone stroke. Returns false when no
+    /// session can be opened.
     Future<bool> liveStroke(int i) async {
       final all = brushes();
       final clone = s.rnd.nextInt(3) == 0;
@@ -426,7 +443,8 @@ void main() {
           img.dispose();
         }
       }
-      // 节奏：0 = 每帧等覆盖率；1 = 落笔前备好；2 = 没备好的那一帧先出笔迹、备完再更新
+      // Timing: 0 waits for the coverage in every frame, 1 prepares it before pointer down, 2 shows
+      // the trace first and updates when the coverage is ready.
       final mode = s.rnd.nextInt(3);
       LiveSession.debugWaitForCoverage = mode == 0;
       if (mode == 1) await live.prepareAhead();
@@ -441,7 +459,8 @@ void main() {
             ),
           ) ??
           const Vec2(_w / 2, _h / 2);
-      // 四次里一次：从照片外面落笔、步子大、笔尖大（导向图要现扩）
+      // One in four starts outside the photo with large spacing and a large tip, which makes the
+      // guide image grow.
       final wild = s.rnd.nextInt(4) == 0;
       final from = !wild
           ? Vec2(center.x.clamp(8, _w - 8.0), center.y.clamp(8, _h - 8.0))
@@ -509,7 +528,7 @@ void main() {
       for (final f in promo.finals.entries) {
         shown[f.key] = await _pixels(f.value.image);
       }
-      // 一半的时候不等覆盖率存回去就接着做下一件事（连着画时就是这样）
+      // Half of the time the next step starts before the coverage is stored, as with quick strokes.
       if (s.rnd.nextBool()) {
         await promo.coverageStored;
       } else {
@@ -537,7 +556,7 @@ void main() {
           if (!await liveStroke(i)) {
             s.step();
           } else if (s.rnd.nextInt(3) == 0) {
-            // 连着画几笔
+            // Several strokes in a row.
             for (var k = 1 + s.rnd.nextInt(5); k > 0; k--) {
               await liveStroke(i);
             }
@@ -561,7 +580,7 @@ void main() {
           fail('tile $id（LOD ${s.lod}${dragging ? '，拖动途中' : ''}）带缓存的与从头画的有 $n 个字节不同：${where(i)}');
         }
       }
-      // 整图的几样对照贵，错开着隔几步做一样
+      // Whole-image comparisons are slow, so each kind runs every few steps, at different ones.
       if (i % 6 == 3 && !dragging) await tileVsWhole(i, b, ids);
       if (i % 10 == 5) await whole(i, DocPurpose.viewport, lod: 1 + s.rnd.nextInt(2));
       if (i % 24 == 12) await exportVsPreview(i);

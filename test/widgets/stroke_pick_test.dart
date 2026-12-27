@@ -1,5 +1,6 @@
-// 在照片上选一笔画过的：「选择笔画」开着时点一下，或者按住 Ctrl 点一下；选中的那一笔有一圈轮廓。
-// 真的开发页、真的手势识别；预览区是替身，记下它收到的落笔
+// Picking a painted stroke on the photo: a click while stroke picking is on, or Ctrl + click. The
+// selected stroke has an outline. Uses the real develop screen and real gesture recognition. The
+// preview area is a fake that records the pointer downs it gets.
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
@@ -31,7 +32,8 @@ class _Viewport extends FakeViewport {
 Stroke _stroke(NodeId id, Vec2 from, Vec2 to, {double radius = 100}) =>
     Stroke(id: id, points: StrokePoints.fromVecs([from, to]), radius: radius, hardness: 0.5, opacity: 0.8);
 
-/// 照片 6000 × 4000：第一笔横在上面，第二笔横在中间，第三笔（另一个组件）竖着穿过前两笔
+/// The photo is 6000 × 4000. The first stroke lies across the top, the second across the middle,
+/// and the third, in another component, runs vertically through both.
 LocalAdjustment _local() => LocalAdjustment(
   id: _a,
   components: [
@@ -48,7 +50,8 @@ LocalAdjustment _local() => LocalAdjustment(
   effect: ParamsEffect(LocalParamValues(const {'exposure': 1})),
 );
 
-/// 第一笔、第二笔上，第二笔和第三笔交叉的地方，三笔都不在的地方
+/// On the first stroke, on the second, where the second and the third cross, and where there is
+/// none.
 const _on1 = Vec2(1600, 1000), _on2 = Vec2(1600, 2000), _cross = Vec2(3000, 2000), _empty = Vec2(1600, 3200);
 
 void main() {
@@ -82,13 +85,13 @@ void main() {
   NodeId? selected(DevelopHarness h) => h.c.read(strokeSelectionProvider).stroke?.id;
   bool picking(DevelopHarness h) => h.c.read(strokeSelectionProvider).picking != null;
 
-  /// 照片上的一点（6000 × 4000 里的坐标）在屏幕上的位置
+  /// The position on screen of a point on the photo (in 6000 × 4000 coordinates).
   Offset on(DevelopHarness h, Vec2 p) {
     final box = h.tester.renderObject<RenderBox>(find.byType(LocalMaskOverlay));
     return box.localToGlobal(Offset(p.x / h.source.width * box.size.width, p.y / h.source.height * box.size.height));
   }
 
-  /// 屏幕上 1 个逻辑像素是照片上的几个
+  /// How many pixels of the photo one logical pixel on screen covers.
   double perPixel(DevelopHarness h) => 1000 / (on(h, const Vec2(1000, 0)) - on(h, Vec2.zero)).distance;
 
   LocalMaskOverlayPainter painter(WidgetTester tester) => tester
@@ -101,7 +104,7 @@ void main() {
   StrokeOutlinePainter outline(WidgetTester tester) =>
       tester.widget<CustomPaint>(outlines()).painter! as StrokeOutlinePainter;
 
-  /// 按下、拖一段（[steps] 次、每次 [step]）；还没抬起
+  /// Presses and drags ([steps] times by [step]) without releasing.
   Future<TestGesture> press(
     DevelopHarness h,
     Offset at, {
@@ -181,7 +184,7 @@ void main() {
       expect(selected(h), _s2);
       await click(h, on(h, _cross));
       expect(selected(h), _s3);
-      // 隔得远一点（还在两笔上）：重新从最上面的开始
+      // A bit farther away, still on both strokes: starts from the topmost again.
       await click(h, on(h, _cross) + const Offset(6, 0));
       expect(selected(h), _s3);
       expect(starts(h), 0);
@@ -196,7 +199,7 @@ void main() {
           await h.settle();
           expect(h.zoom, greaterThan(1.3));
         }
-        // 第二笔的下沿
+        // The lower edge of the second stroke.
         Offset below(double px) => on(h, const Vec2(2400, 2100)) + Offset(0, px);
         expect(perPixel(h), lessThan(12));
         Future<NodeId?> hit(double px, PointerDeviceKind kind) async {
@@ -219,7 +222,7 @@ void main() {
       final h = await open(tester);
       await click(h, on(h, _on2));
       for (final kind in [PointerDeviceKind.mouse, PointerDeviceKind.touch]) {
-        // 按在第一笔的下沿里面，抬起的地方已经离开它了
+        // Pressed just inside the lower edge of the first stroke and released outside it.
         await lift(h, await press(h, on(h, const Vec2(1600, 1090)), kind: kind, steps: 2, step: const Offset(2, 8)), kind);
         expect(selected(h), _s1, reason: kind.name);
         await lift(h, await press(h, on(h, _on2), kind: kind, steps: 3), kind);
@@ -351,7 +354,7 @@ void main() {
       expect(viewport(h).armed, isNotNull);
       expect(h.c.read(activeBrushProvider).current, isNotNull);
       expect(viewport(h).arms - arms, lessThanOrEqualTo(1), reason: '换了要画进去的组件才重新备');
-      // 笔也行
+      // A pen works too.
       await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
       await click(h, on(h, _on1), kind: PointerDeviceKind.stylus, pointer: 6);
       await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);

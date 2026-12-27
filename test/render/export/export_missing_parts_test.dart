@@ -1,5 +1,6 @@
-// 缺了东西的不导出：存过的编辑读不出来的、用到的 LUT 找不到的，任务失败并说明，不留下一张缺了编辑的图。
-// 选区数据缺失的照常导出，完成之后说明
+// Exports with missing parts: when saved edits cannot be read or a LUT is missing, the job fails
+// with an explanation instead of writing a photo without those edits. Missing selection data does
+// not stop the export and is reported afterwards.
 
 import 'dart:async';
 import 'dart:io';
@@ -87,7 +88,7 @@ void main() {
 
     void select(Iterable<String> paths) {
       final selection = c.read(exportSelectionNotifierProvider.notifier);
-      // 开着的先退出，上一次选的就没有了
+      // Leave multi-select first when it is on, which clears the previous selection.
       if (c.read(exportSelectionNotifierProvider).multiSelectMode) selection.toggleMode();
       selection.toggleMode();
       selection.selectAll(paths);
@@ -240,7 +241,7 @@ void main() {
       });
     });
 
-    /// 编辑文件里曝光加两档的照片，在单独一个文件夹里
+    /// A photo in a folder of its own whose sidecar raises the exposure by two stops.
     (String, Directory) brighter(String name) {
       final folder = Directory(p.join(dir.path, 'card'))..createSync();
       final path = p.join(folder.path, name);
@@ -279,7 +280,7 @@ void main() {
       final autosave = c.read(sidecarEnabledProvider.notifier);
       await autosave.set(false);
       await c.read(shotsNotifierProvider.notifier).addFiles([slow, edited]);
-      // 选中的那张的尺寸已经知道了，不清掉就没有谁在等它
+      // The size of the selected photo is already known, and then nothing would wait for it.
       SourceProbe.debugClear();
       final hold = Completer<void>();
       SourceProbe.debugOverride = (path) async {
@@ -306,7 +307,7 @@ void main() {
   group('选区数据缺失', () {
     const snapId = NodeId('h_s');
 
-    /// 一个局部调整：一个渐变，加一个选区数据缺失的组件
+    /// A local adjustment with a gradient and a component whose selection data is missing.
     LocalAdjustment local({
       bool on = true,
       double amount = 1,
@@ -334,7 +335,8 @@ void main() {
     );
     EditDocument doc(LocalAdjustment l) => EditDocument(source: _grid, locals: [l]);
 
-    /// 快照里有那个局部调整，文档用「恢复历史画面」引用它（[used]）或者没有引用
+    /// A document with that local adjustment in its snapshot. [used]: whether a history restore
+    /// refers to it.
     EditDocument inSnapshot({required bool used}) => EditDocument(
       source: _grid,
       locals: [

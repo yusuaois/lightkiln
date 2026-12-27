@@ -1,4 +1,5 @@
-// 镜头库自动更新：关着（默认）时启动不发请求，开着时查一次；设置里能拨
+// Automatic update of the lens database. Off by default, it sends no request at the start; when on,
+// it checks once. The settings have a switch for it.
 import 'package:e4pix/core/theme/app_theme.dart';
 import 'package:e4pix/screens/settings_screen.dart';
 import 'package:flutter/material.dart';
@@ -11,7 +12,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../helpers/develop_harness.dart';
 import '../helpers/translations.dart';
 
-/// 打开主界面，返回启动时发往 lensfun 仓库的请求
+/// Opens the main screen and returns the requests sent to the lensfun repository at the start.
 Future<List<Uri>> lensRequestsAtStart(WidgetTester tester, Map<String, Object> prefs) async {
   final sent = <Uri>[];
   await http.runWithClient(

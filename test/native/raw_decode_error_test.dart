@@ -1,8 +1,9 @@
-// 原生侧的解码错误 → Dart 的异常：不支持的压缩格式（E4PIX_ERR_UNSUPPORTED_COMPRESSION = -1003）是
-// RawUnsupportedCompressionException，带压缩格式的名字；其余的错误码仍是 RawDecodeException。
+// Native decoding errors as Dart exceptions. An unsupported compression
+// (E4PIX_ERR_UNSUPPORTED_COMPRESSION = -1003) becomes RawUnsupportedCompressionException with the
+// name of the compression, any other error code RawDecodeException.
 //
-// 这里不需要编译好的原生库：结构体在 Dart 里分配、按原生侧的写法填。真实文件
-// 走原生库的检查在 test/device/raw_decode_device_suite.dart。
+// No built native library is needed: the structs are allocated in Dart and filled as the native
+// side does. test/device/raw_decode_device_suite.dart checks real files with the native library.
 
 import 'dart:ffi';
 import 'dart:io';
@@ -13,7 +14,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:e4pix/native/raw_bridge.dart';
 import 'package:e4pix/native/raw_bridge_bindings.dart';
 
-/// 原生侧 set_error 的结果：错误码 + 以 0 结尾的说明
+/// What set_error leaves on the native side: an error code and a message ending in 0.
 Pointer<E4pixDecodeResult> _failed(int code, String message) {
   final ptr = calloc<E4pixDecodeResult>();
   ptr.ref.errorCode = code;
@@ -37,14 +38,14 @@ void main() {
             .having((e) => e.compression, 'compression', name)
             .having((e) => e.code, 'code', -1003)
             .having((e) => e.toString(), 'toString', 'Unsupported RAW compression: $name')
-            // 也是 RawDecodeException：只认基类的调用方照样接得住
+            // It is also a RawDecodeException, for callers that catch only the base class.
             .having((e) => e, '基类', isA<RawDecodeException>()),
       ),
     );
   });
 
   test('其余的错误码：RawDecodeException，不是不支持的压缩格式', () {
-    // LIBRAW_FILE_UNSUPPORTED（-2）：不是 RAW、或者 LibRaw 根本不认识的文件
+    // LIBRAW_FILE_UNSUPPORTED (-2): not a RAW file, or one LibRaw does not know.
     final ptr = _failed(-2, 'Unsupported file format or not RAW file');
     addTearDown(() => calloc.free(ptr));
     expect(
@@ -97,14 +98,17 @@ void main() {
     final b = source.indexOf('extern "C"', a);
     expect(a, greaterThan(0));
     final body = source.substring(a, b);
-    // 令牌的作用域声明在 LibRaw 之后（先于它析构），进度回调和 setCancelFlag 都由它接上
+    // The scope of the token is declared after LibRaw, so it is destroyed first. It connects both
+    // the progress callback and setCancelFlag.
     expect(body.indexOf('LibRaw raw;'), lessThan(body.indexOf('CancelScope scope(cancel, raw);')));
     final scope = File('native/raw_bridge/src/raw_internal.h').readAsStringSync();
     expect(scope, contains('raw.set_progress_handler(cancel_progress_cb, c);'));
     expect(source, contains('cancel->raw->setCancelFlag();'));
-    // unpack、dcraw_process、copy_mem_image 之后和转 8 位的循环里各查一次
+    // One check each after unpack, dcraw_process and copy_mem_image, and one in the loop that
+    // converts to 8 bits.
     expect('scope.requested()'.allMatches(body).length, greaterThanOrEqualTo(4));
-    // 被取消的解码不交出像素：每个取消的出口之前都没有给 result->pixels 赋值
+    // A canceled decode hands over no pixels: result->pixels is not assigned before any cancel
+    // exit.
     expect(body.indexOf('result->pixels = buf'), greaterThan(body.lastIndexOf('scope.requested()')));
   });
 
@@ -114,11 +118,12 @@ void main() {
     expect(m, isNotNull);
     expect(int.parse(m!.group(1)!), kRawErrUnsupportedCompression);
     final source = File('native/raw_bridge/src/e4pix_raw.cpp').readAsStringSync();
-    // decode_internal（preview_fast / preview / full 共用）、decode_rgba8_internal（直接出 8 位）和
-    // read_lens_metadata：各在 unpack 之前查一次
+    // decode_internal (shared by preview_fast, preview and full), decode_rgba8_internal (direct
+    // 8-bit output) and read_lens_metadata each check once before unpack.
     expect('if (reject_unsupported_compression(raw, result))'.allMatches(source).length, 3);
     expect('raw.unpack()'.allMatches(source).length, 3, reason: '多了一个调 unpack 的入口时，它也要先查压缩格式');
-    // 合成读 RAW 的入口：打开时查（open_and_check），在 unpack 之前
+    // The entry that reads RAW files for a merge checks when opening them (open_and_check), before
+    // unpack.
     final merge = File('native/raw_bridge/src/merge_job.cpp').readAsStringSync();
     expect('raw.unpack()'.allMatches(merge).length, 1);
     final check = merge.indexOf('fail(info, E4PIX_ERR_UNSUPPORTED_COMPRESSION, name);');

@@ -1,4 +1,5 @@
-// 打开、缩略图、导出一张宽照片（`SourceInfo.wide`）。原生的解码换成假的
+// Opening, thumbnail and export of a wide-range photo (`SourceInfo.wide`), with a fake native
+// decoder.
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -26,13 +27,13 @@ import 'helpers/wide_samples.dart';
 
 const int _w = 96, _h = 64;
 
-/// 横向从黑到白的 4 倍
+/// Horizontal ramp from black to 4 times white.
 Uint8List _ramp() => wideBytes(_w, _h, (x, y) {
   final v = x / (_w - 1) * 1.8;
   return (v, v, v);
 });
 
-/// 编辑记录里写的是别的解码器（同样的尺寸和方向）
+/// The edits name another decoder with the same size and orientation.
 const _otherDecoder = SourceInfo(
   _w,
   _h,
@@ -108,7 +109,7 @@ void main() {
     expect(info.wide, isTrue);
     expect(DecodedImageCache.instance.get(a.path), isNull);
 
-    // 拿打开的这张渲染：白以上的内容还在
+    // Render with the opened image: content above white is still there.
     final r = await DocRenderExecutor(shaders).render(
       DocRenderRequest(
         document: EditDocument(source: info, develop: develop),
@@ -129,7 +130,7 @@ void main() {
     final b = await open('b');
     expect(a.pixels!.isFreed, isTrue);
     expect(b.pixels!.isFreed, isFalse);
-    // 切回来：重新解
+    // Switching back decodes it again.
     await open('a');
     expect(decodes.map((d) => d.$1), ['a.DNG', 'b.DNG', 'a.DNG']);
     await c.read(activeFilePathProvider.notifier).set(null);

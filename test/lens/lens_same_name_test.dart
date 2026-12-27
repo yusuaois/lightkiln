@@ -1,4 +1,5 @@
-// 库里有就叫这个名字的镜头时只认它，不管它的标定管不管得到这台机身。镜头都是编的，不用取镜头库
+// When the database has a lens with exactly this name, only that one counts, whether or not its
+// calibration covers the camera. The lenses are made up, so the database is not needed.
 
 import 'package:e4pix/services/lens/lens_match.dart';
 import 'package:flutter_test/flutter_test.dart';

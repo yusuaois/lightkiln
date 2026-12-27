@@ -1,12 +1,12 @@
-// 触摸时快速落笔：手指落下后 100 ms 内就开始移动（S8 报告 B1），5c 的新 overlay 版本
+// A quick touch stroke, where the finger moves within 100 ms after landing. The tap recognizer
+// calls onTapDown only after a 100 ms press timeout, so when the drag recognizer wins before that,
+// onTapDown never comes. The overlay has to start the stroke anyway.
 //
-// 点按识别器的 onTapDown 要等 100 ms 按压超时才触发；触摸在这之前移动超过拖动阈值时，
-// 拖动识别器先赢，onTapDown 永远不触发。overlay 必须从 onPanStart 自己开始一笔。
-//
-// 真实控件、真实手势识别、真实 DocumentNotifier：WidgetTester 合成触摸事件。局部调整画笔
-// （LocalMaskOverlay）、预设画笔（减淡）、修饰工具（仿制）各测一遍。判据：笔画提交了，
-// 并且从手指落下的位置开始（C 坐标）；落下后停 150 ms 再移动，结果相同；点一下也是一笔；
-// 仿制在点击时取样（onTapUp），拖动不会先取样再画。
+// Uses real controls, gesture recognition and DocumentNotifier with synthetic touches, on the local
+// brush (LocalMaskOverlay), a preset brush (dodge) and a retouch tool (clone). The stroke is
+// committed and starts where the finger landed (in C), also when it rests for 150 ms before moving.
+// A tap is a stroke too. Clone samples on a tap (onTapUp), and a drag does not sample before it
+// paints.
 
 import 'dart:io';
 
@@ -29,14 +29,16 @@ import 'package:e4pix/widgets/develop/sections/local/preset_brush_section.dart';
 
 import 'helpers/temp_dir.dart';
 
-/// overlay 的显示尺寸，与源图同比例：显示坐标 × 2 = C 坐标（没有几何）
+/// Display size of the overlay, in the proportions of the source: display coordinates × 2 = C
+/// without geometry.
 const _size = Size(400, 300);
 const _grid = SourceInfo(800, 600);
 
-/// 落点（overlay 坐标）
+/// Where the finger lands, in overlay coordinates.
 const _down = Offset(100, 150);
 
-/// 每次移动 12 px，共 10 次：触摸的拖动阈值是 36 px（kPanSlop），第 3 次移动时拖动胜出
+/// 10 moves of 12 px each. The drag threshold for touch is 36 px (kPanSlop), so the drag wins at
+/// the third move.
 const _step = Offset(12, 0);
 const _moves = 10;
 
@@ -73,7 +75,8 @@ void main() {
   late ProviderContainer c;
   late Directory dir;
 
-  /// 测试的最后（还在假时钟区里）删掉临时目录（[deleteTempDirIn]）
+  /// Deletes the temp folder at the end of the test, still inside the fake clock zone (see
+  /// [deleteTempDirIn]).
   void testWithDir(String description, WidgetTesterCallback body) => testWidgets(description, (tester) async {
     await body(tester);
     await deleteTempDirIn(tester, dir);
@@ -92,18 +95,19 @@ void main() {
       ],
     );
     c.listen(documentProvider, (_, _) {});
-    // 这里的判据按画笔大小 0.03 写的（当时的默认值）：显式设上，不跟着默认值变
+    // The expectations below are written for a brush size of 0.03.
     c.read(brushSettingsProvider.notifier).setRadius(0.03);
     addTearDown(() {
       SourceProbe.debugOverride = null;
-      // 尽力删除：图片状态可能还在后台尝试解码这张假图片（文件开着）
+      // Best effort: the image state may still be trying to decode this fake photo in the
+      // background, with the file open.
       try {
         dir.deleteSync(recursive: true);
       } on FileSystemException catch (_) {}
     });
   });
 
-  /// 打开一张（假字节的）图，载入 [doc]
+  /// Opens a photo with fake content and loads [doc].
   Future<void> open(WidgetTester tester, EditDocument doc) async {
     await tester.runAsync(() async {
       final path = p.join(dir.path, 'a.jpg');
@@ -115,7 +119,7 @@ void main() {
 
   EditDocument doc() => c.read(documentProvider).doc!;
 
-  /// 一笔的点（C）应当从落点开始
+  /// Checks that the points of a stroke (in C) start where the finger landed.
   void expectStartsAtDown(Stroke s) {
     final first = s.points[0];
     expect(first.x, closeTo(_down.dx * 2, 1e-3));
@@ -147,7 +151,7 @@ void main() {
         await _touchStroke(tester, holdMs: hold);
         expect(strokes(), hasLength(1));
         expectStartsAtDown(strokes().single);
-        // 半径：输出宽度的 3%（默认）÷ 缩放 1，换到 C
+        // Radius: 3% of the output width, divided by a zoom of 1, converted to C.
         expect(strokes().single.radius, closeTo(0.03 * 800, 1e-6));
         await tester.pump(const Duration(seconds: 1));
       });
@@ -200,7 +204,7 @@ void main() {
       await tester.pumpWidget(
         _host(c, const RetouchOverlay(imageDisplaySize: _size, tool: RetouchToolKind.clone)),
       );
-      // 还没有源点：点一下就是取样，不画
+      // Without a source point, a tap samples and does not paint.
       await _tap(tester, const Offset(300, 60));
       expect(c.read(retouchToolProvider).source, const Vec2(600, 120));
       expect(doc().retouchStrokes, isEmpty);

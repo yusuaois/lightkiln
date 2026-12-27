@@ -1,6 +1,6 @@
-// 标定之间的插值、换算成我们的参数。
-//
-// 第一组的数来自 Lensfun 自己的回归测试（tests/test_modifier_regression.cpp）：1500×1000 的图上四个点
+// Interpolation between lens calibrations and conversion to our parameters. The numbers in the
+// first group come from Lensfun's own regression test (tests/test_modifier_regression.cpp): four
+// points on a 1500×1000 image.
 
 import 'dart:math' as math;
 
@@ -12,13 +12,13 @@ import 'package:flutter_test/flutter_test.dart';
 const _w = 1500.0, _h = 1000.0;
 const _points = [(0.0, 0.0), (751.0, 497.0), (810.0, 937.0), (1270.0, 100.0)];
 
-/// Lensfun 的坐标是像素下标：中心在 ((W − 1) / 2, (H − 1) / 2)
+/// Lensfun uses pixel indices: the center is at ((W − 1) / 2, (H − 1) / 2).
 const _cx = (_w - 1) / 2, _cy = (_h - 1) / 2;
 final _halfDiagonal = math.sqrt(_w * _w + _h * _h) / 2;
 
 const _noLens = [0.0, 0.0, 0.0, 0.0, 0.0];
 
-/// 我们的多项式：源图半径 [x] 处的内容画到哪里（没有乘缩放）
+/// Our polynomial: where the content at source radius [x] is drawn, before the scale.
 double _forward(List<double> k, double x) {
   final x2 = x * x;
   return x * (1 + x2 * (k[0] + x2 * (k[1] + x2 * (k[2] + x2 * (k[3] + x2 * k[4])))));
@@ -32,7 +32,7 @@ void main() {
     LensfunLens lens(String name) => db.lenses.firstWhere((l) => l.models.contains(name));
     double corner(LensfunLens l, double crop) => math.sqrt(l.aspect * l.aspect + 1) * l.crop / crop;
 
-    /// 每个点离中心的半径，半对角线 = 1
+    /// Distance of a point from the center, in half diagonals.
     double radius((double, double) p) => math.sqrt(math.pow(p.$1 - _cx, 2) + math.pow(p.$2 - _cy, 2)) / _halfDiagonal;
 
     void near(double got, double want, String where) => expect(got, closeTo(want, 0.001), reason: where);
@@ -92,7 +92,7 @@ void main() {
     test('暗角', () {
       final l = lens('Olympus Zuiko Digital ED 14-42mm f/3.5-5.6');
       final v = interpolateVignetting(l.vignetting, 17.89, 5, focalSpan: l.maxFocal - l.minFocal)!;
-      // 那份测试拿 16 位的同一个数接着乘，乘数截到 1/1024
+      // The original test keeps multiplying one 16-bit number, with the factor truncated to 1/1024.
       var px = 16000;
       final got = <int>[];
       for (final p in _points) {
@@ -152,11 +152,12 @@ void main() {
   });
 
   group('畸变反过来', () {
-    // 全画幅标定、全画幅机身，3:2
+    // Calibrated on full frame, used on full frame, 3:2.
     final corner = math.sqrt(1.5 * 1.5 + 1);
 
     test('桶形往外拉、可以缩小一点；枕形往里收、要放大', () {
-      // 库里：校正后半径 r 处的内容在源图的 r·(1 + k1·r² …)。桶形的源图被压向中心
+      // In the database, content at corrected radius r comes from r·(1 + k1·r² …) in the source.
+      // Barrel distortion squeezes the source toward the center.
       final barrel = fitDistortion(const FocalCalibration(FocalModel.poly3, 24, [-0.03]), corner: corner, aspect: 1.5)!;
       expect(barrel.k[0], greaterThan(0.02));
       expect(barrel.scale, lessThan(1));
@@ -178,7 +179,8 @@ void main() {
       ]) {
         for (final aspect in const [1.5, 4 / 3, 16 / 9, 1.0]) {
           final fit = fitDistortion(cal, corner: corner, aspect: aspect)!;
-          // 校正后半径 r 处的内容在源图的 s(r)，我们把它画到 scale·f(s(r))
+          // Content at corrected radius r comes from s(r) in the source, and we draw it at
+          // scale·f(s(r)).
           final ratios = [
             for (var i = 1; i <= 50; i++)
               if (lensfunSourceRadius(cal, i / 50, corner) case final s when s <= 1)
@@ -187,7 +189,8 @@ void main() {
           final spread = ratios.reduce(math.max) - ratios.reduce(math.min);
           expect(spread, lessThan(0.001), reason: '$aspect ${cal.k}');
 
-          // 边上每一点画到的地方都不在画面里面，最近的一点正好在边上
+          // No border point is drawn inside the picture, and the nearest one is exactly on the
+          // border.
           final near = 1 / math.sqrt(aspect * aspect + 1);
           final edge = [
             for (var i = 0; i <= 256; i++)
@@ -199,7 +202,7 @@ void main() {
     });
 
     test('源图没有到角上的标定、表示不了的，都不做', () {
-      // 校正后不到 1 倍半对角线就折回
+      // Folds back before 1 half diagonal after the correction.
       expect(
         fitDistortion(const FocalCalibration(FocalModel.poly5, 8, [-0.3, 0]), corner: corner, aspect: 1.5),
         isNull,

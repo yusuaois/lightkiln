@@ -1,4 +1,5 @@
-// 缩放的快捷键：Ctrl + 0 / 1 / = / −、Z；全屏里也认；什么时候不做事
+// Zoom shortcuts: Ctrl + 0 / 1 / = / − and Z. They work in full screen too. Also covers when they
+// do nothing.
 import 'dart:ui' as ui;
 
 import 'package:e4pix/core/document/document.dart';
@@ -32,7 +33,7 @@ void main() {
     return (o - Offset(o.dx.roundToDouble(), o.dy.roundToDouble())).distance < 1e-6;
   }
 
-  /// 预览区里的 [p]（全局坐标）看到的是输出的哪个像素
+  /// The output pixel seen at [p] (global coordinates) in the preview area.
   Offset seen(DevelopHarness h, Offset p) {
     final f = frame(h), s = h.zoom, t = h.transform.getTranslation(), l = p - h.rect.topLeft;
     return Offset(
@@ -45,7 +46,7 @@ void main() {
     for (final m in held) {
       await h.tester.sendKeyDownEvent(m);
     }
-    // 德语键盘上单独的 + 键
+    // The separate + key of a German keyboard.
     final physical = k == LogicalKeyboardKey.add ? PhysicalKeyboardKey.bracketRight : null;
     await h.tester.sendKeyDownEvent(k, physicalKey: physical);
     await h.tester.sendKeyUpEvent(k, physicalKey: physical);
@@ -55,7 +56,7 @@ void main() {
     await h.tester.pump();
   }
 
-  /// 手里拿着减淡的画笔
+  /// The dodge brush is in hand.
   void brush(DevelopHarness h) => h.c.read(developToolProvider.notifier).set(DevelopTool.dodgeBurn);
 
   testWidgets('画笔在手：Ctrl + 1 是 100 %、对齐物理像素、正中不动；Ctrl + 0 适应窗口；Z 来回切换', (tester) async {
@@ -91,7 +92,7 @@ void main() {
     expect(percent(h), closeTo(100, 1e-6));
     expect((seen(h, p) - at).distance, lessThan(1.5));
     await press(h, LogicalKeyboardKey.keyZ);
-    // 挪到预览区外面
+    // Moves outside the preview area.
     await mouse.moveTo(Offset(h.rect.right + 5, h.rect.center.dy));
     await tester.pump();
     at = seen(h, h.rect.center);
@@ -100,13 +101,13 @@ void main() {
     await h.settle();
   });
 
-  /// 画面现在在屏幕上的位置（全局坐标）
+  /// Where the picture is on screen now (global coordinates).
   Rect picture(DevelopHarness h) {
     final f = frame(h);
     return (f.originOnScreen(h.transform, h.rect.topLeft) / dpr) & (f.display * h.zoom);
   }
 
-  // 差不到一个物理像素（取整到物理像素）
+  // Within one physical pixel, since it is rounded to physical pixels.
   final Matcher still = lessThan(1 / dpr + 1e-6);
 
   for (final (name, source, at) in [
@@ -143,7 +144,8 @@ void main() {
   testWidgets('放大后拖到正中是黑边：再放大、缩小一档，照片朝着正中的那条边都留在原处', (tester) async {
     final h = await DevelopHarness.pump(tester, source: const SourceInfo(3000, 9000));
     await press(h, LogicalKeyboardKey.digit1, held: [ctrl]);
-    // 照片的左边拖到正中右边一点；开头的一小段只用来认出这是拖动
+    // Drags the left edge of the photo to a little right of the center. The first small part only
+    // makes it a drag.
     final g = await tester.startGesture(h.rect.center, kind: PointerDeviceKind.mouse);
     await g.moveBy(const Offset(40, 0));
     await tester.pump();
@@ -186,7 +188,7 @@ void main() {
       await press(h, key, held: held);
       expect(percent(h), closeTo(want, 1e-6), reason: '${key.debugName} + ${held.map((k) => k.debugName)}');
     }
-    // 小到适应窗口为止，大到 800 % 为止
+    // Down to fit at the smallest and 800% at the largest.
     for (var i = 0; i < 12; i++) {
       await press(h, LogicalKeyboardKey.minus, held: [ctrl]);
     }
@@ -284,7 +286,7 @@ void main() {
     await h.settle();
     expect(h.transform, isNot(m));
 
-    // 滑着的时候回到适应窗口
+    // Back to fit while it is moving.
     await fling();
     await tester.pump(const Duration(milliseconds: 48));
     await press(h, LogicalKeyboardKey.digit0, held: [ctrl]);

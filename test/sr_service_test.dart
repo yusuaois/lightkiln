@@ -1,14 +1,20 @@
-// 全图超分的运行状态：取消、失败、isolate 意外退出之后，下一次超分都会真的执行；
-// 同一时间只跑一个，后来的请求排队等待，不会被跳过。
+// Run state of full-image super-resolution. After a cancel, a failure or an unexpected exit of the
+// isolate, the next one really runs. Only one runs at a time, and later requests wait in a queue
+// instead of being skipped.
 //
-// 取消先请 isolate 自己放干净、退出（kill 不还原生内存），过了等的时间才 kill；真的退出了才轮到下一次。
+// A cancel first asks the isolate to free everything and exit, since a kill does not return native
+// memory, and kills it only after a grace period. The next one starts only when it has really
+// exited.
 //
-// 走真实的 Isolate.spawn / kill；只把 isolate 里的推理换成假的（不需要 ONNX）。
-// 假推理按源图宽度决定行为。最后一组走真实的 Exporter.exportDocument（app 的导出入口，标准图片路径）。
+// Uses the real Isolate.spawn and kill. Only the inference inside is faked, so ONNX is not needed,
+// and the source width selects its behavior. The last group uses the real Exporter.exportDocument
+// (the export entry point of the app, for standard photos).
 //
-// 内存保护：开始之前估算要用的内存，超过系统此刻的可用内存（减去要留着的量）时以 SrInsufficientMemoryException
-// 结束，不启动 isolate；导出因此失败，不导出没有超分的图。可用内存由测试给（真实的读取在
-// test/utils/system_memory_test.dart）。设备上也跑（设备套件的 sr 组）。
+// Memory guard: the memory needed is estimated before the start. When it exceeds what the system
+// has available, minus a reserve, the run ends with SrInsufficientMemoryException without starting
+// an isolate. The export then fails instead of saving an image without super-resolution. The tests
+// set the available memory; see test/utils/system_memory_test.dart for reading the real one. Also
+// runs on devices, in the sr group of the device suite.
 
 import 'dart:async';
 import 'dart:ffi' hide Size;
@@ -30,23 +36,24 @@ import 'package:e4pix/services/sr/sr_service.dart';
 
 import 'helpers/render_helpers.dart';
 
-const _hang = 1; // 很久都跑不完（同步占住 isolate，和真实推理一样）
-const _throws = 2; // 推理抛出未捕获的异常
-const _quick = 3; // 立即返回 2 倍尺寸的结果
-const _slow = 4; // 约 600ms 后返回结果
-const _dies = 5; // isolate 没给结果就退出（模拟被 kill、崩溃）
-const _reports = 6; // 自己捕获错误、发回错误描述（和真实入口一样）
-const _never = 7; // 不该启动：假推理不认识这个宽度，isolate 什么都不发就退出（会报成别的失败）
-const _stops = 8; // 一直算到请求被取消，马上退出
-const _stopsLate = 9; // 一直算到请求被取消，再过 400ms 才退出
-const _lingers = 10; // 马上返回结果，再过 400ms 才退出
-const _stays = 11; // 马上返回结果，一直不退出
-const _counts = 12; // 分四块算，每块 50ms，每算完一块说一声
-const _stopsHalf = 13; // 分四块算，算完两块就等着取消
-const _loads = 14; // 先花 1 秒加载，再用 50ms 算完一块
-const _tile = 112; // 量快慢用的那一小块，马上算完
+const _hang = 1; // takes forever (blocks the isolate synchronously, like real inference)
+const _throws = 2; // inference throws an uncaught exception
+const _quick = 3; // returns a result of twice the size at once
+const _slow = 4; // returns the result after about 600 ms
+const _dies = 5; // the isolate exits without a result (as if killed or crashed)
+const _reports = 6; // catches the error and sends back its description, like the real entry point
+const _never = 7; // must not start: the fake inference does not know this width, so the isolate exits without sending anything, which is another failure
+const _stops = 8; // computes until canceled, then exits at once
+const _stopsLate = 9; // computes until canceled, then exits 400 ms later
+const _lingers = 10; // returns the result at once and exits 400 ms later
+const _stays = 11; // returns the result at once and never exits
+const _counts = 12; // computes four tiles of 50 ms each and reports each one
+const _stopsHalf = 13; // computes two of four tiles, then waits for the cancel
+const _loads = 14; // loads for 1 s, then computes one tile in 50 ms
+const _tile = 112; // the small tile that measures the speed, done at once
 
-/// 一张宽 [behavior]、高 2 的图，头 8 个字节是 [exitFlag] 的地址：慢退出的假推理在退出之前往那里写 1
+/// An image [behavior] wide and 2 high whose first 8 bytes are the address of [exitFlag]. Fake
+/// inferences that exit late write 1 there before exiting.
 Uint8List _marked(int behavior, Pointer<Uint8> exitFlag) {
   final rgba = Uint8List(behavior * 2 * 4);
   ByteData.sublistView(rgba).setInt64(0, exitFlag.address);
@@ -69,7 +76,7 @@ void _fakeEntry(SrIsolateParams p) {
 
   void untilCancelled() {
     while (!p.cancelled) {
-      sleep(const Duration(milliseconds: 20)); // 一块
+      sleep(const Duration(milliseconds: 20)); // one tile
     }
   }
 
@@ -142,7 +149,8 @@ void main() {
 
   setUp(() => sr = SrService.forTesting(_fakeEntry));
 
-  /// 超分一张宽 [behavior]、高 2 的图（CPU 上的 RGBA，与导出给它的一样）
+  /// Super-resolution of an image [behavior] wide and 2 high (RGBA on the CPU, as the export passes
+  /// it).
   Future<SrIsolateResult> run(int behavior, {bool Function()? isCancelled}) => sr.upscaleFull(
     rgba: Uint8List(behavior * 2 * 4)..fillRange(0, behavior * 2 * 4, 128),
     width: behavior,
@@ -165,7 +173,7 @@ void main() {
   });
 
   test('取消：isolate 看到记号自己退出，不用等到 kill', () async {
-    // 等的时间放得很长：是 kill 掉的话，要一分钟才回来
+    // A very long grace period: a kill would take a minute.
     sr = SrService.forTesting(_fakeEntry, exitGrace: const Duration(minutes: 1));
     var cancel = false;
     Timer(const Duration(milliseconds: 300), () => cancel = true);
@@ -221,7 +229,7 @@ void main() {
     final rgba = Uint8List(_counts * 2 * 4);
     await sr.upscaleFull(rgba: rgba, width: _counts, height: 2, onProgress: progress.add);
     expect(progress, [0, 0.25, 0.5, 0.75, 1]);
-    // 四块至少 200ms；慢的机器上可以更久
+    // Four tiles take at least 200 ms, longer on a slow machine.
     final whole = sr.pace.value!;
     expect(whole, greaterThanOrEqualTo(195000 / (_counts * 2)));
     await run(_quick);
@@ -241,7 +249,7 @@ void main() {
 
   test('要推理的像素：一块以内就是图的大小，大图连重叠的部分', () {
     expect(SrService.inferredPixels(112, 112), 112 * 112);
-    // 0–128、104–130
+    // 0–128, 104–130.
     expect(SrService.inferredPixels(130, 1), 128 + 26);
     final ratio = SrService.inferredPixels(6000, 4000) / (6000 * 4000);
     expect(ratio, closeTo((128 / 112) * (128 / 112), 0.01));
@@ -334,7 +342,8 @@ void main() {
       expect(mp24, 6000 * 4000 * SrService.kSrBytesPerInputPixel + SrService.kSrFixedBytes);
       expect(mp24 / gb, inInclusiveRange(2.8, 3.2));
       expect(SrService.estimateFullBytes(9504, 6336) / gb, inInclusiveRange(6.6, 7.2));
-      // 每个输入像素：输入 4 + 浮点累加 64 + 权重 16 + 输出 16 + 发回时的拷贝 16
+      // Per input pixel: input 4 + float accumulation 64 + weights 16 + output 16 + copy when
+      // sending back 16.
       expect(SrService.kSrBytesPerInputPixel, 116);
     });
 
@@ -342,7 +351,8 @@ void main() {
       var available = SrService.estimateFullBytes(_hang, 2) - 1;
       final service = SrService.forTesting(_fakeEntry, availableMemory: () => available);
       final sw = Stopwatch()..start();
-      // _hang 的假推理一旦启动要占住 isolate 60 秒：立刻失败说明没有启动
+      // The fake inference _hang would block the isolate for 60 s, so an immediate failure shows
+      // that it did not start.
       await expectLater(
         runOn(service, _hang),
         throwsA(
@@ -411,7 +421,8 @@ void main() {
 
     tearDownAll(() => tmp.deleteSync(recursive: true));
 
-    /// 导出一张宽 [behavior]、高 2 的 PNG（开超分），返回导出图的尺寸
+    /// Exports a PNG [behavior] wide and 2 high with super-resolution and returns the size of the
+    /// exported image.
     Future<List<int>> export(
       int behavior, {
       CancelCheck? isCancelled,

@@ -1,5 +1,6 @@
-// 改坏的编辑文件走一遍打开、修改、切走：原来的字节还在（没有动，或者有一份备份）；读得出来的，改过的那一项之外都和
-// 打开时一样。同一个文件夹里别的照片照常打开
+// Opens a damaged edit file, edits the photo and switches away. The original bytes must survive, in
+// place or in a backup, and whatever could be read must stay as it was apart from the edited value.
+// Other photos in the folder open normally.
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
@@ -39,7 +40,8 @@ void main() {
     await deleteTempDir(dir);
   });
 
-  /// 打开 [bytes] 这份编辑文件，改曝光和星级，切到别的照片。回哪里不对，没有就是 null
+  /// Opens [bytes] as an edit file, changes exposure and rating, and switches to another photo.
+  /// Returns what went wrong, or null.
   Future<String?> open(Uint8List bytes, SourceInfo grid, int i) async {
     final folder = await Directory(p.join(dir.path, '$i')).create();
     String photo(String name, List<int> sidecar) {

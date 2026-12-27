@@ -1,4 +1,6 @@
-// 开发页的布局：窄的窗口走竖向的；竖屏的小直方图一直整个露在预览区里；打开曲线收起直方图，离开时恢复原样
+// Layout of the develop screen. Narrow windows use the vertical one. The small histogram in
+// portrait always stays completely inside the preview area. Opening the curve hides the histogram,
+// and leaving it restores the previous state.
 import 'dart:io';
 
 import 'package:e4pix/state/providers.dart';
@@ -60,7 +62,7 @@ void main() {
           tester.getTopLeft(panel) + const Offset(210, 5),
           kind: PointerDeviceKind.mouse,
         );
-        // 一帧里来两次
+        // Two events in one frame.
         for (var i = 0; i < 10; i++) {
           await gesture.moveBy(Offset(0, dy / 10));
           if (i.isOdd) await tester.pump(const Duration(milliseconds: 16));
@@ -99,7 +101,8 @@ void main() {
     });
   });
 
-  // 工具的标签行跟着系统字号长高，面板最矮的高度要放得下它
+  // The tab row of the tools grows with the system font size, and the lowest panel must have room
+  // for it.
   for (final (size, textScale) in [
     (const Size(412, 915), 1.3),
     (const Size(412, 915), 2.0),
@@ -144,7 +147,8 @@ void main() {
     }
   });
 
-  // 英文的提示比中文长。竖向布局的曲线是预览区上的浮层，按钮在底下那一条里
+  // English texts are longer than Chinese ones. In the vertical layout the curve is an overlay on
+  // the preview area, and the button is in the bar at the bottom.
   for (final (size, textScale) in [
     (const Size(1280, 800), 1.0),
     (const Size(800, 1280), 1.0),
@@ -191,11 +195,12 @@ void main() {
     await h.settle();
     expect(at(), corner);
 
-    // 窗口又变矮，让上去了：从看到的地方拖起；一帧里来两次，两次都算
+    // The window gets lower again and pushes it up. A drag starts from where it is seen, and two
+    // events in one frame both count.
     tester.view.physicalSize = const Size(420, 560) * tester.view.devicePixelRatio;
     await h.settle();
     final gesture = await tester.startGesture(at().center, kind: PointerDeviceKind.mouse);
-    await gesture.moveBy(const Offset(-10, -10)); // 认出是拖
+    await gesture.moveBy(const Offset(-10, -10)); // Recognized as a drag.
     await tester.pump();
     final from = at();
     for (var i = 0; i < 4; i++) {

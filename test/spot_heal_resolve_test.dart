@@ -1,19 +1,32 @@
-// 污点修复的源点：搜索和写回（阶段 7c）。经真的 `DocumentNotifier`、真的 `SpotHealResolver`、真的执行器和搜索。
+// Sources of spot heal: search and write-back, with the real `DocumentNotifier`,
+// `SpotHealResolver`, executor and search.
 //
-// 没有源点的污点修复在渲染里是跳过的，所以写回丢了就是一条永远看不见的笔画。这里逐条钉「写回不能丢」：
-// ① 搜索回来时事务开着 → 事务提交后源点写进文档；事务放弃时同样；只读时留着、解除之后写进去；
-// ② 搜索途中这一笔被撤销 → 结果丢掉，文档不变；重做之后重新解析；
-// ③ 带着没有源点的笔画的文档写成 sidecar 再读回来（搜索途中应用被关掉）→ 打开后自动解析、写回、存盘；
-// ④ 导出带着没有源点的笔画的文档 ≡ 解析之后的文档的导出，逐位；
-// ⑤ 搜不到合适的源点 → 提示一次；文档里没有这一笔；历史里没有任何一条带着它；搜索期间做的另一次编辑还在、
-//    能撤销 / 重做；
-// ⑥ 连着画三笔：各自解析，按画的顺序，后面的一笔在前面的结果之上搜；
-// ⑦ 搜索途中切到别的照片再切回来：不丢（宽照片的那张图这时已经放掉了像素）；
-// ⑧ 渲染：带着没有源点的一笔的文档 ≡ 去掉那一笔的文档（键也相同）；解析之后的文档带着搜索留下的缓存渲染 ≡
-//    不带缓存从头渲染，逐位（基层和 tile）；写回之后历史里加这一笔的那一条也有源点（撤销回去不用再搜）；
-// ⑨ 搜索在途（停在检查点上让路）时，同一个执行器、同一个缓存上另一次渲染（改了曝光的、带着这一笔的文档）照常
-//    做完；放开之后搜索接着做完，选到的与不被打断时相同。原来每个渲染的开头都要先等搜索。
-//    （overlay 卸载之后照样写回：`retouch_live_stroke_test` ⑧。）
+// A spot heal stroke without a source is skipped when rendering, so a lost write-back would leave a
+// stroke that is never visible.
+//
+// - A transaction is open when the search returns: the source is written after the commit, and also
+//   after a rollback. In a read-only document it is kept and written once that ends.
+// - The stroke is undone during the search: the result is dropped and the document unchanged. After
+//   a redo it is resolved again.
+// - A document with an unresolved stroke is written to a sidecar and read again (app closed during
+//   the search): it is resolved, written back and saved after opening.
+// - Exporting a document with unresolved strokes is bit-identical to exporting the resolved
+//   document.
+// - No suitable source: one notice. The stroke is gone from the document and from every history
+//   entry, and another edit made during the search stays and can be undone and redone.
+// - Three strokes in a row are resolved in painting order, each searching on top of the earlier
+//   results.
+// - Changing to another photo during the search and back loses nothing, also for a wide-range photo
+//   whose image has released its pixels by then.
+// - Rendering: a document with an unresolved stroke equals the document without it, with the same
+//   keys. After resolving, rendering with the cache left by the search is bit-identical to a cold
+//   render (base layer and tiles). The history entry that added the stroke has the source too, so
+//   an undo back to it needs no search.
+// - While a search is paused at a checkpoint, another render on the same executor and cache
+//   finishes (same document with another exposure). The search then goes on and chooses the same
+//   source as without the interruption.
+//
+// For the write-back after the overlay is unmounted see `retouch_live_stroke_test`.
 import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
@@ -43,7 +56,7 @@ import 'helpers/wide_samples.dart';
 
 const _w = 480, _h = 360;
 
-/// null：图还不是当前照片的
+/// null: the image does not belong to the current photo yet.
 class _Grid extends Notifier<SourceInfo?> {
   @override
   SourceInfo? build() => sourceOf(_w, _h);
@@ -130,7 +143,8 @@ void main() {
     await noticeSub.cancel();
     c.dispose();
     SourceProbe.debugOverride = null;
-    // 产品里不等的后台工作（换图时预读 LUT）可能还在建目录：等一下再删
+    // Background work that the app does not wait for (preloading LUTs on a photo change) may still
+    // create folders, so wait a little before deleting.
     await Future<void>.delayed(const Duration(milliseconds: 50));
     try {
       dir.deleteSync(recursive: true);
@@ -162,7 +176,8 @@ void main() {
     }
   }
 
-  /// 微任务和零延时的事件走完（搜索的结果到写回之间隔着一拍）
+  /// Lets microtasks and zero-delay events run, since there is one step between the search result
+  /// and the write-back.
   Future<void> settle() async {
     for (var i = 0; i < 4; i++) {
       await Future<void>.delayed(Duration.zero);
@@ -189,7 +204,7 @@ void main() {
     expect(notices, isEmpty);
     await settle();
     expect(rs().idle, isTrue);
-    // 撤销、重做：重做回来的就是有源点的那一份，不再搜
+    // Undo and redo: the redone stroke has the source, without another search.
     docs().undo();
     expect(has(doc(), 's_1'), isFalse);
     docs().redo();
@@ -220,7 +235,7 @@ void main() {
         expect(dataOf(doc(), 's_1').offset, searched.single.$2);
         expect(doc().develop.exposure, end == '提交' ? 0.7 : 0.0);
         expect(rs().idle, isTrue);
-        // 每一条带着这一笔的历史都有源点
+        // Every history entry with this stroke has the source.
         for (final e in st().history) {
           if (has(e.doc, 's_1')) expect(dataOf(e.doc, 's_1').isPending, isFalse);
         }
@@ -274,7 +289,7 @@ void main() {
     c = container(sidecar: true);
     await c.read(shaderRegistryProvider.future);
     final path = await open('a.jpg');
-    // 搜索一直不回来（应用在搜索途中被关掉）
+    // The search never returns (app closed during the search).
     gate = Completer<void>();
     draw(_spot('s_1', const [Vec2(240, 180), Vec2(246, 188)]));
     await c.read(sidecarSyncProvider.notifier).settle();
@@ -346,7 +361,7 @@ void main() {
   });
 
   test('⑤ 搜不到合适的源点 → 提示一次，这一笔从文档和每一条历史里去掉，期间的另一次编辑还在', () async {
-    // 一张很小的图上一笔几乎占满的污点修复：没有一个候选位置放得下
+    // A spot heal stroke that nearly fills a tiny image: no candidate position fits.
     SourceProbe.debugOverride = (_) async => sourceOf(64, 48);
     c.read(_gridProvider.notifier).set(sourceOf(64, 48));
     await open('tiny.jpg', img: small);
@@ -356,7 +371,7 @@ void main() {
     draw(_spot('s_1', const [Vec2(10, 24), Vec2(54, 24)], radius: 14));
     expect(doc().retouch.layers, hasLength(1));
     await settle();
-    // 搜索期间：改一次曝光、画一笔仿制
+    // During the search: change the exposure and paint a clone stroke.
     docs().apply(_exposure(0.9), labelKeys: const ['exposure']);
     docs().apply(
       (d) => d.appendRetouchStroke(
@@ -383,7 +398,7 @@ void main() {
     }
     expect(st().history.length, before - 1, reason: '加这一笔的那一条历史没有了');
     expect(st().index, st().history.length - 1);
-    // 其余的编辑能撤销 / 重做：仿制 ← 曝光 0.9 ← 曝光 0.2 ← 打开
+    // The other edits can be undone and redone: clone ← exposure 0.9 ← exposure 0.2 ← opening.
     docs().undo();
     expect(has(doc(), 's_c1'), isFalse);
     expect(doc().develop.exposure, 0.9);
@@ -411,7 +426,7 @@ void main() {
     gate!.complete();
     await until(() => resolved('s_1') && resolved('s_2') && resolved('s_3'), what: '三笔都解析');
     expect([for (final s in searched) s.$1.value], ['s_1', 's_2', 's_3']);
-    // 与一次按文档顺序逐笔解析的结果相同
+    // The same result as resolving them one by one in document order.
     final pendingDoc = doc().copyWith(
       retouch: RetouchStack(
         layers: [
@@ -432,7 +447,7 @@ void main() {
     for (final id in ['s_1', 's_2', 's_3']) {
       expect(dataOf(doc(), id).offset, dataOf(want.document, id).offset, reason: id);
     }
-    // 三笔各自那一条历史：到那一步为止的笔画都有源点
+    // In the history entry of each stroke, all strokes up to that step have a source.
     for (final e in st().history) {
       for (final s in e.doc.retouchStrokes) {
         expect((s.data as SpotHealData).isPending, isFalse);
@@ -450,7 +465,7 @@ void main() {
     gate!.complete();
     await Future<void>.delayed(const Duration(milliseconds: 200));
     await settle();
-    // 另一张图的文档没有被写进别人的源点
+    // The document of the other photo did not get a foreign source.
     expect(doc().retouchStrokes, isEmpty);
     c.read(selectShotProvider)(c.read(shotsNotifierProvider.notifier).shotByPath(a)!);
     await settle();
@@ -571,7 +586,7 @@ void main() {
       return {for (final e in out.entries) e.key: await e.value};
     }
 
-    // 没有源点的一笔：键和像素都与去掉它的文档相同
+    // Unresolved stroke: keys and pixels equal those of the document without it.
     final cold = DocRenderExecutor(shaders);
     // ignore: invalid_use_of_visible_for_testing_member
     expect(cold.debugKeys(req(pendingDoc)), cold.debugKeys(req(without)));

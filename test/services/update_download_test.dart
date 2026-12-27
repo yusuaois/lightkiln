@@ -9,7 +9,7 @@ import 'package:e4pix/services/app/update_service.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 
-/// 别的程序占着时的样子：读写照常，删不掉
+/// A file that another program has open: it can be read and written, but not deleted.
 class _HeldFile implements File {
   _HeldFile(this._file);
   final File _file;
@@ -41,7 +41,7 @@ void main() {
   late HttpServer server;
   late Uint8List bytes;
 
-  /// 每次请求要的范围；[answer] 换掉默认的回答
+  /// The range of each request. [answer] replaces the default answer.
   late List<String?> ranges;
   Future<void> Function(HttpRequest)? answer;
 
@@ -62,7 +62,7 @@ void main() {
   Matcher failsWith(UpdateProblem problem) =>
       throwsA(isA<UpdateException>().having((e) => e.problem, 'problem', problem));
 
-  /// 只给一半就断开
+  /// Sends only half and disconnects.
   Future<void> half(HttpRequest request) async {
     request.response.contentLength = bytes.length;
     final socket = await request.response.detachSocket();
@@ -147,7 +147,7 @@ void main() {
       await expectLater(download(wrong), failsWith(UpdateProblem.mismatch));
       expect(files(), isEmpty);
     }
-    // 服务器不说有多长，一直给
+    // The server gives no length and keeps sending.
     answer = (request) async {
       request.response.add(bytes);
       request.response.add(bytes);
@@ -205,7 +205,7 @@ void main() {
     expect(await result, isNull);
     gate.complete();
 
-    // 留下的那一半还能接着下
+    // What is left of it can still be continued.
     answer = null;
     expect(await download(asset()), isNotNull);
     expect(files(), ['e4pix_v3.0.1_Windows_Setup.exe']);

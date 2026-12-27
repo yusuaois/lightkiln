@@ -1,8 +1,12 @@
-// 画过的一笔再改（`BrushComponentEdits`、`LocalAdjustmentActions.editStroke` / `deleteStroke`）：
-// - 换掉、去掉一笔：别的笔画还是原来的对象；找不到时什么都不变、不进历史；删到一笔不剩，组件还在；
-// - 拖着滑块改是一步历史，能撤销、重做；
-// - 读不懂的字段跟着走；
-// - 历史快照里的同一笔不跟着变，存、读、再存逐字节相同。
+// Changing a stroke that has been painted (`BrushComponentEdits`,
+// `LocalAdjustmentActions.editStroke` and `deleteStroke`).
+//
+// - Replacing or removing a stroke keeps the other stroke objects. A stroke that is not found
+//   changes nothing and adds no history. A component without strokes stays.
+// - Dragging a slider is one history step that can be undone and redone.
+// - Unknown fields stay with the stroke.
+// - The same stroke in history snapshots does not change, and saving, loading and saving again
+//   gives identical bytes.
 import 'dart:convert';
 import 'dart:io';
 
@@ -211,7 +215,7 @@ void main() {
         expect(inSnap.strokes[1].radius, 20, reason: '快照是那个时刻的文档');
         expect(inSnap.strokes[1], old.strokes[1]);
       }
-      // 200 % 再 50 %：回到原来的数
+      // 200 % and then 50 % returns to the original value.
       final doc2 = scaled(doc1, 0.5);
       expect(doc2, doc0);
       expect(

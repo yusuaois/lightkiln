@@ -1,4 +1,5 @@
-// 新管线（阶段 5b）测试共用：合成源图和 v2 文档。每种节点至少出现在一份文档里
+// Synthetic source images and v2 documents shared by the render tests. Every node type occurs in at
+// least one document.
 import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
@@ -24,19 +25,23 @@ import 'package:e4pix/render/source_pyramid.dart';
 import 'render_helpers.dart';
 import 'wide_samples.dart';
 
-/// 环境变量 `E4PIX_WIDE`：这里造的源图和样例文档都换成宽照片，编码值乘上它（大于 1 时有比白更亮的内容）；同一套测试在
-/// 宽照片上再跑一遍
+/// From the environment variable `E4PIX_WIDE`: turns all source images and sample documents made
+/// here into wide-range photos whose encoded values are multiplied by it. Above 1 there is content
+/// brighter than white, so the same tests cover wide-range photos.
 final double? kWideGain = double.tryParse(Platform.environment['E4PIX_WIDE'] ?? '');
 
-/// 「像照片的」合成源图：平滑的颜色渐变 + 带限的值噪声（格子 6–24 px，没有亚像素的细线）+ 几个软边色块。
-/// 跨 LOD 的一致性（§3.1.6 ③）要在这种统计上量：1 px 的细线、棋盘格在任何重采样下都会混叠。
-/// [sensorNoise] > 0 时每个像素再加独立的噪声（标准差约 [sensorNoise]，像 RAW 的预览），
-/// 降噪的跨 LOD 统计要在它上面量
+/// Synthetic source image with the statistics of a photo: a smooth color gradient, band-limited
+/// value noise (cells of 6–24 px, no subpixel lines) and a few patches with soft edges.
+///
+/// Consistency across LODs has to be measured on such statistics, because 1 px lines and
+/// checkerboards alias under any resampling. With [sensorNoise] > 0 every pixel also gets
+/// independent noise with a standard deviation of about [sensorNoise], like the preview of a RAW;
+/// denoise statistics across LODs need it.
 Future<ui.Image> photoLikeSource(int w, int h, {int seed = 3, double sensorNoise = 0}) {
   final rnd = math.Random(seed);
   final noiseRnd = math.Random(seed + 1);
   double gauss() {
-    // 12 个均匀分布之和 − 6 ≈ N(0, 1)
+    // The sum of 12 uniform values minus 6 is close to N(0, 1).
     var t = 0.0;
     for (var i = 0; i < 12; i++) {
       t += noiseRnd.nextDouble();
@@ -94,7 +99,7 @@ Future<ui.Image> photoLikeSource(int w, int h, {int seed = 3, double sensorNoise
   return done.future;
 }
 
-/// [image]（[photoLikeSource] 造的）的全尺寸像素，拷一份
+/// Copies the full-size pixels of [image], which was made by [photoLikeSource].
 Future<SourcePixels> sourcePixelsOf(ui.Image image) async {
   final own = SourcePixels.of(image);
   if (own != null) return SourcePixels.copyOf(own.bytes, own.width, own.height, wide: own.wide);
@@ -102,7 +107,8 @@ Future<SourcePixels> sourcePixelsOf(ui.Image image) async {
   return SourcePixels.copyOf(data!.buffer.asUint8List(), image.width, image.height);
 }
 
-/// 像打开着的 RAW：[image]（[photoLikeSource] 造的）的金字塔第 [level] 层，全尺寸的像素挂在它上面
+/// Mimics an open RAW: level [level] of the pyramid of [image] (made by [photoLikeSource]), with
+/// the full-size pixels attached.
 Future<ui.Image> rawShownOf(ShaderRegistry shaders, ui.Image image, {int level = 1}) async {
   final pixels = await sourcePixelsOf(image);
   if (pixels.wide) return wideShown(shaders, pixels.bytes, pixels.width, pixels.height, level: level);
@@ -111,7 +117,7 @@ Future<ui.Image> rawShownOf(ShaderRegistry shaders, ui.Image image, {int level =
   return shown;
 }
 
-/// 照 [px]（RGBA）造的源图。宽照片上跑时编码值不变
+/// Builds a source image from [px] (RGBA). In a wide-range run the encoded values stay the same.
 Future<ui.Image> sourceImageOf(Uint8List px, int w, int h) {
   if (kWideGain != null) return _wideShown(widened(px, w, h), w, h);
   final c = Completer<ui.Image>();
@@ -119,7 +125,8 @@ Future<ui.Image> sourceImageOf(Uint8List px, int w, int h) {
   return c.future;
 }
 
-/// 执行器交出的 [image]（[width] 个像素宽）的像素。宽图收成 8 位再读
+/// Reads the pixels of an executor result [image] that is [width] pixels wide. Wide-range images
+/// are narrowed to 8 bits first.
 Future<Uint8List> resultBytes(ShaderRegistry shaders, ui.Image image, int width) async {
   final shown = isWide(image, width) ? await narrowImage(shaders, image) : image;
   final data = await shown.toByteData(format: ui.ImageByteFormat.rawRgba);
@@ -156,7 +163,7 @@ LocalAdjustment localOf(String id, List<MaskComponent> comps, Map<String, double
       effect: ParamsEffect(LocalParamValues(params)),
     );
 
-/// 左半边选中的栅格组件（覆盖整幅源图）
+/// Raster component that covers the whole source image, with the left half selected.
 RasterComponent halfRaster(String id, SourceInfo src, {int w = 64, int h = 48}) {
   final px = Uint8List(w * h);
   for (var y = 0; y < h; y++) {
@@ -172,11 +179,14 @@ RasterComponent halfRaster(String id, SourceInfo src, {int w = 64, int h = 48}) 
   );
 }
 
-/// 带恢复历史画面的样例文档（宽 [w]、高 [h]）：
-/// - `restore`：几何不是恒等（旋转、拉直、裁剪）；快照的调色、降噪、修饰层、局部调整都与当前文档不同；恢复历史
-///   画面排在两个参数局部调整中间，蒙版是画笔减去一条线性渐变；当前文档带锐化；
-/// - `nested`：两层嵌套——当前文档恢复 `h_r2`，它里面的恢复历史画面引用更早的 `h_r1`，`h_r1` 里的又引用最早的
-///   `h_r0`；另有一个局部调整直接引用 `h_r1`（同一个快照两处用）。几何带透视
+/// Sample documents with history restore, [w] wide and [h] high:
+/// - `restore`: the geometry is not the identity (rotation, straighten, crop). The snapshot differs
+///   from the current document in develop, denoise, retouch layers and local adjustments. The
+///   history restore sits between two parametric local adjustments and its mask is a brush minus a
+///   linear gradient. The current document sharpens.
+/// - `nested`: two levels. The current document restores `h_r2`, whose history restore refers to
+///   the older `h_r1`, which in turn refers to the oldest `h_r0`. Another local adjustment refers
+///   to `h_r1` directly, so one snapshot is used in two places. The geometry has perspective.
 Map<String, EditDocument> historyRestoreDocs(int w, int h) {
   final src = sourceOf(w, h);
   final cx = w / 2, cy = h / 2;
@@ -263,7 +273,7 @@ Map<String, EditDocument> historyRestoreDocs(int w, int h) {
   };
 }
 
-/// 一系列文档：名字 → 文档。[w]×[h] 是源图尺寸
+/// Sample documents by name. [w]×[h] is the source size.
 Map<String, EditDocument> sampleDocs(int w, int h) {
   final src = sourceOf(w, h);
   final cx = w / 2, cy = h / 2;
@@ -335,7 +345,8 @@ Map<String, EditDocument> sampleDocs(int w, int h) {
       const LuminanceRangeComponent(id: NodeId('c_lum'), curve: LumPresetCurve(LumPreset.midtones)),
     ], {'temperatureShift': 800, 'vibrance': 30}, amount: 0.8),
   ];
-  // 带边缘感知的画笔组件（组件里有擦除），与不带的画笔组件、渐变组合
+  // A brush component with edge-aware refinement (including an erase stroke), combined with a brush
+  // component without it and a gradient.
   final refineLocals = [
     localOf('l_refine', [
       BrushComponent(
@@ -393,7 +404,8 @@ Map<String, EditDocument> sampleDocs(int w, int h) {
     ],
   );
   final snapshots = <NodeId, Snapshot>{
-    // 快照：曝光不同，没有修饰（H1 只用它的降噪和修饰层，所以历史画笔恢复的是「没有仿制」的内容）
+    // Snapshot with a different exposure and no retouch. The history brush uses only its denoise
+    // and retouch layers, so it restores the content without the clone.
     const NodeId('h_before'): HistorySnapshot(label: '之前', at: snapAt, fromRevision: 1),
   };
   return {
@@ -416,7 +428,7 @@ Map<String, EditDocument> sampleDocs(int w, int h) {
       locals: locals,
       snapshots: snapshots,
     ),
-    // 边缘感知（7g）：导向图是修饰之后的图，几何要重采样
+    // Edge-aware refinement: the guide is the retouched image, and the geometry resamples.
     'refine': doc(develop: develop, geometry: crop, retouch: retouch, locals: refineLocals, snapshots: snapshots),
     'denoise': doc(develop: const DevelopParams(denoiseLuma: 60, denoiseColor: 60)),
     'sharpen': doc(develop: const DevelopParams(sharpenAmount: 60, sharpenRadius: 1.2)),
@@ -424,10 +436,11 @@ Map<String, EditDocument> sampleDocs(int w, int h) {
   };
 }
 
-/// ③ 的统计项（颗粒 / 锐化 / 降噪随 LOD 变化）之外的文档
+/// Documents without grain, sharpen or denoise, whose statistics change with the LOD.
 const crossLodDocs = ['neutral', 'develop', 'lens', 'perspective', 'crop', 'locals', 'retouch', 'everything'];
 
-/// [d] 的每个画笔组件都带上自动蒙版的参数（它们的覆盖率带颜色门）
+/// Returns [d] with Auto Mask parameters on every brush component, so their coverage goes through
+/// the color gate.
 EditDocument withAutoMask(EditDocument d, {double tolerance = 0.2}) => d.copyWith(
   locals: [
     for (final l in d.locals)

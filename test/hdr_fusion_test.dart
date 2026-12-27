@@ -1,4 +1,5 @@
-// HDR 的融合：平滑的地方不出花纹；对齐、裁、融合从线程的入口走一遍，和没有动过的一组比
+// HDR fusion: no patterns in smooth areas. Alignment, crop and fusion are run through the isolate's
+// entry point and compared with the same shots taken without movement.
 
 import 'dart:async';
 import 'dart:isolate';
@@ -13,10 +14,11 @@ import 'package:e4pix/services/hdr/image_warper.dart';
 
 import 'helpers/hdr_scenes.dart';
 
-/// 走一遍线程的入口（就在这个 isolate 里），回它发出来的结果。[unaligned]：它停下来问的时候说有几张没能对齐，没有问是 0
+/// Runs the isolate's entry point in this isolate and returns the result it sends. [unaligned] is
+/// the number of photos it asks about because they could not be aligned, 0 when it does not ask.
 Future<({HdrFusionResult result, int unaligned})> _merge(List<Uint8List> images, int w, int h) async {
   final port = ReceivePort();
-  // 它会把列表里的换成对好的；真的开线程时拿到的也是拷过去的一份
+  // It replaces the entries of the list with aligned ones. A real isolate gets a copy too.
   unawaited(hdrFuseIsolate(HdrIsolateParams(sendPort: port.sendPort, images: [...images], width: w, height: h)));
   var unaligned = 0;
   await for (final message in port) {
@@ -33,7 +35,8 @@ Future<({HdrFusionResult result, int unaligned})> _merge(List<Uint8List> images,
 
 typedef _Layer = ({List<double> data, int w, int h});
 
-/// 照定义直写的融合：双精度，每一层都留着整张。只求对，不管快慢和内存
+/// The fusion written straight from its definition: double precision and full images at every
+/// level. Meant to be correct, not fast.
 Uint8List _plainFuse(List<Uint8List> images, int w, int h) {
   _Layer layer(int w, int h, double Function(int x, int y) at) => (
     data: [
@@ -44,7 +47,7 @@ Uint8List _plainFuse(List<Uint8List> images, int w, int h) {
     h: h,
   );
 
-  // 5×5 的高斯核隔一个取一个，画面外的不算
+  // 5×5 Gaussian kernel, every other pixel. Pixels outside the image do not count.
   _Layer down(_Layer s) => layer((s.w + 1) ~/ 2, (s.h + 1) ~/ 2, (x, y) {
     const tap = [1, 4, 6, 4, 1];
     var sum = 0.0, weight = 0.0;
@@ -57,7 +60,7 @@ Uint8List _plainFuse(List<Uint8List> images, int w, int h) {
     }
     return sum / weight;
   });
-  // 双线性放大到 w×h：单数的在两个中间
+  // Bilinear enlargement to w×h. Odd indices lie halfway between two pixels.
   _Layer up(_Layer s, int w, int h) => layer(w, h, (x, y) {
     double at(int x, int y) => s.data[math.min(y, s.h - 1) * s.w + math.min(x, s.w - 1)];
     return (at(x ~/ 2, y ~/ 2) + at((x + 1) ~/ 2, y ~/ 2) + at(x ~/ 2, (y + 1) ~/ 2) + at((x + 1) ~/ 2, (y + 1) ~/ 2)) /
@@ -71,7 +74,7 @@ Uint8List _plainFuse(List<Uint8List> images, int w, int h) {
     return out;
   }
 
-  // 权重：对比度 × 饱和度 × 曝光良好度，几张加起来是 1
+  // Weight: contrast × saturation × exposure quality, normalized to a sum of 1 over the photos.
   double weightAt(Uint8List rgba, int x, int y) {
     double luma(int x, int y) {
       final p = (y * w + x) * 4;
@@ -125,7 +128,7 @@ Uint8List _plainFuse(List<Uint8List> images, int w, int h) {
   return out;
 }
 
-/// 三个颜色通道的平均差（级）
+/// Mean difference over the three color channels, in levels.
 double _difference(Uint8List a, Uint8List b) {
   expect(a.length, b.length);
   var sum = 0;
@@ -153,7 +156,7 @@ void main() {
   });
 
   test('和照定义直写的一样', () {
-    // 单双数的宽高、各种层数都有
+    // Odd and even sizes with different numbers of levels.
     for (final (w, h) in [(64, 48), (97, 61), (130, 33), (17, 90), (9, 7), (5, 40)]) {
       final images = [
         for (final gain in [1.0, 0.45, 2.2]) tinted(texture(w, h, gain: gain)),
@@ -161,7 +164,7 @@ void main() {
       final fused = HdrFusionService.fuse(images, w, h), plain = _plainFuse(images, w, h);
       var off = 0;
       for (var i = 0; i < plain.length; i++) {
-        // 单精度的舍入：正好在两级中间的可能差一级
+        // Single precision rounds: a value halfway between two levels may differ by one.
         expect(fused[i], closeTo(plain[i], 1), reason: '$w×$h，$i');
         if (fused[i] != plain[i]) off++;
       }
@@ -186,7 +189,8 @@ void main() {
     const gains = [1.0, 0.45, 2.2];
 
     test('手持的一组：和没有动过的几乎一样，四边没有暗边', () async {
-      // 这两个转法裁出来的边都落在两个像素中间，差零点一二个像素不会多裁少裁一行
+      // The edges of the crop for these two turns fall halfway between pixels, so an error of 0.1
+      // or 0.2 px does not change the crop by a row.
       final turns = [identity3, cameraTurn(w, h, 24, 0.38, -0.3, 0.4), cameraTurn(w, h, 24, -0.5, 0.28, -0.6)];
       final (:result, :unaligned) = await _merge(
         [for (final (i, turn) in turns.indexed) tinted(texture(w, h, toScene: inverse(turn), gain: gains[i]))],
@@ -198,7 +202,8 @@ void main() {
       expect(region, (x: 17, y: 9, width: 1173, height: 779));
       expect((result.width, result.height), (region.width, region.height));
 
-      // 参考图是第一张：没有动过的一组，裁同一块再融合
+      // The reference is the first photo. Expected: the shots without movement, cropped to the same
+      // area and fused.
       final expected = HdrFusionService.fuse(
         [for (final gain in gains) ImageWarper.crop(tinted(texture(w, h, gain: gain)), w, region)],
         region.width,
@@ -216,7 +221,7 @@ void main() {
         return sum / ((x1 - x0) * (y1 - y0));
       }
 
-      // 每条边上的一行和它里面一点的平均亮度：没有一条是暗的
+      // Mean brightness of the outermost row and of one a little farther in: no border may be dark.
       final (rw, rh) = (result.width, result.height);
       for (final (edge, inside) in [
         ((0, 0, rw, 1), (0, 3, rw, 9)),

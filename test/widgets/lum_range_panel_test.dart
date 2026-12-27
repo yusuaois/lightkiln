@@ -1,5 +1,6 @@
-// 「明亮度范围」的面板：三档就是三组数；两个把手的「范围」和「羽化」，拖了就是自己定的曲线；减淡页的三档。
-// 真的开发页、真的主题、真的手势识别
+// The panel of the luminance range. The three zones are three sets of values. The range and the
+// feather each have two handles, and dragging one makes a custom curve. Also covers the three zones
+// on the dodge page. Uses the real develop screen, the real theme and real gesture recognition.
 import 'dart:ui' as ui;
 
 import 'package:flutter/gestures.dart';
@@ -40,7 +41,8 @@ bool _isHundredth(double v) => (v * 100).round() / 100 == v;
 void main() {
   setUp(() => loadTranslations('zh-CN'));
 
-  /// 开发页开在局部调整页，选中带「明亮度范围」的那一项和这个组件
+  /// Opens the develop screen on the local adjustments page and selects the item with the luminance
+  /// range and that component.
   Future<DevelopHarness> open(
     WidgetTester tester,
     LumCurve curve, {
@@ -79,7 +81,7 @@ void main() {
   Finder featherRow() =>
       find.byWidgetPredicate((w) => w is MiniSlider && w.label == '羽化', skipOffstage: false);
 
-  /// 「范围」右边的字
+  /// The text to the right of the range.
   String rangeText(WidgetTester tester) => tester
       .widgetList<Text>(find.descendant(of: find.byType(MiniRangeSlider, skipOffstage: false), matching: find.byType(Text)))
       .last
@@ -88,16 +90,16 @@ void main() {
   Set<LumPreset> lit(WidgetTester tester) =>
       tester.widget<SegmentedButton<LumPreset>>(find.byType(SegmentedButton<LumPreset>, skipOffstage: false)).selected;
 
-  /// 轨道的宽
+  /// The width of the track.
   double trackWidth(WidgetTester tester) => tester.getRect(range()).width - 32;
 
-  /// 轨道上数值 [v] 的位置
+  /// The position of the value [v] on the track.
   Offset at(WidgetTester tester, double v) {
     final r = tester.getRect(range());
     return Offset(r.left + 16 + v * (r.width - 32), r.center.dy);
   }
 
-  /// 鼠标从 [from] 按下，横着拖 [dx]，放开
+  /// Presses the mouse at [from], drags sideways by [dx] and releases.
   Future<void> drag(DevelopHarness h, Offset from, double dx) async {
     final g = await h.tester.startGesture(from, kind: PointerDeviceKind.mouse);
     await h.tester.pump();
@@ -129,7 +131,7 @@ void main() {
       expect(lit(tester), isEmpty);
       await setCurve(h, const LumCustomCurve(lo: 0.99, hi: 1, feather: 0));
       expect(rangeText(tester), '99–100');
-      // 放不下时缩小，不换行
+      // Shrinks when it does not fit, without wrapping.
       final text = find.descendant(of: find.byType(MiniRangeSlider, skipOffstage: false), matching: find.text('99–100'));
       final w = tester.widget<Text>(text);
       expect((w.maxLines, w.softWrap), (1, false));
@@ -183,7 +185,8 @@ void main() {
     expect(c().hi, c().lo, reason: '右边的拖到左边的那里为止');
     expect(c().lo, closeTo(0.5, 0.011));
 
-    // 两个把手只隔十来个像素：抓着右边的往左拖，动的是右边的
+    // With the handles only some ten pixels apart, dragging the right one to the left moves the
+    // right one.
     for (final hi in [0.5, 0.46]) {
       await setCurve(h, LumCustomCurve(lo: 0.4, hi: hi, feather: 0.1));
       expect((hi - 0.4) * w, greaterThan(7));
@@ -278,7 +281,7 @@ void main() {
     expect(st(h).doc, same(doc));
     expect(h.c.read(isUserDraggingSliderProvider), isFalse);
 
-    // 从远处横着拖：近的那个把手过来，跟着手指走
+    // A sideways drag from far away: the nearer handle comes and follows the finger.
     final before = st(h).history.length;
     g = await tester.startGesture(at(tester, 0.9));
     await g.moveBy(const Offset(-kTouchSlop - 1, 0));
@@ -358,7 +361,8 @@ void main() {
   group('轨道上画出羽化', () {
     const key = ValueKey('range');
 
-    /// 一条 [w] 宽的滑块画成图，回轨道中线上每个像素有多接近填充色（0 = 轨道的底色，1 = 填充色）
+    /// Draws a slider [w] wide to an image and returns, for each pixel on the center line of the
+    /// track, how close it is to the fill color (0 = track color, 1 = fill color).
     Future<List<double>> fill(WidgetTester tester, double lo, double hi, double feather, {double w = 332}) async {
       await tester.pumpWidget(
         ProviderScope(
@@ -399,7 +403,7 @@ void main() {
       return [for (var x = 0; x < width; x++) (px[(y * width + x) * 4 + ch] / 255 - from[ch]) / (to[ch] - from[ch])];
     }
 
-    // 轨道从 16 到 316，把手半径 7
+    // The track goes from 16 to 316, and a handle has a radius of 7.
     testWidgets('两个把手重合在中间、羽化 0.5：从把手往两边淡出去，到轨道两头正好没有', variant: _desktop, (tester) async {
       final f = await fill(tester, 0.5, 0.5, 0.5);
       for (final side in [-1, 1]) {
@@ -410,7 +414,7 @@ void main() {
         expect(at(110), lessThan(at(75)));
         expect(at(145), lessThan(0.05));
         for (var d = 12; d < 148; d++) {
-          // 画出来的颜色取整成 8 位：两级以内的起伏不算
+          // Drawn colors are rounded to 8 bits, so variations within two levels do not count.
           expect(at(d + 1), lessThanOrEqualTo(at(d) + 0.021), reason: '离把手 ${side * d}');
         }
       }
@@ -438,17 +442,18 @@ void main() {
   });
 
   test('动哪个把手', () {
-    const thumb = Size(14, 14), box = Size(232, 24); // 轨道宽 200
+    const thumb = Size(14, 14), box = Size(232, 24); // The track is 200 wide.
     Thumb? pick(double lo, double hi, double tap, double dx, {bool slideOnly = false, TextDirection dir = TextDirection.ltr}) =>
         selectRangeThumb(dir, RangeValues(lo, hi), tap, thumb, box, dx, slideOnly: slideOnly);
 
-    // 隔开 7 px 以上：近的那个，不看方向
+    // More than 7 px apart: the nearer one, whatever the direction.
     expect(pick(0.4, 0.5, 0.5, -3), Thumb.end);
     expect(pick(0.4, 0.5, 0.44, 3), Thumb.start);
     expect(pick(0.4, 0.44, 0.44, -3), Thumb.end);
     expect(pick(0.4, 0.44, 0.9, 0), Thumb.end);
     expect(pick(0.4, 0.44, 0.1, 0), Thumb.start);
-    // 不到 7 px：24 px 以内看方向，方向还没有就先不挑；以外看在哪一边
+    // Less than 7 px apart: within 24 px the direction decides, and nothing is chosen while there
+    // is none. Farther away, the side decides.
     expect(pick(0.4, 0.43, 0.43, -3), Thumb.start);
     expect(pick(0.4, 0.43, 0.40, 3), Thumb.end);
     expect(pick(0.5, 0.5, 0.5, 0), isNull);
@@ -458,7 +463,7 @@ void main() {
     expect(pick(0.5, 0.5, 0.5 - 25 / 200, 3), Thumb.start);
     expect(pick(0.5, 0.5, 0.5, -3, dir: TextDirection.rtl), Thumb.end);
     expect(pick(0.5, 0.5, 0.5, 3, dir: TextDirection.rtl), Thumb.start);
-    // 触屏：按下时不挑，动了再照上面的挑
+    // Touch: nothing is chosen on the press. After a movement the rules above apply.
     expect(pick(0.4, 0.5, 0.5, 0, slideOnly: true), isNull);
     expect(pick(0.4, 0.5, 0.9, 0, slideOnly: true), isNull);
     expect(pick(0.4, 0.5, 0.9, -3, slideOnly: true), Thumb.end);

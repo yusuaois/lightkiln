@@ -1,11 +1,18 @@
-// 文档里真放一个恢复历史画面（`"restorePrep": true` 时代替原来的场景）：合成文档 D0 清晰地显示着、视口和调度器都
-// 空闲、缓存是热的时候，用视口的执行器和缓存渲染 D1 = D0 加一个盖满整幅、引用快照 a / b / c 的恢复历史画面（适应
-// 窗口是基层的 render()，1:1 是可见的 tile，整批一起交；视口本身仍显示 D0），等空闲，再渲染对照 = D0 加一个同样
-// 蒙版的曝光局部调整。每次记到 GPU 做完的时间、缓存里多出来的和被挤掉的条目（种类 × 档 × 字节）、检查点之间最长
-// 的一段在做什么、准备子执行状态用的时间。每格 3 次（1:1 那一组用另一组内容），每次之前等视口和调度器都空闲。
-// `"restoreCold": "0,500"`（默认）：这些 N 上另用新的执行器和空的缓存（同样的预算）把 D0、D1（快照 a / b；适应窗口
-// 盖满和 10 % 的圆，1:1 盖满）各冷算 3 次。
-// `"restoreKinds"`（默认 `a,b,c`）、`"restoreViews"`（默认 `fit,1to1`）只量其中几项。
+// A real history restore in the document (`"restorePrep": true`, instead of the usual scenarios).
+//
+// The synthetic document D0 is shown sharp, viewport and scheduler are idle, and the cache is warm.
+// With the executor and cache of the viewport, which still shows D0, it renders D1 = D0 + a history
+// restore of snapshot a / b / c that covers the whole image (in fit view `render()` of the base, at
+// 1:1 the visible tiles in one batch). Once idle, it renders D0 + an exposure change with the same
+// mask for comparison. Each render records the time until the GPU is done, the entries added to and
+// evicted from the cache (kind × priority × bytes), what the longest gap between checkpoints does,
+// and the time to prepare child executions. Each case runs 3 times, always from an idle state, and
+// 1:1 uses other content.
+//
+// - `"restoreCold": "0,500"` (default): for these N it also computes D0 and D1 cold 3 times each,
+//   with a new executor and an empty cache of the same budget (snapshots a / b; whole image and a
+//   circle of 10 % in fit view, whole image at 1:1).
+// - `"restoreKinds"` (default `a,b,c`) and `"restoreViews"` (default `fit,1to1`) limit the cases.
 part of 's8_perf_main.dart';
 
 final bool _restorePrep = (_cfg['restorePrep'] as bool?) ?? false;
@@ -17,8 +24,11 @@ final Set<String> _restoreViews = _cfgSet('restoreViews', 'fit,1to1');
 
 typedef _Ent = ({CachePriority priority, int bytes, bool forSnapshot});
 
-/// 缓存里现在的条目：（种类，键）→ 档、字节、是不是快照子图放的源图区域。按 dynamic 取：没有 `debugEntries` 的版本上
-/// 这个文件也要能编译（这个场景在那里不跑）
+/// Current entries of the cache: (kind, key) → priority, bytes, and whether it is a source region
+/// stored by the subgraph of a snapshot.
+///
+/// Read as dynamic, so that this file also compiles for versions without `debugEntries`, where this
+/// scenario does not run.
 Map<(CacheKind, int), _Ent> _entriesOf(TileCache cache) => {
   for (final dynamic e in (cache as dynamic).debugEntries as List)
     (e.kind as CacheKind, e.key as int): (
@@ -30,7 +40,8 @@ Map<(CacheKind, int), _Ent> _entriesOf(TileCache cache) => {
 
 int _bytesOf(Iterable<MapEntry<(CacheKind, int), _Ent>> es) => es.fold(0, (a, e) => a + e.value.bytes);
 
-/// 按「种类/档」加起来的 MB；快照子图放的源图区域在档后面加 `*`
+/// Total MB by "kind/priority"; `*` after the priority marks source regions stored by the subgraph
+/// of a snapshot.
 Map<String, double> _byKindTier(Iterable<MapEntry<(CacheKind, int), _Ent>> es) {
   final m = <String, int>{};
   for (final e in es) {
@@ -41,11 +52,13 @@ Map<String, double> _byKindTier(Iterable<MapEntry<(CacheKind, int), _Ent>> es) {
   return {for (final e in m.entries) e.key: _mb(e.value)};
 }
 
-/// 检查点和执行的节点（`DocRenderExecutor.debugStepTrace`）：只在 [_stepTracing] 时记
+/// Checkpoints and executed nodes (`DocRenderExecutor.debugStepTrace`), recorded only while
+/// [_stepTracing].
 final _stepEvents = <(int, String, String?)>[];
 var _stepTracing = false;
 
-/// 准备子执行状态的时间（`DocRenderExecutor.debugSubRunsTrace`）：同步的、全部的微秒，子执行状态个数，读没读快照的画面
+/// Time to prepare child executions (`DocRenderExecutor.debugSubRunsTrace`): synchronous and total
+/// microseconds, their number, and whether the snapshot picture is read.
 final _subPrep = <(int, int, int, bool)>[];
 
 bool _installRestoreHooks() => installExecTrace(
@@ -55,15 +68,18 @@ bool _installRestoreHooks() => installExecTrace(
   subRuns: (sync, total, subs, used) => _subPrep.add((sync, total, subs, used)),
 );
 
-/// [t0, tEnd] 里相邻两个检查点（最外层的 `step`）之间的各段：最长的一段，和超过 200 ms 的各段（最多 5 段），各自
-/// 做了什么——执行的节点种类、段首段尾的检查点是不是子执行状态的（快照 id）、提交的 pass 数和最大的那个的大小
+/// Gaps between adjacent checkpoints (outermost `step`) in [t0, tEnd]: the longest, and at most 5
+/// longer than 200 ms.
+///
+/// Each lists the kinds of nodes that ran, whether the checkpoints at its ends belong to a child
+/// execution (snapshot id), the number of passes and the size of the largest.
 Map<String, Object?> _stepGaps(int t0, int tEnd, int pass0) {
   final ev = _stepEvents;
   final idx = [
     for (var i = 0; i < ev.length; i++)
       if (ev[i].$2 == 'step' && ev[i].$1 <= tEnd) i,
   ];
-  final gaps = <(int, int, int, int)>[]; // 起、止（微秒），事件下标起、止（不含）
+  final gaps = <(int, int, int, int)>[]; // Start and end (microseconds), start and end of the event indices (exclusive).
   for (var k = 0; k <= idx.length; k++) {
     final a = k == 0 ? t0 : ev[idx[k - 1]].$1;
     final b = k == idx.length ? tEnd : ev[idx[k]].$1;
@@ -108,7 +124,8 @@ Map<String, Object?> _stepGaps(int t0, int tEnd, int pass0) {
   };
 }
 
-/// 用 [ex] 把 [doc] 在输出层 [lod] 上渲染一遍（[tiles] 为 null 时整层，否则这些 tile 整批一起交），读回一个像素
+/// Renders [doc] with [ex] at output layer [lod], as a whole layer when [tiles] is null, otherwise
+/// these tiles in one batch, and reads back a pixel.
 Future<Map<String, Object?>> _restoreRender(
   DocRenderExecutor ex,
   EditDocument doc,
@@ -181,11 +198,13 @@ Future<void> runRestorePrep(String label) async {
   final traced = _installRestoreHooks();
   final vpn = c.read(viewportRenderProvider.notifier);
   final cache = c.read(renderCacheProvider);
-  // 这个场景自己放进缓存的条目：之后的视图里不算作当前文档的
+  // Entries that this scenario puts into the cache; later views do not count them as those of the
+  // current document.
   final ours = <(CacheKind, int)>{};
   for (final (vi, view) in [(0, 'fit'), (1, '1to1')]) {
     if (!_restoreViews.contains(view)) continue;
-    // 每个视图重新找一次控制器：画面重建过的话，开头找到的那一个已经不在树上，改它的值画面不动
+    // Find the controller again for each view. After a rebuild the one found first is no longer in
+    // the tree, and changing its value has no effect.
     final viewer = _viewer();
     if (viewer == null) {
       out({'n': label, 'scenario': 'restore_prep', 'view': view, 'error': 'no viewer'});
@@ -262,7 +281,7 @@ Future<void> runRestorePrep(String label) async {
       'timer1ms': await timerProbe(),
     });
 
-    /// 渲染 [d] 一次：时间、检查点、多出来的和挤掉的条目
+    /// Renders [d] once and returns the time, checkpoints, and entries added and evicted.
     Future<Map<String, Object?>> measure(EditDocument d) async {
       final idle = await _waitRenderIdle();
       final before = _entriesOf(cache);
@@ -329,7 +348,7 @@ Future<void> runRestorePrep(String label) async {
       };
     }
 
-    // 对照的蒙版先算一次（结果不要）
+    // Compute the mask of the comparison once first, without using the result.
     await measure(withExposureLocal(doc, 0.4, 'warm$vi'));
     for (final kind in SyntheticSnapshotKind.values) {
       if (!_restoreKinds.contains(kind.name)) continue;
@@ -354,7 +373,7 @@ Future<void> runRestorePrep(String label) async {
       }
     }
     if (!_restoreCold.contains(label)) continue;
-    // 冷算：新的执行器、空的缓存（同样的预算）
+    // Cold: a new executor and an empty cache of the same budget.
     final a = SyntheticSnapshotKind.a, b = SyntheticSnapshotKind.b;
     final variants = <(String, EditDocument Function(int r))>[
       ('d0', (r) => doc),

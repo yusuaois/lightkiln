@@ -1,18 +1,26 @@
-// 源图分块（阶段 6 子步骤 g）：全尺寸的像素在内存里（SourcePixels），执行器要哪一块上传哪一块，整层的全尺寸
-// 纹理不存在。设备上也跑（设备套件的 seam 组）。
+// Source in blocks: with the full-size pixels in memory (SourcePixels) the executor uploads only
+// the blocks it needs, and a full-size texture of the whole layer never exists. Also in the seam
+// group of the device suite.
 //
-// ① 结果与「整张全尺寸的图当源图」逐位相同：按 tile（L0 / L1 / L2）、整图（各层）、按批（导出的入口），
-//    文档带降噪、修饰层、几何、局部调整；带 / 不带缓存；
-// ② 按 tile 渲染全尺寸时上传的像素数远小于整层（没有把整幅传上去）；
-// ③ 比手里的缩小图细的层级从全尺寸逐块缩小拼成 ≡ 从整张图逐级缩小（块的边长调小，跨很多块）；
-// ④ 渲染进行中释放像素：这次渲染照常完成（引用计数），内存在它结束后才放；之后比缩小图细的层级的键变了。
-// ⑤ 预热「比缩小图细一层」的层级（打开图片后空闲时做）：之后要这一层的渲染不再上传像素，结果与不预热的逐位
-//    相同；条目先按预加载的优先级放，被取用后按平常的算；不用算的情况不算；取消时什么都不留。
-// ⑥ 全尺寸与缩小图之间的层级也只上传用到的那一块（逐位相同）；这一层整层已经在缓存里时用整层。
-// ⑦ 全尺寸的像素后到（阶段 6 子步骤 h：从解码缓存取回的图用到才解码）：源图身份不变，缩小图那一层上已经算好的
-//    照常命中；比缩小图细的层级按有像素的重算，与冷渲染逐位相同、与之前「把缩小图放大」的结果不同。
-// ⑧ 规范层不是金字塔的一层时（污点修复的搜索）也只上传用到的那一块，读回的与整层画的逐位相同；笔尖大小差一点、
-//    下一笔的层不同时，全尺寸的那一块从缓存取。
+// - The result is bit-identical to using the full-size image as the source: tiles, whole image and
+//   batches (export), with denoise, retouch, geometry and local adjustments, with and without a
+//   cache.
+// - Full-size tiles upload far fewer pixels than the whole layer.
+// - A level finer than the small image at hand, composed from reduced blocks, matches reducing the
+//   whole image level by level.
+// - Releasing the pixels during a render: the render finishes and holds the memory until then.
+//   Afterwards the keys of levels finer than the small image change.
+// - Preparing the next finer level when idle: later renders upload no pixels and are bit-identical.
+//   The entry starts with prefetch priority and gets its normal one when used. It is skipped when
+//   not needed, and a cancel leaves nothing.
+// - Levels between full size and the small image upload only the used blocks too, or use the whole
+//   level if it is cached.
+// - Pixels that arrive later (an image from the decode cache is decoded when needed): the identity
+//   of the source stays and results on the level of the small image are still hits. Finer levels
+//   are computed again from the pixels.
+// - A canonical layer that is not a pyramid level (spot heal search) also uploads only the used
+//   block. With a slightly different brush size or another level, the full-size block comes from
+//   the cache.
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
@@ -32,7 +40,7 @@ import 'package:e4pix/render/tiles/tile_id.dart';
 import '../../helpers/doc_v2_samples.dart';
 import '../../helpers/render_helpers.dart';
 
-// 奇数边：层级的最后一列 / 行只有一个纹素宽
+// Odd sides: the last column or row of a level covers only one texel.
 const int kW = 777, kH = 515;
 
 bool _equal(Uint8List a, Uint8List b) {
@@ -59,7 +67,7 @@ void main() {
     shaders = await loadShaderRegistry();
     full = await photoLikeSource(kW, kH, sensorNoise: 0.02);
     pixels = SourcePixels.copyOf(await _bytes(full), kW, kH);
-    // 手里的缩小图 = 金字塔的第 2 层（与图像状态里的做法相同）
+    // The small image at hand is level 2 of the pyramid, made the same way as in the image state.
     final l1 = await pyramidDown(shaders, full);
     level2 = await pyramidDown(shaders, l1);
     l1.dispose();
@@ -80,10 +88,10 @@ void main() {
     });
   });
 
-  /// 参照：整张全尺寸的图
+  /// Reference: the whole image at full size.
   CanonicalSource whole() => CanonicalSource(full, info);
 
-  /// 分块的两种给法：缩小图 + 像素（界面上的），只有像素（导出）
+  /// The two kinds of source in blocks: small image + pixels (in the UI), and only pixels (export).
   List<(String, CanonicalSource)> tiled() => [
     ('缩小图 + 像素', CanonicalSource(level2, info, pixels: pixels)),
     ('只有像素', CanonicalSource.fromPixels(pixels, info)),
@@ -119,7 +127,7 @@ void main() {
           for (final cached in [false, true]) {
             final cache = cached ? TileCache() : null;
             final ex = DocRenderExecutor(shaders, cache: cache);
-            // 带缓存时渲染两遍：第二遍从缓存取的也要相同
+            // With the cache, render twice: what comes from the cache must be the same too.
             for (var pass = 0; pass < (cached ? 2 : 1); pass++) {
               final got = await tiles(ex, d, s, lod);
               expect(got.keys.toSet(), ref.keys.toSet());
@@ -146,7 +154,7 @@ void main() {
         final out = <Uint8List>[];
         for (var i = 0; i < rects.length; i += 3) {
           final batch = rects.sublist(i, i + 3 > rects.length ? rects.length : i + 3);
-          // 交过来的图只在回调期间有效
+          // The image is valid only during the callback.
           await DocRenderExecutor(shaders).renderRegions(
             req(d, s, purpose: DocPurpose.export),
             [batch],
@@ -168,7 +176,8 @@ void main() {
   test('② 按 tile 渲染全尺寸：只上传要的那一块，没有把整幅传上去', () async {
     final d = docs['develop']!;
     final layer = DocRenderExecutor.outputLayer(d, DocPurpose.viewport, 0);
-    // 左上角的 tile：它要的区域向外对齐到 512 之后是 512×512（图只有 777×515，中间的 tile 对齐之后就是整幅宽了）
+    // The tile at the top left needs 512×512 after aligning outward to 512. The image is only
+    // 777×515, so tiles in the middle would need its full width.
     final one = [layer.tiles.first];
     final ex = DocRenderExecutor(shaders, cache: TileCache());
     addTearDown(ex.cache!.clear);
@@ -179,7 +188,7 @@ void main() {
     expect(uploaded, greaterThan(0));
     expect(uploaded, lessThanOrEqualTo(512 * 512), reason: '一个 128 的 tile：上传的区域对齐到 512，不是整幅');
     expect(uploaded, lessThan(kW * kH));
-    // 再画一遍别的参数（同一块区域）：从缓存取，不再上传
+    // Draw the same region again with other parameters: from the cache, without another upload.
     final graded = d.copyWith(develop: d.develop.copyWith(exposure: d.develop.exposure + 0.3));
     final again = SourcePixels.debugUploadedPixels;
     await ex.renderTiles(req(graded, CanonicalSource(level2, info, pixels: pixels), lod: 0), one, (_, img) => images.add(img));
@@ -214,7 +223,7 @@ void main() {
     final images = <TileId, ui.Image>{};
     final live = SourcePixels.debugLiveCount;
     final rendering = DocRenderExecutor(shaders).renderTiles(req(d, src, lod: 0), layer.tiles, (id, img) => images[id] = img);
-    own.release(); // 持有者放手（换了源图）
+    own.release(); // The owner lets go (another source).
     expect(own.isFreed, isFalse, reason: '进行中的渲染还留着它');
     await rendering;
     expect(own.isFreed, isTrue);
@@ -224,7 +233,8 @@ void main() {
       e.value.dispose();
     }
     expect(src.pixels, isNull);
-    // 源图身份不随有没有像素变（阶段 6 子步骤 h）；比缩小图细的层级才是另一份内容
+    // The identity of the source does not depend on the pixels. Only levels finer than the small
+    // image are other content.
     expect(src.identity, idBefore);
     expect(
       DocRenderExecutor.sourceKeyFor(src, kW, kH),
@@ -235,7 +245,8 @@ void main() {
   });
 
   test('⑦ 全尺寸的像素后到：身份不变，缩小图那一层上算好的照常命中；细的层级按有像素的重算', () async {
-    // 一张单独的缩小图句柄：像素是后来才挂上去的（图像状态里从解码缓存取回的 RAW 就是这样）
+    // A separate handle of the small image whose pixels are attached later, like a RAW from the
+    // decode cache in the image state.
     final shown = level2.clone();
     final late = SourcePixels.copyOf(await _bytes(full), kW, kH);
     addTearDown(() {
@@ -252,7 +263,8 @@ void main() {
       final before = CanonicalSource(shown, info);
       expect(before.pixels, isNull);
       final idBefore = before.identity;
-      // 没有像素时：缩小图那一层（LOD 2）的整图，和把缩小图放大出来的 LOD 0 的 tile
+      // Without pixels: the whole image on the level of the small image (LOD 2), and LOD 0 tiles
+      // enlarged from it.
       final a = await ex.render(req(d, before, lod: 2));
       final aBytes = await _bytes(a.image);
       a.dispose();
@@ -262,7 +274,9 @@ void main() {
       final after = CanonicalSource(shown, info);
       expect(after.pixels, isNotNull);
       expect(after.identity, idBefore, reason: '$name：像素到了，身份不变');
-      // 缩小图那一层：不带降噪的文档直接命中（什么都不重算）；带降噪的换成「全尺寸降噪再缩小」，与冷渲染相同
+      // On the level of the small image, documents without denoise are hits and nothing is computed
+      // again. With denoise the result is now denoised at full size and downsampled, like a cold
+      // render.
       final puts = cache.putsOf(CacheKind.finalTile);
       final b = await ex.render(req(d, after, lod: 2));
       final bBytes = await _bytes(b.image);
@@ -276,7 +290,8 @@ void main() {
         expect(cache.putsOf(CacheKind.finalTile), puts, reason: '$name：缩小图那一层上算好的照常命中');
         expect(bBytes, aBytes);
       }
-      // 细的层级：按有像素的重算，等于冷渲染，不等于之前放大出来的
+      // Finer levels are computed again from the pixels: they equal the cold render and not the
+      // enlarged version.
       final fine = await tiles(ex, d, after, 0);
       final fineCold = await tiles(DocRenderExecutor(shaders), d, CanonicalSource(shown, info), 0);
       var differs = false;
@@ -289,7 +304,8 @@ void main() {
   });
 
   test('⑤ 预热细一层的层级：之后的渲染不再上传像素、结果逐位相同；不用算的时候不算；可以取消', () async {
-    // 要重采样的文档在输出 LOD 2 读规范层的第 1 层（比手里的第 2 层细）
+    // At output LOD 2 a document that needs resampling reads canonical level 1, finer than level 2
+    // at hand.
     final d = docs['lens']!;
     final source = CanonicalSource(level2, info, pixels: pixels);
     var before = SourcePixels.debugUploadedPixels;
@@ -302,7 +318,7 @@ void main() {
     addTearDown(cache.clear);
     final ex = DocRenderExecutor(shaders, cache: cache);
     final live = SourcePixels.debugLiveCount;
-    // 取消：什么都不留
+    // A cancel leaves nothing.
     await expectLater(ex.prewarmFinerLevel(source, isCancelled: () => true), throwsA(isA<DocRenderCancelled>()));
     expect(cache.countOf(CacheKind.sourceLevel), 0);
 
@@ -318,7 +334,7 @@ void main() {
     expect(SourcePixels.debugUploadedPixels, before, reason: '第 1 层从缓存取，没有再上传像素');
     expect(cache.prioritiesOf(CacheKind.sourceLevel), [CachePriority.normal], reason: '被取用了');
 
-    // 不用算的情况
+    // Cases where it is not needed.
     expect(await DocRenderExecutor(shaders).prewarmFinerLevel(source), isFalse, reason: '没有缓存');
     final other = TileCache();
     addTearDown(other.clear);
@@ -361,7 +377,7 @@ void main() {
       return out;
     }
 
-    // 参照：整张全尺寸的图当源图
+    // Reference: the whole image at full size as the source.
     final whole = CanonicalSource(big, bigInfo);
     final refFirst = await tile(DocRenderExecutor(shaders), d, whole, first);
     final refLast = await tile(DocRenderExecutor(shaders), d, whole, last);
@@ -375,13 +391,13 @@ void main() {
     final uploaded = SourcePixels.debugUploadedPixels - before;
     expect(uploaded, greaterThan(0));
     expect(uploaded, lessThanOrEqualTo(1024 * 1024), reason: '第 1 层上对齐到 512 的一块 ↔ 全尺寸上 1024 见方，不是整幅');
-    // 同一块、别的参数：从缓存取，不再上传
+    // The same block with other parameters: from the cache, without another upload.
     final graded = d.copyWith(develop: d.develop.copyWith(exposure: d.develop.exposure + 0.3));
     before = SourcePixels.debugUploadedPixels;
     (await tile(ex, graded, source, first)).length;
     expect(SourcePixels.debugUploadedPixels - before, 0);
 
-    // 整层预热过：别处的 tile 直接用整层，不再上传
+    // With the whole level prepared, tiles elsewhere use it without another upload.
     expect(await ex.prewarmFinerLevel(source), isTrue);
     before = SourcePixels.debugUploadedPixels;
     expect(await tile(ex, d, source, last), refLast);
@@ -420,7 +436,7 @@ void main() {
       return (SourcePixels.debugUploadedPixels - before, got);
     }
 
-    // 半径 12：从全尺寸缩放；半径 20：从第 1 层缩放
+    // Radius 12 scales from full size, radius 20 from level 1.
     for (final (radius, near) in const [(12.0, 11.5), (20.0, 19.5)]) {
       final cache = TileCache(), cold = TileCache();
       final (uploaded, got) = await search(cache, radius);

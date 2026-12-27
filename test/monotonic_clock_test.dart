@@ -1,16 +1,16 @@
-// 量「过了多久」用单调时钟，不用系统时间（阶段 6 审查的收尾：上一轮第 14 项 b 修了调度器，这里是同一类的三处）。
+// Elapsed time is measured with a monotonic clock. The system time can be set back, and a throttle
+// that compares with it would then stay closed until it catches up:
 //
-// 系统时间会被改（用户调时间、换时区、NTP 往回校）。按 `DateTime.now()` 记「上一次是什么时候」的节流，在时间
-// 往回调之后「离上一次还不到一个间隔」一直成立，直到系统时间追上原来的时刻：
-//   - `TileCache`：可用内存每 250 ms 读一次。往回调之后一直用旧的读数，内存掉到下限以下也不收紧、不清空；
-//   - `debouncedDocumentProvider`：拖滑块时预览用的文档最多 33 ms 更新一次。往回调之后每一步都被推迟到
-//     「33 ms + 调回去的那么久」之后，预览在松手之前不再更新；
-//   - `ThumbnailRenderer`：历史缩略图一张一张来时每秒最多画一张。往回调之后新的缩略图要等调回去的那么久才画。
+// - `TileCache` reads the free memory every 250 ms. An old reading would keep it from shrinking
+//   when memory runs low.
+// - `debouncedDocumentProvider` updates the preview document at most every 33 ms during a drag. The
+//   preview would stop until the release.
+// - `ThumbnailRenderer` draws at most one history thumbnail per second. New ones would wait.
 //
-// 系统时间在测试里换不了（`DateTime.now()` 没有注入点），所以这里换的是单调时钟（`debugMonotonicNow`）：
-// 假的时钟走了一个间隔，行为马上跟上，哪怕真的时间只过了几毫秒；假的时钟不走，真的时间过去多少都不算。
-// 两条合起来说明这三处只看单调时钟——系统时间怎么跳都影响不到它们。改之前（读 `DateTime.now()`）两条都不成立。
-// `test/architecture_test.dart` 另有一条：lib/ 里的 `DateTime.now()` 只能当时间戳用，逐处列在白名单里。
+// `DateTime.now()` cannot be replaced in a test, so the monotonic clock is (`debugMonotonicNow`).
+// When the fake clock advances by one interval, all three react at once, even if only milliseconds
+// have passed. When it stands still, no amount of real time counts. Together this shows that they
+// depend on the monotonic clock alone.
 import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
@@ -48,7 +48,7 @@ class _FixedImage extends ImageNotifier {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  /// 假的单调时钟：只有测试里 `now += …` 时才走
+  /// A fake monotonic clock that moves only with `now += …`.
   late Duration now;
   setUp(() {
     now = const Duration(hours: 3);
@@ -72,20 +72,21 @@ void main() {
     expect(cache.put(CacheKind.finalTile, 1, await _image(16, 16)), isTrue);
     expect(reads, 1);
 
-    // 可用内存掉到「清空」的下限以下。单调时钟没有走：还在同一个 250 ms 里，不重新读——真的时间过了 300 ms 也不算
+    // Free memory drops below the limit for clearing. The monotonic clock has not moved, so nothing
+    // is read again although 300 ms of real time have passed.
     avail = 1400 << 20;
     await Future<void>.delayed(const Duration(milliseconds: 300));
     expect(cache.put(CacheKind.finalTile, 2, await _image(16, 16)), isTrue);
     expect(reads, 1, reason: '单调时钟没有走：用的还是上一次的读数（不看系统时间）');
 
-    // 单调时钟走了 250 ms：重新读，读到下限以下，清空
+    // The monotonic clock advances 250 ms: read again, now below the limit, and cleared.
     now += TileCache.memoryCheckInterval;
     expect(cache.put(CacheKind.finalTile, 3, await _image(16, 16)), isFalse);
     expect(reads, 2);
     expect(cache.clearedByMemory, 1);
     expect(cache.length, 0);
 
-    // 再往后：每过一个间隔读一次，中间不读
+    // From here on it is read once per interval, never in between.
     avail = 5000 << 20;
     now += TileCache.memoryCheckInterval - const Duration(milliseconds: 1);
     expect(cache.put(CacheKind.finalTile, 4, await _image(16, 16)), isFalse, reason: '还差 1 ms：仍是「下限以下」的读数');
@@ -132,13 +133,14 @@ void main() {
       expect(seen, [0.0]);
       final docs = c.read(documentProvider.notifier);
 
-      /// 拖一步，等这一步传到 debouncedDocumentProvider 的监听者（provider 的通知是异步的；不等节流的计时器）
+      /// Drags one step and waits until it reaches the listeners of debouncedDocumentProvider.
+      /// Providers notify asynchronously; the throttle timer is not awaited.
       Future<void> drag(double v) async {
         docs.preview((d) => d.copyWith(develop: d.develop.copyWith(exposure: v)));
         await c.pump();
       }
 
-      // 比节流的间隔（33 ms）长一点
+      // A little longer than the throttle interval of 33 ms.
       const interval = Duration(milliseconds: 40);
 
       c.read(isUserDraggingSliderProvider.notifier).set(true);
@@ -146,13 +148,14 @@ void main() {
       docs.begin();
       await drag(0.1);
       expect(seen.last, 0.1, reason: '拖动的第一步马上给');
-      // 紧接着的一步：还在同一个间隔里，推迟到间隔结束
+      // The next step is in the same interval, so it waits for its end.
       await drag(0.2);
       expect(seen.last, 0.1);
       await Future<void>.delayed(const Duration(milliseconds: 250));
       expect(seen.last, 0.2, reason: '间隔结束时给出最新的');
 
-      // 单调时钟走了一个间隔：下一步马上给，哪怕真的时间只过了几毫秒
+      // Once the monotonic clock has advanced by one interval, the next step is passed on at once,
+      // even if only milliseconds have really passed.
       now += interval;
       await drag(0.25);
       expect(seen.last, 0.25, reason: '按单调时钟已经过了一个间隔（不看系统时间）');
@@ -160,14 +163,15 @@ void main() {
       await drag(0.3);
       expect(seen.last, 0.3, reason: '又过了一个间隔（真的时间离上一步不到 1 ms）');
 
-      // 单调时钟没有走：真的时间过了 100 ms 也还算在同一个间隔里，这一步推迟（不丢）
+      // The monotonic clock stands still: 100 ms of real time are still the same interval, so this
+      // step waits but is not lost.
       await Future<void>.delayed(const Duration(milliseconds: 100));
       await drag(0.4);
       expect(seen.last, 0.3, reason: '单调时钟没有走：还在同一个间隔里（真的时间过了 100 ms 不算）');
       await Future<void>.delayed(const Duration(milliseconds: 250));
       expect(seen.last, 0.4);
 
-      // 松手：最终值立即给出
+      // Release: the final value is passed on at once.
       await drag(0.5);
       c.read(isUserDraggingSliderProvider.notifier).set(false);
       await c.pump();
@@ -194,18 +198,19 @@ void main() {
               ),
             ),
           ),
-          // shader 一直没有加载完：轮到的那一张什么都不画就结束，这里只看「什么时候轮到」
+          // The shaders never finish loading, so a thumbnail whose turn comes ends without drawing.
+          // Only the moment of its turn matters here.
           shaderRegistryProvider.overrideWith((ref) => Completer<ShaderRegistry>().future),
         ],
       );
-      // 不 dispose 容器：ThumbnailRenderer 的 onDispose 里读 state，Riverpod 在调试模式下不允许（app 里根
-      // ProviderScope 不销毁，不会触发）
+      // The container is not disposed: ThumbnailRenderer reads its state in onDispose, which
+      // Riverpod forbids in debug mode. In the app the root ProviderScope is never disposed.
       await c.read(imageNotifierProvider.future);
       c.listen(thumbnailRendererProvider, (_, _) {});
       final thumbs = c.read(thumbnailRendererProvider.notifier);
       const doc = EditDocument(source: SourceInfo(8, 8));
 
-      /// [id] 在 [within] 之内轮到了（不再排着队）
+      /// Whether the turn of [id] comes [within] this time, so that it is no longer queued.
       Future<bool> turned(String id, Duration within) async {
         final sw = Stopwatch()..start();
         while (c.read(thumbnailRendererProvider).rendering.contains('history:$id')) {
@@ -218,16 +223,15 @@ void main() {
       thumbs.requestFull('history', 'a', doc);
       expect(await turned('a', const Duration(milliseconds: 800)), isTrue, reason: '第一张不等');
 
-      // 单调时钟走了一个间隔：下一张马上轮到（原来按 DateTime.now() 算：要真的等够 1 秒；系统时间往回调过的话，
-      // 等的是「1 秒 + 调回去的那么久」）
+      // The monotonic clock has advanced by one interval, so the next one gets its turn at once.
       now += ThumbnailRenderer.fullThumbInterval;
       thumbs.requestFull('history', 'b', doc);
       expect(await turned('b', const Duration(milliseconds: 600)), isTrue, reason: '按单调时钟已经过了一个间隔');
 
-      // 单调时钟没有走：离上一张不到一个间隔，等着
+      // The monotonic clock stands still: less than one interval since the last one, so it waits.
       thumbs.requestFull('history', 'c', doc);
       expect(await turned('c', const Duration(milliseconds: 300)), isFalse, reason: '离上一张还不到 1 秒（单调时钟）');
-      // 让它等完之后轮到（测试结束之后队列里不留东西）
+      // Let it finish, so that nothing is left in the queue after the test.
       now += ThumbnailRenderer.fullThumbInterval;
     });
   });

@@ -1,19 +1,24 @@
-// 降噪的三个 pass 逐步对 Dart 里按浮点算的参照（阶段 7a；设备套件的 develop 组）。
+// The three denoise passes step by step against a floating-point reference in Dart (develop group
+// of the device suite).
 //
-// 为什么要有这一组：`denoise_test.dart` 量的是性质（没有网格、彩色边缘不渗、没有台阶），`denoise_from_full_test`、
-// `tile_seam_test` 比的是同一台设备上的两次渲染。2304FPN6DC（Adreno 740）的 GPU 编译器会把一种窗口循环算错、不报错
-// （docs/plan/spikes/S13.md），同一台设备上两条路错得一样时那两类测试查不出来。降噪的三个 shader 是产品里窗口最大的
-// 循环（15×15、9×9，里面取样、按权重累加），写法是从 0 起、`break` 结束——那种写法在探针里是对的，但出错与否随周围的
-// 代码变，所以每一步都对着独立的参照核对，办法与 `sharpen_reference_test.dart` 相同：
+// Tests that compare two renders on the same device cannot see a GPU compiler that miscompiles both
+// in the same way, which happens with some window loops on mobile GPUs. The denoise shaders have
+// the largest window loops of the app (15×15 and 9×9, sampling inside, weighted sums), so every
+// step is compared with an independent reference:
+// - `denoise_chroma_down.frag` (mean chroma and luma of f×f blocks; two 12-bit chroma values and a
+//   16-bit luma split into bytes) against the reference.
+// - `denoise_chroma.frag` (bilateral at low resolution, guided by luma) against a reference
+//   computed from the result **read back** from the first pass.
+// - `denoise.frag` (luma bilateral, chroma upsampling guided by luma, quantization) against a
+//   reference computed from the read-back second pass and the source.
 //
-// A `denoise_chroma_down.frag`（f×f 块的色度、亮度平均；色度 12 位 × 2、亮度 16 位拆进字节）对 Dart 的参照；
-// B `denoise_chroma.frag`（低分辨率上按亮度引导的双边）对「**读回的** A 的结果」在 Dart 里算的参照；
-// C `denoise.frag`（明度双边 + 色度按亮度引导上采样 + 量化）对「读回的 B 的结果 + 源图」在 Dart 里算的参照。
-// 低分辨率因子 f = 4（L0，导出和 1:1 用的）、2、1（f = 1 时没有 A，B 直接读 RGB）各跑一遍；f = 4 时再核对执行器走产品
-// 路径渲染出来的与这里直接绑定 uniform 画出来的逐位相同。抖动关掉（抖动的哈希在 `dither_test` 里核对）。
+// Each runs with the low-resolution factor f = 4 (L0: export and 1:1), 2 and 1 (no first pass; the
+// second reads RGB directly). With f = 4 the executor's render must also match the passes bound
+// here bit for bit. Dither is off; `dither_test` checks its hash.
 //
-// 容差（量到的，见各条的打印）：A、B 的结果是 shader 自己取整的 12 / 16 位的码，float32 与 double 的差别只会让恰好落在
-// 取整边界上的值差 1 个码；C 也是 shader 自己量化的（`quantize8Near`），输出离取整之前的参照值不超过 0.5 + [_slack] 级。
+// Tolerance: the shaders round to 12 / 16-bit codes themselves, so float32 and double differ by at
+// most 1 code, for values on a rounding boundary. The last pass quantizes too (`quantize8Near`):
+// its output is within 0.5 + [_slack] levels of the unrounded reference.
 
 import 'dart:async';
 import 'dart:math' as math;
@@ -37,7 +42,8 @@ import 'package:e4pix/render/tiles/tile_id.dart';
 
 import '../../helpers/render_helpers.dart';
 
-/// C 的输出离取整之前的参照值最多可以比 0.5 级多出多少（float32、`exp` 的精度让边界附近的值取到另一边）
+/// How far beyond 0.5 levels the last pass may be from the unrounded reference: with float32 and
+/// the precision of `exp`, values near a boundary can go either way.
 const double _slack = 0.05;
 
 Future<ui.Image> _toImage(Uint8List rgba, int w, int h) {
@@ -53,7 +59,8 @@ Future<Uint8List> _bytes(ui.Image image) async {
 
 typedef _Ycc = ({double y, double cb, double cr});
 
-/// 低分辨率层：每个像素的色度（12 位的码）和亮度（16 位的码；f = 1 时没有，B 直接读 RGB）
+/// Low-resolution layer: chroma (12-bit codes) and luma (16-bit codes) of every pixel. With f = 1
+/// it does not exist and the second pass reads RGB.
 final class _Low {
   final int w, h;
   final Int32List cb, cr;
@@ -61,7 +68,8 @@ final class _Low {
   _Low(this.w, this.h, this.cb, this.cr, this.y);
 }
 
-/// Dart 的参照：与三个 shader 逐句对应，整层一块（各个 uInRect / uChromaRect = 整层，uValidRect = 整层）
+/// Dart reference that follows the three shaders statement by statement, on the whole layer at once
+/// (uInRect, uChromaRect and uValidRect are the whole layer).
 final class _Ref {
   final Uint8List src;
   final int w, h;
@@ -73,7 +81,7 @@ final class _Ref {
   int get lw => (w + f - 1) ~/ f;
   int get lh => (h + f - 1) ~/ f;
 
-  /// 层里下标 (x, y) 的通道值（下标先钳到层内）
+  /// Channel value at index (x, y) of the layer, clamped to the layer.
   double ch(int x, int y, int c) => src[(y.clamp(0, h - 1) * w + x.clamp(0, w - 1)) * 4 + c] / 255.0;
 
   static double _luma(double r, double g, double b) => 0.2126 * r + 0.7152 * g + 0.0722 * b;
@@ -88,7 +96,8 @@ final class _Ref {
 
   static int _code(double v, int max) => (v.clamp(0.0, 1.0) * max + 0.5).floor();
 
-  /// A：每个低分辨率像素 = 它那一块里（层内的）像素的平均
+  /// First pass: every low-resolution pixel is the mean of the pixels of its block inside the
+  /// layer.
   _Low down() {
     final cb = Int32List(lw * lh), cr = Int32List(lw * lh), yy = Int32List(lw * lh);
     for (var j = 0; j < lh; j++) {
@@ -114,7 +123,8 @@ final class _Ref {
     return _Low(lw, lh, cb, cr, yy);
   }
 
-  /// B 读到的低分辨率像素：[low] 是读回的 A 的结果；f = 1 时为 null，直接从 RGB 算
+  /// Low-resolution pixel read by the second pass. [low] is the first pass read back, or null with
+  /// f = 1, when it is computed from RGB.
   _Ycc _cell(_Low? low, int i, int j) {
     final ci = i.clamp(0, lw - 1), cj = j.clamp(0, lh - 1);
     if (low == null) return ycc(ci, cj);
@@ -122,7 +132,8 @@ final class _Ref {
     return (y: low.y![k] / 65535.0, cb: low.cb[k] / 4095.0, cr: low.cr[k] / 4095.0);
   }
 
-  /// B：低分辨率上按亮度引导的双边。返回每个像素取整之前的 (Cb, Cr)（码的单位，0..4095）
+  /// Second pass: bilateral at low resolution, guided by luma. Returns the unrounded (Cb, Cr) per
+  /// pixel in codes, 0..4095.
   (Float64List, Float64List) chroma(_Low? low) {
     final taps = plan.chromaTaps;
     final kernel = [for (final v in plan.chromaKernel) f32(v)];
@@ -149,15 +160,16 @@ final class _Ref {
     return (outB, outR);
   }
 
-  /// 低分辨率像素那一块中心 2×2（f = 1 时就是它自己）的平均亮度
+  /// Mean luma of the central 2×2 of a low-resolution pixel's block, or of the pixel itself with f
+  /// = 1.
   double _guideLuma(int ci, int cj) {
     if (f == 1) return luma(ci, cj);
     final x = ci * f + f ~/ 2 - 1, y = cj * f + f ~/ 2 - 1;
     return 0.25 * (luma(x, y) + luma(x + 1, y) + luma(x, y + 1) + luma(x + 1, y + 1));
   }
 
-  /// C：(x, y) 处量化之前的输出（三个通道，级的单位 0..255）和「变化不到 1/8 级就原样输出」那一条用的中心像素。
-  /// [low] 是读回的 B 的结果（没有颜色降噪时不读）
+  /// Third pass: output at (x, y) before quantization, three channels in levels (0..255). [low] is
+  /// the second pass read back; it is not read without chroma denoise.
   List<double> outAt(int x, int y, _Low? low) {
     final c0 = ycc(x, y);
     if (!plan.hasLuma && !plan.hasColor) return [for (var c = 0; c < 3; c++) ch(x, y, c) * 255.0];
@@ -217,7 +229,8 @@ void main() {
   setUp(() => debugDisableDither = true);
   tearDown(() => debugDisableDither = false);
 
-  /// 直接绑定 uniform 跑三个 pass（整层一块，与 `DocRenderExecutor._denoise` 的绑定相同），返回每一步的字节
+  /// Runs the three passes on the whole layer with uniforms bound as in
+  /// `DocRenderExecutor._denoise`, and returns the bytes of each step.
   Future<({Uint8List? down, Uint8List? chroma, Uint8List out})> runPasses(ui.Image src, DenoisePlan plan) async {
     final w = src.width, h = src.height;
     final f = plan.factor;
@@ -278,7 +291,8 @@ void main() {
     }
   }
 
-  /// 源图：左半渐变 + 噪声，右半色块（硬边）+ 噪声。边长不是 4 的倍数：最后一列 / 行的块不满
+  /// Source: gradient + noise on the left, patches with hard edges + noise on the right. The sides
+  /// are not multiples of 4, so the last column and row of blocks are incomplete.
   const w = 114, h = 81;
   Uint8List source() {
     final rnd = math.Random(29);
@@ -302,7 +316,7 @@ void main() {
   int cr12(Uint8List t, int i) => t[i * 4 + 1] * 16 + (t[i * 4 + 2] & 15);
   int y16(Uint8List t, int i) => t[i * 4] * 256 + t[i * 4 + 1];
 
-  // (明度, 颜色, 规范层的缩放)：缩放 1 → f = 4（L0），2 → f = 2，4 → f = 1
+  // (luma, color, scale of the canonical layer): scale 1 → f = 4 (L0), 2 → f = 2, 4 → f = 1.
   const cases = <(double, double, double)>[
     (0.6, 0.6, 1),
     (0.0, 1.0, 1),
@@ -322,7 +336,7 @@ void main() {
       final lw = ref.lw, lh = ref.lh;
       final note = <String>[];
 
-      // A：块平均
+      // First pass: block means.
       _Low? lowA;
       if (got.down != null) {
         final want = ref.down();
@@ -346,7 +360,8 @@ void main() {
         expect(plan.hasColor && plan.factor > 1, isFalse);
       }
 
-      // B：低分辨率上的双边（参照从读回的 A 的码算）
+      // Second pass: bilateral at low resolution, with the reference computed from the codes read
+      // back from the first.
       _Low? lowB;
       if (got.chroma != null) {
         final (wantB, wantR) = ref.chroma(lowA);
@@ -361,7 +376,7 @@ void main() {
             if (g != (v + 0.5).floor()) off++;
             farthest = math.max(farthest, (g - v).abs());
           }
-          // 滤波确实改了东西（不然这一条什么都没有量）
+          // Make sure the filter changes something, otherwise this measures nothing.
           final before = lowA == null ? ref.ycc(k % lw, k ~/ lw).cb * 4095 : lowA.cb[k].toDouble();
           if ((cb[k] - before).abs() > 4) changed++;
         }
@@ -374,7 +389,8 @@ void main() {
         expect(plan.hasColor, isFalse);
       }
 
-      // C：明度双边 + 色度上采样 + 量化（参照从读回的 B 的码算）
+      // Third pass: luma bilateral, chroma upsampling and quantization, with the reference computed
+      // from the codes read back from the second.
       var off = 0, changed = 0;
       var farthest = 0.0;
       String? first;
@@ -399,7 +415,7 @@ void main() {
       expect(first, isNull, reason: 'C：输出只应在 8 位取整的边界附近与参照差 1 级：$first');
       expect(changed, greaterThan(w * h), reason: '降噪应当改动大部分像素');
 
-      // 产品路径（执行器）≡ 这里直接绑定的（L0：f = 4）
+      // The executor matches the passes bound here (L0: f = 4).
       if (lod == 1) {
         const info = SourceInfo(w, h);
         final r = await DocRenderExecutor(shaders).render(

@@ -1,9 +1,14 @@
-// 画笔的平滑接进两个画笔 overlay（预览区换成只记调用的替身）和它的设置、滑块：
-//   涂抹中交给预览区的每一版都是提交的那一笔的前缀；松手时补到指针那里，补上的那一版先交再提交；落笔时读一次强度；
-//   放弃、取消的不提交；被卸载、换工具的按画到的地方提交；离开应用时也补；仿制的偏移按落点定；笔尖落在后面时光标
-//   和它之间连一条线，仿制的取样处跟着笔尖走。
+// Brush smoothing in both brush overlays (with a stand-in for the preview area that only records
+// calls), its setting and its slider.
 //
-// 没有几何的文档：显示坐标 × 2 = C 坐标。
+// Every version sent to the preview area while painting is a prefix of the committed stroke. The
+// release catches up to the pointer, and that version is sent before the commit. The strength is
+// read once at the pointer down. Strokes given up or canceled are not committed. After an unmount
+// or a tool change the stroke is committed as far as it was painted. Leaving the app catches up
+// too. The offset of clone is fixed by the pointer down. When the tip lags behind, a line connects
+// it to the cursor, and the sample point of clone follows the tip.
+//
+// Document without geometry: display coordinates × 2 = C coordinates.
 
 import 'dart:io';
 
@@ -44,7 +49,7 @@ const _grid = SourceInfo(800, 600);
 const _localId = NodeId('l_brush');
 const _key = 'strokeSmoothing';
 
-/// 画一笔的地方
+/// Where the stroke is painted.
 enum _Brush { local, restore, clone, spotHeal }
 
 void main() {
@@ -78,7 +83,7 @@ void main() {
 
     EditDocument doc() => c.read(documentProvider).doc!;
 
-    /// 文档里的全部笔画，按画的先后（只画一种）
+    /// All strokes in the document in painting order (only one kind is painted).
     List<Stroke> strokes() => [
       for (final l in doc().locals)
         for (final b in l.components.whereType<BrushComponent>()) ...b.strokes,
@@ -154,7 +159,7 @@ void main() {
 
     const down = Offset(100, 150);
 
-    /// 光标：painter 里的位置、圈、连到笔尖的线、取样处
+    /// The cursor in the painter: position, circle, line to the tip, sample point.
     ({Offset? cursor, BrushTip? tip, Offset? leash, Offset? source, BrushTip? sourceTip}) cursorOf(WidgetTester tester) {
       for (final w in tester.widgetList<CustomPaint>(find.byType(CustomPaint))) {
         switch (w.painter) {
@@ -167,7 +172,8 @@ void main() {
       fail('没有画光标的 painter');
     }
 
-    /// 落下，之后每 [stepMs] 毫秒移到 [path] 的下一处；不抬起。返回最后一处
+    /// Goes down, then moves to the next position of [path] every [stepMs] milliseconds, without a
+    /// release. Returns the last position.
     Future<Offset> drag(
       WidgetTester tester,
       List<Offset> path, {
@@ -205,7 +211,7 @@ void main() {
       await tester.pump();
     }
 
-    /// 从 [from] 起每步走 [step]，共 [n] 个事件
+    /// [n] events from [from], each moving by [step].
     List<Offset> line(int n, {Offset from = down, Offset step = const Offset(12, 4)}) => [
       for (var i = 0; i < n; i++) from + step * i.toDouble(),
     ];
@@ -224,7 +230,7 @@ void main() {
         final live = vp.strokes.single;
         expect(live.updates, hasLength(8));
         expect(live.updates.last.points, hasLength(8));
-        // 每步 12.6 px、8 ms：笔尖落在后面，不到 15 px
+        // 12.6 px and 8 ms per step: the tip lags behind by less than 15 px.
         final tip = live.displays.last!.last;
         expect((tip - end).distance, inExclusiveRange(8, 15.001));
         vp.log.clear();
@@ -263,7 +269,7 @@ void main() {
     testWidgets('同样的位置，画得慢的笔尖离指针更近', (tester) async {
       await open(tester, _Brush.local);
       await strength(0.5);
-      // 走得短，两笔都没有碰到落后的上限
+      // The path is short, so neither stroke reaches the limit of the lag.
       final path = line(8, step: const Offset(2, 0));
       Future<double> lag(int stepMs) async {
         final end = await drag(tester, path, stepMs: stepMs);
@@ -288,7 +294,7 @@ void main() {
 
       await drag(tester, path.sublist(0, 5));
       await strength(0);
-      // 接着画完
+      // Finish the stroke.
       for (final at in path.sublist(5)) {
         await tester.sendEventToBinding(
           PointerMoveEvent(
@@ -322,7 +328,7 @@ void main() {
       await strength(0.5);
       c.read(zoomScaleProvider.notifier).set(4);
       await tester.pump();
-      // 本地坐标里每步 20：远远超过上限，笔尖正好落后 15 ÷ 4
+      // Steps of 20 in local coordinates, far above the limit, so the tip lags by exactly 15 ÷ 4.
       final end = await drag(tester, line(6, step: const Offset(20, 0)));
       final tip = vp.strokes.single.displays.last!.last;
       expect((tip - end).distance, closeTo(15 / 4, 0.001));
@@ -429,7 +435,7 @@ void main() {
     for (final brush in [_Brush.local, _Brush.clone]) {
       testWidgets('光标和笔尖之间的线（${brush.name}）：落后超过 2 个屏幕像素才有，两头是圈心和最后一个点；松手、放弃之后没有', (tester) async {
         await open(tester, brush);
-        // 不平滑：没有
+        // None without smoothing.
         final path = line(6);
         await drag(tester, path);
         expect(cursorOf(tester).tip, isNotNull);
@@ -448,7 +454,7 @@ void main() {
           expect(cursorOf(tester).leash, isNull);
         }
 
-        // 时间戳相同：笔尖不动，指针走多远就落后多远
+        // Equal timestamps: the tip stays, so the lag is as far as the pointer moves.
         for (final zoom in [1.0, 4.0]) {
           c.read(zoomScaleProvider.notifier).set(zoom);
           await tester.pump();
@@ -462,7 +468,7 @@ void main() {
         c.read(zoomScaleProvider.notifier).set(1);
         await tester.pump();
 
-        // 认定之前放弃
+        // Given up before confirmation.
         const touch = PointerDeviceKind.touch;
         await drag(tester, [down, down + const Offset(6, 0)], stepMs: 0, kind: touch);
         expect(cursorOf(tester).leash, down);
@@ -508,7 +514,8 @@ void main() {
 
     testWidgets('仿制涂抹中，取样处在笔尖加偏移的地方；不平滑时在光标加偏移的地方', (tester) async {
       await open(tester, _Brush.clone);
-      // 取样点 (600, 120)、落点 (200, 300)（C）：显示坐标里的偏移是一半
+      // Sample point (600, 120), pointer down (200, 300) in C: the offset is half of that in
+      // display coordinates.
       const offset = Offset(200, -90);
       void expectSource(Offset want) {
         final at = cursorOf(tester);

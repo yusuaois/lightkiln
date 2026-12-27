@@ -1,25 +1,32 @@
-// S8 ① 性能基线（§3.2.10）：启动真实的 app，用合成文档跑 6 个场景，输出 JSON。
+// Performance baseline: starts the real app, runs its scenarios on synthetic documents and prints
+// JSON.
 //
-// Android 上先开主机侧看门狗（tool/perf/android_watchdog.ps1）；Windows 上的 GPU 内存用
-// tool/perf/gpu_sampler.ps1 采样。
+// On Android, start the watchdog on the host first (tool/perf/android_watchdog.ps1). On Windows,
+// tool/perf/gpu_sampler.ps1 samples GPU memory.
 //
 //   flutter run --profile -t tool/perf/s8_perf_main.dart \
-//     --dart-define=S8_SOURCE=<RAW 或标准图> --dart-define=S8_WORK=<可写目录> \
+//     --dart-define=S8_SOURCE=<RAW or standard image> --dart-define=S8_WORK=<writable folder> \
 //     [--dart-define=S8_N=empty,0,100,500,1000,2000] [--dart-define=S8_SKIP=2,3]
 //
-// sidecar 开关在脚本自己的 ProviderContainer 里固定为「开」（不读、不改用户保存的偏好），
-// 打开后核对文档确实是写进 sidecar 的那份（输出里的 docLoaded）。
-// 5c 起 app 的状态是文档 v2：旁边写的仍是 v1 sidecar（与 S8 基线同一份合成文档），打开时
-// 按迁移规则在内存里换成 v2，所以「打开→预览」也包含迁移的耗时。编辑走 DocumentNotifier。
-// 每个 N 把源图复制成一个新文件、旁边写好合成文档的 v1 sidecar，再像用户一样打开它
-// （ShotsNotifier.addFiles），然后依次跑：
-//   1 适合窗口静止 3 s；4 适合窗口拖曝光 2 s；5 旋转 90° 再拖拉直；
-//   2 放大到 1:1（变清晰时间）并平移 3 s；3 1:1 下以 120 Hz 合成指针事件画一笔 2 s；
-//   7（阶段 6 子步骤 g）仍在 1:1 下：平移到新区域 / 平移回看过的区域、改一次曝光、撤销 / 重做之后
-//     各自多久重新变清晰；拖曝光 2 s 期间超清跟着更新了几次；这张图的渲染缓存占了多少；
-//   6 撤销、重做各 20 次。
-// 帧时间来自 FrameTiming（addTimingsCallback）；每个场景另记它特有的延迟和 RSS 峰值。
-// 输出：每行 `S8PERF|<json>` 打到控制台，同时追加到 S8_WORK/perf.jsonl。
+// The ProviderContainer of the script always turns sidecars on, without reading or changing the
+// preference of the user, and checks that the opened document is the one written to the sidecar
+// (docLoaded in the output). The sidecar has the v1 format, so "open → preview" includes the
+// migration to v2. Edits go through DocumentNotifier.
+//
+// For each N it copies the source to a new file, writes the v1 sidecar of the synthetic document
+// beside it, opens it like a user (ShotsNotifier.addFiles) and runs the scenarios in this order:
+//   1  idle in fit view for 3 s
+//   4  drag exposure in fit view for 2 s
+//   5  rotate by 90°, then drag straighten
+//   2  zoom to 1:1 (time until sharp) and pan for 3 s
+//   3  paint for 2 s at 1:1 with synthetic pointer events at 120 Hz
+//   7  at 1:1: time until sharp again after panning to new and seen areas, an exposure change, and
+//      undo / redo; tile updates while dragging exposure for 2 s; size of the render cache
+//   6  undo and redo 20 times each
+//
+// Frame times come from FrameTiming (addTimingsCallback). Every scenario also records its own
+// latencies and the peak RSS. Each result is a line `S8PERF|<json>` on the console, appended to
+// S8_WORK/perf.jsonl.
 import 'dart:async';
 import 'dart:convert';
 import 'dart:developer' show Service, Timeline;
@@ -87,10 +94,14 @@ part 's8_snapshot_prep.dart';
 
 const _work = String.fromEnvironment('S8_WORK');
 
-/// 运行时配置：`S8_WORK/config.json`（有的话）里的值盖过编译时的 `--dart-define`。手机上构建一次 APK
-/// （`flutter build apk --profile -t tool/perf/s8_perf_main.dart --dart-define=S8_WORK=…`），之后每一轮只换这个
-/// 文件（`adb push`）再 `am start`：测量期间主机上不用开着 flutter 工具，换 N、换开关也不用重新构建。
-/// 键：`source`、`n`、`skip`、`zoom`、`preStrokeWaitMs`，以及 `s8_cache_stats.dart` 里 `applyPerfSwitches` 认的那些
+/// Runtime configuration: values in `S8_WORK/config.json`, if it exists, take precedence over
+/// `--dart-define`.
+///
+/// On a phone, build the APK once (`flutter build apk --profile -t tool/perf/s8_perf_main.dart
+/// --dart-define=S8_WORK=…`), then for each run replace only this file (`adb push`) and call `am
+/// start`. The host needs no flutter tool while measuring, and changing N or a switch needs no new
+/// build. Keys: `source`, `n`, `skip`, `zoom`, `preStrokeWaitMs`, and those of `applyPerfSwitches`
+/// in `s8_cache_stats.dart`.
 final Map<String, Object?> _cfg = () {
   try {
     final f = File(p.join(_work, 'config.json'));
@@ -103,51 +114,68 @@ final String _source = (_cfg['source'] as String?) ?? const String.fromEnvironme
 final String _ns =
     (_cfg['n'] as String?) ?? const String.fromEnvironment('S8_N', defaultValue: 'empty,0,100,500,1000,2000');
 
-/// 跳过的场景编号（逗号分隔），例如 `2,3`：PLK110 上 N ≥ 100 放大到 1:1 时进程会被系统杀掉
+/// Scenario numbers to skip, separated by commas, such as `2,3` on phones where the system kills
+/// the process at 1:1 with many strokes.
 final String _skip = (_cfg['skip'] as String?) ?? const String.fromEnvironment('S8_SKIP');
 
-/// `"undoGapMs": 33`：场景 6 里两次撤销 / 重做之间等多久（默认 0：上一次的预览一出来就做下一次；按住快捷键时
-/// 键盘的重复大约是每 33 ms 一次）
+/// `"undoGapMs": 33`: wait between two undo / redo steps in scenario 6. By default 0, where the
+/// next step follows as soon as the preview of the last is there; holding the shortcut repeats
+/// about every 33 ms.
 final int _undoGapMs = (_cfg['undoGapMs'] as int?) ?? const int.fromEnvironment('S8_UNDO_GAP_MS');
 
-/// `"zoom": 8`：场景 2、3 在 1:1 的这么多倍下跑，不超过预览能放大到的倍数（1:1 的 8 倍，不低于适应窗口的 8 倍）；不给时是
-/// 1:1。上限在 [_oneToOne] 里自己算：这份脚本也放进更早的代码树里用
+/// `"zoom": 8`: runs scenarios 2 and 3 at this multiple of 1:1 (1:1 by default), at most the
+/// maximum zoom of the preview (8 times 1:1, and at least 8 times fit view). [_oneToOne] computes
+/// the limit itself, because this script also runs on older versions.
 final double? _sceneZoom = (_cfg['zoom'] as num?)?.toDouble();
 
-/// 直方图每次算完的时刻和它用的文档
+/// Time and document of every finished histogram.
 final _histAt = <(int, Object)>[];
 
-/// `"uiProbe": true`（调查用，只在场景 6 里开）：用一串零延时的定时器量界面线程每一次被占住多久。
-/// [watchUiThread] 的 2 ms 定时器在 Windows 上受系统定时器精度影响（精度是 15.6 ms 时每一格都「超过 12 ms」），
-/// 分不清界面线程是真的在忙还是定时器来得晚；零延时的定时器不经过系统定时器。代价是界面线程一直在转，
-/// 所以平时不开
+/// `"uiProbe": true` (for investigation, only during scenario 6): measures how long each task
+/// blocks the UI thread, with a chain of zero-delay timers.
+///
+/// The 2 ms timer of [watchUiThread] depends on the system timer resolution on Windows, so it
+/// cannot tell a busy UI thread from a late timer. Zero-delay timers do not go through the system
+/// timer, but keep the UI thread spinning, so this is normally off.
 final bool _uiProbe = (_cfg['uiProbe'] as bool?) ?? const bool.fromEnvironment('S8_UI_PROBE');
 
-/// `"orient": "landscape"` / `"portrait"`：这个 app 自己请求屏幕方向（只对它自己的窗口，不动设备的设置，进程结束就
-/// 没有了）。平板的轮次用它固定成横屏：不给的话量到的是设备当时怎么放的——竖放时预览区窄，1:1 可见的 tile 从 16 个
-/// 变成 12 个，适应窗口的基层从输出 L1 变成 L2，与横放时不是同一组数。开头的 `window` 记下实际的方向
+/// `"orient": "landscape"` / `"portrait"`: screen orientation requested by the app for its own
+/// window, without changing the device settings.
+///
+/// Use it for tablets, where the number of visible tiles at 1:1 and the output level of the base in
+/// fit view depend on how the device is held. `window` at the start of the output records the
+/// actual orientation.
 final String? _orient = _cfg['orient'] as String?;
 
-/// `"brushRadius": 0.03`：局部画笔的大小（半径 ÷ 输出宽度）。默认钉在 0.03——阶段 7b 及之前的数都是在这个大小下量的
-/// （当时 app 的默认值）；app 的默认值之后改成了 0.015，性能脚本不跟着变。开头的 `brushRadius` 记下用的是多少
+/// `"brushRadius": 0.03`: size of the local brush (radius ÷ output width). The default stays at
+/// 0.03 whatever the default of the app, so that results stay comparable; `brushRadius` at the
+/// start of the output records it.
 final double _perfBrushRadius = (_cfg['brushRadius'] as num?)?.toDouble() ?? 0.03;
 
-/// `"s7Stylus": true`：打开触控笔模式，画笔场景的笔画用笔（stylus）的合成事件；默认关、用触摸的事件
+/// `"s7Stylus": true`: turns pen mode on and paints with synthetic stylus events in the brush
+/// scenarios. Off by default, with touch events.
 final bool _s7Stylus = (_cfg['s7Stylus'] as bool?) ?? (_s7Pressure != null);
 
-/// `"s7Pressure": "off" | "size" | "both"`：压力的场景——画笔场景的笔画用笔的合成事件（等于同时给了 `"s7Stylus"`），
-/// 一笔里压力 0.2 → 0.8 → 0.2；压感的选项按这个写进偏好（都关 / 只开大小 / 大小和流量，别的用默认值）。不给时合成
-/// 事件的压力照旧是 1。没有这些设置的代码不读它们。偏好怎么动见 [_setPref]
+/// `"s7Pressure": "off" | "size" | "both"`: paints with pen events (as with `"s7Stylus"`) and a
+/// pressure of 0.2 → 0.8 → 0.2 within a stroke, and writes the pressure options to the preferences
+/// (both off / size only / size and flow, defaults for the rest).
+///
+/// Without it the pressure of synthetic events is always 1. See [_setPref] for how preferences
+/// change.
 final String? _s7Pressure = _cfg['s7Pressure'] as String?;
 
-/// 动过的偏好原来的值记在这个偏好里（JSON，null 是原来没有）。这台机器上可能是用户自己设的，跑完放回去；记在内存里的话，
-/// 中途被停掉的一轮就放不回去了（[_restorePrefs]）
+/// Preference that holds the original values of changed preferences (JSON, null for one that did
+/// not exist).
+///
+/// They may be settings of the user of this device and are put back at the end ([_restorePrefs]).
+/// In memory they would be lost when a run is stopped.
 const _prefsBeforeKey = 'perf_prefs_before';
 
 Map<String, Object?> _prefsBefore(SharedPreferences prefs) =>
     jsonDecode(prefs.getString(_prefsBeforeKey) ?? '{}') as Map<String, Object?>;
 
-/// 这一轮里 [key] 是 [value]，null 是删掉（用默认值）。第一次动它之前记下原来的
+/// Sets preference [key] to [value] for this run, or deletes it with null to use the default. Saves
+/// the original value before the first change.
 Future<void> _setPref(String key, Object? value) async {
   final prefs = await SharedPreferences.getInstance();
   final before = _prefsBefore(prefs);
@@ -166,7 +194,8 @@ Future<void> _writePref(SharedPreferences prefs, String key, Object? value) => s
   _ => throw ArgumentError.value(value, key),
 };
 
-/// 动过的偏好都放回去。开头也放一次：上一轮中途被停掉的话，留下的值会被当成原来的记下来
+/// Puts all changed preferences back. Also runs at the start, or values left by a stopped run would
+/// be saved as the originals.
 Future<void> _restorePrefs() async {
   final prefs = await SharedPreferences.getInstance();
   for (final MapEntry(:key, :value) in _prefsBefore(prefs).entries) {
@@ -183,7 +212,7 @@ Future<void> _setPressurePrefs(String? mode) async {
   await _setPref('pressure_flow', mode == 'both' ? true : null);
 }
 
-/// `"s7Smooth"`：画笔的平滑，0..100，不给时是 0（关）。没有这个设置的代码不读它
+/// `"s7Smooth"`: brush smoothing, 0..100, by default 0 (off).
 final double _s7Smooth = ((_cfg['s7Smooth'] as num?) ?? 0).toDouble();
 
 Future<void> _setSmoothingPref(double percent) => _setPref('stroke_smoothing', percent > 0 ? percent / 100 : null);
@@ -193,11 +222,13 @@ Future<void> _setStylusPrefs(bool on) async {
   await _setPref('stylus_mode_prompted', on ? true : null);
 }
 
-/// `"spotWorkers": n`：污点修复打分用几个 worker（`DocRenderExecutor.spotScoreWorkers`；不给时按核数）。调查用：
-/// 比较搜索期间的帧
+/// `"spotWorkers": n`: number of workers for spot heal scoring
+/// (`DocRenderExecutor.spotScoreWorkers`, by default from the number of cores), to compare the
+/// frames during a search.
 final int? _spotWorkers = _cfg['spotWorkers'] as int?;
 
-/// 界面线程被一个任务连续占住的时段（Timeline 微秒，超过 2 ms 的）
+/// Periods in which a single task blocked the UI thread for more than 2 ms, in Timeline
+/// microseconds.
 final _uiBusy = <(int, int)>[];
 bool _uiProbing = false;
 
@@ -217,9 +248,13 @@ void startUiProbe() {
 
 void stopUiProbe() => _uiProbing = false;
 
-/// [t0, t1] 里的帧「开始得晚」（vsync → 开始 build 超过 4 ms）各是什么原因：`busy` = 这段时间里界面线程被别的
-/// 任务占着（[_uiBusy] 与它重叠 2 ms 以上）；`idle` = 界面线程是空的——这一帧是在两个 vsync 之间才被请求的，
-/// 引擎把它记在上一个 vsync 的时刻上，vsync → 栅格化完成的跨度里含着请求之前的那一段
+/// Classifies why frames in [t0, t1] started late (more than 4 ms from vsync to the start of
+/// build).
+///
+/// `busy`: another task occupied the UI thread (overlaps [_uiBusy] by more than 2 ms). `idle`: the
+/// UI thread was free and the frame was requested between two vsyncs. The engine assigns it to the
+/// earlier vsync, so its span from vsync to the end of rasterization includes the time before the
+/// request.
 Map<String, Object?> lagCauses(int t0, int t1) {
   var late = 0, busy = 0, idle = 0;
   final busyMs = <double>[], idleMs = <double>[];
@@ -258,18 +293,21 @@ Map<String, Object?> lagCauses(int t0, int t1) {
   };
 }
 
-/// `"heal40": true`（阶段 6 子步骤 d 的决定留给 h 的验收）：打开之后把文档换成「40 笔修复 + 旋转 90° + 拉直 0.5°」，
-/// 只跑「平移到新区域」这一个场景（[sPanNew]）
+/// `"heal40": true`: replaces the opened document with one of 40 heal strokes + rotation by 90° +
+/// straighten 0.5°, and runs only the scenario of panning to new areas ([sPanNew]).
 final bool _heal40 = (_cfg['heal40'] as bool?) ?? const bool.fromEnvironment('S8_HEAL40');
 
-/// `"panOnly": true`：照常打开 N 笔的文档，只跑「连续平移到新区域」（[sPanNew]）
+/// `"panOnly": true`: opens the document with N strokes as usual, but runs only the scenario of
+/// panning to new areas ([sPanNew]).
 final bool _panOnly = (_cfg['panOnly'] as bool?) ?? false;
 
-/// 原场景前让画笔工具指着局部调整：`"on"` / `"off"`（蒙版提示开 / 关），null = 不（7b 第四段）
+/// Whether the brush tool points at a local adjustment before the usual scenarios: `"on"` / `"off"`
+/// for the mask hint, null for no selection.
 final String? _armLocal = _cfg['armLocal'] as String?;
 
-/// 原场景前在文档最后加一个局部调整，圆形蒙版占一成：`"restore"` 恢复历史画面（快照的调色和降噪都不同）、
-/// `"exposure"` 同样蒙版的曝光，null = 不加
+/// Adds a local adjustment to the end of the document before the usual scenarios, with a circular
+/// mask over a tenth of the area: `"restore"` is a history restore (with other develop settings and
+/// denoise in the snapshot), `"exposure"` an exposure change with the same mask, null adds nothing.
 final String? _withLocal = _cfg['withLocal'] as String?;
 
 List<RetouchItem> _heal40Strokes(int sw, int sh) {
@@ -297,9 +335,13 @@ List<RetouchItem> _heal40Strokes(int sw, int sh) {
   return out;
 }
 
-/// 放大到 1:1、等变清晰，然后三次平移到新区域（右 0.6、下 0.7、左 1.2 个视口，各用 250 ms 平移完停下）。等待期间
-/// 每帧都请求下一帧（像用户还在操作），所以渲染如果堵住了帧会表现成长帧。每次记：停下 → 新区域清晰、从开始平移到
-/// 清晰之后 300 ms 的最长帧、停下到清晰之间的最长帧和帧数
+/// Zooms to 1:1, waits until sharp, then pans to three new areas (0.6 viewports right, 0.7 down,
+/// 1.2 left), 250 ms each.
+///
+/// Requests a frame all the time while waiting, as if the user were still active, so that blocked
+/// rendering shows as long frames. Records for each pan the time from the stop until the new area
+/// is sharp, the longest frame from the start of the pan to 300 ms after that, and the longest
+/// frame and frame count between stop and sharp.
 Future<Map<String, Object?>> sPanNew() => scenario('p_pan_new_area_x3', () async {
   final (tc, vp) = _viewer()!;
   final s = _oneToOne();
@@ -339,7 +381,7 @@ Future<Map<String, Object?>> sPanNew() => scenario('p_pan_new_area_x3', () async
       SchedulerBinding.instance.scheduleFrame();
       await SchedulerBinding.instance.endOfFrame;
     }
-    await sleep(1200); // FrameTiming 批量送达
+    await sleep(1200); // FrameTimings arrive in batches.
     final all = frameStats(tPan, tSharp + 300000);
     final after = frameStats(tStop, tSharp);
     pans.add({
@@ -355,24 +397,34 @@ Future<Map<String, Object?>> sPanNew() => scenario('p_pan_new_area_x3', () async
   return {'pans': pans};
 });
 
-/// 场景 3（画一笔）开始前多等的毫秒数。用来区分「画笔期间每一帧变慢了」和「前面的场景变快以后，
-/// 画笔撞上了还没做完的后台工作（缩略图等）」：后者多等一会儿就消失
+/// Extra wait before scenario 3 (painting), in milliseconds. It tells slower frames while painting
+/// apart from a collision with unfinished background work such as thumbnails, which disappears
+/// after a longer wait.
 final int _preStrokeWaitMs =
     (_cfg['preStrokeWaitMs'] as int?) ?? const int.fromEnvironment('S8_PRE_STROKE_WAIT_MS');
 
 late ProviderContainer c;
 final _timings = <ui.FrameTiming>[];
 
-/// 渲染提交的 pass（`debugPassTrace`）：名字、提交、返回（Timeline 微秒）、宽、高
+/// Submitted render passes (`debugPassTrace`): name, submission, return (Timeline microseconds),
+/// width, height.
 final _passes = <(String, int, int, int, int)>[];
 
-/// 实时会话（`effect` / `mask`）在界面线程上提交 pass 一共用了多少微秒（累计；7d 开头的 a）
+/// Total microseconds the live sessions (`effect` / `mask`) spent on the UI thread to submit
+/// passes.
 final _liveSlotUs = <String, int>{};
 
-/// 一帧之前的 600 ms 里提交了哪些渲染工作、出过哪些帧（时间线）。Impeller 上 pass 返回时命令只是提交了，
-/// GPU 还没有执行，之后的帧要等它们做完：长帧里是什么，看这里。时间相对这一帧开始栅格化（负 = 之前），毫秒。
-/// `F a..b` 别的帧的栅格化；`S 笔画数/draw 数/中间 pass/中途栅格化次数 面积 a..b` 一次笔画光栅化（从开始录制到
-/// `await` 返回）；`P 面积 a..b` 不小于 0.5 MP 的 pass；`U` 上传；`D` 按帧限量的等待。小的 pass 只计数
+/// Timeline of the render work and frames in the 600 ms before a frame, in ms relative to the start
+/// of its rasterization (negative = before).
+///
+/// On Impeller a pass returns when its commands are submitted, and later frames wait until the GPU
+/// has executed them, so this shows what is in a long frame:
+/// - `F a..b`: rasterization of another frame.
+/// - `S strokes/draws/intermediate passes/flushes area a..b`: a stroke rasterization, from the
+///   start of recording until its `await` returns.
+/// - `P area a..b`: a pass of at least 0.5 MP; smaller ones are only counted.
+/// - `U`: an upload.
+/// - `D`: a wait for GPU pacing.
 Map<String, Object?> _workBefore(ui.FrameTiming f) {
   int us(ui.FrameTiming t, ui.FramePhase p) => t.timestampInMicroseconds(p) + _clockOffset;
   final start = us(f, ui.FramePhase.rasterStart), end = us(f, ui.FramePhase.rasterFinish);
@@ -416,10 +468,11 @@ Map<String, Object?> _workBefore(ui.FrameTiming f) {
   };
 }
 
-final _rss = <(int, int)>[]; // (Timeline 微秒, 字节)
+final _rss = <(int, int)>[]; // (Timeline microseconds, bytes)
 
-/// 界面线程被占住的时段（Timeline 微秒）：一个 2 ms 的定时器两次回调之间隔了 12 ms 以上。帧的 build / raster
-/// 时间里看不到它（那段时间里一帧也开始不了），但这期间来的输入、要显示的 tile 都得等
+/// Periods in which the UI thread was blocked, in Timeline microseconds: more than 12 ms between
+/// two callbacks of a 2 ms timer. Build and raster times do not show them, as no frame can start,
+/// but input and finished tiles have to wait.
 final _uiGaps = <(int, int)>[];
 int _lastTick = 0;
 
@@ -432,7 +485,7 @@ void watchUiThread() {
   });
 }
 
-/// [t0, t1] 里界面线程被占住的时段：最长的一段、合计（毫秒）
+/// Longest and total time in ms that the UI thread was blocked in [t0, t1].
 Map<String, Object?> uiGapsBetween(int t0, int t1) {
   var longest = 0, total = 0;
   for (final (a, b) in _uiGaps) {
@@ -444,11 +497,8 @@ Map<String, Object?> uiGapsBetween(int t0, int t1) {
   return {'uiGapMaxMs': (longest / 1000).round(), 'uiGapSumMs': (total / 1000).round()};
 }
 
-/// [t0, t1] 里的渲染工作，按时间排（毫秒，相对 t0）：`P 面积 a..b` 不小于 0.2 MP 的 pass，`p×n a..b` 连着的小 pass，
-/// `S 笔画/draw/中间/中途/格 面积 a..b` 笔画光栅化，`U 面积 a..b` 上传，`D a..b` 按帧限量的等待，`G a..b` 界面线程
-/// 被占住
-/// 时刻 [t] 前后的明细（时间相对 t，ms）：每个 pass 的名字、大小、提交..返回；每一帧的构建和栅格化。
-/// 用来看「抬笔 → 清晰」这一段花在哪里（同样的 pass，时间不一样时）
+/// Details around time [t], in ms relative to it: name, size and submission..return of every pass,
+/// and build and rasterization of every frame. Shows where the time between two events goes.
 List<String> traceAround(int t, {int beforeMs = 30, int afterMs = 260}) {
   final from = t - beforeMs * 1000, to = t + afterMs * 1000;
   String ms(int a) => ((a - t) / 1000).toStringAsFixed(1);
@@ -511,8 +561,9 @@ List<String> eventsBetween(int t0, int t1) {
   return outList.length > 80 ? outList.sublist(0, 80) : outList;
 }
 
-/// [t0, t1]（Timeline 微秒）里提交的渲染工作的小结：pass 数和面积、笔画光栅化（次数、笔画数、draw 数、分的格数、
-/// 中途栅格化的次数）、上传、按帧限量等了多久。回答「这一步重算了什么」
+/// Summarizes the render work submitted in [t0, t1] (Timeline microseconds), to see what a step
+/// computes again: passes and their area, stroke rasterizations (count, strokes, draws, cells,
+/// flushes), uploads and waits for GPU pacing.
 Map<String, Object?> workBetween(int t0, int t1) {
   var passes = 0, passPx = 0, rasters = 0, strokes = 0, draws = 0, cells = 0, flushes = 0;
   var uploads = 0, uploadPx = 0, waits = 0, waitUs = 0, rasterUs = 0;
@@ -554,13 +605,15 @@ Map<String, Object?> workBetween(int t0, int t1) {
   };
 }
 
-/// 与 FrameTiming 同一个单调时钟（微秒）；calibrateClock 核对过
+/// The monotonic clock of FrameTiming, in microseconds, as checked by calibrateClock.
 int _now() => Timeline.now;
 
-/// [t]（Timeline 微秒）之后开始构建的第一帧栅格化完成的时刻；这一帧还没有报上来时为 null（帧的时间是成批报的，
-/// 要等几百毫秒）。「上屏」的时刻：tile 的状态换了之后，显示它们的那一帧画完。
-/// 为什么不只看状态：tile 一提交给 GPU 就换状态的代码（子步骤 h 之前）里，GPU 还在画这批 tile，显示它们的那一帧
-/// 要替它等（一个长帧）；等 GPU 做完才换状态的代码里这一帧很短。只比状态的话前者白占 GPU 那段时间的便宜
+/// Time when the first frame that starts building after [t] (Timeline microseconds) is rasterized,
+/// or null when it is not reported yet, as frame timings arrive in batches.
+///
+/// This is when a change of the tile state is on screen. The state alone is not enough: code that
+/// changes it on submission makes the frame that shows the tiles wait for the GPU, while code that
+/// waits for the GPU first has a short frame.
 int? firstFrameDoneAfter(int t) {
   int? best;
   for (final f in _timings) {
@@ -571,7 +624,8 @@ int? firstFrameDoneAfter(int t) {
   return best;
 }
 
-/// JSON 不能编码 NaN / Infinity（例如没有帧的场景的分位数）：换成 null
+/// Replaces NaN / Infinity with null, as JSON cannot encode them (quantiles of a scenario without
+/// frames).
 Object? _clean(Object? v) => switch (v) {
   double d when !d.isFinite => null,
   Map m => {for (final e in m.entries) e.key: _clean(e.value)},
@@ -595,7 +649,7 @@ Future<void> frames(int n) async {
 
 Future<void> sleep(int ms) => Future<void>.delayed(Duration(milliseconds: ms));
 
-/// 等 [check] 为真；返回耗时毫秒，超时返回 null
+/// Waits until [check] is true. Returns the elapsed milliseconds, or null on timeout.
 Future<int?> waitFor(bool Function() check, {int timeoutMs = 120000}) async {
   final sw = Stopwatch()..start();
   while (!check()) {
@@ -607,13 +661,15 @@ Future<int?> waitFor(bool Function() check, {int timeoutMs = 120000}) async {
 
 int get _gen => c.read(renderedPreviewGenerationProvider);
 
-/// 整图预览每次更新的时刻（Timeline 微秒）
+/// Time of every update of the whole-image preview, in Timeline microseconds.
 final _previewAt = <int>[];
 
-/// 这一个场景里要算「上屏」的预览更新：名字 → (起点, 看到预览更新的时刻)。场景结束、帧的时间报上来之后算
+/// Preview updates of this scenario to convert to the time on screen: name → (start, time the
+/// update was seen). Computed after the scenario, when the frame timings have arrived.
 final _screenMarks = <String, (int, int)>{};
 
-/// 从 [t0] 到「在 [seen] 之前最后一次更新的那份预览上屏」（显示它的那一帧栅格化完成）的毫秒数
+/// Milliseconds from [t0] until the last preview update before [seen] is on screen, that is, the
+/// frame that shows it is rasterized.
 int? previewShownMs(int t0, int seen) {
   int? at;
   for (final t in _previewAt) {
@@ -624,7 +680,8 @@ int? previewShownMs(int t0, int seen) {
   return r == null ? null : ((r - t0) / 1000).round();
 }
 
-/// [t0, t1] 里画了不少于 5 笔的笔画光栅化：`笔画/draw/中间/中途/格 面积 a..b`（毫秒，相对 [origin]）
+/// Stroke rasterizations with at least 5 strokes in [t0, t1]: `strokes/draws/intermediate
+/// passes/flushes/cells area a..b`, in ms relative to [origin].
 List<String> strokeRastersBetween(int t0, int t1, int origin) => [
   for (final e in _passes)
     if (e.$1.startsWith('strokes') && e.$2 >= t0 && e.$2 <= t1)
@@ -632,7 +689,7 @@ List<String> strokeRastersBetween(int t0, int t1, int origin) => [
         '${n.join('/')} ${(e.$4 * e.$5 / 1e6).toStringAsFixed(1)}MP ${((e.$2 - origin) / 1000).round()}..${((e.$3 - origin) / 1000).round()}',
 ];
 
-/// 下一次预览渲染完成（renderedPreviewGeneration 递增）
+/// Waits for the next finished preview render (renderedPreviewGeneration increases).
 Future<int?> nextPreview(int since, {int timeoutMs = 120000}) =>
     waitFor(() => _gen > since, timeoutMs: timeoutMs);
 
@@ -644,9 +701,8 @@ double _pct(List<double> v, double q) {
 
 double _r(double v) => v.isNaN ? v : double.parse(v.toStringAsFixed(2));
 
-/// [t0, t1]（Timeline 微秒）内开始的帧的统计
-/// [t0]–[t1] 之间（与这一段有重叠的）上传、等待和 0.25 MP 以上的 pass，以及这一段里的每一帧，时间都从 [origin] 算
-/// （ms）：看一件事落在另一件事的哪一段（例如拖动的第一次更新在等什么）
+/// Uploads, waits and passes of at least 0.25 MP that overlap [t0]–[t1], and every frame in it, in
+/// ms relative to [origin]. Shows what an event waits for, such as the first update of a drag.
 Map<String, Object?> timelineBetween(int t0, int t1, int origin) {
   double ms(int t) => _r((t - origin) / 1000);
   final events = [
@@ -666,7 +722,8 @@ Map<String, Object?> timelineBetween(int t0, int t1, int origin) {
           _r((f.timestampInMicroseconds(ui.FramePhase.rasterStart) - f.timestampInMicroseconds(ui.FramePhase.buildFinish)) / 1000),
         ],
   ];
-  // 界面线程被占住 12 ms 以上的时段（[watchUiThread] 的 2 ms 定时器没有按时跑）
+  // Periods in which the UI thread was blocked for more than 12 ms (the 2 ms timer of
+  // [watchUiThread] was late).
   final gaps = [
     for (final (a, b) in _uiGaps)
       if (b > t0 && a < t1) [ms(a), _r((b - a) / 1000)],
@@ -687,7 +744,8 @@ Map<String, Object?> frameStats(int t0, int t1) {
   final build = [for (final f in fs) f.buildDuration.inMicroseconds / 1000.0];
   final raster = [for (final f in fs) f.rasterDuration.inMicroseconds / 1000.0];
   final total = [for (final f in fs) f.totalSpan.inMicroseconds / 1000.0];
-  // vsync → 开始 build（界面线程在忙别的）、build 结束 → 开始栅格化（栅格线程在忙别的）
+  // vsync → start of build (the UI thread is busy), and end of build → start of rasterization (the
+  // raster thread is busy).
   final lag = [for (final f in fs) f.vsyncOverhead.inMicroseconds / 1000.0];
   final rasterWait = [
     for (final f in fs)
@@ -705,9 +763,11 @@ Map<String, Object?> frameStats(int t0, int t1) {
     'over16_7': fs.isEmpty ? null : _r(over(16.7) / fs.length),
     'overBudget': fs.isEmpty ? null : _r(over(budget) / fs.length),
     'maxFrame': fs.isEmpty ? null : _r([for (var i = 0; i < fs.length; i++) math.max(build[i], raster[i])].reduce(math.max)),
-    // 帧的总跨度（vsync → 栅格化结束）的最大值：界面线程、栅格线程被渲染占住时帧开始得晚，build / raster 里看不出来
+    // Longest span of a frame (vsync → end of rasterization). Frames start late when rendering
+    // occupies the UI or raster thread, which build / raster times do not show.
     'maxTotal': fs.isEmpty ? null : _r(total.reduce(math.max)),
-    // 最长的那几帧各自是界面线程（build）还是栅格线程（raster）慢、发生在这一段开始之后多久（ms）
+    // For the longest frames: whether build or raster was slow, and when they happened, in ms from
+    // the start of the period.
     'longFrames': [
       for (final i in ([for (var i = 0; i < fs.length; i++) i]
             ..sort((x, y) => math.max(build[y], raster[y]).compareTo(math.max(build[x], raster[x]))))
@@ -728,8 +788,11 @@ int peakRss(int t0, int t1) =>
 int _clockOffset = 0;
 double _refreshRate = 60;
 
-/// 核对 Timeline.now 与 FrameTiming 是否同一个时钟：在帧回调里记 Timeline.now，与最近的
-/// buildStart 比较。中位差 < 5 ms 视为同一时钟（偏移取 0），否则用中位差补偿
+/// Checks that Timeline.now and FrameTiming use the same clock, by comparing Timeline.now in frame
+/// callbacks with the closest buildStart.
+///
+/// A median difference below 5 ms counts as the same clock (offset 0); otherwise the median is the
+/// offset.
 Future<void> calibrateClock() async {
   final marks = <int>[];
   for (var i = 0; i < 20; i++) {
@@ -742,7 +805,7 @@ Future<void> calibrateClock() async {
     await done.future;
     await SchedulerBinding.instance.endOfFrame;
   }
-  await sleep(1200); // 等 FrameTiming 批量送达
+  await sleep(1200); // FrameTimings arrive in batches.
   final diffs = <int>[];
   for (final m in marks) {
     var best = 1 << 62;
@@ -759,7 +822,7 @@ Future<void> calibrateClock() async {
 
 int _clockMedianUs = 0;
 
-// ── 视图：InteractiveViewer 的变换 ──
+// ---- View: transform of InteractiveViewer ----
 
 (TransformationController, Size)? _viewer() {
   TransformationController? tc;
@@ -785,7 +848,8 @@ Rect? _overlayRect() {
     if (r != null) return;
     if (e.widget.key == const ValueKey('localMaskOverlay')) {
       final box = e.renderObject as RenderBox?;
-      // 在 InteractiveViewer 的缩放之下：要用完整的变换，不能只平移左上角
+      // Below the zoom of InteractiveViewer, so the full transform is needed, not only an offset of
+      // the top left corner.
       if (box != null && box.hasSize) r = MatrixUtils.transformRect(box.getTransformTo(null), Offset.zero & box.size);
       return;
     }
@@ -819,10 +883,10 @@ Matrix4 _zoomAbout(Size viewport, double s, {Offset pan = Offset.zero}) {
     ..scaleByDouble(s, s, 1, 1);
 }
 
-/// 1:1（物理像素）的缩放倍数；给了 [times] 时是它的这么多倍
+/// Zoom factor of 1:1 in physical pixels, or [times] that factor.
 double _oneToOne([double? times]) {
   final doc = c.read(documentProvider).doc!;
-  // 输出尺寸按 S0（全尺寸源图）的像素：1:1 指全尺寸源图的像素
+  // Output size in pixels of S0, the full-size source, as 1:1 refers to its pixels.
   final out = doc.chain.sizeOf(GeoSpace.output);
   final box = c.read(hiResDisplaySizeProvider)!;
   final dpr = ui.PlatformDispatcher.instance.views.first.devicePixelRatio;
@@ -831,10 +895,10 @@ double _oneToOne([double? times]) {
   return (one * times).clamp(1.0, math.max(8.0, 8 * one));
 }
 
-/// 当前缩放对应的层级下，视口里可见的 tile 都已渲染（阶段 6 子步骤 c 之前：这一层整层渲染完）
+/// Whether all visible tiles of the level for the current zoom are rendered.
 bool _hiResReady() => tileState(c).complete;
 
-// ── 场景 ──
+// ---- Scenarios ----
 
 Future<Map<String, Object?>> scenario(String name, Future<Map<String, Object?>> Function() body) async {
   await frames(3);
@@ -845,7 +909,7 @@ Future<Map<String, Object?>> scenario(String name, Future<Map<String, Object?>> 
   final extra = await body();
   final t1 = _now();
   final timerAfter = await timerProbe();
-  await sleep(1200); // FrameTiming 批量送达
+  await sleep(1200); // FrameTimings arrive in batches.
   final shown = {for (final e in _screenMarks.entries) e.key: previewShownMs(e.value.$1, e.value.$2)};
   _screenMarks.clear();
   return {'scenario': name, 'wallStart': wallStart, 'ms': ((t1 - t0) / 1000).round(), 'timer1ms': [timerBefore, timerAfter], ...frameStats(t0, t1), 'rssPeakMB': peakRss(t0, t1) >> 20, 'work': workBetween(t0, t1), if (shown.isNotEmpty) 'previewOnScreen': shown, ...extra};
@@ -880,7 +944,8 @@ Future<Map<String, Object?>> s4Slider() => scenario('4_fit_exposure_drag_2s', ()
   c.read(isUserDraggingSliderProvider.notifier).set(false);
   final settle = await nextPreview(gRelease);
   _screenMarks['release'] = (tRelease, _now());
-  // 拖动中预览的更新率（次 / 秒）：只看帧时间会把「预览冻住、UI 流畅」判成通过（S8 建议的指标 1）
+  // Updates of the preview per second during a drag. Frame times alone would accept a frozen
+  // preview with a smooth UI.
   return {
     'updates': updates,
     'previewRendersDuringDrag': rendersDuring,
@@ -923,7 +988,7 @@ Future<Map<String, Object?>> s2ZoomPan() => scenario('2_zoom_1to1_pan_3s', () as
   final sw = Stopwatch()..start();
   var lastTileChange = 0;
   final stopTileWatch = listenTiles(c, (_) => lastTileChange = _now());
-  // 7d 第二个会话：蒙版提示的 tile 换了的时刻（7d 之前没有这一项：不记）
+  // Times when the tiles of the mask hint change.
   final maskChanges = <int>[];
   final stopMaskWatch = c.listen(viewportRenderProvider, (prev, next) {
     final a = prev == null ? null : _maskTilesOf(prev), b = _maskTilesOf(next);
@@ -939,7 +1004,7 @@ Future<Map<String, Object?>> s2ZoomPan() => scenario('2_zoom_1to1_pan_3s', () as
   await sleep(400);
   stopMaskWatch.close();
   final sharpShown = sharpChange == 0 ? null : firstFrameDoneAfter(sharpChange);
-  // 7d 第二个会话：放大之后的那几批（蒙版提示 tile、效果 tile 各一段）和整图的蒙版提示
+  // Batches after the zoom (mask tiles and effect tiles separately) and the base mask hint.
   final batches = _vpBatches(tZoom, _now());
   final maskShown = [for (final t in maskChanges) firstFrameDoneAfter(t)];
   final sw2 = Stopwatch()..start();
@@ -953,13 +1018,14 @@ Future<Map<String, Object?>> s2ZoomPan() => scenario('2_zoom_1to1_pan_3s', () as
   return {'zoom': _r(s), 'firstZoomIncludesHiResSource': true, 'zoomToHiResLevelMs': sharp, 'zoomToSharpFrameMs': sharpMs,
     'viewport': viewportPerf(c),
     'zoomToSharpOnScreenMs': sharpShown == null ? null : ((sharpShown - tZoom) / 1000).round(), 'hiResLevels': tileState(c).levels, 'hiResTiles': tileState(c).tiles.length,
-    // 7d 第二个会话：放大 → 蒙版提示的 tile 每次换上的那一帧上屏（ms）、最后那一刻有几个
+    // Zoom → the frame with each change of the mask tiles is on screen (ms), and the number of
+    // tiles at the end.
     'zoomToMaskTilesOnScreenMs': [for (final t in maskShown) t == null ? null : ((t - tZoom) / 1000).round()],
     'maskTiles': _maskTilesOf(c.read(viewportRenderProvider))?.length,
     'vp': batches};
 });
 
-/// 视口状态里蒙版提示的 tile（7d 起有；之前的产品代码没有这个字段：null）
+/// Tiles of the mask hint in the viewport state, or null for versions without this field.
 Map<Object?, Object?>? _maskTilesOf(ViewportRenderState s) {
   final dynamic d = s;
   try {
@@ -969,13 +1035,16 @@ Map<Object?, Object?>? _maskTilesOf(ViewportRenderState s) {
   }
 }
 
-/// 120 Hz 合成触摸事件画一笔（压力递增）。返回每个事件的延迟（事件时间 → 包含它的帧上屏）
+/// Paints a stroke with synthetic touch events at 120 Hz and increasing pressure. Returns the
+/// latency of every event until the frame that contains it is on screen.
 Future<Map<String, Object?>> s3Stroke() => _stroke('3_1to1_draw_stroke_2s_120hz', 0, _preStrokeWaitMs);
 
-/// `"strokeOtherAfterIdleMs": 8000`（阶段 6 审查的收尾，第 10 项的真机核对）：场景 3 画完（那个组件成了「正在画的」）
-/// 之后空闲这么久——预加载把源图区域、粗一层的中间结果、视口外那一圈都做完——再在**另一个**局部调整的画笔组件上
-/// 画一笔。它的覆盖率在缓存里是最先淘汰的一档，预加载的东西不该把它挤出去：挤出去的话这一笔要把那个组件从头
-/// 重画（`bigStrokeRasters` 里看得到，抬笔 → 清晰从 0.15 s 变成 0.7 s）
+/// `"strokeOtherAfterIdleMs": 8000`: idles this long after scenario 3, so that prefetch finishes
+/// source regions, intermediate results of the coarser level and the ring around the viewport, and
+/// then paints on the brush component of another local adjustment.
+///
+/// Its coverage has the lowest priority in the cache, and prefetch must not evict it, or this
+/// stroke draws the whole component again (visible in `bigStrokeRasters`).
 final int _strokeOtherAfterIdleMs = (_cfg['strokeOtherAfterIdleMs'] as int?) ?? 0;
 
 Future<Map<String, Object?>> s3bStrokeOther() =>
@@ -983,11 +1052,12 @@ Future<Map<String, Object?>> s3bStrokeOther() =>
 
 Future<Map<String, Object?>> _stroke(String name, int localIndex, int waitMs) => scenario(name, () async {
   if (waitMs > 0) await sleep(waitMs);
-  // 场景 2 停在哪个倍数就在哪个倍数上画
+  // Paint at the zoom where scenario 2 stopped.
   final zoom = _sceneZoom == null ? null : _viewer()?.$1.value.getMaxScaleOnAxis();
   final local = _brushLocal(localIndex);
   if (local == null) return {'error': 'no brush local'};
-  // 局部调整的 overlay 只在局部调整页上显示（5c 手测 D4）：先切到那一页，结束时切回
+  // The overlay of local adjustments shows only on their page, so switch there first and back at
+  // the end.
   final toolBefore = c.read(developToolProvider);
   c.read(developToolProvider.notifier).set(DevelopTool.local);
   final tSelect = _now();
@@ -996,7 +1066,8 @@ Future<Map<String, Object?>> _stroke(String name, int localIndex, int waitMs) =>
   int strokeCount() => _strokeCount(local);
 
   final strokesBefore = strokeCount();
-  // 落笔前超清的状态：画的过程中又渲染了 tile（数量变了、complete 变过）说明有别的东西触发了超清
+  // State of the sharp tiles before down. If the tiles or `complete` change while painting,
+  // something else has triggered them.
   final hiAtDown = tileState(c);
   final ov = _overlayRect(), vr = _viewerGlobalRect();
   if (ov == null || vr == null) {
@@ -1011,13 +1082,13 @@ Future<Map<String, Object?>> _stroke(String name, int localIndex, int waitMs) =>
     return Offset(area.left + area.width * (0.15 + 0.7 * t), area.center.dy + area.height * 0.3 * math.sin(2 * math.pi * t));
   }
 
-  final eventTimes = <int>[]; // 派发时刻
-  final lagMs = <double>[]; // 派发时刻 − 计划时刻（合成输入自己的排队，不算在延迟里）
+  final eventTimes = <int>[]; // Dispatch time.
+  final lagMs = <double>[]; // Dispatch time − planned time (queueing of the synthetic input itself, not included in the latency).
   final down = _now();
   GestureBinding.instance.handlePointerEvent(PointerDownEvent(
       pointer: pointer, position: pos(0), kind: PointerDeviceKind.touch, pressure: 0.0, pressureMax: 1,
       timeStamp: Duration(microseconds: down)));
-  // 落下后立即移动（S8 报告 B1 修复前这样会整笔丢失，当时这里按住 150 ms 规避）
+  // Move right after down.
   final start = _now();
   var sent = 1;
   final done = Completer<void>();
@@ -1054,7 +1125,8 @@ Future<Map<String, Object?>> _stroke(String name, int localIndex, int waitMs) =>
   await frames(2);
   final committed = strokeCount() == strokesBefore + 1;
   int? sinceUp(int? waited) => waited == null ? null : ((_now() - up) / 1000).round();
-  // 两个同时等：放大之后整图预览让超清先画（6g），预览可以比 tile 晚出来
+  // Wait for both at once: when zoomed in, the whole-image preview lets sharp tiles render first
+  // and can come after them.
   final previewWait = committed ? nextPreview(g0).then(sinceUp) : Future<int?>.value();
   final sharpWait = committed
       ? waitFor(() => !identical(tileState(c).tiles, hiBefore.tiles) && _hiResReady()).then(sinceUp)
@@ -1066,7 +1138,8 @@ Future<Map<String, Object?>> _stroke(String name, int localIndex, int waitMs) =>
   final commitPreview = await previewWait;
   if (commitPreview != null) _screenMarks['strokeUp'] = (up, _now());
   await sleep(1200);
-  // 抬笔 → 直方图按包含这一笔的文档算完（直方图不在画面上时没有这个数）
+  // Up → the histogram of the document with the stroke is computed (absent when the histogram is
+  // not shown).
   int? upToHistogram;
   for (final (t, doc) in _histAt) {
     if (t < up || doc is! EditDocument) continue;
@@ -1078,9 +1151,10 @@ Future<Map<String, Object?>> _stroke(String name, int localIndex, int waitMs) =>
     }
   }
   final sharpShown = commitSharp == null || sharpChange == 0 ? null : firstFrameDoneAfter(sharpChange);
-  // 从选中到这里，哪些光栅化重画了一个组件的大半笔画（时间相对抬笔）
+  // Rasterizations since selecting that drew most strokes of a component again, relative to up.
   final bigRasters = strokeRastersBetween(tSelect, _now(), up);
-  // 每个事件：第一个 vsync 晚于事件时间的帧，其 rasterFinish − 事件时间
+  // For every event: rasterFinish of the first frame whose vsync is later than the event − event
+  // time.
   final fs = [..._timings]..sort((a, b) => a.timestampInMicroseconds(ui.FramePhase.vsyncStart)
       .compareTo(b.timestampInMicroseconds(ui.FramePhase.vsyncStart)));
   final lat = <double>[];
@@ -1105,14 +1179,14 @@ Future<Map<String, Object?>> _stroke(String name, int localIndex, int waitMs) =>
     'hiResTilesAtDown': hiAtDown.tiles.length, 'hiResCompleteAtDown': hiAtDown.complete,
     'hiResTilesAtUp': hiBefore.tiles.length, 'hiResChangedDuringStroke': hiChangedDuringStroke,
     'strokeCommitted': strokeCount() == strokesBefore + 1, 'area': '${area.left.round()},${area.top.round()} ${area.width.round()}x${area.height.round()}',
-    // 抬笔前后的明细（相对抬笔，ms）：tile 状态每次变化的时刻、每个 pass、每一帧
+    // Details around up, in ms relative to it: every change of the tile state, pass and frame.
     'tileChangesAfterUpMs': [for (final t in tileChanges) _r((t - up) / 1000)],
     'afterUp': traceAround(up),
   };
 });
 
-/// 7：1:1 下「再变清晰」要多久（阶段 6 子步骤 g 的缓存）。只用公开的 provider，同一份脚本可以放进更早的
-/// 代码树里作基线（那里文档一变超清全部逐出、去抖 200 ms 后整批重画）
+/// Scenario 7: time until sharp again at 1:1, which measures the render cache. Uses only public
+/// providers, so that the same script runs on older versions as a baseline.
 Future<Map<String, Object?>> s7Resharpen() => scenario('7_1to1_resharpen', () async {
   final (tc, vp) = _viewer()!;
   final s = _oneToOne();
@@ -1121,12 +1195,15 @@ Future<Map<String, Object?>> s7Resharpen() => scenario('7_1to1_resharpen', () as
   await waitFor(_hiResReady, timeoutMs: 60000);
   await sleep(500);
 
-  // 每次 sharpAfter：做事的时刻、tile 的表最后一次变的时刻（0 = 没变过 / 超时）。「上屏」的时间最后一起算
+  // For every sharpAfter: time of the action and of the last change of the tile table (0 = no
+  // change / timeout). The time on screen is computed at the end.
   final shots = <(int, int)>[];
-  // 每次 sharpAfter 的细节：从做事到状态说清晰之间的渲染工作（时间线）、界面线程被占住的时间
+  // Details of every sharpAfter: timeline of the render work from the action until the state is
+  // sharp, and time the UI thread was blocked.
   final shotDetail = <Map<String, Object?>>[];
 
-  /// 做一件事，量到「可见区域重新清晰」的毫秒数。状态一直没变（要的 tile 本来就在画面上）时记 0
+  /// Runs an action and returns the milliseconds until the visible area is sharp again, or 0 when
+  /// the state does not change because the needed tiles are already shown.
   Future<int?> sharpAfter(void Function() act) async {
     final before = tileState(c).tiles;
     var lastChange = 0;
@@ -1148,8 +1225,8 @@ Future<Map<String, Object?>> s7Resharpen() => scenario('7_1to1_resharpen', () as
     return changed ? sw.elapsedMilliseconds : 0;
   }
 
-  // 平移到没看过的地方（每次更远）、再回到正中（看过）
-  // 每次平移之后视口仍然整个在图像里（原来第三次平移出了图像，没有可见的 tile，等满 60 秒超时）
+  // Pan to areas not seen yet, farther each time, and back to the center, already seen. The
+  // viewport stays inside the image.
   final box = c.read(hiResDisplaySizeProvider)!;
   final maxX = math.max(0.0, (box.width * s - vp.width) / 2), maxY = math.max(0.0, (box.height * s - vp.height) / 2);
   final stepX = math.min(vp.width * 0.9, maxX / 3), stepY = math.min(vp.height * 0.3, maxY);
@@ -1162,7 +1239,8 @@ Future<Map<String, Object?>> s7Resharpen() => scenario('7_1to1_resharpen', () as
     await sleep(300);
   }
 
-  // 改一次曝光（一次提交，不是拖动）：每次一个没用过的值；最后改回第一个值（用过）
+  // Change exposure as single commits instead of a drag: a new value each time, and the first value
+  // again at the end.
   final base = c.read(documentProvider).doc!.develop;
   final slider = <int?>[];
   for (final v in [0.35, 0.5, 0.2]) {
@@ -1172,7 +1250,7 @@ Future<Map<String, Object?>> s7Resharpen() => scenario('7_1to1_resharpen', () as
   final sliderBack = await sharpAfter(() => docs.apply((d) => d.copyWith(develop: d.develop.copyWith(exposure: base.exposure + 0.35))));
   await sleep(300);
 
-  // 撤销 / 重做（上面四次提交）
+  // Undo / redo of these four commits.
   final undo = <int?>[], redo = <int?>[];
   for (var i = 0; i < 3; i++) {
     undo.add(await sharpAfter(docs.undo));
@@ -1183,9 +1261,11 @@ Future<Map<String, Object?>> s7Resharpen() => scenario('7_1to1_resharpen', () as
     await sleep(200);
   }
 
-  // 拖曝光 2 s：超清的画面换了几次（tile 的图换了才算）、整图预览更新了几次。
-  // 先停 2.5 s：空闲时把粗一层的中间结果备好（之前紧跟在撤销 / 重做后面开始拖，备不上——用户也总要先找到滑块）
-  // 7b 第八段探针：拖动前 2.5 s 里视口在忙什么（每 10 ms 看一次，记变化）、各 pass 的次数和时间
+  // Drag exposure for 2 s: count the changes of the sharp picture (only when tile images change)
+  // and the updates of the whole-image preview. First pause for 2.5 s, so that the intermediate
+  // results of the coarser level are prepared while idle, as a user also needs time to find the
+  // slider. During the pause, record every 10 ms what the viewport is busy with, and the count and
+  // time of the passes.
   final tPause = _now();
   final vpn = c.read(viewportRenderProvider.notifier);
   final busyLog = <String>[];
@@ -1223,7 +1303,8 @@ Future<Map<String, Object?>> s7Resharpen() => scenario('7_1to1_resharpen', () as
   final g0 = _gen;
   var hiUpdates = 0;
   var lastTiles = tileState(c).tiles;
-  // 拖动开始 → tile 第一次换（拖滑块时粗一层的话，第一批要把粗一层的中间结果现算出来）；各次更新之间的间隔
+  // Start of the drag → first tile change. At the coarser level the first batch may have to compute
+  // its intermediate results. Also the time between updates.
   int? firstUpdateMs;
   final updateAt = <int>[];
   final dragLevels = <int>{};
@@ -1254,7 +1335,8 @@ Future<Map<String, Object?>> s7Resharpen() => scenario('7_1to1_resharpen', () as
   final levelsDuringDrag = dragLevels.toList()..sort();
   final dragGaps = [for (var i = 1; i < updateAt.length; i++) (updateAt[i] - updateAt[i - 1]) / 1000.0];
   final dragFrames = frameStats(tDrag, _now());
-  // 拖动开始前这一刻视口的状态（粗一层备好了没有）、拖动途中的渲染工作（时间线只留开头的一段）
+  // State of the viewport right before the drag (whether the coarser level is prepared) and render
+  // work during the drag. The timeline keeps only the first part.
   final dragWork = workBetween(tDrag, _now());
   final dragEvents = eventsBetween(tDrag, tDrag + 1500000);
   final release = await sharpAfter(() {
@@ -1263,8 +1345,9 @@ Future<Map<String, Object?>> s7Resharpen() => scenario('7_1to1_resharpen', () as
   });
   closeSub();
 
-  // 预加载：停够久（预加载做完了）再平移不到一个 tile——应当马上清晰；预加载进行中（停 800 ms）平移回去、
-  // 改一次曝光——预加载要让路，多等的就是它的代价
+  // Prefetch: after a pause long enough for prefetch to finish, pan by less than a tile, which
+  // should be sharp at once. While prefetch is running (800 ms pause), pan back and change
+  // exposure; prefetch must give way, and the extra wait is its cost.
   await sleep(3000);
   final near = Offset(-math.min(vp.width * 0.35, maxX), 0);
   await sharpAfter(() => tc.value = _zoomAbout(vp, s, pan: near));
@@ -1278,7 +1361,8 @@ Future<Map<String, Object?>> s7Resharpen() => scenario('7_1to1_resharpen', () as
     return x.isEmpty ? null : x[x.length ~/ 2];
   }
 
-  // 「上屏」：帧的时间报上来之后算。顺序与上面的调用相同：平移（新、回）×3、滑块 ×3、滑块改回、撤销 ×3、重做 ×3、松手
+  // Time on screen, computed once the frame timings have arrived. Same order as the calls above:
+  // pan (new, back) ×3, slider ×3, slider back, undo ×3, redo ×3, up.
   await sleep(500);
   final screen = <int?>[
     for (final (t0, change) in shots)
@@ -1303,8 +1387,9 @@ Future<Map<String, Object?>> s7Resharpen() => scenario('7_1to1_resharpen', () as
       'undo': shown(10, 3), 'redo': shown(13, 3), 'release': screen[16],
       'panPrefetched': screen[17], 'panBackDuringPrefetch': screen[18], 'sliderDuringPrefetch': screen[19],
     },
-    // 顺序同上：0–5 平移（新、回交替），6–8 滑块，9 滑块改回，10–12 撤销，13–15 重做，16 松手，
-    // 17 预加载过的地方，18 / 19 预加载进行中平移回去 / 改曝光
+    // Same order: 0–5 pan (new and back alternating), 6–8 slider, 9 slider back, 10–12 undo, 13–15
+    // redo, 16 up, 17 prefetched area, 18 / 19 pan back / change exposure while prefetch is
+    // running.
     'shots': shotDetail,
     'hiResTiles': tileState(c).tiles.length,
     'viewport': viewportPerf(c),
@@ -1312,7 +1397,8 @@ Future<Map<String, Object?>> s7Resharpen() => scenario('7_1to1_resharpen', () as
   };
 });
 
-/// 第 [i] 个带画笔组件的局部调整（迁移后的 id 由内容派生，不再是 l_perf_i）
+/// Local adjustment number [i] among those with a brush component. After the migration ids derive
+/// from content.
 NodeId? _brushLocal(int i) {
   final ls = [
     for (final l in c.read(documentProvider).doc!.locals)
@@ -1328,7 +1414,8 @@ int _strokeCount(NodeId id) {
 }
 
 Future<Map<String, Object?>> s6UndoRedo() async {
-  // 先造 20 条历史：每条在第二个画笔局部调整上加一小笔（每次提交一条历史）
+  // First create 20 history entries, each with a small stroke on the second local adjustment with a
+  // brush.
   final doc = c.read(documentProvider).doc!;
   final w = doc.source.width, h = doc.source.height;
   final local = _brushLocal(1)!;
@@ -1351,7 +1438,8 @@ Future<Map<String, Object?>> s6UndoRedo() async {
     if (_uiProbe) startUiProbe();
     await sleep(50);
     final t0 = _now();
-    // 撤销 / 重做这一下同步占了界面线程多久（文档换了、各处的监听跑完）
+    // Time an undo / redo occupies the UI thread synchronously (document changed, all listeners
+    // done).
     final syncMs = <double>[];
     for (var i = 0; i < 20; i++) {
       final g0 = _gen;
@@ -1373,7 +1461,8 @@ Future<Map<String, Object?>> s6UndoRedo() async {
     final tEnd = _now();
     Map<String, Object?> causes = const {};
     if (_uiProbe) {
-      // 帧的时间是成批报的：等它们到了再归因，然后停掉探针
+      // Frame timings arrive in batches: wait for them before finding the causes, then stop the
+      // probe.
       await sleep(1500);
       causes = lagCauses(t0, tEnd);
       stopUiProbe();
@@ -1389,23 +1478,26 @@ Future<Map<String, Object?>> s6UndoRedo() async {
 }
 
 Future<void> runFor(String label) async {
-  // `r<N>`：更像真实使用的文档（realisticDocument），N 是笔数的上限
+  // `r<N>`: a document closer to real use (realisticDocument), where N is the maximum number of
+  // strokes.
   final realistic = label.startsWith('r');
   final n = label == 'empty' ? 0 : int.parse(realistic ? label.substring(1) : label);
   final dir = Directory(p.join(_work, 'n_$label'))..createSync(recursive: true);
   final path = p.join(dir.path, p.basename(_source));
   if (!File(path).existsSync()) File(_source).copySync(path);
 
-  // 文档的尺寸用源图的实际解码尺寸（先打开一次拿尺寸）
+  // The document uses the decoded size of the source, known from opening it once.
   final probe = c.read(imageNotifierProvider).value;
   final (sw, sh) = probe == null ? (6000, 4000) : (probe.width, probe.height);
   final sidecar = File('$path.e4pix.json');
-  // empty：只有 3 个空的画笔局部调整（场景 3、6 要往里画），没有笔画、没有仿制
+  // empty: only 3 local adjustments with an empty brush, which scenarios 3 and 6 paint into; no
+  // strokes, no clones.
   final doc = label == 'empty'
       ? syntheticDocument(strokes: 0, cloneStrokes: 0, srcW: sw, srcH: sh)
       : realistic
       ? realisticDocument(strokes: n, srcW: sw, srcH: sh)
-      // `"cloneStrokes": 0`：修饰层里已有几笔仿制（默认 100；仿制的场景要「没有别的修饰」和「已有 100 笔」各一份）
+      // `"cloneStrokes": 0`: clone strokes already in the retouch layer (100 by default). The clone
+      // scenarios need runs both without other retouch and with 100 strokes.
       : syntheticDocument(strokes: n, srcW: sw, srcH: sh, cloneStrokes: (_cfg['cloneStrokes'] as int?) ?? 100);
   sidecar.writeAsStringSync(jsonEncode({'version': kSidecarVersion, 'params': doc.toJson(), 'rating': 0, 'flag': 'none'}));
   final sidecarMB = sidecar.existsSync() ? sidecar.lengthSync() / (1 << 20) : 0.0;
@@ -1415,8 +1507,10 @@ Future<void> runFor(String label) async {
   final sw0 = Stopwatch()..start();
   await c.read(shotsNotifierProvider.notifier).addFiles([path]);
   final addFilesMs = sw0.elapsedMilliseconds;
-  // 「打开 → 预览」原来的口径：预览更新过（_gen 变了）而且图已经是新的。_gen 可以在解码完成之前就变（切图时
-  // 旧图的预览再画了一次），那时这个数其实是「解码完成」。另记两个不含糊的：图换成新的那一刻、之后第一次预览更新
+  // "Open → preview": the preview was updated (_gen changed) and the image is the new one. _gen can
+  // change before decoding ends, when switching photos draws the old preview once more, and the
+  // value is then the end of decoding. So also record two exact times: when the image is replaced,
+  // and the first preview update after that.
   var tDecoded = 0;
   int? oldStyleMs;
   final firstPreview = await waitFor(() {
@@ -1428,15 +1522,17 @@ Future<void> runFor(String label) async {
   final openMs = oldStyleMs ?? sw0.elapsedMilliseconds;
   final firstPreviewMs = sw0.elapsedMilliseconds;
   final tOpened = _now();
-  // 核对打开后的文档确实是写进 sidecar 的那份（局部调整数、仿制笔数：v1 同一笔的 marks 共用
-  // createdAt，迁移后是一条修饰笔画）
+  // Check that the opened document is the one written to the sidecar, by the number of local
+  // adjustments and clone strokes. In v1 the marks of a stroke share createdAt, and migration turns
+  // them into one retouch stroke.
   final loaded = c.read(documentProvider).doc;
   final wantClones = {for (final m in doc.brushMarks['spot_removal'] ?? const []) m.createdAt}.length;
   final gotClones = loaded?.retouchStrokes.length ?? -1;
   final docLoaded = loaded != null && loaded.locals.length == doc.locals.length && gotClones == wantClones;
   final gotMarks = gotClones;
   if (!docLoaded) {
-    // 没读到：直接载入同一份文档（迁移后；记下来，打开时间对这一 N 无效）
+    // Not read: load the same migrated document directly and record this, as the opening time is
+    // then invalid for this N.
     final g1 = _gen;
     final src = c.read(activeSourceInfoProvider)!;
     c.read(documentProvider.notifier).applyLoaded(
@@ -1444,9 +1540,10 @@ Future<void> runFor(String label) async {
     );
     await nextPreview(g1);
   }
-  // v1 里没有笔画也没有栅格的画笔蒙版（empty 的 3 个局部调整）迁移成 v1RasterNotSaved 占位
-  // （v1 不保存栅格，分不清是空画笔还是丢了选区，§3.1.12）。场景 3、6 要往里画：换成空的画笔组件，
-  // 与基线的「3 个空画笔局部调整」相同（不计时）
+  // A v1 brush mask without strokes and raster (the 3 local adjustments of empty) migrates to a
+  // v1RasterNotSaved placeholder, because v1 does not save rasters and an empty brush looks like a
+  // lost selection. Replace it with an empty brush component, so that scenarios 3 and 6 can paint
+  // into it (not timed).
   if (_brushLocal(1) == null) {
     c.read(documentProvider.notifier).applyLoaded(c.read(documentProvider).doc!.copyWith(
       locals: [
@@ -1481,17 +1578,17 @@ Future<void> runFor(String label) async {
     if (label != 'empty') out({'n': label, ...await sPanNew(), ...?cacheStats(c)});
     return;
   }
-  // 快照子文档在可见区域上冷算（s8_snapshot_prep.dart）
+  // Cold render of the snapshot child document in the visible area (s8_snapshot_prep.dart).
   if (_snapshotPrep) {
     if (label != 'empty') await runSnapshotPrep(label);
     return;
   }
-  // 文档里真放一个恢复历史画面（s8_restore_prep.dart）
+  // A real history restore in the document (s8_restore_prep.dart).
   if (_restorePrep) {
     if (label != 'empty') await runRestorePrep(label);
     return;
   }
-  // 阶段 7 的基线（s7_brush_scenarios.dart）
+  // Brush interaction scenarios (s7_brush_scenarios.dart).
   if (_s7) {
     await runS7(label);
     return;
@@ -1510,8 +1607,9 @@ Future<void> runFor(String label) async {
     out({'n': label, 'event': 'withLocal', 'withLocal': _withLocal,
       'locals': c.read(documentProvider).doc?.locals.length, ...?cacheStats(c)});
   }
-  // 7b 第四段：原场景前先让画笔工具指着第一个带画笔的局部调整（`"armLocal": "on"` 蒙版提示开、`"off"` 关），
-  // 量画笔工具指着时缓存里留着的覆盖率对平移回看、撤销、滑块拖回来的影响
+  // Point the brush tool at the first local adjustment with a brush before the usual scenarios
+  // (`"armLocal": "on"` with the mask hint, `"off"` without), to measure how the coverage held in
+  // the cache affects panning back, undo and dragging a slider back.
   if (_armLocal != null && label != 'empty') {
     final armed = await _armTool(S7Tool.local);
     c.read(maskOverlayVisibleProvider.notifier).set(_armLocal == 'on');
@@ -1531,19 +1629,21 @@ Future<void> runFor(String label) async {
       out({'n': label, 'scenario': id, 'skipped': true});
       continue;
     }
-    // 每个场景结束时都带上缓存的统计（命中 / 未命中 / 放入是累计值：相邻两个场景相减就是这个场景里的）
+    // Every scenario ends with the cache statistics. Hits / misses / stores are cumulative, so the
+    // difference between two scenarios belongs to the second.
     out({'n': label, ...await s(), ...?cacheStats(c)});
   }
-  // 回到适合窗口，再测撤销重做
+  // Back to fit view for undo and redo.
   final v = _viewer();
   if (v != null) v.$1.value = Matrix4.identity();
   await sleep(500);
   out({'n': label, ...await s6UndoRedo(), ...?cacheStats(c)});
 }
 
-/// Windows 的定时器默认 15.6 ms 一格（别的程序把系统的定时器精度调高时才是 1 ms）：脚本里「等到……」是每 5 ms
-/// 看一次，一格 15.6 ms 的时候所有短于它的时间都量成 15–16 ms（2026-11-23：同一份代码的「撤销 → 预览」一次量到
-/// 6–7 ms、一次 15 ms，只因为后台开没开着调高精度的程序）。这里把精度固定调到 1 ms
+/// Requests a timer resolution of 1 ms on Windows.
+///
+/// By default a timer tick is 15.6 ms unless another program raises the resolution. The script
+/// polls every 5 ms, so every shorter time would be measured as 15–16 ms.
 void raiseTimerResolution() {
   if (!Platform.isWindows) return;
   try {
@@ -1551,9 +1651,11 @@ void raiseTimerResolution() {
       'timeBeginPeriod',
     )(1);
   } catch (_) {}
-  // Windows 11：窗口不可见（被别的窗口整个挡住、最小化）时系统不理进程自己的定时器精度请求，后台进程还会被降速
-  // （EcoQoS）。量的时候有人在用这台电脑，窗口随时可能被挡住：请求对这个进程两样都不做
-  // （SetProcessInformation / ProcessPowerThrottling：ControlMask = 执行速度 | 忽略定时器精度，StateMask = 0）
+  // On Windows 11 the system ignores the timer resolution request of a process whose window is not
+  // visible (covered or minimized) and slows down background processes (EcoQoS). Someone may be
+  // using the computer during the measurement, so request neither for this process
+  // (SetProcessInformation / ProcessPowerThrottling: ControlMask = execution speed | ignore timer
+  // resolution, StateMask = 0).
   try {
     final k32 = ffi.DynamicLibrary.open('kernel32.dll');
     final current = k32.lookupFunction<ffi.IntPtr Function(), int Function()>('GetCurrentProcess');
@@ -1570,10 +1672,12 @@ void raiseTimerResolution() {
   } catch (_) {}
 }
 
-/// [raiseTimerResolution] 里「不受节流」的请求成功了没有（写进 start 事件）
+/// Whether the request against throttling in [raiseTimerResolution] succeeded (written to the start
+/// event).
 bool _timerThrottlingOff = false;
 
-/// 定时器现在有多准：连着等 5 次 1 ms，实际用的毫秒数的中位数（1–2 = 正常；15–16 = 系统定时器是粗的那一档）
+/// Measures the current timer precision: the median of 5 waits of 1 ms, in ms (1–2 is normal, 15–16
+/// means the coarse system timer).
 Future<double> timerProbe() async {
   final v = <double>[];
   for (var i = 0; i < 5; i++) {
@@ -1587,7 +1691,8 @@ Future<double> timerProbe() async {
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  // 画笔场景读预览区的时间线（`debugSelEvents`）：产品里不记
+  // The brush scenarios read the timeline of the preview (`debugSelEvents`), which the app does not
+  // record.
   ViewportRenderNotifier.debugRecordSelEvents = true;
   raiseTimerResolution();
   applyPerfSwitches(_cfg);
@@ -1601,17 +1706,21 @@ Future<void> main() async {
   await EasyLocalization.ensureInitialized();
   await DebugLogService.instance.ensureLoaded();
   await NotificationManager.instance.init();
-  // 触控笔模式的偏好跟着包留在设备上（之后装上的 app 也读）：默认的轮次先删掉（关、没提示过，合成的是触摸事件，不会
-  // 提示）；[_s7Stylus] 的轮次写上开、已经提示过（不弹第一次用笔的提示）。没有这个设置的代码不读这两个键
+  // The pen mode preferences stay on the device, where an app installed later also reads them.
+  // Usual runs delete them first (off, not told yet; synthetic touch events show no toast).
+  // [_s7Stylus] runs set them to on and already told, so that no toast for the first use of a pen
+  // appears.
   await _restorePrefs();
   await _setStylusPrefs(_s7Stylus);
   await _setPressurePrefs(_s7Pressure);
   await _setSmoothingPref(_s7Smooth);
-  // sidecar 一律开着（与 app 默认值相同），不读、也不改用户保存的偏好：
-  // 两个平台都走同样的读写路径（PLK110 上用户关掉了自动保存）
+  // Sidecars are always on, like the default of the app, without reading or changing the preference
+  // of the user, so that every platform takes the same path for reading and writing.
   c = ProviderContainer(overrides: [sidecarEnabledProvider.overrideWithBuild((_, _) => true)]);
-  // 局部画笔的大小钉在 0.03（`"brushRadius"` 可以改）：场景 3 和画笔场景（s7）的局部画笔都经 overlay 落笔，用的是 app 的
-  // 画笔设置。笔的宽度决定覆盖率的面积和一笔碰到几个 tile，默认值变了（0.03 → 0.015）之后的数要和之前的可比
+  // The local brush has a fixed size of 0.03 (`"brushRadius"` changes it). Scenario 3 and the brush
+  // scenarios paint through the overlay with the brush settings of the app. The width decides the
+  // area of the coverage and how many tiles a stroke touches, so results stay comparable when the
+  // default of the app changes.
   c.read(brushSettingsProvider.notifier).setRadius(_perfBrushRadius);
   final spotWorkers = _spotWorkers;
   if (spotWorkers != null) setSpotWorkers(spotWorkers);
@@ -1620,14 +1729,15 @@ Future<void> main() async {
   watchUiThread();
   debugPassTrace = (what, t0, t1, w, h) {
     _passes.add((what, t0, t1, w, h));
-    // 7b 第六段 b：实时会话的 pass 按会话记
+    // Count the passes of the live sessions by session.
     final slot = ViewportRenderNotifier.debugLiveSlotNow;
     if (slot != null && !what.startsWith('strokes') && what != 'wait') {
       final work = c.read(viewportRenderProvider.notifier).debugLiveWork[slot]!;
       work[1]++;
       work[2] += w * h;
     }
-    // 7d 开头的 a：实时会话在界面线程上提交它的 pass（含笔画光栅化）一共用了多久，按会话记
+    // Total time the live sessions spend on the UI thread to submit their passes, including stroke
+    // rasterization, by session.
     if (slot != null && what != 'wait') _liveSlotUs[slot] = (_liveSlotUs[slot] ?? 0) + (t1 - t0);
   };
   hookHistogram((doc) => _histAt.add((_now(), doc)));
@@ -1649,7 +1759,7 @@ Future<void> main() async {
   );
   await frames(5);
   await c.read(shaderRegistryProvider.future);
-  await sleep(3000); // 预热
+  await sleep(3000); // Warm-up.
   _refreshRate = ui.PlatformDispatcher.instance.views.first.display.refreshRate;
   await calibrateClock();
   final view = ui.PlatformDispatcher.instance.views.first;
@@ -1659,7 +1769,8 @@ Future<void> main() async {
     'timerThrottlingOff': _timerThrottlingOff, 'timer1ms': await timerProbe(),
     'brushRadius': c.read(brushSettingsProvider).radius, 'stylus': _s7Stylus, 'pressure': _s7Pressure ?? 'none', 'smooth': _s7Smooth});
 
-  // 先打开一次原图（不带 sidecar）拿到解码尺寸，合成文档按它生成
+  // Open the photo once without a sidecar to get its decoded size, for which the synthetic
+  // documents are made.
   await runFor('empty');
   for (final label in _ns.split(',').where((s) => s.isNotEmpty && s != 'empty')) {
     try {
@@ -1668,7 +1779,7 @@ Future<void> main() async {
       out({'n': label, 'error': '$e', 'stack': '$st'.split('\n').take(6).join(' | ')});
     }
   }
-  // 跑的过程中可能也改过（录屏的第一次用笔）
+  // The run may have changed them too (recording of the first use of a pen).
   await _restorePrefs();
   out({'event': 'done', 'maxRssMB': ProcessInfo.maxRss >> 20});
   await sleep(2000);

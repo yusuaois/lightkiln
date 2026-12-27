@@ -1,8 +1,10 @@
-// 「放弃损坏的文件，重新开始」
+// "Discard the damaged file and start again".
 //
-// 真实文件、真实调用路径：导入（addFiles）、改星级 / 编辑、放弃（提示条和 ⚠ 菜单都调
-// confirmDiscardCorruptSidecar → SidecarSyncNotifier.discardCorrupt）。只对内容读不懂
-// （JSON 坏了、已知字段结构不对）的文件提供；暂时读不出、对不上、更新版本写出的不提供。
+// Real files and the real call path: import (addFiles), change the rating or edit, discard (the
+// snack bar and the ⚠ menu both call confirmDiscardCorruptSidecar →
+// SidecarSyncNotifier.discardCorrupt). It is offered only for files whose content is unreadable
+// (damaged JSON, known fields with a wrong structure), not for ones that are temporarily
+// unreadable, do not match or were written by a newer version.
 
 import 'dart:convert';
 import 'dart:io';
@@ -37,7 +39,8 @@ void main() {
 
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
-    // 照片是假字节：源图网格由测试钩子给（v1 文件迁移要用），「解码完成」由覆盖模拟
+    // The photos are fake bytes. A test hook provides the source grid, which the migration of v1
+    // files needs, and an override simulates the end of decoding.
     SourceProbe.debugClear();
     SourceProbe.debugOverride = (_) async => const SourceInfo(600, 400);
     addTearDown(() => SourceProbe.debugOverride = null);
@@ -98,7 +101,7 @@ void main() {
         reason: '提示里提供放弃',
       );
 
-      shots().updateRating(b, 4); // 读取失败时可以改，但不保存
+      shots().updateRating(b, 4); // After a failed read edits are possible but not saved.
       await settle();
       expect(sidecarOf(b).readAsStringSync(), _corrupt);
 
@@ -241,7 +244,8 @@ void main() {
       return b;
     }
 
-    /// 文件读写在真实事件循环里完成：轮流让真实时间走一点和处理测试时钟
+    /// File access finishes in the real event loop, so alternate between letting real time pass and
+    /// handling the test clock.
     Future<void> pumpUntil(WidgetTester tester, bool Function() done) async {
       for (var i = 0; i < 100 && !done(); i++) {
         await tester.runAsync(

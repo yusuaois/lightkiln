@@ -1,12 +1,15 @@
-// 修饰层的语义（§3.1.8、§3.5.4 Q6、§3.5.2 H1）
-//
-// - Q6：同一层里后面的笔画能取样前面笔画的结果：先把 A 仿制到 B，再以 B 为源仿制到 C，C 的内容 = A；
-// - 依赖分段与逐笔严格执行一致：同一组笔画放在一层里（按依赖分段，段内并行读段输入）与每笔单独一层
-//   （严格逐笔）渲染结果相同；笔画跨过 x = 512（阶段 6 的 tile 边界）；
-// - 分段规则本身：读取区域与同段更早笔画的目标相交才开新段；
-// - H1 历史修饰画笔：恢复快照时刻的修饰内容（快照里没有这一笔仿制 → 恢复原图）；快照缺失时不生效；
-// - 层的不透明度；读不懂的工具跳过、数据保留；
-// - 污点修复的待定源点（v1 迁移来的）：各用途选到同一个偏移，结果确定。
+// Semantics of the retouch layers:
+// - A later stroke of a layer can sample the result of earlier ones: clone A to B, then B to C, and
+//   C equals A.
+// - Dependency segments equal strict order: the same strokes in one layer (segments whose strokes
+//   read the segment input in parallel) and one per layer give the same result, with strokes across
+//   the tile edge x = 512.
+// - A stroke starts a new segment only when it reads the target of an earlier stroke of the same
+//   segment.
+// - The history brush restores the retouched content of its snapshot. If the snapshot has no clone
+//   there, that is the original. A missing snapshot has no effect.
+// - Layer opacity; unreadable tools are skipped and their data is kept.
+// - Spot heals without a source (migrated from v1): every purpose chooses the same offset.
 
 import 'dart:math' as math;
 import 'dart:typed_data';
@@ -103,7 +106,7 @@ void main() {
     );
     final px = await retouched(doc);
     final orig = await retouched(EditDocument(source: src));
-    // 中心附近（硬边笔尖内部）逐像素比
+    // Compare every pixel near the center, inside the hard brush.
     var worst = 0;
     for (var dy = -10; dy <= 10; dy++) {
       for (var dx = -10; dx <= 10; dx++) {
@@ -115,18 +118,19 @@ void main() {
       }
     }
     expect(worst, lessThanOrEqualTo(1), reason: 'C 的内容应当等于 A：最大差 $worst');
-    // 两笔有依赖：分成两段
+    // The strokes depend on each other: two segments.
     final g = DocGraphBuilder.build(doc);
     expect(g.nodes.whereType<RetouchSegmentNode>().length, 2);
   });
 
   test('分段规则：读取区域与同段更早笔画的目标相交才开新段', () {
     final s1 = clone('s1', [const Vec2(100, 100)], const Vec2(300, 0));
-    final s2 = clone('s2', [const Vec2(100, 400)], const Vec2(300, 0)); // 读 (400, 400)，不碰 s1
-    final s3 = clone('s3', [const Vec2(700, 100)], const Vec2(-600, 0)); // 读 (100, 100) = s1 的目标
-    // 目标邻域碰到 s1、源碰到 s2，但它们在上一段（段输入已含它们的结果）→ 留在 s3 这一段
+    final s2 = clone('s2', [const Vec2(100, 400)], const Vec2(300, 0)); // Reads (400, 400), away from s1.
+    final s3 = clone('s3', [const Vec2(700, 100)], const Vec2(-600, 0)); // Reads (100, 100), the target of s1.
+    // Its target area touches s1 and its source touches s2, but both are in the previous segment,
+    // whose result is in the segment input, so it stays in the segment of s3.
     final s4 = heal('s4', [const Vec2(130, 120)], const Vec2(0, 300));
-    final s5 = heal('s5', [const Vec2(730, 130)], const Vec2(0, 300)); // 目标邻域碰到同段 s3 的目标 → 新段
+    final s5 = heal('s5', [const Vec2(730, 130)], const Vec2(0, 300)); // Its target area touches the target of s3 in the same segment → new segment.
     final segs = segmentRetouchStrokes([s1, s2, s3, s4, s5]);
     expect([for (final s in segs) s.map((e) => e.id.value).toList()], [
       ['s1', 's2'],
@@ -139,8 +143,8 @@ void main() {
     final strokes = <RetouchItem>[
       clone('s1', [const Vec2(480, 200), const Vec2(560, 230)], const Vec2(-300, 150)),
       heal('s2', [const Vec2(500, 400), const Vec2(530, 380)], const Vec2(200, -40)),
-      clone('s3', [const Vec2(200, 350), const Vec2(260, 360)], const Vec2(300, -140)), // 读 s1 的结果
-      heal('s4', [const Vec2(700, 600)], const Vec2(-190, -210)), // 读 s2 附近
+      clone('s3', [const Vec2(200, 350), const Vec2(260, 360)], const Vec2(300, -140)), // Reads the result of s1.
+      heal('s4', [const Vec2(700, 600)], const Vec2(-190, -210)), // Reads near s2.
       clone('s5', [const Vec2(900, 100)], const Vec2(-380, 120)),
       RetouchStroke(
         stroke: strokeOf('s6', [const Vec2(515, 300)], radius: 12),
@@ -181,7 +185,8 @@ void main() {
     final missing = await retouched(
       EditDocument(source: src, retouch: layers([[cloneStroke, history('h_gone')]])),
     );
-    // 中心：恢复成原图；仿制笔画的外圈（历史画笔没涂到）：仍是仿制的结果
+    // The center is restored to the original. The rim of the clone stroke, which the history brush
+    // does not cover, keeps the cloned result.
     expect(maxDiff(at(restored, 400, 300), at(orig, 400, 300)), lessThanOrEqualTo(1));
     expect(maxDiff(at(restored, 400, 300), at(cloned, 400, 300)), greaterThan(4));
     expect(maxDiff(at(restored, 400, 324), at(cloned, 400, 324)), lessThanOrEqualTo(1));
@@ -211,11 +216,14 @@ void main() {
     );
     final pending = EditDocument(source: src, retouch: layers([[spot]]));
     final orig = await retouched(EditDocument(source: src));
-    // 没解析之前渲染图里没有它（阶段 7c 起渲染不再现搜）：画出来与没有这一笔相同
+    // Before it is resolved the graph does not have it, as renders never search, so the picture is
+    // the same as without the stroke.
     final graphDoc = DocGraphBuilder.build(pending);
     expect(graphDoc.nodes.whereType<RetouchSegmentNode>(), isEmpty, reason: '没解析之前图里不会有它');
     expect(maxDiff(await retouched(pending), orig), 0, reason: '没有源点的一笔等于不在');
-    // 搜出源点（界面上由 SpotHealResolver 做、写回文档；导出自己先解析）：两次搜到同一个，之后各用途画的是同一笔
+    // Search the source, as SpotHealResolver does in the UI (writing it back to the document) and
+    // export does itself. Two searches find the same one, and every purpose then draws the same
+    // stroke.
     final source = CanonicalSource(image, src);
     final res = await DocRenderExecutor(shaders).resolvePendingSpotHeals(pending, source);
     final again = await DocRenderExecutor(shaders).resolvePendingSpotHeals(pending, source);

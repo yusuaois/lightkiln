@@ -1,7 +1,12 @@
-// SinglePointerGestureDetector 的「几根手指」：按指针记，不按落下 / 抬起各自那一刻的种类过滤。
-//   ① 手指按着的时候 supportedDevices 收窄（触控笔模式被打开），手指抬起之后：鼠标、笔照常能点、能拖；
-//   ② 反过来（按着的时候放宽）：抬起不多减，之后两根手指照常让给外层；
-//   ③ 没有变过的情形照旧：一根手指是点 / 拖，第二根落下时取消、让给外层，都抬起之后恢复。
+// How SinglePointerGestureDetector counts fingers: per pointer, not filtered by the kinds allowed
+// at the down and at the up event.
+//
+// - supportedDevices narrows while a finger is down (stylus mode turned on): after it is up, mouse
+//   and pen can still tap and drag.
+// - It widens while a finger is down: the up event does not subtract too much, and two fingers
+//   still go to the outer detector.
+// - Without a change one finger taps or drags, a second one cancels and goes to the outer detector,
+//   and it works again when all are up.
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -24,7 +29,7 @@ Widget _host(List<String> log, {Set<PointerDeviceKind>? devices}) => Directional
   ),
 );
 
-/// 点一下时拖动识别器自己也会报一次取消（它没有成为拖动）：不看
+/// On a tap the drag recognizer also reports a cancel, since it did not become a drag. Ignore it.
 List<String> _taps(List<String> log) => [
   for (final e in log)
     if (e != 'panCancel') e,
@@ -69,7 +74,7 @@ void main() {
     await tester.pumpWidget(_host(log));
     await early.up();
     await tester.pump();
-    // 笔还按着：再来一根手指是第二个指针
+    // The pen is still down, so another finger is the second pointer.
     final second = await tester.startGesture(at + const Offset(80, 0), kind: PointerDeviceKind.touch);
     await tester.pump();
     expect(find.byType(IgnorePointer), findsOneWidget);

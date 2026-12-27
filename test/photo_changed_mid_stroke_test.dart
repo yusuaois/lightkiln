@@ -1,5 +1,6 @@
-// 一笔画到一半，照片换了（平时手按着不会换，见 [ShotsNotifier] 等手离开的那几条；这里直接换）：松手之后两张都没有变，
-// 画面上的笔迹撤掉。没有换的照常提交
+// The photo changes in the middle of a stroke. Normally it does not while the hand is down (see
+// [ShotsNotifier]), so the test changes it directly. After the release both photos are unchanged
+// and the trace on screen is gone. Without a change the stroke is committed as usual.
 import 'dart:io';
 
 import 'package:flutter/gestures.dart';
@@ -22,7 +23,8 @@ const _size = Size(400, 300);
 const _grid = SourceInfo(800, 600);
 const _local = NodeId('l_a');
 
-/// 两张照片里是同一个局部调整（批量同步过的就是这样）：写错了照片，它在那里也找得到地方落笔
+/// Both photos have the same local adjustment, as after a batch sync, so a stroke written to the
+/// wrong photo would find a place there.
 EditDocument _withLocal(EditDocument doc) => doc.copyWith(
   locals: [
     LocalAdjustment(
@@ -65,11 +67,12 @@ void main() {
       c.read(documentProvider.notifier).apply(_withLocal);
     }
     c.read(selectedLocalIdProvider.notifier).set(_local);
-    // Riverpod 在这个区里排的刷新：测试的假时钟区里等不到它
+    // Refreshes that Riverpod queued in this zone. The fake clock zone of the test cannot wait for
+    // them.
     await pumpEventQueue();
   });
 
-  /// 画一笔，画到一半时做 [midway]
+  /// Paints a stroke and runs [midway] in the middle of it.
   Future<void> paint(WidgetTester tester, Widget overlay, [void Function()? midway]) async {
     await tester.pumpWidget(
       UncontrolledProviderScope(
@@ -96,7 +99,7 @@ void main() {
     await tester.pump(const Duration(seconds: 2));
   }
 
-  /// 局部调整里的、修饰的一共几笔
+  /// Number of strokes in local adjustments and retouch layers together.
   int strokesIn(String path) {
     final doc = c.read(shotsNotifierProvider.notifier).shotByPath(path)!.document!;
     return doc.retouchStrokes.length +

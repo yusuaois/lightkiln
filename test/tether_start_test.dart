@@ -1,4 +1,5 @@
-// 开始联机要等文件夹监听就绪。等着的时候又点了一次：只开一个，停得掉
+// Starting to tether waits until the folder watcher is ready. Tapping again meanwhile starts only
+// one, and it can be stopped.
 import 'dart:io';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';

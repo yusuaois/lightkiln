@@ -1,24 +1,29 @@
-// 局部画笔涂抹中的画面（阶段 7b）：overlay 不再自己画笔迹的示意，把「到目前为止的这一笔」交给预览区的调度
-// （`ViewportRenderNotifier` 的 live* 接口），画面上是真实的效果。这里看 overlay 这一头（预览区那一头在
-// viewport_live_stroke_test.dart，会话本身在 render/v2/live_session_test.dart）：
+// The picture while painting with the local brush. The overlay hands the stroke so far to the
+// preview scheduler (the live* methods of `ViewportRenderNotifier`), which shows the real result.
+// This file tests the overlay. viewport_live_stroke_test.dart tests the preview area,
+// render/v2/live_session_test.dart the session.
 //
-// ① 落笔 → liveStart；每个点 → liveUpdate，交出去的每个版本与松手时提交的是**同一笔**（同一个 id、半径、硬度、
-//    不透明度，点是提交的那一笔的前缀）；抬起 → 先 liveCommit、再提交进文档（那一刻文档里还没有这一笔），提交用的
-//    是 liveStart 返回的放法；
-// ② 半径按第一个点处的局部尺度（透视下各处尺度不同：涂抹中每帧的宽度不能跟着变）；
-// ③ 蒙版提示的三种情况（2026-11-25 定的）：开着——实时的蒙版提示逐帧显示，松手后留到重新渲染的那一张出来；
-//    关着、效果不是中性的——不显示；关着、效果是中性的——涂抹期间临时显示，松手后收起；
-// ④ 提前备：画笔工具在手时把「指着哪里」报给预览区；选中的组件、蒙版提示的开关变了重新报；换成点选工具、
-//    overlay 卸载时收回（已经有另一个 overlay 接手时不收）；
-// ⑤ 放弃（认定之前第二根手指、指针取消）→ liveCancel，不提交；画到一半被卸载 → 认定了的照样 liveCommit + 提交；
-// ⑥ 预设画笔（减淡）：第一笔新建局部调整——涂抹中用的放法和提交的是同一个（新建的那个局部调整 id 相同）；
-// ⑦ 提交被拒绝（只读……文档没有变）→ liveCancelCommitted；
-// ⑩ 画笔指着恢复历史画面的局部调整：与参数局部调整同一条路（提前备、逐帧交给预览区、提交），这一笔开得了实时会话；
-// ⑪ 改大小、硬度不重新报；要新建局部调整的画笔也一样；
-// ⑫ 新建局部调整的那一笔撤销之后再画：用回同一个放法。
+// - Pointer down calls liveStart and every point liveUpdate. Every version handed over is the
+//   stroke that is committed later: same id, radius, hardness and opacity, with a prefix of its
+//   points. Release calls liveCommit first and then commits to the document, with the placement
+//   liveStart returned.
+// - The radius uses the local scale at the first point. Under perspective the scale varies, but the
+//   width must not change while painting.
+// - Mask hint: with the switch on it is updated every frame. With it off it stays hidden, except
+//   while painting with a neutral effect.
+// - Preparing: a brush in hand reports where a stroke would go, and reports again when the selected
+//   component or the mask hint switch changes. A point tool or an unmounted overlay withdraws it,
+//   unless another overlay has taken over.
+// - Giving up (second finger before the confirmation, pointer canceled) calls liveCancel and
+//   commits nothing. A confirmed stroke whose overlay is unmounted is committed.
+// - Preset brush (dodge): the first stroke creates a local adjustment, and painting and commit use
+//   the same placement and id. Painting again after an undo uses that placement again.
+// - A refused commit (read-only, document unchanged) calls liveCancelCommitted.
+// - A brush on a history restore works like any other, live session included.
+// - Changing the size or hardness does not report again.
 //
-// 真实控件、真实手势、真实 DocumentNotifier；预览区的调度换成只记调用的替身（helpers/fake_viewport.dart）。
-// 显示坐标 × 2 = C 坐标（没有几何时）。
+// Uses real controls, gestures and DocumentNotifier. The preview scheduler is a stand-in that
+// records calls (helpers/fake_viewport.dart). Display coordinates × 2 = C without geometry.
 
 import 'dart:io';
 import 'dart:typed_data';
@@ -61,7 +66,8 @@ Widget _host(ProviderContainer c, {Widget overlay = const LocalMaskOverlay(image
             child: SizedBox(
               width: 400,
               height: 300,
-              // 预览区的结构：overlay 在 InteractiveViewer 里面（画笔工具在手时单指不平移，双指缩放照常）
+              // The structure of the preview area: the overlay is inside an InteractiveViewer.
+              // While a brush is in hand, one finger does not pan and two still zoom.
               child: InteractiveViewer(
                 maxScale: 8,
                 panEnabled: false,
@@ -82,7 +88,8 @@ void main() {
   late ProviderContainer c;
   late Directory dir;
 
-  /// 测试的最后（还在假时钟区里）删掉临时目录（[deleteTempDirIn]）
+  /// Deletes the temp folder at the end of the test, still inside the fake clock zone (see
+  /// [deleteTempDirIn]).
   void testWithDir(String description, WidgetTesterCallback body) => testWidgets(description, (tester) async {
     await body(tester);
     await deleteTempDirIn(tester, dir);
@@ -101,7 +108,7 @@ void main() {
       ],
     );
     c.listen(documentProvider, (_, _) {});
-    // 这里的判据按画笔大小 0.03 写的（当时的默认值）：显式设上，不跟着默认值变
+    // The expectations below are written for a brush size of 0.03.
     c.read(brushSettingsProvider.notifier).setRadius(0.03);
     vp = FakeViewport.of(c)..docNow = () => c.read(documentProvider).doc;
     addTearDown(() {
@@ -112,7 +119,8 @@ void main() {
     });
   });
 
-  /// 一个局部调整、一个空的画笔组件。[params]：效果的参数（空 = 中性）
+  /// Opens a photo with one local adjustment and an empty brush component. [params] are the
+  /// parameters of its effect, neutral when empty.
   Future<void> open(
     WidgetTester tester, {
     Map<String, double> params = const {'exposure': 1},
@@ -146,7 +154,8 @@ void main() {
   List<Stroke> strokes([NodeId id = _localId]) =>
       c.read(documentProvider).doc!.localById(id)!.components.whereType<BrushComponent>().expand((b) => b.strokes).toList();
 
-  /// 落下、移动 [moves] 次（每次 12 px：三次就过了拖动阈值）。不抬起
+  /// Pointer down and [moves] moves of 12 px each (three exceed the drag threshold). Does not
+  /// release.
   Future<TestGesture> begin(WidgetTester tester, {int moves = 8, int pointer = 1, Offset step = const Offset(12, 0)}) async {
     final g = await tester.startGesture(_down, kind: PointerDeviceKind.touch, pointer: pointer);
     await tester.pump();
@@ -180,7 +189,7 @@ void main() {
     expect(live.docAtCommit!.localById(_localId)!.components.whereType<BrushComponent>().single.strokes, isEmpty,
         reason: 'liveCommit 的时候文档里还没有这一笔');
     expect(live.rejected, isFalse);
-    // 提交的笔画：C 坐标 = 显示 × 2；画笔大小 3% × 800
+    // The committed stroke: C = display × 2, brush size 3% × 800.
     expect(s.radius, closeTo(0.03 * 800, 1e-6));
     expect(s.hardness, 0.4);
     expect(s.opacity, 0.6);
@@ -198,7 +207,8 @@ void main() {
         expect(u.points.y(k), s.points.y(k));
       }
     }
-    // 用的是 liveStart 返回的放法：按它放进落笔前的文档，就是提交后的文档里的那一笔
+    // The placement returned by liveStart, applied to the document before the stroke, gives the
+    // stroke of the document after the commit.
     final placed = live.intent.placement.apply(live.docAtCommit!, s);
     expect(identical(placed.localById(_localId)!.components.whereType<BrushComponent>().single.strokes.single, s), isTrue);
     await tester.pump(const Duration(seconds: 1));
@@ -211,7 +221,7 @@ void main() {
     );
     await tester.pumpWidget(_host(c));
     await tester.pump();
-    // 从上往下画：透视下上面和下面的局部尺度不同
+    // Paint from top to bottom, where perspective changes the local scale.
     final g = await tester.startGesture(const Offset(200, 40), kind: PointerDeviceKind.touch);
     await tester.pump();
     for (var i = 0; i < 10; i++) {
@@ -232,8 +242,9 @@ void main() {
   });
 
   group('③ 蒙版提示', () {
-    // 7d 起蒙版提示的图由视口出：overlay 只报「显示哪个局部调整的」（`showMask`），涂抹中这一笔要不要（临时）显示
-    // 写在它交给预览区的放法里（`intent.mask`），预览区按它显示。这里看 overlay 报的这两样
+    // The preview area draws the mask hint. The overlay only reports whose hint to show
+    // (`showMask`), and the placement of a stroke says whether to show it while painting
+    // (`intent.mask`). Both are checked here.
     testWithDir('开着：实时的蒙版提示逐帧显示；松手后照常显示', (tester) async {
       await open(tester);
       await tester.pumpWidget(_host(c));
@@ -273,7 +284,7 @@ void main() {
       await g.up();
       await tester.pump();
       expect(vp.maskShown, isNull, reason: '松手后按开关恢复成不显示（开关关着，overlay 一直没有报要显示它）');
-      // 效果调到不是中性的之后：不再临时显示
+      // Once the effect is not neutral, the hint is no longer shown.
       c.read(documentProvider.notifier).apply(
         (d) => d.updateLocal(_localId, (l) => l.copyWith(effect: ParamsEffect(LocalParamValues(const {'exposure': 0.5})))),
         labelKeys: const ['local'],
@@ -312,7 +323,7 @@ void main() {
     expect(vp.armed!.placement.local, _localId);
     expect(vp.armed!.mask?.local, _localId);
     final arms = vp.arms;
-    // 悬停、重建：指的地方没变，不重复报
+    // Hover or rebuild: the target is the same, so nothing is reported again.
     final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
     await mouse.addPointer(location: _down);
     await mouse.moveTo(_down + const Offset(30, 10));
@@ -320,18 +331,18 @@ void main() {
     expect(vp.arms, arms);
     await mouse.removePointer();
     await tester.pump();
-    // 蒙版提示关掉：不再要蒙版的实时会话
+    // Mask hint off: the live session no longer needs the mask.
     c.read(maskOverlayVisibleProvider.notifier).set(false);
     await tester.pump();
     await tester.pump();
     expect(vp.arms, arms + 1);
     expect(vp.armed!.mask, isNull);
-    // 选中了组件：这一笔落在哪里变了
+    // With a component selected, the stroke goes elsewhere.
     c.read(selectedComponentIdProvider.notifier).set(const NodeId('c_brush'));
     await tester.pump();
     await tester.pump();
     expect(vp.arms, arms + 2);
-    // 换成点选工具（智能选区）：不是画笔了
+    // Smart select is a point tool, not a brush.
     c.read(brushSettingsProvider.notifier).setMode(BrushMode.wand);
     await tester.pump();
     await tester.pump();
@@ -340,7 +351,7 @@ void main() {
     await tester.pump();
     await tester.pump();
     expect(vp.armed, isNotNull);
-    // overlay 卸载：收回
+    // Unmounting withdraws the report.
     show.value = false;
     await tester.pump();
     await tester.pump();
@@ -354,15 +365,16 @@ void main() {
     final show = ValueNotifier(true);
     await tester.pumpWidget(_host(c, show: show));
     await tester.pump();
-    // 指针被取消
+    // Pointer canceled.
     final g = await begin(tester);
     await g.cancel();
     await tester.pump();
-    await tester.pump(StrokeOwnership.leaveWait); // 取消之后等这么久看是不是离开应用，才作废
+    await tester.pump(StrokeOwnership.leaveWait); // A canceled stroke is discarded only after this wait, in case the app is being left.
     expect(vp.strokes.single.cancelled, isTrue);
     expect(vp.strokes.single.committed, isNull);
     expect(strokes(), isEmpty);
-    // 还没认定（路程没过拖动阈值）时第二根手指落下：这一笔放弃。待定的一小段在这之前照常交给预览区显示
+    // A second finger before the confirmation (path below the drag threshold): the stroke is given
+    // up. Its first points were handed to the preview as usual.
     final f1 = await begin(tester, moves: 2, pointer: 5, step: const Offset(5, 0));
     expect(vp.strokes.last.updates, hasLength(3));
     final f2 = await tester.startGesture(const Offset(300, 150), kind: PointerDeviceKind.touch, pointer: 6);
@@ -372,7 +384,7 @@ void main() {
     await f2.up();
     await tester.pump(const Duration(milliseconds: 400));
     expect(strokes(), isEmpty);
-    // 画到一半（已经认定）被卸载
+    // Unmounted midway, after the confirmation.
     await begin(tester, pointer: 2);
     show.value = false;
     await tester.pump();
@@ -413,7 +425,7 @@ void main() {
     expect(identical(strokes(created.id).single, live.committed), isTrue);
     expect(c.read(documentProvider).history.length, steps + 1, reason: '新建 + 这一笔是同一次编辑');
     await tester.pump();
-    // 第二笔：加到同一项
+    // The second stroke goes into the same item.
     final g2 = await begin(tester, pointer: 2);
     expect(vp.strokes.last.intent.placement.local, created.id);
     await g2.up();
@@ -449,7 +461,8 @@ void main() {
       expect(created.id, live.intent.placement.local);
       expect(c.read(selectedLocalIdProvider), created.id);
       expect(vp.maskShown, visible ? created.id : null, reason: '松手后按开关（$visible）');
-      // 强度不是 0：开关关着时这一笔没有蒙版提示（只看真实效果）
+      // With a strength other than 0 and the switch off, there is no mask hint, only the real
+      // result.
       if (!visible) {
         c.read(presetBrushProvider.notifier).set(st.copyWith(ev: 0.5));
         c.read(selectedLocalIdProvider.notifier).set(null);
@@ -469,7 +482,8 @@ void main() {
     await tester.pumpWidget(_host(c));
     await tester.pump();
     final g = await begin(tester);
-    // 落笔之后这个局部调整被删掉了（别处撤销……）：这一笔没有地方放
+    // The local adjustment is removed after pointer down, for example by an undo, so the stroke has
+    // no place to go.
     c.read(documentProvider.notifier).apply((d) => d.removeLocal(_localId), labelKeys: const ['local']);
     await g.up();
     await tester.pump();
@@ -504,18 +518,22 @@ void main() {
       final live = vp.strokes.last;
       final pts = live.displays.last!;
       final w = live.displayWidths.last!;
-      // 经过的点：采样器给的显示坐标（= overlay 里的指针位置；这里 overlay 在 (0, 0)、viewer 没有缩放）
+      // The trace runs through the display coordinates of the sampler, which are the pointer
+      // positions in the overlay. Here the overlay is at (0, 0) and the viewer is not zoomed.
       expect(pts.length, at.length, reason: name);
       for (var i = 0; i < at.length; i++) {
         expect((pts[i] - at[i]).distance, lessThan(1e-3), reason: '$name 第 $i 个点');
       }
-      // 宽度：落笔处笔的直径。与提交的那一笔核对：C 里的半径 × 落点处的局部尺度 = 输出空间的半径，× 每个输出像素的显示宽度
+      // The width is the diameter of the brush at pointer down. For the committed stroke, radius in
+      // C × local scale at the first point = radius in output space, times the display width of an
+      // output pixel.
       final stroke = live.updates.last;
       final chain = c.read(documentProvider).doc!.chain;
       final scale = chain.similarityAt(stroke.points[0])!.scale;
       final want = 2 * stroke.radius * scale * _size.width / chain.outputSize.width;
       expect(w, closeTo(want, 1e-6 * want), reason: name);
-      // 屏幕上：显示坐标再 × 缩放 = 画笔设置的大小（相对输出宽度）× 2 × 显示宽度，与缩放无关
+      // On screen, display coordinates × zoom = brush size (relative to the output width) × 2 ×
+      // display width, whatever the zoom.
       expect(w * zoom, closeTo(2 * c.read(brushSettingsProvider).radius * _size.width, 1e-6), reason: name);
       await g.up();
       await tester.pump(const Duration(seconds: 1));
@@ -675,7 +693,7 @@ void main() {
     for (final (x, y) in [(40.0, 37.0), (40.0, 23.0), (67.0, 50.0), (53.0, 50.0), (13.0, 30.0)]) {
       expect(alphaAt(paint, x, y), 0, reason: '离折线超过半个宽度 ($x, $y)');
     }
-    // 擦除：轮廓上有，中间空
+    // Erase: visible on the outline, empty inside.
     final erase = await render(LiveTrace(pts, w, erase: true));
     expect(alphaAt(erase, 40, 30), 0, reason: '擦除的笔中间是空的');
     expect(alphaAt(erase, 40, 25.5), greaterThan(0), reason: '擦除的笔描出轮廓');

@@ -1,13 +1,22 @@
-// 同步模式的随机测试：照片列表、文档、历史、编辑文件的读写都是真的；联机会话、「解码完成」、尺寸的探测由测试给。
+// Random test of sync mode. The photo list, documents, history and edit files are real; the test
+// provides the tether session, the end of decoding and the size probe.
 //
-// 每个种子随机地走一串：选照片、解码完、探测完、改一下（有时接着撤销）、重置、拖滑块、撤销 / 重做、改写历史、开关同步
-// 模式、连上 / 断开相机、来新照片（有时是同名的 RAW）、导入、批量同步、重新读取、放弃读不出的编辑文件。每一步之后查：
-//   ① 别的照片原来有编辑的，只有和当前照片改之前一样（跟着它变的）才许换掉；
-//   ② 画面上的文档和列表里的一样；
-//   ③ 改一下、接着撤销，别的有编辑的照片都回到原来的；
-//   ④ 不在拖滑块时改的一下不会被丢掉。
-// 走完、都写完之后：⑤ 磁盘上的编辑和内存里的一样。
-// 种子固定，失败时写出种子和走过的每一步。要走得更久：--dart-define=SYNC_SEEDS=… --dart-define=SYNC_STEPS=…
+// Each seed takes a random series of steps: choose a photo, finish decoding, finish probing, change
+// something (sometimes undone at once), reset, drag a slider, undo or redo, rewrite the history,
+// switch sync mode, connect or disconnect the camera, add a new photo (sometimes the RAW of an
+// existing name), import, batch sync, read again, discard an unreadable edit file.
+//
+// After every step:
+// - Another photo that had edits may change only if it was equal to the current photo before the
+//   change, which means that it follows it.
+// - The document on screen equals the one in the list.
+// - After a change and its undo, all other photos with edits are back to what they were.
+// - A change made while no slider is dragged is not lost.
+//
+// At the end, when everything is written, the edits on disk equal those in memory.
+//
+// Seeds are fixed, and a failure prints the seed and every step. For longer runs:
+// --dart-define=SYNC_SEEDS=… --dart-define=SYNC_STEPS=…
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -37,7 +46,7 @@ class _FakeSession extends TetherSessionNotifier {
   void connect(bool on) => state = on ? _session : null;
 }
 
-/// 还没解码完的照片
+/// Photos that are not decoded yet.
 class _Decoding extends Notifier<Set<String>> {
   @override
   Set<String> build() => const {};
@@ -59,7 +68,8 @@ void main() {
   }
 }
 
-/// 改的几样：批量同步带「影调」和「颜色」的，锐化不带
+/// What gets changed: two that batch sync includes with tone and color, while sharpening is not
+/// included.
 final _fields = <DevelopParams Function(DevelopParams d, double v)>[
   (d, v) => d.copyWith(exposure: v),
   (d, v) => d.copyWith(contrast: v),
@@ -75,7 +85,7 @@ class _Walk {
   final log = <String>[];
   final grids = <String, SourceInfo>{};
 
-  /// 探测还没有回来的照片
+  /// Photos whose probe has not returned.
   final probing = <String, Completer<void>>{};
   late final dir = Directory.systemTemp.createTempSync('e4pix_sync_random_');
   late final c = ProviderContainer(
@@ -92,7 +102,7 @@ class _Walk {
   bool chance(int percent) => random.nextInt(100) < percent;
   T pick<T>(List<T> from) => from[random.nextInt(from.length)];
 
-  /// 每次都不一样的数
+  /// A different number each time.
   double value() => ++_values / 1000;
 
   ShotsNotifier get shots => c.read(shotsNotifierProvider.notifier);
@@ -109,7 +119,8 @@ class _Walk {
       await probing[path]?.future;
       return grids[path];
     };
-    // 新照片等手离开了才切过去：松手就算离开，走的次序才每次都一样
+    // A new photo is shown once the hand is off. Let the release count as off, so that the order of
+    // steps is the same every time.
     final handsOff = RenderScheduler.handsOffDelay;
     RenderScheduler.handsOffDelay = Duration.zero;
     addTearDown(() {
@@ -137,7 +148,7 @@ class _Walk {
     }
   }
 
-  /// 探测都回来，该写的都写完
+  /// Lets all probes return and all writes finish.
   Future<void> _finish() async {
     for (final waiting in probing.values) {
       waiting.complete();
@@ -149,14 +160,15 @@ class _Walk {
 
   void _session(bool on) => (c.read(tetherSessionNotifierProvider.notifier) as _FakeSession).connect(on);
 
-  // ── 照片 ──
+  // ---- Photos ----
 
   File _sidecarOf(String path) => File(SidecarV2Io.sidecarPath(path));
 
   void _write(String path, Map<String, Object?> params) =>
       _sidecarOf(path).writeAsStringSync(jsonEncode({'version': 1, 'params': params, 'rating': 3, 'flag': 'none'}));
 
-  /// 一张新照片：一半没有编辑文件，别的有编辑、只打过星，或者读不出
+  /// A new photo: half have no edit file, the others have edits, only a rating, or an unreadable
+  /// file.
   String _photo(String name, {required bool raw}) {
     final path = (File(p.join(dir.path, '$name.${raw ? 'nef' : 'jpg'}'))..writeAsBytesSync([0, 1, 2, 3])).path;
     grids[path] = chance(65) ? const SourceInfo(600, 400) : const SourceInfo(300, 200);
@@ -179,7 +191,8 @@ class _Walk {
     await shots.addFiles(fresh);
   }
 
-  /// 来一张新照片，等它进了列表。手按着时切过去要等到松手，不等。返回它的路径
+  /// Adds a new photo and waits until it is in the list. While the pointer is down, the switch to
+  /// it waits for the release, so do not wait for that. Returns its path.
   Future<String> _newShot() async {
     final twins = [
       for (final path in paths)
@@ -187,7 +200,8 @@ class _Walk {
     ];
     final twin = twins.isNotEmpty && chance(50);
     final path = _photo(twin ? pick(twins) : 'p${++_names}', raw: twin || chance(60));
-    // 联机来的探测得到：沿用这一组的要等它
+    // The probe of a tethered photo returns, because a photo that inherits from this group waits
+    // for it.
     probing.remove(path);
     c.read(_decoding.notifier).start(path);
     var done = false;
@@ -203,18 +217,19 @@ class _Walk {
     c.read(selectShotProvider)(shots.shotByPath(path)!);
   }
 
-  // ── 一步 ──
+  // ---- One step ----
 
   EditDocument _changed(EditDocument d) => d.copyWith(develop: pick(_fields)(d.develop, value()));
 
-  /// 还没定下来的一笔，之后改写历史时定下来（像污点修复搜到源点）
+  /// A stroke that is not settled and that a later rewrite of the history settles, like the source
+  /// found by spot heal.
   static EditDocument _settled(EditDocument d) =>
       d.develop.denoiseColor == 1 ? d.copyWith(develop: d.develop.copyWith(denoiseColor: 2)) : d;
 
   Future<void> _step() async {
     final before = {for (final path in paths) path: saved(path)};
     final current = active;
-    // 自己换掉的几张不查
+    // Photos replaced on purpose are not checked.
     final replaced = <String>{};
     Map<String, DevelopParams>? restored;
     EditDocument? edited;
@@ -318,7 +333,7 @@ class _Walk {
     if (edited != null && c.read(documentProvider).doc?.develop != edited.develop) _fail('④ 改的一下丢了');
   }
 
-  // ── 查 ──
+  // ---- Checks ----
 
   Never _fail(String what) => fail('种子 $seed：$what\n  ${log.join('\n  ')}');
 

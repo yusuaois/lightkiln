@@ -1,17 +1,18 @@
-// 明亮度范围蒙版的参照：shader 里 rangeMask 的那一段（local_apply.frag、mask_compose.frag、history_apply.frag 逐字相同），
-// 用 double 逐句算
+// Reference for the luminance range mask: the rangeMask block of the shaders (identical in
+// local_apply.frag, mask_compose.frag and history_apply.frag), statement by statement in double.
 import 'dart:math' as math;
 
-/// GLSL 的 smoothstep
+/// smoothstep as in GLSL.
 double glslSmoothstep(double e0, double e1, double x) {
   final t = ((x - e0) / (e1 - e0)).clamp(0.0, 1.0);
   return t * t * (3 - 2 * t);
 }
 
-/// GLSL 的 step(edge, x)
+/// step(edge, x) as in GLSL.
 double glslStep(double edge, double x) => x < edge ? 0 : 1;
 
-/// rangeMask 在亮度 [lum] 处的值。[r]：交给 shader 的四个数（`MaskFoldItem.range` 的 a）
+/// Value of rangeMask at luminance [lum]. [r] holds the four numbers passed to the shader (a of
+/// `MaskFoldItem.range`).
 double rangeMaskOf((double, double, double, double) r, double lum) {
   if (r.$1 < 0.5) return 1 - glslSmoothstep(0, 0.75, lum);
   if (r.$1 < 1.5) return glslSmoothstep(0, 0.5, lum) * (1 - glslSmoothstep(0.5, 1, lum));
@@ -21,11 +22,12 @@ double rangeMaskOf((double, double, double, double) r, double lum) {
   return edgeUp(r.$2 - f, r.$2, lum) * (1 - edgeUp(r.$3, r.$3 + f, lum));
 }
 
-/// 羽化是 0 时两端各让出的量
+/// Slack added at both ends when the feather is 0.
 const double kHardEdgeSlack = 1e-4;
 
-/// 自己定两端的曲线按规则该选中多少，不经过交给 shader 的数：[hi] ≥ 1 没有上限；羽化是 0 时两端都算在内
-/// （各让出 [kHardEdgeSlack]）
+/// How much a custom range should select by its definition, independent of the numbers passed to
+/// the shader. There is no upper limit when [hi] ≥ 1. With feather 0 both ends are included, with a
+/// slack of [kHardEdgeSlack].
 double customRangeOf(double lo, double hi, double feather, double lum) {
   if (feather < 1e-6) {
     return lum >= lo - kHardEdgeSlack && (hi >= 1 || lum < hi + kHardEdgeSlack) ? 1 : 0;

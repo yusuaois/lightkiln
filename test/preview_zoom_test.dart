@@ -1,4 +1,5 @@
-// 预览缩放的算法：1:1、上限、档位、以某点为中心、换预览区、对齐物理像素
+// Math of the preview zoom: 1:1, upper limit, steps, zooming about a point, changing the preview
+// area, alignment to physical pixels.
 import 'dart:math' as math;
 
 import 'package:e4pix/core/geometry/preview_zoom.dart';
@@ -12,7 +13,7 @@ PreviewFrame frame(Size viewport, Size output, double dpr) => PreviewFrame(
   dpr: dpr,
 );
 
-/// 预览区里的 [p] 看到的是画面上的哪一点（0..1）
+/// The point of the picture (0..1) seen at [p] in the preview area.
 Offset seen(PreviewFrame f, Matrix4 m, Offset p) {
   final s = m.getMaxScaleOnAxis();
   final t = m.getTranslation();
@@ -34,7 +35,7 @@ void main() {
   const phone = Size(1080 / 2.75, 1600 / 2.75);
 
   test('1:1 和上限：手机竖着看 6000、9504 宽的照片，Windows 三种缩放，小图', () {
-    // 手机：画面宽 1080 个物理像素
+    // Phone: the picture is 1080 physical pixels wide.
     final p24 = frame(phone, const Size(6000, 4000), 2.75);
     expect(p24.oneToOne, closeTo(6000 / 1080, 1e-9));
     expect(p24.maxZoom, closeTo(8 * 6000 / 1080, 1e-9));
@@ -49,13 +50,14 @@ void main() {
       expect(f.maxZoom, closeTo(32, 1e-9), reason: '$dpr');
     }
 
-    // 800 宽的小图放在 1600 宽的预览区里：1:1 比适应窗口小，上限还是适应窗口的 8 倍
+    // A small image 800 wide in a preview area 1600 wide: 1:1 is smaller than fit, and the limit is
+    // still 8 times fit.
     final small = frame(const Size(1600, 1200), const Size(800, 600), 1);
     expect(small.oneToOne, 0.5);
     expect(small.maxZoom, 8);
     expect(small.ratioOf(8), 16);
 
-    // 不知道输出尺寸
+    // Unknown output size.
     const none = PreviewFrame(viewport: Size(400, 400), display: Size(400, 300), dpr: 3);
     expect(none.oneToOne, isNull);
     expect(none.maxZoom, 8);
@@ -64,7 +66,7 @@ void main() {
   });
 
   test('一档一档放大、缩小：每一档都停到，两头是适应窗口和上限', () {
-    // 适应窗口是 25 %
+    // Fit is 25 %.
     final f = frame(const Size(1500, 1000), const Size(6000, 4000), 1);
     List<int> walk(double from, double Function(double) next) {
       final out = <int>[];
@@ -78,19 +80,19 @@ void main() {
 
     expect(walk(1, f.stepUp), [33, 50, 67, 100, 150, 200, 300, 400, 600, 800]);
     expect(walk(f.maxZoom, f.stepDown), [600, 400, 300, 200, 150, 100, 67, 50, 33, 25]);
-    // 停在两档之间：到上 / 下最近的一档
+    // Between two steps: goes to the nearest one above or below.
     expect(f.ratioOf(f.stepUp(4 * 1.2)), closeTo(1.5, 1e-9));
     expect(f.ratioOf(f.stepDown(4 * 1.2)), closeTo(1, 1e-9));
-    // 正好在一档上（带浮点误差）：不会原地不动
+    // Exactly at a step, within rounding: it does not stay where it is.
     expect(f.ratioOf(f.stepUp(4 * (1 - 1e-9))), closeTo(1.5, 1e-9));
 
-    // 适应窗口在两档之间（40 %）：往下是适应窗口，往上从 50 % 开始
+    // Fit is between two steps (40 %): down goes to fit, and up starts at 50 %.
     final g = frame(const Size(2400, 1600), const Size(6000, 4000), 1);
     expect(g.ratioOf(g.stepUp(1)), closeTo(0.5, 1e-9));
     expect(g.stepDown(g.oneToOne! * 0.5), 1);
 
-    // 小图：800 % 以上每档 ×2，到上限为止
-    final small = frame(const Size(1600, 1200), const Size(400, 300), 1); // 适应窗口 400 %，上限 3200 %
+    // Small image: above 800 % every step doubles, up to the limit.
+    final small = frame(const Size(1600, 1200), const Size(400, 300), 1); // Fit is 400 %, the limit 3200 %.
     expect(small.ratioOf(small.stepUp(1)), 6);
     expect(small.ratioOf(small.stepUp(2)), 16);
     expect(small.ratioOf(small.stepUp(4)), 32);
@@ -124,7 +126,7 @@ void main() {
       expect((seen(f, m, at) - p).distance, lessThan(1e-9), reason: '$z');
       expectInside(f, m);
     }
-    // 从角上缩小一档：右边、下边不露出来
+    // One step out from a corner: nothing shows beyond the right and bottom edges.
     m = f.zoomTo(f.zoomTo(Matrix4.identity(), 8, const Offset(1500, 1100)), 2, const Offset(0, 0));
     expectInside(f, m);
     expect(f.zoomTo(m, 0.3, at), Matrix4.identity());
@@ -132,7 +134,7 @@ void main() {
   });
 
   test('离某处最近的照片上的位置：在照片上时一个数都不变，在黑边上时是最近的那条边、那个角', () {
-    // 竖的照片：500×1000 居中，左右各 500
+    // Upright photo: 500×1000, centered, with 500 on either side.
     final f = frame(const Size(1500, 1000), const Size(3000, 6000), 1);
     final fit = Matrix4.identity();
     for (final p in const [Offset(500, 0), Offset(613.7, 401.3), Offset(1000, 1000)]) {
@@ -140,7 +142,7 @@ void main() {
     }
     expect(f.nearestOnPicture(fit, const Offset(120, 333.3)), const Offset(500, 333.3));
     expect(f.nearestOnPicture(fit, const Offset(1490, 333.3)), const Offset(1000, 333.3));
-    // 放大 4 倍、推到右下：照片的左上角在 (700, 300)
+    // 4× zoom, moved to the bottom right: the top left corner of the photo is at (700, 300).
     final m = Matrix4.identity()
       ..translateByDouble(700 - 4 * 500.0, 300, 0, 1)
       ..scaleByDouble(4, 4, 1, 1);
@@ -156,7 +158,7 @@ void main() {
       for (final origin in [Offset.zero, const Offset(0.4, 56.3), const Offset(217.2, 31.9)]) {
         for (var i = 0; i < 50; i++) {
           final at = Offset(rnd.nextDouble() * 411.3, rnd.nextDouble() * 702.7);
-          // 也走到四个角上
+          // Go to the four corners too.
           final focal = i < 4 ? Offset(i.isEven ? 0 : 411.3, i < 2 ? 0 : 702.7) : at;
           final m = f.zoomTo(Matrix4.identity(), f.oneToOne! * (1 + i % 3), focal);
           final a = f.align(m, origin);
@@ -169,7 +171,7 @@ void main() {
         }
       }
     }
-    // 平移的范围不到一个物理像素：不动
+    // The panning range is less than one physical pixel: no change.
     final f = frame(const Size(400, 300), const Size(401, 300.75), 1);
     final m = f.zoomTo(Matrix4.identity(), 1.0015, const Offset(123, 200));
     expect(f.align(m, const Offset(0.3, 0.3)), m);
@@ -212,7 +214,8 @@ void main() {
       final b = frame(const Size(1800, 1200), out, 1);
       expect(b.refit(a.zoomTo(Matrix4.identity(), 2, Offset.zero), a), Matrix4.identity());
       expect(b.refit(Matrix4.identity(), a), Matrix4.identity());
-      // 小图的上限是 8 倍适应窗口：预览区缩小之后，原来的大小超过新的上限
+      // The limit of a small image is 8 times fit: after the preview area shrinks, the old size
+      // exceeds the new limit.
       const icon = Size(400, 300);
       final c = frame(const Size(1600, 1200), icon, 1), d = frame(const Size(400, 300), icon, 1);
       final r = d.refit(c.zoomTo(Matrix4.identity(), 8, const Offset(1500, 100)), c);

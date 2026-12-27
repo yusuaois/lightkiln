@@ -6,7 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 void main() {
   const size = Size(200, 200);
 
-  /// 把 [xs] 里第 [index] 个点拖到 ([x], [y])
+  /// Drags point [index] of [xs] to ([x], [y]).
   Offset2 drag(List<double> xs, int index, double x, double y) {
     final curve = ToneCurve([for (final at in xs) Offset2(at, at)]);
     return handlePanUpdate(toScreen(Offset2(x, y), size), size, curve, index)!.points[index];
