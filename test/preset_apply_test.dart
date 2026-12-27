@@ -215,9 +215,9 @@ void main() {
       buildNumber: '0',
       buildSignature: '',
     );
-    await Directory('${docs.path}/presets').create();
+    await Directory('${docs.path}/Lightkiln/presets').create(recursive: true);
     await File(
-      '${docs.path}/presets/Test Full.xmp',
+      '${docs.path}/Lightkiln/presets/Test Full.xmp',
     ).writeAsString(_fullPresetXmp);
     SourceProbe.debugClear();
     SourceProbe.debugOverride = (_) async => _grid;
@@ -327,7 +327,7 @@ void main() {
 
       test("global parameters take the values of the preset; unset ones become neutral, and unset corrections keep the photo's values", () async {
         final (after, preset, _) = await applyPreset(id);
-        final kept = _keptBy(File('${docs.path}/presets/$id.xmp').readAsStringSync());
+        final kept = _keptBy(File('${docs.path}/Lightkiln/presets/$id.xmp').readAsStringSync());
         expect(kept, isNotEmpty);
         final a = after.toJson(), p = preset.toJson(), d = _doc.toJson();
         final differ = [
@@ -369,7 +369,7 @@ void main() {
         '</rdf:RDF></x:xmpmeta>';
 
     Future<AdjustmentParams> applyXmp(String content) async {
-      File('${docs.path}/presets/Mine.xmp').writeAsStringSync(content);
+      File('${docs.path}/Lightkiln/presets/Mine.xmp').writeAsStringSync(content);
       return (await applyPreset('Mine', on: corrected)).$1;
     }
 

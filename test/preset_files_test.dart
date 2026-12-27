@@ -26,6 +26,7 @@ import 'package:lightkiln/core/models/adjustment_params.dart';
 import 'package:lightkiln/core/models/v1_document_interop.dart';
 import 'package:lightkiln/render/thumbnail_renderer.dart';
 import 'package:lightkiln/services/app/assets_init.dart';
+import 'package:lightkiln/services/app/e4pix_data.dart';
 import 'package:lightkiln/services/export/xmp_export.dart';
 import 'package:lightkiln/services/export/xmp_import.dart';
 import 'package:lightkiln/services/lens/lensfun_database.dart';
@@ -110,8 +111,8 @@ void main() {
 
   setUp(() async {
     docs = await Directory.systemTemp.createTemp('lightkiln_preset_files_');
-    dir = p.join(docs.path, 'presets');
-    await Directory(dir).create();
+    dir = p.join(docs.path, 'Lightkiln', 'presets');
+    await Directory(dir).create(recursive: true);
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
       pathProvider,
       (_) async => docs.path,
@@ -173,6 +174,7 @@ void main() {
       pathProvider,
       (call) async => call.method == 'getApplicationDocumentsDirectory' ? null : docs.path,
     );
+    dir = p.join(docs.path, 'presets');
     debugDefaultTargetPlatformOverride = TargetPlatform.linux;
     try {
       final (notifier, container) = await launch('A');
@@ -392,6 +394,38 @@ void main() {
         expect(names(), isNot(contains('Fuji Eterna')));
         expect(names(), contains('Fuji Provia 100F'));
       });
+
+      test('from the folders of e4pix: own and edited presets come along, and the bundled ones are not there twice', () async {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
+          pathProvider,
+          (call) async =>
+              call.method == 'getApplicationDocumentsDirectory' ? docs.path : p.join(docs.path, 'data', 'lightkiln'),
+        );
+        Directory(p.join(docs.path, 'data', 'lightkiln')).createSync(recursive: true);
+        void old(String path, String content) => File(p.join(docs.path, path))
+          ..createSync(recursive: true)
+          ..writeAsStringSync(content);
+        old('data/e4pix/shared_preferences.json', jsonEncode({'flutter.e4pix_deleted_presets': jsonEncode(['Fuji Eterna'])}));
+        old('presets/$name.xmp', _oldPortra);
+        old('presets/Vintage Warm.xmp', _xmp('+0.30'));
+        old('presets/My Look.xmp', _xmp('+0.50'));
+
+        await E4pixData.copy();
+        final settings =
+            jsonDecode(File(p.join(docs.path, 'data', 'lightkiln', 'shared_preferences.json')).readAsStringSync())
+                as Map<String, dynamic>;
+        SharedPreferences.setMockInitialValues({
+          for (final MapEntry(:key, :value) in settings.entries) key.replaceFirst('flutter.', ''): value as Object,
+        });
+        final (_, container) = await launch('B');
+
+        final bundled = await shipped();
+        expect(names(), [...bundled.keys.where((name) => name != 'Fuji Eterna'), 'My Look']..sort());
+        expect(listed(container), names());
+        expect(read(name), bundled[name]);
+        expect(read('Vintage Warm'), _xmp('+0.30'));
+        expect(read('My Look'), _xmp('+0.50'));
+      }, skip: !Platform.isWindows && !Platform.isLinux);
 
       test('a new preset does not overwrite an existing file of the same name', () async {
         write('Fuji Eterna', _xmp('+0.30'));

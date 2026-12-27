@@ -35,7 +35,7 @@ class TetherNotificationService {
     const windowsSettings = WindowsInitializationSettings(
       appName: 'Lightkiln',
       appUserModelId: 'com.lightkiln.lightkiln',
-      guid: '889f074a-463d-4c3e-8c85-618d360fbc35',
+      guid: '489c0219-224b-4c14-8f71-28631e993895',
     );
 
     const settings = InitializationSettings(

@@ -15,8 +15,7 @@ class WatermarkAssetManager {
   /// The folder of the custom images, created when missing.
   static Future<String> get dir async {
     if (_dir != null) return _dir!;
-    final appDir = await documentsFolder();
-    _dir = p.join(appDir.path, 'Lightkiln', 'custom_watermarks');
+    _dir = p.join((await documentsFolder()).path, 'custom_watermarks');
     await Directory(_dir!).create(recursive: true);
     return _dir!;
   }

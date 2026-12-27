@@ -7,13 +7,14 @@ folders. This page describes those files and the rules for reading and writing t
 |---|---|
 | Edits of `IMG_1.ARW` | `IMG_1.ARW.lightkiln.json`, next to the photo |
 | Large masks of the same photo | `IMG_1.ARW.lightkiln.assets/`, next to the photo |
-| Presets | `presets/` in the documents folder of the app, as `.xmp` |
-| Watermark pictures | `Lightkiln/custom_watermarks/` in the documents folder of the app |
+| Presets | `Lightkiln/presets/` in the documents folder, as `.xmp` |
+| Watermark pictures | `Lightkiln/custom_watermarks/` in the documents folder |
 | LUTs | `luts/` in the support folder of the app, as `.cube` or `.vlt` |
 | Lens database | `lensfun/` in the support folder of the app |
 | Settings | See [Settings](#settings) |
 
-A Linux desktop may have no documents folder. Presets and watermark pictures are in the support folder then.
+On Android, both folders are private to the app. A Linux desktop may have no documents folder. Presets and watermark
+pictures are in the support folder then.
 
 The code for edit files is in [lib/persistence](../lib/persistence). Export, tethering, and other parts write new
 pictures through `NewFile`.
@@ -186,6 +187,14 @@ the support folder of the app. On Android and macOS the system stores them. The 
   readable copy as `shared_preferences.json.bak`. If the file can't be read, the app restores the copy and tells you.
 - After an update, `UpgradeBackup` ([upgrade_backup.dart](../lib/services/app/upgrade_backup.dart)) copies the settings
   and presets to `backups/` in the support folder before anything else changes them.
+
+### Settings and presets of e4pix
+
+At the first start on Windows and Linux, `E4pixData` ([e4pix_data.dart](../lib/services/app/e4pix_data.dart)) copies
+settings, presets, LUTs, and watermark pictures from the folders of e4pix 2.x. The old files stay as they are, so both
+versions work side by side.
+
+On macOS and Android nothing is copied. Export your presets in e4pix and import them again.
 
 ## Rules
 

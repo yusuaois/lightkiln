@@ -22,7 +22,7 @@ void main() {
 
   setUp(() {
     dir = Directory.systemTemp.createTempSync('lightkiln_debug_log_');
-    log = File(p.join(dir.path, 'debug_log.txt'));
+    log = File(p.join(dir.path, 'Lightkiln', 'debug_log.txt'))..parent.createSync();
     addTearDown(() => deleteTempDir(dir));
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
       const MethodChannel('plugins.flutter.io/path_provider'),

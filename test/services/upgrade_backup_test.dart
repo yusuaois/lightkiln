@@ -44,7 +44,7 @@ void main() {
 
   test('backs up only when the version changed, and copies the original', () async {
     SharedPreferences.setMockInitialValues({'export_folder': '/照片', 'sr_pace': 1.5});
-    File(p.join(dir.path, 'documents', 'presets', '我的.xmp'))
+    File(p.join(dir.path, 'documents', 'Lightkiln', 'presets', '我的.xmp'))
       ..createSync(recursive: true)
       ..writeAsStringSync('<x/>');
     await start('3.0.0');
@@ -72,7 +72,7 @@ void main() {
 
   test('empty settings but presets: backed up as well', () async {
     SharedPreferences.setMockInitialValues({});
-    File(p.join(dir.path, 'documents', 'presets', '我的.xmp')).createSync(recursive: true);
+    File(p.join(dir.path, 'documents', 'Lightkiln', 'presets', '我的.xmp')).createSync(recursive: true);
     await start('3.0.0');
     expect(File(p.join(backups().single.path, 'presets', '我的.xmp')).existsSync(), isTrue);
   });

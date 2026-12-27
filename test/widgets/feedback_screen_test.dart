@@ -339,7 +339,7 @@ void main() {
     Directory(p.join(dir.path, 'Downloads')).deleteSync();
     await open(tester);
     await press(tester, '保存');
-    final documents = Directory(p.join(dir.path, 'Documents'));
+    final documents = Directory(p.join(dir.path, 'Documents', 'Lightkiln'));
     expect(documents.listSync(), hasLength(1));
     expect(find.textContaining('已保存：${documents.path}'), findsOneWidget);
   }, variant: linux);

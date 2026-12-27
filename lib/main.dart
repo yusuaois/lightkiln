@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:lightkiln/services/app/e4pix_data.dart';
 import 'package:lightkiln/services/app/preferences_file.dart';
 import 'package:lightkiln/services/app/third_party_licenses.dart';
 import 'package:lightkiln/services/app/upgrade_backup.dart';
@@ -34,7 +35,8 @@ void main() async {
   );
 
   registerThirdPartyLicenses();
-  // Before the localization, which reads the language from the settings.
+  // Both before the localization, which reads the language from the settings.
+  await E4pixData.copy();
   await PreferencesFile.repair();
   await EasyLocalization.ensureInitialized();
   await DebugLogService.instance.ensureLoaded();
