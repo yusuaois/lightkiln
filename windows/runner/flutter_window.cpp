@@ -5,6 +5,9 @@
 #include <optional>
 
 #include "flutter/generated_plugin_registrant.h"
+#include "icon_style.h"
+#include "resource.h"
+#include "utils.h"
 
 FlutterWindow::FlutterWindow(const flutter::DartProject& project)
     : project_(project) {}
@@ -30,6 +33,24 @@ bool FlutterWindow::OnCreate() {
   devices_ = std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
       flutter_controller_->engine()->messenger(), "lightkiln/devices",
       &flutter::StandardMethodCodec::GetInstance());
+  icon_ = std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
+      flutter_controller_->engine()->messenger(), "lightkiln/icon",
+      &flutter::StandardMethodCodec::GetInstance());
+  icon_->SetMethodCallHandler([this](const auto& call, auto result) {
+    const auto* style = std::get_if<int32_t>(call.arguments());
+    std::vector<std::wstring> left;
+    if (call.method_name() != "set" || !style) {
+      result->NotImplemented();
+    } else if (!SetIconStyle(GetHandle(), IDI_APP_ICON + *style, &left)) {
+      result->Error("icon", "No such icon");
+    } else {
+      flutter::EncodableList paths;
+      for (const auto& path : left) {
+        paths.emplace_back(Utf8FromUtf16(path.c_str()));
+      }
+      result->Success(flutter::EncodableValue(paths));
+    }
+  });
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
 
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
@@ -46,6 +67,7 @@ bool FlutterWindow::OnCreate() {
 
 void FlutterWindow::OnDestroy() {
   devices_ = nullptr;
+  icon_ = nullptr;
   if (flutter_controller_) {
     flutter_controller_ = nullptr;
   }

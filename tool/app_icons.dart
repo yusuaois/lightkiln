@@ -1,4 +1,5 @@
-// Draws the app icon for all platforms. Run this after a change, and commit the files it writes:
+// Draws the app icon for all platforms, and its other colors for Android and Windows. Run this after a change, and commit
+// the files it writes:
 //
 //   fvm flutter test tool/app_icons.dart
 //
@@ -8,6 +9,7 @@ import 'dart:ui';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
+import 'package:lightkiln/state/icon_style_state.dart';
 
 /// The six blades and the opening between them. The arch is 100 high, with its middle at zero.
 const _large = [
@@ -32,9 +34,43 @@ const _small = [
 ];
 
 /// Colors of the blades, of the light in the middle from inside to outside, and of the background from top to bottom.
-const _blades = ['#D9471B', '#942124', '#BA2C22', '#ED6F00', '#FABB41', '#F69200'];
-const _light = ['#FFFEF6', '#FFE79A'];
-const _background = ['#36161B', '#16090C'];
+({List<String> blades, List<String> light, List<String> background}) _colors(IconStyle style) => switch (style) {
+  IconStyle.fire => (
+    blades: ['#D9471B', '#942124', '#BA2C22', '#ED6F00', '#FABB41', '#F69200'],
+    light: ['#FFFEF6', '#FFE79A'],
+    background: ['#36161B', '#16090C'],
+  ),
+  IconStyle.terracotta => (
+    blades: ['#F3DEC6', '#E3C5A6', '#EFD6BA', '#F9EBD9', '#FFFAF0', '#F6E4CF'],
+    light: ['#FFF3D2', '#FFBC52'],
+    background: ['#C25D39', '#8E3B21'],
+  ),
+  IconStyle.navy => (
+    blades: ['#4972C0', '#3057A3', '#4069B6', '#6591E1', '#95BBFF', '#5781D1'],
+    light: ['#FFF0CC', '#FF9D3C'],
+    background: ['#1A3059', '#0A1328'],
+  ),
+  IconStyle.celadon => (
+    blades: ['#60998F', '#457E74', '#579086', '#7BB5AB', '#A4DFD4', '#6FA89E'],
+    light: ['#FFF8E3', '#F8CC6C'],
+    background: ['#214742', '#0E2221'],
+  ),
+  IconStyle.purple => (
+    blades: ['#806BA5', '#665189', '#77629B', '#9E89C5', '#C6B1F0', '#8E7AB5'],
+    light: ['#FFF3D6', '#F7BF5E'],
+    background: ['#312849', '#151020'],
+  ),
+  IconStyle.charcoal => (
+    blades: ['#45484C', '#303337', '#3D4044', '#616368', '#83868B', '#53555A'],
+    light: ['#FFE9B5', '#FF8F1F'],
+    background: ['#FAFAF9', '#DCDEE1'],
+  ),
+  IconStyle.mono => (
+    blades: List.filled(6, '#1C1D20'),
+    light: [], // The background shows through.
+    background: ['#FFFFFF', '#E9EAEC'],
+  ),
+};
 
 const _res = 'android/app/src/main/res';
 
@@ -51,40 +87,21 @@ void main() {
       await _png(file, int.parse(RegExp(r'(\d+)\.png').firstMatch(file)![1]!), margin: .098);
     }
 
-    final sizes = [
-      for (final size in [16, 20, 24, 32, 40, 48, 64, 256]) await _draw(size),
-    ];
-    File('windows/runner/resources/app_icon.ico').writeAsBytesSync(img.IcoEncoder().encodeImages(sizes));
-
     // Android 7. Later versions put the foreground on the background and cut the shape themselves.
     for (final (density, size) in [('m', 48), ('h', 72), ('xh', 96), ('xxh', 144), ('xxxh', 192)]) {
       await _png('$_res/mipmap-${density}dpi/launcher_icon.png', size);
     }
-    _xml('mipmap-anydpi-v26/launcher_icon', '''
-<adaptive-icon xmlns:android="$_android">
-    <background android:drawable="@drawable/launcher_background" />
-    <foreground android:drawable="@drawable/launcher_foreground" />
-    <monochrome>
-        <inset android:drawable="@drawable/ic_notification" android:inset="28%" />
-    </monochrome>
-</adaptive-icon>''');
-    _xml('drawable/launcher_background', '''
-<shape xmlns:android="$_android">
-    <gradient android:angle="270" android:startColor="${_background[0]}" android:endColor="${_background[1]}" />
-</shape>''');
-    _xml('drawable/launcher_foreground', '''
-<vector xmlns:android="$_android" xmlns:aapt="http://schemas.android.com/aapt"
-    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
-    <group android:translateX="54" android:translateY="52.5" android:scaleX=".43" android:scaleY=".43">
-${[for (var i = 0; i < 6; i++) '        <path android:fillColor="${_blades[i]}" android:pathData="${_large[i]}" />'].join('\n')}
-        <path android:pathData="${_large[6]}">
-            <aapt:attr name="android:fillColor">
-                <gradient android:type="radial" android:centerX="0" android:centerY="0" android:gradientRadius="23"
-                    android:startColor="${_light[0]}" android:endColor="${_light[1]}" />
-            </aapt:attr>
-        </path>
-    </group>
-</vector>''');
+    for (final style in IconStyle.values) {
+      final suffix = style.index == 0 ? '' : '_${style.name}';
+      final sizes = [
+        for (final size in [16, 20, 24, 32, 40, 48, 64, 256]) await _draw(size, style: style),
+      ];
+      File('windows/runner/resources/app_icon$suffix.ico').writeAsBytesSync(img.IcoEncoder().encodeImages(sizes));
+      await _png(style.asset, 192, style: style);
+      await _png(style.smallAsset, 40, style: style);
+      if (style.index > 0) await _png('$_res/mipmap-xxxhdpi/launcher_icon$suffix.png', 192, style: style);
+      _xml('mipmap-anydpi-v26/launcher_icon$suffix', _adaptive(style));
+    }
     // One color. Android tints it.
     _xml('drawable/ic_notification', '''
 <vector xmlns:android="$_android"
@@ -98,6 +115,35 @@ ${[for (var i = 0; i < 6; i++) '        <path android:fillColor="${_blades[i]}" 
 
 const _android = 'http://schemas.android.com/apk/res/android';
 
+String _adaptive(IconStyle style) {
+  final (:blades, :light, :background) = _colors(style);
+  return '''
+<adaptive-icon xmlns:android="$_android" xmlns:aapt="http://schemas.android.com/aapt">
+    <background>
+        <shape>
+            <gradient android:angle="270" android:startColor="${background[0]}" android:endColor="${background[1]}" />
+        </shape>
+    </background>
+    <foreground>
+        <vector android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+            <group android:translateX="54" android:translateY="52.5" android:scaleX=".43" android:scaleY=".43">
+${[for (var i = 0; i < 6; i++) '                <path android:fillColor="${blades[i]}" android:pathData="${_large[i]}" />'].join('\n')}
+${light.isEmpty ? '' : '''
+                <path android:pathData="${_large[6]}">
+                    <aapt:attr name="android:fillColor">
+                        <gradient android:type="radial" android:centerX="0" android:centerY="0"
+                            android:gradientRadius="23" android:startColor="${light[0]}" android:endColor="${light[1]}" />
+                    </aapt:attr>
+                </path>
+'''}            </group>
+        </vector>
+    </foreground>
+    <monochrome>
+        <inset android:drawable="@drawable/ic_notification" android:inset="28%" />
+    </monochrome>
+</adaptive-icon>''';
+}
+
 void _xml(String name, String content) =>
     File('$_res/$name.xml').writeAsStringSync('<?xml version="1.0" encoding="utf-8"?>\n$content\n');
 
@@ -108,13 +154,20 @@ List<String> _pngs(String folder) => [
     if (f.path.endsWith('.png')) f.path.replaceAll('\\', '/'),
 ];
 
-Future<void> _png(String file, int size, {double margin = 0, bool square = false}) async {
-  final image = await _draw(size, margin: margin, square: square);
+Future<void> _png(
+  String file,
+  int size, {
+  IconStyle style = IconStyle.fire,
+  double margin = 0,
+  bool square = false,
+}) async {
+  final image = await _draw(size, style: style, margin: margin, square: square);
   File(file).writeAsBytesSync(img.encodePng(square ? image.convert(numChannels: 3) : image, level: 9));
 }
 
 /// Draws the icon with [size] pixels. The [margin] is a part of the size.
-Future<img.Image> _draw(int size, {double margin = 0, bool square = false}) async {
+Future<img.Image> _draw(int size, {required IconStyle style, double margin = 0, bool square = false}) async {
+  final (:blades, :light, :background) = _colors(style);
   final small = size <= 48;
   final recorder = PictureRecorder();
   final canvas = Canvas(recorder);
@@ -131,15 +184,17 @@ Future<img.Image> _draw(int size, {double margin = 0, bool square = false}) asyn
   }
   canvas.drawRRect(
     shape,
-    Paint()..shader = Gradient.linear(tile.topCenter, tile.bottomCenter, _background.map(_color).toList()),
+    Paint()..shader = Gradient.linear(tile.topCenter, tile.bottomCenter, background.map(_color).toList()),
   );
   canvas.translate(tile.center.dx, tile.center.dy);
   canvas.scale(tile.width * (small ? .0073 : .0066));
   final paths = small ? _small : _large;
   for (var i = 0; i < 6; i++) {
-    canvas.drawPath(_path(paths[i]), Paint()..color = _color(_blades[i]));
+    canvas.drawPath(_path(paths[i]), Paint()..color = _color(blades[i]));
   }
-  canvas.drawPath(_path(paths[6]), Paint()..shader = Gradient.radial(Offset.zero, 23, _light.map(_color).toList()));
+  if (light.isNotEmpty) {
+    canvas.drawPath(_path(paths[6]), Paint()..shader = Gradient.radial(Offset.zero, 23, light.map(_color).toList()));
+  }
   final image = await recorder.endRecording().toImage(size, size);
   final pixels = await image.toByteData(format: ImageByteFormat.rawStraightRgba);
   return img.Image.fromBytes(width: size, height: size, bytes: pixels!.buffer, numChannels: 4);

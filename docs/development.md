@@ -142,6 +142,14 @@ it again.
 [tool/app_icons.dart](../tool/app_icons.dart) draws the app icon for all platforms from a few shapes and colors. After a
 change, run `fvm flutter test tool/app_icons.dart` and commit the files it writes.
 
+To add an icon style, add a value at the end of `IconStyle`
+([icon_style_state.dart](../lib/state/icon_style_state.dart)), its colors to the tool, its name to the translations, an
+alias to `AndroidManifest.xml`, and a line to `Runner.rc`. `icon_style_test.dart` finds what is missing. Never rename or
+remove a released style: a phone that uses it would be left without an icon.
+
+`flutter run` starts the app through the alias of the default style. If another one is chosen on the phone, change it
+back or uninstall the app first.
+
 ## Before you commit
 
 1. Run `fvm flutter analyze`.

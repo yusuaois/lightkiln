@@ -33,6 +33,9 @@ class FlutterWindow : public Win32Window {
 
   // Tells Dart that a device was plugged in or removed.
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> devices_;
+
+  // Changes the icon of the app.
+  std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> icon_;
 };
 
 #endif  // RUNNER_FLUTTER_WINDOW_H_

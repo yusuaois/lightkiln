@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_typography.dart';
 import '../../state/providers.dart';
+import 'icon_style_tile.dart';
 
 class ThemeTiles extends ConsumerWidget {
   final BorderRadius? tileBorderRadius;
@@ -21,13 +22,14 @@ class ThemeTiles extends ConsumerWidget {
       children: [
         _buildDynamicColorTile(ref, dynamicEnabled),
         if (!dynamicEnabled) _buildSeedColorTile(context, ref, seedColor),
+        if (iconStyleSupported) const IconStyleTile(),
       ],
     );
   }
 
   Widget _buildDynamicColorTile(WidgetRef ref, bool dynamicEnabled) {
     return SwitchListTile(
-      shape: dynamicEnabled && tileBorderRadius != null
+      shape: dynamicEnabled && !iconStyleSupported && tileBorderRadius != null
           ? RoundedRectangleBorder(borderRadius: tileBorderRadius!)
           : null,
       secondary: const Icon(Icons.palette_outlined, size: 20),

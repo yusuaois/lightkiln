@@ -4,6 +4,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../render/export/export_template.dart';
 import '../render/export/exporter.dart';
+import 'icon_style_state.dart';
 import 'image/image_cache_state.dart';
 import 'raw_merge_state.dart';
 import 'render/quality_state.dart';
@@ -89,6 +90,8 @@ Future<void> loadSettings(ProviderContainer container) => Future.wait([
     strokeSmoothingProvider,
   ])
     container.read(setting.notifier).loaded,
+  // On Android only the settings page needs it.
+  if (defaultTargetPlatform == TargetPlatform.windows) container.read(iconStyleProvider.notifier).loaded,
 ]);
 
 /// Stylus mode. When on, fingers do not paint with the local adjustment and retouch tools but only

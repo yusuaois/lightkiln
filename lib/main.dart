@@ -9,6 +9,7 @@ import 'package:lightkiln/services/hdr/raw_merge_job.dart';
 import 'package:lightkiln/services/notifications/notification_manager.dart';
 import 'package:lightkiln/widgets/app/app_exit_guard.dart';
 import 'package:lightkiln/widgets/app/stylus_mode_guard.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import './core/theme/app_theme.dart';
@@ -59,8 +60,13 @@ void main() async {
       ),
     ),
   );
-  // Files left behind when the app was killed during a merge. Clean up after the first frame.
-  unawaited(WidgetsBinding.instance.waitUntilFirstFrameRasterized.then((_) => RawMergeJob.clearLeftovers()));
+  unawaited(
+    WidgetsBinding.instance.waitUntilFirstFrameRasterized.then((_) {
+      if (defaultTargetPlatform == TargetPlatform.windows) container.read(iconStyleProvider.notifier).restore();
+      // Files left behind when the app was killed during a merge.
+      return RawMergeJob.clearLeftovers();
+    }),
+  );
 }
 
 class LightkilnApp extends ConsumerWidget {

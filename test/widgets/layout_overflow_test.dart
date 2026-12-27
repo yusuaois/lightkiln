@@ -44,6 +44,7 @@ import 'package:lightkiln/widgets/develop/vertical_adjustment_panel.dart';
 import 'package:lightkiln/widgets/export/export_dialog.dart';
 import 'package:lightkiln/widgets/export/export_queue_panel.dart';
 import 'package:lightkiln/widgets/preview/preview_area.dart';
+import 'package:lightkiln/widgets/settings/icon_style_tile.dart';
 
 import '../helpers/develop_harness.dart';
 import '../helpers/doc_v2_samples.dart';
@@ -617,6 +618,13 @@ void main() {
         );
         c.read(exportQueueProvider.notifier).state = [for (final s in ExportJobStatus.values) job(s)];
         await dialog('export queue', (at) => showExportQueue(at));
+
+        await b.page(
+          'icon style',
+          const Scaffold(body: IconStyleTile()),
+          sizes: sizes,
+          act: () => t.tap(find.byType(IconStyleTile)),
+        );
       }),
     );
   }

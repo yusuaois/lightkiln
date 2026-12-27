@@ -39,6 +39,7 @@ class MainActivity : FlutterActivity() {
         camera = LightkilnCameraPlugin(this, flutterEngine.dartExecutor.binaryMessenger)
         updater = UpdateInstaller(this, flutterEngine.dartExecutor.binaryMessenger)
         ExitReasons.register(applicationContext, flutterEngine.dartExecutor.binaryMessenger)
+        IconStyles(this, flutterEngine.dartExecutor.binaryMessenger)
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {

@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android" xmlns:aapt="http://schemas.android.com/aapt">
+    <background>
+        <shape>
+            <gradient android:angle="270" android:startColor="#214742" android:endColor="#0E2221" />
+        </shape>
+    </background>
+    <foreground>
+        <vector android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+            <group android:translateX="54" android:translateY="52.5" android:scaleX=".43" android:scaleY=".43">
+                <path android:fillColor="#60998F" android:pathData="M21.5 3.03L48.62 50L-5.62 50Z" />
+                <path android:fillColor="#457E74" android:pathData="M8.33 20.25L-8.85 50L-50.23 50L-50.23 20.25Z" />
+                <path android:fillColor="#579086" android:pathData="M-13.17 17.45L-50.23 17.45L-50.23 0.23A50.23 50.23 0 0 1 -40.37 -29.66Z" />
+                <path android:fillColor="#7BB5AB" android:pathData="M-21.5 -2.57L-38.51 -32.02A50.23 50.23 0 0 1 5.7 -49.68Z" />
+                <path android:fillColor="#A4DFD4" android:pathData="M-8.33 -19.79L8.68 -49.24A50.23 50.23 0 0 1 46.07 -19.79Z" />
+                <path android:fillColor="#6FA89E" android:pathData="M13.17 -16.99L47.19 -16.99A50.23 50.23 0 0 1 50.23 0.23L50.23 47.2Z" />
+                <path android:pathData="M19.88 0.23L9.94 17.45L-9.94 17.45L-19.88 0.23L-9.94 -16.99L9.94 -16.99Z">
+                    <aapt:attr name="android:fillColor">
+                        <gradient android:type="radial" android:centerX="0" android:centerY="0"
+                            android:gradientRadius="23" android:startColor="#FFF8E3" android:endColor="#F8CC6C" />
+                    </aapt:attr>
+                </path>
+            </group>
+        </vector>
+    </foreground>
+    <monochrome>
+        <inset android:drawable="@drawable/ic_notification" android:inset="28%" />
+    </monochrome>
+</adaptive-icon>

@@ -88,6 +88,8 @@ flutter:
     - assets/borders/logos/light/
     - assets/lensfun/data/db/
     - assets/licenses/
+    - assets/icon/styles/
+    - assets/icon/styles/small/
 
   shaders:
     - assets/shaders/denoise.frag

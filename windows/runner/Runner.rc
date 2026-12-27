@@ -53,6 +53,13 @@ END
 // Icon with lowest ID value placed first to ensure application icon
 // remains consistent on all systems.
 IDI_APP_ICON            ICON                    "resources\\app_icon.ico"
+// The other colors, in the order of IconStyle.
+102                     ICON                    "resources\\app_icon_terracotta.ico"
+103                     ICON                    "resources\\app_icon_navy.ico"
+104                     ICON                    "resources\\app_icon_celadon.ico"
+105                     ICON                    "resources\\app_icon_purple.ico"
+106                     ICON                    "resources\\app_icon_charcoal.ico"
+107                     ICON                    "resources\\app_icon_mono.ico"
 
 
 /////////////////////////////////////////////////////////////////////////////
