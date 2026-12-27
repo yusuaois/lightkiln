@@ -16,7 +16,7 @@ void main() {
   Future<DevelopHarness> start(WidgetTester tester) async {
     final h = await DevelopHarness.pump(tester);
     h.c.read(developToolProvider.notifier).set(DevelopTool.watermark);
-    h.c.read(watermarkConfigProvider.notifier).update(const WatermarkConfig(enabled: true, exifMode: ExifMode.custom));
+    h.c.read(watermarkConfigProvider.notifier).set(const WatermarkConfig(enabled: true, exifMode: ExifMode.custom));
     await h.settle();
     await tester.ensureVisible(find.byType(EditableText));
     await tester.tap(find.byType(EditableText));

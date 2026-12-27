@@ -19,7 +19,7 @@ class WatermarkSection extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final cfg = ref.watch(watermarkConfigProvider);
     final notifier = ref.read(watermarkConfigProvider.notifier);
-    void set(WatermarkConfig v) => notifier.update(v);
+    void set(WatermarkConfig v) => notifier.set(v);
 
     return SingleChildScrollView(
       child: Column(
@@ -47,7 +47,7 @@ class WatermarkSection extends ConsumerWidget {
             const SizedBox(height: 8),
             _buildExifSection(context, cfg, set),
             const SizedBox(height: 12),
-            _buildResetButton(() => notifier.reset()),
+            _buildResetButton(() => set(const WatermarkConfig())),
             const SizedBox(height: 24),
           ] else
             _buildDisabledHint(),

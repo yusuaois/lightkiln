@@ -131,11 +131,11 @@ void main() {
       img.Image output(String name) => img.decodeJpg(File(p.join(out.path, name)).readAsBytesSync())!;
 
       test('照入队那一刻的，之后再开、再关都不管', () async {
-        c.read(watermarkConfigProvider.notifier).update(on);
+        c.read(watermarkConfigProvider.notifier).set(on);
         select([good]);
         await run();
         expect((output('good.jpg').width, output('good.jpg').height), (24, 16));
-        c.read(watermarkConfigProvider.notifier).update(const WatermarkConfig());
+        c.read(watermarkConfigProvider.notifier).set(const WatermarkConfig());
         select([good]);
         await run(watermark: on);
         expect(written(), ['good.jpg', 'good_1.jpg']);

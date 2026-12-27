@@ -2,13 +2,13 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../render/cache/decoded_image_cache.dart';
+import '../stored_setting.dart';
 
 /// 预览解码缓存的容量（张数），0 = 禁用缓存
-class ImageCacheCapacityNotifier extends Notifier<int> {
-  static const _key = 'image_cache_capacity';
+class ImageCacheCapacity extends StoredSetting<int> {
+  ImageCacheCapacity() : super('image_cache_capacity', _defaultForPlatform());
 
   /// 默认缓存张数
   static const _desktopDefault = 6;
@@ -62,30 +62,9 @@ class ImageCacheCapacityNotifier extends Notifier<int> {
 
   @override
   int build() {
-    final initial = _defaultForPlatform();
-    DecodedImageCache.instance.setCapacity(initial);
-    _load();
-    return initial;
-  }
-
-  Future<void> _load() async {
-    final prefs = await SharedPreferences.getInstance();
-    final v = prefs.getInt(_key);
-    if (v != null) {
-      state = v;
-      DecodedImageCache.instance.setCapacity(v);
-    }
-  }
-
-  Future<void> set(int n) async {
-    state = n;
-    DecodedImageCache.instance.setCapacity(n);
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setInt(_key, n);
+    listenSelf((_, v) => DecodedImageCache.instance.setCapacity(v));
+    return super.build();
   }
 }
 
-final imageCacheCapacityProvider =
-    NotifierProvider<ImageCacheCapacityNotifier, int>(
-      ImageCacheCapacityNotifier.new,
-    );
+final imageCacheCapacityProvider = NotifierProvider<ImageCacheCapacity, int>(ImageCacheCapacity.new);

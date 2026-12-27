@@ -25,7 +25,6 @@ import '../services/ai/ai_input_renderer.dart';
 import '../services/ai/ai_settings.dart';
 import '../services/lens/lensfun_database.dart';
 import '../services/lens/lensfun_update_service.dart';
-import '../services/app/app_settings.dart';
 import '../services/app/update_service.dart';
 import '../services/app/user_error.dart';
 import '../state/providers.dart';
@@ -166,12 +165,11 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
 
   Future<void> _startFolderTether() async {
     String? folder = ref.read(tetherFolderProvider);
-    folder ??= await AppSettings.getTetherFolder();
 
     if (folder != null) {
       final exists = await Directory(folder).exists();
       if (!exists) {
-        await ref.read(tetherFolderProvider.notifier).clear();
+        await ref.read(tetherFolderProvider.notifier).set(null);
         folder = null;
       }
     }

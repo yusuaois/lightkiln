@@ -311,7 +311,7 @@ void main() {
     h.c.read(cropEditModeProvider.notifier).set(false);
     await h.settle();
     expect(await ctrl1(), isTrue);
-    h.c.read(watermarkConfigProvider.notifier).update(const WatermarkConfig(enabled: true));
+    h.c.read(watermarkConfigProvider.notifier).set(const WatermarkConfig(enabled: true));
     h.c.read(developToolProvider.notifier).set(DevelopTool.watermark);
     await h.settle();
     expect(await ctrl1(), isFalse);

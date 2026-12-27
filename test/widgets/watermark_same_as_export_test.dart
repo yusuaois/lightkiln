@@ -83,7 +83,7 @@ void main() {
     addTearDown(image.dispose);
     final c = ProviderContainer(overrides: [shaderRegistryProvider.overrideWith((ref) async => shaders)]);
     addTearDown(c.dispose);
-    c.read(watermarkConfigProvider.notifier).update(config);
+    c.read(watermarkConfigProvider.notifier).set(config);
     final key = GlobalKey();
     await tester.pumpWidget(
       UncontrolledProviderScope(

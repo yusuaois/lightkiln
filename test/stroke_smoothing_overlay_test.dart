@@ -27,7 +27,6 @@ import 'package:e4pix/retouch/retouch_section.dart';
 import 'package:e4pix/retouch/retouch_tool_state.dart';
 import 'package:e4pix/services/image/source_probe.dart';
 import 'package:e4pix/state/providers.dart';
-import 'package:e4pix/widgets/app/stylus_mode_guard.dart';
 import 'package:e4pix/widgets/develop/sections/local/history_restore_section.dart';
 import 'package:e4pix/widgets/develop/sections/local/local_controls.dart';
 import 'package:e4pix/widgets/develop/sections/local/local_mask_overlay.dart';
@@ -108,7 +107,7 @@ void main() {
       ),
     );
 
-    Future<void> open(WidgetTester tester, _Brush brush, {DocumentGeometry? geometry, bool guard = false}) async {
+    Future<void> open(WidgetTester tester, _Brush brush, {DocumentGeometry? geometry}) async {
       await tester.runAsync(() async {
         final path = p.join(dir.path, 'a.jpg');
         File(path).writeAsBytesSync([0, 1, 2, 3]);
@@ -138,9 +137,8 @@ void main() {
           c.read(retouchToolProvider.notifier).setSource(const Vec2(600, 120));
         case _Brush.spotHeal:
       }
-      Widget wrap(Widget overlay) => guard ? StylusModeGuard(child: overlay) : overlay;
       await tester.pumpWidget(
-        host(wrap(switch (brush) {
+        host(switch (brush) {
           _Brush.local => const LocalMaskOverlay(imageDisplaySize: _size),
           _Brush.restore => LocalMaskOverlay(
             imageDisplaySize: _size,
@@ -149,7 +147,7 @@ void main() {
           ),
           _Brush.clone => const RetouchOverlay(imageDisplaySize: _size, tool: RetouchToolKind.clone),
           _Brush.spotHeal => const RetouchOverlay(imageDisplaySize: _size, tool: RetouchToolKind.spotHeal),
-        })),
+        }),
       );
       await tester.pump();
     }
@@ -253,7 +251,8 @@ void main() {
 
     testWidgets('启动后的第一笔就用存下来的强度', (tester) async {
       SharedPreferences.setMockInitialValues({'sidecar_enabled': false, 'stroke_smoothing': 0.5});
-      await open(tester, _Brush.local, guard: true);
+      await tester.runAsync(() => loadSettings(c));
+      await open(tester, _Brush.local);
       const mouse = PointerDeviceKind.mouse;
       final end = await drag(tester, line(8), kind: mouse);
       await up(tester, end, kind: mouse);

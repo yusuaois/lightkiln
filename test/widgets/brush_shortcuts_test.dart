@@ -426,7 +426,7 @@ void main() {
 
   testWidgets('在文字框里打字：方括号是文字框的', (tester) async {
     final h = await open(tester, DevelopTool.watermark);
-    h.c.read(watermarkConfigProvider.notifier).update(const WatermarkConfig(enabled: true, exifMode: ExifMode.custom));
+    h.c.read(watermarkConfigProvider.notifier).set(const WatermarkConfig(enabled: true, exifMode: ExifMode.custom));
     await h.settle();
     await tester.ensureVisible(find.byType(EditableText));
     await tester.tap(find.byType(EditableText));

@@ -29,9 +29,8 @@ class _StylusModeGuardState extends ConsumerState<StylusModeGuard> {
     super.initState();
     GestureBinding.instance.pointerRouter.addGlobalRoute(_onPointer);
     _listening = true;
-    // 压感的选项、平滑、「收到过笔」现在就从偏好里读：落笔时读选项是同步的，等第一笔才开始读就晚了
+    // 压感的选项、「收到过笔」现在就从偏好里读：落笔时读选项是同步的，等第一笔才开始读就晚了
     ref.read(pressureOptionsProvider);
-    ref.read(strokeSmoothingProvider);
     ref.read(penSeenProvider);
   }
 

@@ -1609,7 +1609,7 @@ Future<void> main() async {
   await _setSmoothingPref(_s7Smooth);
   // sidecar 一律开着（与 app 默认值相同），不读、也不改用户保存的偏好：
   // 两个平台都走同样的读写路径（PLK110 上用户关掉了自动保存）
-  c = ProviderContainer(overrides: [sidecarEnabledProvider.overrideWith(_SidecarOn.new)]);
+  c = ProviderContainer(overrides: [sidecarEnabledProvider.overrideWithBuild((_, _) => true)]);
   // 局部画笔的大小钉在 0.03（`"brushRadius"` 可以改）：场景 3 和画笔场景（s7）的局部画笔都经 overlay 落笔，用的是 app 的
   // 画笔设置。笔的宽度决定覆盖率的面积和一笔碰到几个 tile，默认值变了（0.03 → 0.015）之后的数要和之前的可比
   c.read(brushSettingsProvider.notifier).setRadius(_perfBrushRadius);
@@ -1673,9 +1673,4 @@ Future<void> main() async {
   out({'event': 'done', 'maxRssMB': ProcessInfo.maxRss >> 20});
   await sleep(2000);
   exit(0);
-}
-
-class _SidecarOn extends SidecarEnabledNotifier {
-  @override
-  bool build() => true;
 }

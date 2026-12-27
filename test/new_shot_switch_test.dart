@@ -28,14 +28,6 @@ class _AutoAI extends AIAutoNotifier {
   Future<void> onNewShotArrived(String shotPath) async => asked.add(shotPath);
 }
 
-class _Mode extends ImportModeNotifier {
-  _Mode(this.mode);
-  final ImportMode mode;
-
-  @override
-  ImportMode build() => mode;
-}
-
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -60,7 +52,7 @@ void main() {
       overrides: [
         activeSourceInfoProvider.overrideWith((ref) => ref.watch(activeShotPathProvider) == null ? null : _grid),
         aiAutoNotifierProvider.overrideWith(() => ai),
-        importModeProvider.overrideWith(() => _Mode(mode)),
+        importModeProvider.overrideWithBuild((_, _) => mode),
       ],
     );
     c.listen(documentProvider, (_, _) {});

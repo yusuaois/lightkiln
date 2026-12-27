@@ -3,114 +3,58 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../render/export/export_template.dart';
-import '../services/app/app_settings.dart';
+import 'image/image_cache_state.dart';
+import 'render/quality_state.dart';
+import 'stored_setting.dart';
+import 'tether/tether_state.dart';
+import 'theme_state.dart';
+import 'tools/stroke_smoothing_state.dart';
+import 'watermark/watermark_state.dart';
 
-final sidecarEnabledProvider = NotifierProvider<SidecarEnabledNotifier, bool>(
-  SidecarEnabledNotifier.new,
-);
-final tetherFolderProvider = NotifierProvider<TetherFolderNotifier, String?>(
-  TetherFolderNotifier.new,
-);
-final exportTemplateProvider = NotifierProvider<ExportTemplateNotifier, String>(
-  ExportTemplateNotifier.new,
-);
+/// 自动保存编辑
+final sidecarEnabledProvider = NotifierProvider<StoredSetting<bool>, bool>(() => StoredSetting('sidecar_enabled', true));
 
-class TetherFolderNotifier extends Notifier<String?> {
-  @override
-  String? build() {
-    AppSettings.getTetherFolder().then((v) {
-      if (ref.mounted) state = v;
-    });
-    return null;
-  }
-
-  Future<void> set(String? path) async {
-    state = path;
-    await AppSettings.setTetherFolder(path);
-  }
-
-  Future<void> clear() => set(null);
-}
-
-final skipExitConfirmProvider = NotifierProvider<SkipExitConfirmNotifier, bool>(
-  SkipExitConfirmNotifier.new,
+/// 联机拍摄默认存到的文件夹
+final tetherFolderProvider = NotifierProvider<StoredSetting<String?>, String?>(
+  () => StoredSetting('tether_default_folder', null),
 );
 
-class SkipExitConfirmNotifier extends Notifier<bool> {
-  static const _key = 'skip_exit_confirm';
+final exportTemplateProvider = NotifierProvider<StoredSetting<String>, String>(
+  () => StoredSetting(
+    'export_template',
+    ExportTemplate.defaultTemplate,
+    decode: (raw) => raw is String && raw.isNotEmpty ? raw : null,
+  ),
+);
 
-  @override
-  bool build() {
-    _load();
-    return false; // 默认每次询问
-  }
+/// 退出时不再询问
+final skipExitConfirmProvider = NotifierProvider<StoredSetting<bool>, bool>(
+  () => StoredSetting('skip_exit_confirm', false),
+);
 
-  Future<void> _load() async {
-    final p = await SharedPreferences.getInstance();
-    final v = p.getBool(_key);
-    if (v != null) state = v;
-  }
+final preserveHistoryProvider = NotifierProvider<StoredSetting<bool>, bool>(
+  () => StoredSetting('preserve_history', true),
+);
 
-  Future<void> set(bool v) async {
-    state = v;
-    final p = await SharedPreferences.getInstance();
-    await p.setBool(_key, v);
-  }
-}
-
-class SidecarEnabledNotifier extends Notifier<bool> {
-  static const _key = 'sidecar_enabled';
-  Future<void>? _loaded;
-
-  /// 保存的偏好读完时完成（读失败也算完成，按默认值「开」）。
-  ///
-  /// [build] 先返回默认值，偏好是异步读回来的，在这之前读到的开关不一定是用户设置的值。
-  /// 按开关决定读不读文件的地方（导入时的 [SidecarSyncNotifier.load]）要先等它：
-  /// 以前关掉自动保存后重启，第一次导入的第一个文件仍然读了 sidecar（S8 B5）
-  Future<void> get loaded => _loaded ?? Future.value();
-
-  @override
-  bool build() {
-    _loaded = _load();
-    return true; // 默认开
-  }
-
-  Future<void> _load() async {
-    try {
-      final p = await SharedPreferences.getInstance();
-      final v = p.getBool(_key);
-      if (v != null && ref.mounted) state = v;
-    } catch (e) {
-      debugPrint('[Settings] 读取「自动保存编辑」失败，按默认值「开」：$e');
-    }
-  }
-
-  Future<void> set(bool v) async {
-    state = v;
-    final p = await SharedPreferences.getInstance();
-    await p.setBool(_key, v);
-  }
-}
-
-class ExportTemplateNotifier extends Notifier<String> {
-  @override
-  String build() {
-    _load();
-    return ExportTemplate.defaultTemplate; // '{name}_edited'
-  }
-
-  Future<void> _load() async {
-    final prefs = await SharedPreferences.getInstance();
-    final v = prefs.getString('export_template');
-    if (v != null && v.isNotEmpty) state = v;
-  }
-
-  Future<void> set(String v) async {
-    state = v;
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString('export_template', v);
-  }
-}
+/// 启动时先读完的设置
+Future<void> loadSettings(ProviderContainer container) => Future.wait([
+  for (final NotifierProvider<StoredSetting<Object?>, Object?> setting in [
+    sidecarEnabledProvider,
+    tetherFolderProvider,
+    exportTemplateProvider,
+    skipExitConfirmProvider,
+    preserveHistoryProvider,
+    importModeProvider,
+    previewQualityProvider,
+    exportQualityProvider,
+    imageCacheCapacityProvider,
+    dynamicColorEnabledProvider,
+    seedColorProvider,
+    watermarkConfigProvider,
+    strokeSmoothingProvider,
+  ])
+    container.read(setting.notifier).loaded,
+]);
 
 /// 触控笔模式。开着时画面上的局部调整、修饰工具里手指不画（只移动、缩放画面），笔落下即画，鼠标照常；关着时手指、
 /// 鼠标、笔都能画。[prompted]：第一次用笔时的提示已经处理过——提示过一次，或者用户在那之前自己拨过开关；之后不再
@@ -181,31 +125,5 @@ class StylusModeNotifier extends Notifier<StylusModeState> {
     } catch (e) {
       debugPrint('[Settings] 保存「触控笔模式」失败：$e');
     }
-  }
-}
-
-final preserveHistoryProvider = NotifierProvider<PreserveHistoryNotifier, bool>(
-  PreserveHistoryNotifier.new,
-);
-
-class PreserveHistoryNotifier extends Notifier<bool> {
-  static const _key = 'preserve_history';
-
-  @override
-  bool build() {
-    _load();
-    return true; // 默认保留历史
-  }
-
-  Future<void> _load() async {
-    final p = await SharedPreferences.getInstance();
-    final v = p.getBool(_key);
-    if (v != null) state = v;
-  }
-
-  Future<void> set(bool v) async {
-    state = v;
-    final p = await SharedPreferences.getInstance();
-    await p.setBool(_key, v);
   }
 }

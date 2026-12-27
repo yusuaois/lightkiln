@@ -47,7 +47,7 @@ class TetherFolderTile extends ConsumerWidget {
               icon: const Icon(Icons.close, size: 16),
               tooltip: tr("settingsTetherFolderClear"),
               visualDensity: VisualDensity.compact,
-              onPressed: () => ref.read(tetherFolderProvider.notifier).clear(),
+              onPressed: () => ref.read(tetherFolderProvider.notifier).set(null),
             ),
           TextButton(
             onPressed: pick,

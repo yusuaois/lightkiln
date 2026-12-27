@@ -3,11 +3,12 @@ import 'dart:io';
 import 'package:easy_localization/easy_localization.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/theme/app_colors.dart';
 
 import '../../core/theme/app_typography.dart';
-import '../../services/app/app_settings.dart';
 import '../../services/camera/camera_controller.dart';
+import '../../state/providers.dart';
 
 class CameraPickResult {
   final DetectedCamera camera;
@@ -15,15 +16,15 @@ class CameraPickResult {
   CameraPickResult(this.camera, this.saveFolder);
 }
 
-class CameraPickerDialog extends StatefulWidget {
+class CameraPickerDialog extends ConsumerStatefulWidget {
   final CameraController controller;
   const CameraPickerDialog({super.key, required this.controller});
 
   @override
-  State<CameraPickerDialog> createState() => _CameraPickerDialogState();
+  ConsumerState<CameraPickerDialog> createState() => _CameraPickerDialogState();
 }
 
-class _CameraPickerDialogState extends State<CameraPickerDialog> {
+class _CameraPickerDialogState extends ConsumerState<CameraPickerDialog> {
   List<DetectedCamera> _cameras = [];
   DetectedCamera? _selected;
   String? _folder;
@@ -36,14 +37,15 @@ class _CameraPickerDialogState extends State<CameraPickerDialog> {
   void initState() {
     super.initState();
     _detect();
-    AppSettings.getTetherFolder().then((f) async {
-      if (!mounted || f == null) return;
-      final exists = await Directory(f).exists();
-      if (!mounted || !exists) return;
-      setState(() {
-        _folder = f;
-        _loadedDefault = true;
-      });
+    _useDefaultFolder();
+  }
+
+  Future<void> _useDefaultFolder() async {
+    final f = ref.read(tetherFolderProvider);
+    if (f == null || !await Directory(f).exists() || !mounted) return;
+    setState(() {
+      _folder = f;
+      _loadedDefault = true;
     });
   }
 
@@ -302,7 +304,7 @@ class _CameraPickerDialogState extends State<CameraPickerDialog> {
         onPressed: (_selected != null && _folder != null)
             ? () async {
                 if (_rememberAsDefault && !_loadedDefault) {
-                  await AppSettings.setTetherFolder(_folder);
+                  await ref.read(tetherFolderProvider.notifier).set(_folder);
                 }
                 if (!mounted) return;
                 Navigator.pop(context, CameraPickResult(_selected!, _folder!));

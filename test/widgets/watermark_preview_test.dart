@@ -24,7 +24,7 @@ void main() {
 
   Future<DevelopHarness> open(WidgetTester tester, WatermarkConfig config, {DevelopTool tool = DevelopTool.watermark}) async {
     final h = await DevelopHarness.pump(tester);
-    h.c.read(watermarkConfigProvider.notifier).update(config);
+    h.c.read(watermarkConfigProvider.notifier).set(config);
     h.c.read(developToolProvider.notifier).set(tool);
     await h.settle();
     return h;
@@ -36,7 +36,7 @@ void main() {
     h.c.read(developToolProvider.notifier).set(DevelopTool.watermark);
     await h.settle();
     expect(find.byType(WatermarkPreview), findsOneWidget);
-    h.c.read(watermarkConfigProvider.notifier).update(on.copyWith(enabled: false));
+    h.c.read(watermarkConfigProvider.notifier).set(on.copyWith(enabled: false));
     await h.settle();
     expect(find.byType(WatermarkPreview), findsNothing);
   });

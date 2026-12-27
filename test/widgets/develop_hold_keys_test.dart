@@ -50,7 +50,7 @@ void main() {
   testWidgets('按着对比原片点进文字框，再松开：放开', (tester) async {
     final h = await DevelopHarness.pump(tester);
     h.c.read(developToolProvider.notifier).set(DevelopTool.watermark);
-    h.c.read(watermarkConfigProvider.notifier).update(const WatermarkConfig(enabled: true, exifMode: ExifMode.custom));
+    h.c.read(watermarkConfigProvider.notifier).set(const WatermarkConfig(enabled: true, exifMode: ExifMode.custom));
     await h.settle();
     await tester.ensureVisible(find.byType(EditableText));
     await tester.sendKeyDownEvent(key);

@@ -14,14 +14,6 @@ import 'package:e4pix/state/providers.dart';
 
 const _grid = SourceInfo(600, 400);
 
-class _Mode extends ImportModeNotifier {
-  _Mode(this.mode);
-  final ImportMode mode;
-
-  @override
-  ImportMode build() => mode;
-}
-
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -36,7 +28,7 @@ void main() {
     c = ProviderContainer(
       overrides: [
         activeSourceInfoProvider.overrideWith((ref) => ref.watch(activeShotPathProvider) == null ? null : _grid),
-        importModeProvider.overrideWith(() => _Mode(mode)),
+        importModeProvider.overrideWithBuild((_, _) => mode),
       ],
     );
     c.listen(documentProvider, (_, _) {});

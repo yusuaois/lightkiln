@@ -4,7 +4,6 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
-import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../core/constants/raw_formats.dart';
 import '../../core/document/document.dart';
@@ -15,6 +14,7 @@ import '../../persistence/codec_v2/sidecar_v2.dart';
 import '../../services/notifications/tether_notification_service.dart';
 import '../../services/tether/tether_watcher.dart';
 import '../providers.dart';
+import '../stored_setting.dart';
 
 // 联机会话
 @immutable
@@ -807,33 +807,8 @@ final preserveParamsProvider = NotifierProvider<PreserveParamsNotifier, bool>(
 
 enum ImportMode { rawPriority, rawOnly, all }
 
-class ImportModeNotifier extends Notifier<ImportMode> {
-  @override
-  ImportMode build() {
-    _load();
-    return ImportMode.rawPriority;
-  }
-
-  Future<void> _load() async {
-    final prefs = await SharedPreferences.getInstance();
-    final v = prefs.getString('import_mode');
-    if (v != null) {
-      state = ImportMode.values.firstWhere(
-        (e) => e.name == v,
-        orElse: () => ImportMode.rawPriority,
-      );
-    }
-  }
-
-  Future<void> set(ImportMode m) async {
-    state = m;
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString('import_mode', m.name);
-  }
-}
-
-final importModeProvider = NotifierProvider<ImportModeNotifier, ImportMode>(
-  ImportModeNotifier.new,
+final importModeProvider = NotifierProvider<StoredSetting<ImportMode>, ImportMode>(
+  () => StoredSetting.ofEnum('import_mode', ImportMode.values, ImportMode.rawPriority),
 );
 
 /// 按导入模式过滤 + 去重文件列表

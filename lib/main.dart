@@ -20,8 +20,12 @@ void main() async {
   await DebugLogService.instance.ensureLoaded();
   await NotificationManager.instance.init();
 
+  final container = ProviderContainer();
+  await loadSettings(container);
+
   runApp(
-    ProviderScope(
+    UncontrolledProviderScope(
+      container: container,
       child: ExcludeSemantics(
         child: EasyLocalization(
           supportedLocales: const [Locale('en', 'US'), Locale('zh', 'CN')],
