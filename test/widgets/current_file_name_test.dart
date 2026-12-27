@@ -6,6 +6,7 @@ import 'package:e4pix/core/models/tethered_shot.dart';
 import 'package:e4pix/core/theme/app_theme.dart';
 import 'package:e4pix/native/raw_bridge.dart';
 import 'package:e4pix/render/graph/shader_registry.dart';
+import 'package:e4pix/services/debug/debug_log_service.dart';
 import 'package:e4pix/state/providers.dart';
 import 'package:e4pix/widgets/app/file_name_text.dart';
 import 'package:e4pix/widgets/app/image_info_bar.dart';
@@ -321,7 +322,7 @@ void main() {
       return image;
     }
 
-    const size = '7008×4672 · 14-bit · decode 412ms · convert 63ms';
+    const size = '7008×4672 · 14-bit';
 
     testWidgets('第一行是文件名，写一遍', (tester) async {
       if (!await loadRoboto(tester)) return;
@@ -330,6 +331,15 @@ void main() {
       image.fail();
       await tester.pump();
       expect(texts(tester), ['DSC04512.ARW']);
+    });
+
+    testWidgets('调试模式里多写解码花的时间', (tester) async {
+      if (!await loadRoboto(tester)) return;
+      final log = DebugLogService.instance;
+      log.enabled = true;
+      addTearDown(() => log.enabled = false);
+      await page(tester);
+      expect(texts(tester).last, '$size · decode 412ms · convert 63ms');
     });
 
     testWidgets('没有拍摄信息', (tester) async {

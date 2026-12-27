@@ -12,6 +12,7 @@ import '../../core/document/document.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_typography.dart';
 import '../../native/raw_bridge.dart';
+import '../../services/debug/debug_log_service.dart';
 import '../../state/providers.dart';
 import '../app/file_name_text.dart';
 import 'histogram_panel.dart';
@@ -279,12 +280,14 @@ class _HistogramInfoComboState extends ConsumerState<HistogramInfoCombo> {
           if (image != null) ...[
             const SizedBox(height: 4),
             Text(
-              isPhone
-                  ? '${image.width}×${image.height}'
-                  : '${image.width}×${image.height} · '
-                        '${image.bitsPerChannel}-bit · '
-                        'decode ${image.decodeTime.inMilliseconds}ms · '
-                        'convert ${image.convertTime.inMilliseconds}ms',
+              [
+                '${image.width}×${image.height}',
+                if (!isPhone) '${image.bitsPerChannel}-bit',
+                if (!isPhone && DebugLogService.instance.enabled) ...[
+                  'decode ${image.decodeTime.inMilliseconds}ms',
+                  'convert ${image.convertTime.inMilliseconds}ms',
+                ],
+              ].join(' · '),
               style: AppTypography.caption.copyWith(
                 fontFeatures: const [FontFeature.tabularFigures()],
                 color: AppColors.text3,
