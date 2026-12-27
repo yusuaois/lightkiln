@@ -139,7 +139,7 @@ double _difference(Uint8List a, Uint8List b) {
 }
 
 void main() {
-  test('层数：一直减半到短边不到 16', () {
+  test('levels: halved until the short side is under 16', () {
     for (final (w, h, levels) in [
       (6048, 4032, 10),
       (9504, 6336, 10),
@@ -155,7 +155,7 @@ void main() {
     }
   });
 
-  test('和照定义直写的一样', () {
+  test('matches the fusion written from the definition', () {
     // Odd and even sizes with different numbers of levels.
     for (final (w, h) in [(64, 48), (97, 61), (130, 33), (17, 90), (9, 7), (5, 40)]) {
       final images = [
@@ -165,14 +165,14 @@ void main() {
       var off = 0;
       for (var i = 0; i < plain.length; i++) {
         // Single precision rounds: a value halfway between two levels may differ by one.
-        expect(fused[i], closeTo(plain[i], 1), reason: '$w×$h，$i');
+        expect(fused[i], closeTo(plain[i], 1), reason: '$w×$h, $i');
         if (fused[i] != plain[i]) off++;
       }
       expect(off, lessThanOrEqualTo(2), reason: '$w×$h');
     }
   });
 
-  test('平滑的天空融合出来还是平滑的', () {
+  test('a smooth sky stays smooth after the fusion', () {
     const w = 1600, h = 1200;
     final fused = HdrFusionService.fuse(
       [
@@ -184,11 +184,11 @@ void main() {
     expect(ripple(fused, w, h), lessThan(8));
   });
 
-  group('从头到尾', () {
+  group('whole path', () {
     const w = 1200, h = 800;
     const gains = [1.0, 0.45, 2.2];
 
-    test('手持的一组：和没有动过的几乎一样，四边没有暗边', () async {
+    test('handheld shots: nearly the same as without movement, and no dark borders', () async {
       // The edges of the crop for these two turns fall halfway between pixels, so an error of 0.1
       // or 0.2 px does not change the crop by a row.
       final turns = [identity3, cameraTurn(w, h, 24, 0.38, -0.3, 0.4), cameraTurn(w, h, 24, -0.5, 0.28, -0.6)];
@@ -236,7 +236,7 @@ void main() {
       }
     });
 
-    test('三脚架拍的一组，各有一点噪声：不重新取样、不裁，和直接融合一个字节不差', () async {
+    test('shots from a tripod with a little noise are not resampled or cropped, byte-identical to a direct fusion', () async {
       final random = math.Random(3);
       final images = [
         for (final gain in gains)
@@ -249,7 +249,7 @@ void main() {
       expect(result.rgba, HdrFusionService.fuse(images, w, h));
     });
 
-    test('有一张对不上：先问；继续了，照它原样融合', () async {
+    test('a photo that does not match: asks first, and going on fuses it as it is', () async {
       final images = [
         tinted(texture(320, 240)),
         tinted(texture(320, 240, toScene: translation(5000, 9000), gain: 0.45)),

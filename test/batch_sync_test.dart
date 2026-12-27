@@ -102,8 +102,8 @@ void main() {
   Future<SyncReport> sync(Iterable<String> paths, {double exposure = 0.5}) =>
       shots().syncToPaths(paths.toSet(), _exposed(exposure), {SyncItem.tone});
 
-  group('存不了编辑的跳过', () {
-    test('读取失败的：返回值点出它，内存和磁盘都不变；别的照常', () async {
+  group('photos whose edits cannot be saved are skipped', () {
+    test('a photo whose edits failed to load is named in the result and unchanged in memory and on disk; the others are synced', () async {
       final [a, b, broken] = [photo('a.jpg'), photo('b.jpg'), photo('broken.jpg')];
       sidecarOf(broken).writeAsStringSync('{"version": 1, "params": {"expo');
       final before = sidecarOf(broken).readAsBytesSync();
@@ -117,7 +117,7 @@ void main() {
       expect(sidecarOf(broken).readAsBytesSync(), before);
     });
 
-    test('对不上的', () async {
+    test('a photo whose edit file was changed from outside', () async {
       final [a, b] = [photo('a.jpg'), photo('b.jpg')];
       putSidecar(b, 1.0);
       await shots().addFiles([a, b]);
@@ -133,7 +133,7 @@ void main() {
       expect([inMemory(a), inMemory(b), onDisk(b)], [0.5, 0.1, 2.0]);
     });
 
-    test('源图尺寸不符的', () async {
+    test('a photo whose source size does not match', () async {
       final [a, b] = [photo('a.jpg'), photo('b.jpg')];
       putSidecar(b, 1.0, source: const SourceInfo(300, 200));
       await shots().addFiles([a, b]);
@@ -144,7 +144,7 @@ void main() {
       expect([inMemory(b), onDisk(b)], [1.0, 1.0]);
     });
 
-    test('探测不出尺寸的', () async {
+    test('a photo whose size cannot be probed', () async {
       final [a, b] = [photo('a.jpg'), photo('b.jpg')];
       grids['b.jpg'] = null;
       await shots().addFiles([a, b]);
@@ -155,7 +155,7 @@ void main() {
     });
   });
 
-  test('等着探测尺寸时改过的照片：同步放在那次修改上面', () async {
+  test('a photo edited while the sizes are probed gets the sync on top of that edit', () async {
     final [a, slow] = [photo('a.jpg'), photo('slow.jpg')];
     await shots().addFiles([a, slow]);
     final probing = Completer<void>();
@@ -173,9 +173,9 @@ void main() {
     expect((shown().doc!.develop.exposure, shown().doc!.develop.saturation), (0, 0.2));
   });
 
-  group('能撤销', () {
+  group('undo', () {
     for (final preserve in [true, false]) {
-      test('切过去撤销、重做，切走再切回来还能撤销（「保留编辑历史」${preserve ? '开' : '关'}）', () async {
+      test('undo and redo after switching to it, also after leaving and coming back ("keep edit history" ${preserve ? 'on' : 'off'})', () async {
         await c.read(preserveHistoryProvider.notifier).set(preserve);
         final [a, b] = [photo('a.jpg'), photo('b.jpg')];
         putSidecar(b, 1.0);
@@ -198,7 +198,7 @@ void main() {
       });
     }
 
-    test('同步之前没有编辑的：撤销回没有编辑，编辑文件也没有了', () async {
+    test('undo on a photo that had no edits leaves none and removes the edit file', () async {
       final [a, b] = [photo('a.jpg'), photo('b.jpg')];
       await shots().addFiles([a, b]);
       await sync([b]);
@@ -211,7 +211,7 @@ void main() {
       expect(sidecarOf(b).existsSync(), isFalse);
     });
 
-    test('「保留编辑历史」开着、原来就有历史：接在停着的那一条后面', () async {
+    test('with "keep edit history" on, an existing history continues after the current entry', () async {
       await c.read(preserveHistoryProvider.notifier).set(true);
       final [a, b] = [photo('a.jpg'), photo('b.jpg')];
       await shots().addFiles([a, b]);
@@ -231,7 +231,7 @@ void main() {
       expect(inMemory(b), 0.1);
     });
 
-    test('最多 ${DocumentNotifier.maxHistory} 条', () async {
+    test('at most ${DocumentNotifier.maxHistory} entries', () async {
       await c.read(preserveHistoryProvider.notifier).set(true);
       final [a, b] = [photo('a.jpg'), photo('b.jpg')];
       await shots().addFiles([a, b]);
@@ -248,7 +248,7 @@ void main() {
       expect(inMemory(b), DocumentNotifier.maxHistory / 1000);
     });
 
-    test('同步两次：一次一步', () async {
+    test('two syncs are two steps', () async {
       final [a, b] = [photo('a.jpg'), photo('b.jpg')];
       await shots().addFiles([a, b]);
       await sync([b], exposure: 0.3);
@@ -261,7 +261,7 @@ void main() {
     });
 
     for (final reloaded in [false, true]) {
-      test('当前这张也在选中的里面：切走再切回来还能撤销${reloaded ? '（刚重新读取过）' : ''}', () async {
+      test('the active photo among the targets can still be undone after leaving and coming back${reloaded ? ' (reloaded before)' : ''}', () async {
         final [a, b] = [photo('a.jpg'), photo('b.jpg')];
         putSidecar(a, 1.0);
         await shots().addFiles([a, b]);
@@ -281,7 +281,7 @@ void main() {
       });
     }
 
-    test('当前这张还没解码完：同步之后也能撤销', () async {
+    test('the active photo can be undone even when it was still decoding during the sync', () async {
       final a = photo('a.jpg');
       grids['a.jpg'] = null;
       SourceProbe.debugOverride = (_) async => _grid;
@@ -293,7 +293,7 @@ void main() {
       expect(shown().doc, EditDocument.original(_grid));
     });
 
-    test('清空了历史：切走再切回来只有一条', () async {
+    test('after clearing the history, leaving and coming back shows one entry', () async {
       final [a, b] = [photo('a.jpg'), photo('b.jpg')];
       await shots().addFiles([a, b]);
       await sync([b]);
@@ -305,8 +305,8 @@ void main() {
     });
   });
 
-  group('来源也在选中的里面', () {
-    test('合出来和原来一样的不动它：历史没有多，还是同一份文档；张数算上它', () async {
+  group('the source is among the targets', () {
+    test('a photo the merge leaves unchanged keeps its document and history, and is counted', () async {
       final [a, b] = [photo('a.jpg'), photo('b.jpg')];
       await shots().addFiles([a, b]);
       select(a);
@@ -328,7 +328,7 @@ void main() {
       expect(inMemory(b), 0.7);
     });
 
-    test('同步模式开着：之后再改它，别的照样跟着变', () async {
+    test('in sync mode, later edits of the source still reach the others', () async {
       final [a, b, d] = [photo('a.jpg'), photo('b.jpg'), photo('d.jpg')];
       connect();
       await shots().addFiles([a, b, d]);
@@ -345,7 +345,7 @@ void main() {
   });
 
   for (final active in [true, false]) {
-    test('同步模式开着，单独调过的${active ? '当前这张' : '另一张'}合出来没有编辑：再打开也不换上这一组的，能撤销', () async {
+    test('in sync mode, ${active ? 'the active photo' : 'another photo'} with its own edits that the merge leaves without edits does not join the group when opened, and can be undone', () async {
       final [y, a, b] = [photo('y.jpg'), photo('a.jpg'), photo('b.jpg')];
       putSidecar(y, 0.9);
       connect();
@@ -367,7 +367,7 @@ void main() {
     });
   }
 
-  group('提示', () {
+  group('messages', () {
     String text(SyncReport r, String lang) {
       loadTranslations(lang);
       return r.describe((key, args) => tr(key, args: args), separator: lang == 'zh-CN' ? '、' : ', ');
@@ -375,15 +375,15 @@ void main() {
 
     final two = ['x/a.jpg', 'x/b.arw'], four = [for (var i = 0; i < 4; i++) 'x/$i.jpg'];
     for (final (name, report, zh, en) in [
-      ('都换上了', const SyncReport(synced: 3), '已同步到 3 张照片', 'Photos synced: 3'),
+      ('all synced', const SyncReport(synced: 3), '已同步到 3 张照片', 'Photos synced: 3'),
       (
-        '跳过两张：写文件名',
+        'two skipped, named',
         SyncReport(synced: 2, skipped: two),
         '已同步到 2 张照片。已跳过 a.jpg、b.arw：无法保存其编辑。',
         "Photos synced: 2. Skipped a.jpg, b.arw: their edits can't be saved right now.",
       ),
       (
-        '跳过四张：写张数',
+        'four skipped, counted',
         SyncReport(synced: 2, skipped: four),
         '已同步到 2 张照片。已跳过 4 张照片：无法保存其编辑。',
         "Photos synced: 2. Skipped 4 photos: their edits can't be saved right now.",
@@ -395,7 +395,7 @@ void main() {
       });
     }
 
-    test('长宽比不同的：没有跳过时只有这一句，有跳过的时候分两行', () {
+    test('different aspect ratios: one line when nothing was skipped, two lines otherwise', () {
       final warn = text(const SyncReport(synced: 3, aspectDiffers: 1), 'zh-CN');
       expect(warn, startsWith('已同步。1 张照片'));
       expect(

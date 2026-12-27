@@ -26,11 +26,11 @@ Pointer<E4pixDecodeResult> _failed(int code, String message) {
 }
 
 void main() {
-  test('错误码 -1003：RawUnsupportedCompressionException，带压缩格式的名字', () {
+  test('error code -1003: RawUnsupportedCompressionException with the name of the compression', () {
     const name = 'JPEG XL mosaic DNG';
     final ptr = _failed(kRawErrUnsupportedCompression, name);
     addTearDown(() => calloc.free(ptr));
-    expect(kRawErrUnsupportedCompression, -1003, reason: '与 e4pix_raw.h 的 E4PIX_ERR_UNSUPPORTED_COMPRESSION 相同');
+    expect(kRawErrUnsupportedCompression, -1003, reason: 'same as E4PIX_ERR_UNSUPPORTED_COMPRESSION in e4pix_raw.h');
     expect(
       () => RawBridge.debugConvertResult(ptr.ref),
       throwsA(
@@ -39,12 +39,12 @@ void main() {
             .having((e) => e.code, 'code', -1003)
             .having((e) => e.toString(), 'toString', 'Unsupported RAW compression: $name')
             // It is also a RawDecodeException, for callers that catch only the base class.
-            .having((e) => e, '基类', isA<RawDecodeException>()),
+            .having((e) => e, 'base class', isA<RawDecodeException>()),
       ),
     );
   });
 
-  test('其余的错误码：RawDecodeException，不是不支持的压缩格式', () {
+  test('other error codes: RawDecodeException, not unsupported compression', () {
     // LIBRAW_FILE_UNSUPPORTED (-2): not a RAW file, or one LibRaw does not know.
     final ptr = _failed(-2, 'Unsupported file format or not RAW file');
     addTearDown(() => calloc.free(ptr));
@@ -52,7 +52,7 @@ void main() {
       () => RawBridge.debugConvertResult(ptr.ref),
       throwsA(
         isA<RawDecodeException>()
-            .having((e) => e, '不是子类', isNot(isA<RawUnsupportedCompressionException>()))
+            .having((e) => e, 'not the subclass', isNot(isA<RawUnsupportedCompressionException>()))
             .having((e) => e.code, 'code', -2)
             .having((e) => e.message, 'message', 'Unsupported file format or not RAW file'),
       ),
@@ -61,7 +61,7 @@ void main() {
     expect(RawDecodeException.of(-1003, 'JPEG XL mosaic DNG'), isA<RawUnsupportedCompressionException>());
   });
 
-  test('照片里写坏的数：快门、光圈、焦距不是有限的数、拍摄时间在 9999 年以后，都当作没有写', () {
+  test('invalid numbers in a photo count as absent: non-finite shutter, aperture or focal length, or a time after the year 9999', () {
     RawMetadata read({double value = 0, int timestamp = 0}) {
       final ptr = calloc<E4pixDecodeResult>();
       addTearDown(() => calloc.free(ptr));
@@ -87,7 +87,7 @@ void main() {
     expect(read(timestamp: 1700000000).timestamp, DateTime.utc(2023, 11, 14, 22, 13, 20));
   });
 
-  test('取消：错误码与原生源码相同；8 位的入口在每一步之后查取消，并且把 LibRaw 登记到令牌上', () {
+  test('cancel: the error code matches the native source, and the 8-bit entry checks for a cancel after every step and registers LibRaw with the token', () {
     final header = File('native/raw_bridge/include/e4pix_raw.h').readAsStringSync();
     final m = RegExp(r'#define\s+E4PIX_ERR_CANCELLED\s+\((-?\d+)\)').firstMatch(header);
     expect(m, isNotNull);
@@ -112,7 +112,7 @@ void main() {
     expect(body.indexOf('result->pixels = buf'), greaterThan(body.lastIndexOf('scope.requested()')));
   });
 
-  test('原生源码里的错误码与 Dart 的常量相同；解出像素的入口都先查压缩格式', () {
+  test('the error codes in the native source match the Dart constants, and every entry that decodes pixels checks the compression first', () {
     final header = File('native/raw_bridge/include/e4pix_raw.h').readAsStringSync();
     final m = RegExp(r'#define\s+E4PIX_ERR_UNSUPPORTED_COMPRESSION\s+\((-?\d+)\)').firstMatch(header);
     expect(m, isNotNull);
@@ -121,7 +121,7 @@ void main() {
     // decode_internal (shared by preview_fast, preview and full), decode_rgba8_internal (direct
     // 8-bit output) and read_lens_metadata each check once before unpack.
     expect('if (reject_unsupported_compression(raw, result))'.allMatches(source).length, 3);
-    expect('raw.unpack()'.allMatches(source).length, 3, reason: '多了一个调 unpack 的入口时，它也要先查压缩格式');
+    expect('raw.unpack()'.allMatches(source).length, 3, reason: 'a new entry that calls unpack has to check the compression first too');
     // The entry that reads RAW files for a merge checks when opening them (open_and_check), before
     // unpack.
     final merge = File('native/raw_bridge/src/merge_job.cpp').readAsStringSync();

@@ -33,7 +33,7 @@ void main() {
       '${i % size / (size - 1)} ${i ~/ size % size / (size - 1)} ${i ~/ (size * size) / (size - 1)}',
   ].join('\n');
 
-  test('标题、注释是别的编码写的：照常读', () async {
+  test('a title or comments in another encoding do not matter', () async {
     // A GBK title and a Latin-1 copyright sign.
     final bytes = [...latin1.encode('# \xA9\nTITLE "\xBD\xBA\xC6\xAC"\r\n'), ...utf8.encode(cube(3))];
     final lut = await read(bytes);
@@ -41,7 +41,7 @@ void main() {
     expect(lut.rgbTriplets.sublist(0, 6), [0, 0, 0, 0.5, 0, 0]);
   });
 
-  test('大小在 2 – 256 之外：不收', () async {
+  test('sizes outside 2–256 are refused', () async {
     // 4194304³ × 3 wraps to 0 in 64-bit integers, which would match a file without any values.
     for (final size in [-1, 0, 1, 257, 4194304]) {
       final text = 'LUT_3D_SIZE $size\n${size == 1 ? '0 0 0' : ''}';
@@ -49,7 +49,7 @@ void main() {
     }
   });
 
-  test('随便改坏的：要么不收，要么做得出贴图', () async {
+  test('a randomly damaged file is either refused or gives a usable texture', () async {
     final random = math.Random(4), text = cube(2);
     var accepted = 0;
     for (var i = 0; i < 1500; i++) {

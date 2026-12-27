@@ -44,7 +44,7 @@ List<T> parseListTolerant<T>(
   T Function(UnknownJson item, int index) onUnknown,
 ) {
   if (raw == null) return <T>[];
-  if (raw is! List) throw FormatException('应为列表：${raw.runtimeType}');
+  if (raw is! List) throw FormatException('should be a list: ${raw.runtimeType}');
   final out = <T>[];
   for (var i = 0; i < raw.length; i++) {
     final item = raw[i];

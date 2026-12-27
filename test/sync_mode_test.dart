@@ -113,7 +113,7 @@ void main() {
     }
   }
 
-  test('没有编辑的跟着变，也存盘；有自己的编辑的、编辑读不出的，内存和磁盘都不变', () async {
+  test('photos without edits follow and are saved; those with their own or unreadable edits are unchanged in memory and on disk', () async {
     final [a, b, own, broken] = [photo('a.jpg'), photo('b.jpg'), photo('own.jpg'), photo('broken.jpg')];
     putSidecar(own, 1.0);
     sidecarOf(broken).writeAsStringSync('{"version": 1, "params": {"expo');
@@ -125,7 +125,7 @@ void main() {
     expect([inMemory(b), onDisk(a), onDisk(b)], [0.5, 0.5, 0.5]);
     edit(b, 0.7);
     await settle();
-    expect([inMemory(a), onDisk(a), onDisk(b)], [0.7, 0.7, 0.7], reason: '反过来也跟着变');
+    expect([inMemory(a), onDisk(a), onDisk(b)], [0.7, 0.7, 0.7], reason: 'follows the other way round too');
 
     expect(inMemory(own), 1.0);
     expect(inMemory(broken), isNull);
@@ -135,7 +135,7 @@ void main() {
     c.dispose();
   });
 
-  test('改有自己的编辑的那一张：别的跟着变，它自己仍然不跟', () async {
+  test('changing a photo with its own edits: the others follow, and it still follows none', () async {
     final [a, b, own] = [photo('a.jpg'), photo('b.jpg'), photo('own.jpg')];
     putSidecar(own, 1.0);
     await shots().addFiles([a, b, own]);
@@ -150,10 +150,10 @@ void main() {
   });
 
   for (final (how, off, on) in [
-    ('关掉同步模式', () => syncMode(false), () => syncMode(true)),
-    ('断开联机', () => session().disconnect(), () => session().connect()),
+    ('sync mode turned off', () => syncMode(false), () => syncMode(true)),
+    ('tether disconnected', () => session().disconnect(), () => session().connect()),
   ]) {
-    test('$how时单独改过的，回来之后不再跟着变', () async {
+    test('$how: a photo adjusted on its own meanwhile no longer follows afterwards', () async {
       final [a, b, d] = [photo('a.jpg'), photo('b.jpg'), photo('d.jpg')];
       await shots().addFiles([a, b, d]);
       edit(a, 0.5);
@@ -170,7 +170,7 @@ void main() {
     });
   }
 
-  test('单独调过的照片，改了别的之后重试过、又全部写过一遍：编辑文件逐字节不变', () async {
+  test('a photo adjusted on its own keeps a byte-identical edit file after changes to others, retries and another full write', () async {
     final delays = SidecarSyncNotifier.retryDelays;
     SidecarSyncNotifier.retryDelays = const [Duration(milliseconds: 20)];
     addTearDown(() => SidecarSyncNotifier.retryDelays = delays);
@@ -194,7 +194,7 @@ void main() {
     for (var i = 0; i < 500 && onDisk(stuck) == null; i++) {
       await Future<void>.delayed(const Duration(milliseconds: 10));
     }
-    expect(onDisk(stuck), 0.5, reason: '重试过了');
+    expect(onDisk(stuck), 0.5, reason: 'was tried again');
     expect(await c.read(sidecarSyncProvider.notifier).flushAll(), isTrue);
     for (final MapEntry(key: path, value: bytes) in before.entries) {
       expect(sidecarOf(path).readAsBytesSync(), bytes, reason: p.basename(path));
@@ -203,7 +203,7 @@ void main() {
     c.dispose();
   });
 
-  test('撤销到没有编辑：跟着变的也回到没有编辑，它们的编辑文件删掉', () async {
+  test('undo back to no edits: the followers have no edits again, and their edit files are deleted', () async {
     final [a, b] = [photo('a.jpg'), photo('b.jpg')];
     await shots().addFiles([a, b]);
     edit(a, 0.5);
@@ -219,7 +219,7 @@ void main() {
     c.dispose();
   });
 
-  test('批量同步过的、重新读取过的，之后不再跟着变', () async {
+  test('photos that were batch synced or read again no longer follow', () async {
     final [a, b, d, e] = [photo('a.jpg'), photo('b.jpg'), photo('d.jpg'), photo('e.jpg')];
     await shots().addFiles([a, b, d, e]);
     edit(a, 0.5);
@@ -235,7 +235,7 @@ void main() {
     c.dispose();
   });
 
-  test('对不上的、源图尺寸不符的不跟着变', () async {
+  test('photos with a mismatch or another source size do not follow', () async {
     final [a, b, other] = [photo('a.jpg'), photo('b.jpg'), photo('other.jpg')];
     // Only rated, with a recorded size that is not the one of this photo.
     final mismatched = SidecarV2(document: EditDocument.original(const SourceInfo(300, 200)), rating: 3);
@@ -258,7 +258,7 @@ void main() {
     c.dispose();
   });
 
-  test('自动保存关着：照样跟着变，磁盘上不写', () async {
+  test('auto-save off: photos follow as usual, and nothing is written to disk', () async {
     await c.read(sidecarEnabledProvider.notifier).set(false);
     final [a, b] = [photo('a.jpg'), photo('b.jpg')];
     await shots().addFiles([a, b]);
@@ -271,7 +271,7 @@ void main() {
     c.dispose();
   });
 
-  test('尺寸不同的照片，换过去的文档是它自己的网格', () async {
+  test('a photo of another size gets a document with its own grid', () async {
     grids['b.jpg'] = const SourceInfo(300, 200);
     final [a, b] = [photo('a.jpg'), photo('b.jpg')];
     await shots().addFiles([a, b]);
@@ -285,7 +285,7 @@ void main() {
     c.dispose();
   });
 
-  group('拖着滑块的时候换掉了文档：这一下丢掉，画面、列表、磁盘一样', () {
+  group('the document is replaced while a slider is dragged: this change is dropped, and screen, list and disk agree', () {
     late String y;
     double? shown() => c.read(documentProvider).doc?.develop.exposure;
 
@@ -299,7 +299,7 @@ void main() {
       expect(shown(), 1.5);
     });
 
-    test('重新读取', () async {
+    test('reload', () async {
       putSidecar(y, 0.8);
       final bytes = sidecarOf(y).readAsBytesSync();
       await c.read(sidecarSyncProvider.notifier).reload(y);
@@ -310,7 +310,7 @@ void main() {
       c.dispose();
     });
 
-    test('批量同步', () async {
+    test('batch sync', () async {
       final src = EditDocument.original(_grid);
       await shots().syncToPaths(
         {y},
@@ -324,8 +324,8 @@ void main() {
     });
   });
 
-  group('联机来的新照片', () {
-    test('沿用当前照片的调整，也存盘，之后继续跟着变；带着编辑文件来的用自己的', () async {
+  group('new tethered photo', () {
+    test('inherits the adjustments of the current photo, is saved and keeps following; one that comes with an edit file uses its own', () async {
       final [a, fresh, own] = [photo('a.jpg'), photo('fresh.jpg'), photo('own.jpg')];
       putSidecar(own, 1.0);
       await shots().addFiles([a]);
@@ -342,7 +342,7 @@ void main() {
       c.dispose();
     });
 
-    test('正停在单独调过的一张上：沿用这一组的，不是眼前这张的', () async {
+    test('the current photo was adjusted on its own: the new one inherits from the group, not from the photo on screen', () async {
       final [a, b, y, fresh] = [photo('a.jpg'), photo('b.jpg'), photo('y.jpg'), photo('fresh.jpg')];
       putSidecar(y, -1.0);
       await shots().addFiles([a, b, y]);
@@ -360,7 +360,7 @@ void main() {
       c.dispose();
     });
 
-    test('读它的时候当前照片又改了：沿用改过之后的', () async {
+    test('the current photo changes while the new one is read: it inherits the latest values', () async {
       final [a, fresh] = [photo('a.jpg'), photo('fresh.jpg')];
       await shots().addFiles([a]);
       edit(a, 0.5);
@@ -377,7 +377,7 @@ void main() {
     });
   });
 
-  group('「RAW 优先」：同名的 JPG 先到，RAW 后到', () {
+  group('"RAW first": the JPG arrives first, the RAW of the same name later', () {
     late String own, a, jpg, raw;
 
     /// After every change of the list, whether the current photo is in it. When it is not, the UI
@@ -400,7 +400,7 @@ void main() {
 
     List<String> listed() => [for (final s in c.read(shotsNotifierProvider)) p.basename(s.path)];
 
-    test('RAW 沿用 JPG 的调整，JPG 不留编辑文件', () async {
+    test('the RAW inherits the adjustments of the JPG, and the JPG leaves no edit file', () async {
       await shots().onNewShot(File(jpg));
       expect(inMemory(jpg), 0.5);
       await shots().onNewShot(File(raw));
@@ -413,7 +413,7 @@ void main() {
     });
 
     for (final dragging in [false, true]) {
-      test('读 RAW 的时候在 JPG 上改了${dragging ? '，还没松手' : ''}：沿用改过之后的', () async {
+      test('the JPG changes while the RAW is read${dragging ? ', still dragging' : ''}: the RAW inherits the latest values', () async {
         await shots().onNewShot(File(jpg));
         final probe = Completer<SourceInfo?>();
         SourceProbe.debugOverride = (path) => path == raw ? probe.future : Future.value(gridOf(path));
@@ -437,7 +437,7 @@ void main() {
       });
     }
 
-    test('RAW 没有沿用它的：JPG 上单独改的照样存上', () async {
+    test('the RAW does not inherit from it: own changes to the JPG are still saved', () async {
       await shots().onNewShot(File(jpg));
       syncMode(false);
       edit(jpg, 0.7);
@@ -448,7 +448,7 @@ void main() {
       c.dispose();
     });
 
-    test('JPG 是单独调过的：RAW 沿用这一组的，JPG 上改的照样存上', () async {
+    test('the JPG was adjusted on its own: the RAW inherits from the group, and changes to the JPG are still saved', () async {
       syncMode(false);
       await shots().onNewShot(File(jpg));
       edit(jpg, 0.7);
@@ -461,7 +461,7 @@ void main() {
       c.dispose();
     });
 
-    test('JPG 是单独调过的，读 RAW 的时候换到了第三张单独调过的：RAW 沿用这一组的，JPG 上改的照样存上', () async {
+    test('the JPG was adjusted on its own, and a third such photo is chosen while the RAW is read: the RAW inherits from the group, and changes to the JPG are still saved', () async {
       syncMode(false);
       await shots().onNewShot(File(jpg));
       edit(jpg, 0.7);
@@ -479,7 +479,7 @@ void main() {
       c.dispose();
     });
 
-    test('JPG 是单独调过的，刚从它重新开始跟：RAW 沿用它的，JPG 不留编辑文件', () async {
+    test('the JPG was adjusted on its own and the group has just restarted from it: the RAW inherits from it, and the JPG leaves no edit file', () async {
       syncMode(false);
       await shots().onNewShot(File(jpg));
       syncMode(true);
@@ -494,7 +494,7 @@ void main() {
     });
 
     for (final rawFirst in [true, false]) {
-      test('两张前后脚到，${rawFirst ? 'RAW' : 'JPG'} 先读完：只留 RAW', () async {
+      test('both arrive close together and the ${rawFirst ? 'RAW' : 'JPG'} is read first: only the RAW stays', () async {
         final probes = {for (final path in [jpg, raw]) path: Completer<SourceInfo?>()};
         SourceProbe.debugOverride = (path) => probes[path]?.future ?? Future.value(gridOf(path));
         final arriving = [shots().onNewShot(File(jpg)), shots().onNewShot(File(raw))];
@@ -513,7 +513,7 @@ void main() {
     }
   });
 
-  group('尺寸还不知道的照片', () {
+  group('photos of unknown size', () {
     late Completer<void> probing;
     setUp(() {
       probing = Completer<void>();
@@ -523,7 +523,7 @@ void main() {
       };
     });
 
-    test('连着改两次：最后都是第二次的，也都存上', () async {
+    test('two changes in a row: all end up with the second one, and are saved', () async {
       final paths = [photo('a.jpg'), photo('b.jpg'), photo('d.jpg'), photo('e.jpg')];
       await shots().addFiles(paths);
       edit(paths.first, 0.5);
@@ -537,7 +537,7 @@ void main() {
       c.dispose();
     });
 
-    test('排在后面等着探测时被批量同步的，轮到它时不再换', () async {
+    test('a photo batch synced while queued for its probe is not replaced when its turn comes', () async {
       final [a, slow, b] = [photo('a.jpg'), photo('slow.jpg'), photo('b.jpg')];
       SourceProbe.debugOverride = (path) async {
         if (path == slow) await probing.future;
@@ -554,7 +554,7 @@ void main() {
       c.dispose();
     });
 
-    test('切过去时换上、接着单独改过的，探测完不再换', () async {
+    test('a photo replaced when it was opened and then changed on its own is not replaced again after its probe', () async {
       final [a, b] = [photo('a.jpg'), photo('b.jpg')];
       await shots().addFiles([a, b]);
       edit(a, 0.5);
@@ -567,7 +567,7 @@ void main() {
       c.dispose();
     });
 
-    test('探测不出尺寸的：切过去、解码完就换上', () async {
+    test('size cannot be probed: replaced once the photo is opened and decoded', () async {
       final [a, b] = [photo('a.jpg'), photo('b.jpg')];
       await shots().addFiles([a, b]);
       SourceProbe.debugOverride = (_) async => null;
@@ -584,7 +584,7 @@ void main() {
       c.dispose();
     });
 
-    test('切过去的那一刻已经解码好了：马上看到换过来的', () async {
+    test('already decoded when it is opened: shows the inherited values at once', () async {
       final [a, b] = [photo('a.jpg'), photo('b.jpg')];
       await shots().addFiles([a, b]);
       edit(a, 0.5);
@@ -597,7 +597,7 @@ void main() {
     });
 
     for (final decodedFirst in [true, false]) {
-      test('马上切过去，${decodedFirst ? '先解码完' : '先探测完'}：看到的是换过来的，再改不会把前一张的改动盖掉', () async {
+      test('opened right away, ${decodedFirst ? 'decoded first' : 'probed first'}: shows the inherited values, and another change does not lose those of the previous photo', () async {
         final [a, b] = [photo('a.jpg'), photo('b.jpg')];
         await shots().addFiles([a, b]);
         c.read(_decoding.notifier).start(b);
@@ -622,7 +622,7 @@ void main() {
     }
   });
 
-  group('还没有编辑的照片，打开时换上这一组现在的调整', () {
+  group('a photo without edits gets the current adjustments of the group when it is opened', () {
     void contrast(double v) => docs().apply((d) => d.copyWith(develop: d.develop.copyWith(contrast: v)));
     (double?, double?) shown() {
       final develop = c.read(documentProvider).doc?.develop;
@@ -673,7 +673,7 @@ void main() {
       expect([for (final path in all) onDisk(path)], everyElement(0.5));
     }
 
-    test('导入一张再改：别的照片原来的调整还在', () async {
+    test('import a photo and change it: the adjustments of the others stay', () async {
       final (a, b) = await group();
       final x = photo('x.jpg');
       await import(x);
@@ -682,7 +682,7 @@ void main() {
       c.dispose();
     });
 
-    test('打开了什么都不改：也存上，之后跟着变；尺寸不同的，文档是它自己的网格', () async {
+    test('opened without any change: saved too, and follows from then on; a photo of another size gets a document with its own grid', () async {
       final (a, _) = await group();
       grids['x.jpg'] = const SourceInfo(300, 200);
       final x = photo('x.jpg');
@@ -698,7 +698,7 @@ void main() {
       c.dispose();
     });
 
-    test('没解码完就打开的，解码完换上', () async {
+    test('opened before it is decoded: replaced once it is decoded', () async {
       final (a, b) = await group();
       final x = photo('x.jpg');
       c.read(_decoding.notifier).start(x);
@@ -710,7 +710,7 @@ void main() {
       c.dispose();
     });
 
-    test('只打过星的也换上，星级还在；有自己的编辑的用自己的', () async {
+    test('a photo with only a rating gets them too and keeps its rating; one with its own edits uses those', () async {
       final (a, b) = await group();
       final [x, own] = [photo('x.jpg'), photo('own.jpg')];
       sidecarOf(x).writeAsStringSync(
@@ -731,10 +731,10 @@ void main() {
     });
 
     for (final (how, off, on) in [
-      ('打开同步模式', () => syncMode(false), () => syncMode(true)),
-      ('连上相机', () => session().disconnect(), () => session().connect()),
+      ('sync mode turned on', () => syncMode(false), () => syncMode(true)),
+      ('camera connected', () => session().disconnect(), () => session().connect()),
     ]) {
-      test('$how的那一刻，眼前这一张换上，不能撤销', () async {
+      test('$how: the photo on screen gets them at that moment, and it cannot be undone', () async {
         final (a, b) = await group();
         off();
         final x = photo('x.jpg');
@@ -748,7 +748,7 @@ void main() {
         c.dispose();
       });
 
-      test('$how时正在拖滑块：松手时丢掉这一下，换上', () async {
+      test('$how while a slider is dragged: the release drops the change and applies them', () async {
         final (a, b) = await group();
         off();
         final x = photo('x.jpg');
@@ -766,7 +766,7 @@ void main() {
         c.dispose();
       });
 
-      test('$how时按着滑块还没有拖：松手时换上', () async {
+      test('$how while a slider is held but not dragged: applied at the release', () async {
         final (a, b) = await group();
         off();
         final x = photo('x.jpg');
@@ -781,7 +781,7 @@ void main() {
       });
     }
 
-    test('编辑读不出的不换，在上面改也不带给别的；没改过就放弃它，马上换上', () async {
+    test('a photo with unreadable edits is not replaced, and changes to it do not reach the others; discarding the file without changes applies them at once', () async {
       final (a, b) = await group();
       final x = photo('x.jpg');
       sidecarOf(x).writeAsStringSync('{"version": 1, "params": {"expo');
@@ -799,7 +799,7 @@ void main() {
       c.dispose();
     });
 
-    test('有编辑的，磁盘上的编辑文件没了：重新读取换上，能撤销回原来的', () async {
+    test('a photo with edits whose edit file is gone from the disk: reading again applies them, and an undo brings the old ones back', () async {
       final (a, b) = await group();
       final x = photo('x.jpg');
       putSidecar(x, 0.9);
@@ -818,7 +818,7 @@ void main() {
       c.dispose();
     });
 
-    test('没有编辑的：重新读取换上，不能撤销', () async {
+    test('a photo without edits: reading again applies them, without an undo', () async {
       final (a, b) = await group();
       final x = photo('x.jpg');
       sidecarOf(x).writeAsStringSync('{"version": 1, "params": {"expo');
@@ -830,7 +830,7 @@ void main() {
       c.dispose();
     });
 
-    test('这一组撤销到没有编辑，新照片沿用了单独调过的那一张：回来打开的跟着它，改了不会把它的换掉', () async {
+    test('the group was undone to no edits and a new photo inherited from one adjusted on its own: a photo opened afterwards follows the new one, and a change does not replace the latter', () async {
       final (a, b) = await group();
       docs().undo();
       final y = photo('y.jpg');
@@ -848,7 +848,7 @@ void main() {
       c.dispose();
     });
 
-    test('这一组每一张都单独改过了：没有可以换上的', () async {
+    test('every photo of the group was changed on its own: there is nothing to apply', () async {
       final (a, b) = await group();
       syncMode(false);
       edit(a, 0.6);
@@ -862,7 +862,7 @@ void main() {
       c.dispose();
     });
 
-    test('只有刚拍的那张跟着变：换上的是它沿用的那一份', () async {
+    test('only the photo just taken follows: what is applied is what it inherited', () async {
       final [y, n, x] = [photo('y.jpg'), photo('n.jpg'), photo('x.jpg')];
       putSidecar(y, 0.5);
       await shots().addFiles([y]);
@@ -877,7 +877,7 @@ void main() {
     });
   });
 
-  group('改自己单独调过的一张', () {
+  group('changing a photo that was adjusted on its own', () {
     /// Memory and disk both equal [want] (path → exposure, where null means no edits and no edit
     /// file).
     Future<void> expectAll(Map<String, double?> want) async {
@@ -910,7 +910,7 @@ void main() {
 
     void reset() => docs().apply((d) => EditDocument.original(d.source));
 
-    test('撤销到没有编辑、重做：都只改它自己，再打开也不换上这一组的', () async {
+    test('undo back to no edits and redo change only this photo, and opening it again does not apply those of the group', () async {
       final (x, a, b) = await tuned();
       select(x);
       docs().undo();
@@ -924,7 +924,7 @@ void main() {
       c.dispose();
     });
 
-    test('撤销到没有编辑之后再动一下：这一下留着', () async {
+    test('another change after undoing back to no edits: it stays', () async {
       final (x, a, b) = await tuned();
       select(x);
       docs().undo();
@@ -934,7 +934,7 @@ void main() {
       c.dispose();
     });
 
-    test('重置：别的不变，之后来的新照片还是沿用这一组的', () async {
+    test('reset: the others are unchanged, and later photos still inherit from the group', () async {
       final (x, a, b) = await tuned();
       select(x);
       reset();
@@ -945,7 +945,7 @@ void main() {
       c.dispose();
     });
 
-    test('改了：从它重新开始，没有编辑的和之后来的新照片跟它，原来跟着变的不动', () async {
+    test('changed: the group restarts from it, and photos without edits and later ones follow it, while earlier followers stay', () async {
       final (x, a, b) = await tuned();
       final u = photo('u.jpg');
       await importUnopened(u);
@@ -959,7 +959,7 @@ void main() {
       c.dispose();
     });
 
-    test('从它开始的，撤销也带给跟着变的；换了一张带之后，撤销只改它自己', () async {
+    test('an undo after the restart reaches the followers too; once another photo leads, an undo changes only this photo', () async {
       final [y, a, b] = [photo('y.jpg'), photo('a.jpg'), photo('b.jpg')];
       syncMode(false);
       await shots().addFiles([y, a, b]);
@@ -979,7 +979,7 @@ void main() {
       c.dispose();
     });
 
-    test('停在它上面来了新照片，还没有这一组：新照片沿用它的，再改它也跟着变', () async {
+    test('a new photo arrives while it is current and there is no group yet: the new one inherits from it and follows later changes', () async {
       final [y, n] = [photo('y.jpg'), photo('n.jpg')];
       syncMode(false);
       await shots().addFiles([y]);
@@ -992,7 +992,7 @@ void main() {
       c.dispose();
     });
 
-    test('不进历史的改写（污点修复写回源点）：只改它自己，别的还跟着原来那张', () async {
+    test('a rewrite that is not in the history (the source of a spot heal) changes only this photo, and the others still follow the previous one', () async {
       final (x, a, b) = await tuned();
       select(x);
       final ok = docs().rewriteHistory(
@@ -1005,7 +1005,7 @@ void main() {
       c.dispose();
     });
 
-    test('改了它，别的都还在探测尺寸：这时导入并打开的也换上', () async {
+    test('it changes while the sizes of all others are being probed: a photo imported and opened meanwhile gets the values too', () async {
       final [x, a, b, u] = [photo('x.jpg'), photo('a.jpg'), photo('b.jpg'), photo('u.jpg')];
       putSidecar(x, 0.9);
       await shots().addFiles([x, a, b]);
@@ -1022,7 +1022,7 @@ void main() {
     });
   });
 
-  testWidgets('跟着变的三秒之后才写；这期间单独改了它，写的是单独改的', (tester) async {
+  testWidgets('followers are written only after three seconds; when one is changed on its own meanwhile, its own values are written', (tester) async {
     Future<void> step() async {
       await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 10)));
       await tester.pump();
@@ -1031,7 +1031,7 @@ void main() {
     Future<void> until(bool Function() done) async {
       final sw = Stopwatch()..start();
       while (!done()) {
-        if (sw.elapsed.inSeconds >= 10) fail('等不到');
+        if (sw.elapsed.inSeconds >= 10) fail('timed out');
         await step();
       }
     }

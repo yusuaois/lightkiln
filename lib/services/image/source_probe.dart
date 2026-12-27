@@ -62,7 +62,7 @@ abstract final class SourceProbe {
         demosaic: Demosaic.ahd,
       );
     } catch (e) {
-      debugPrint('[SourceProbe] $path：$e');
+      debugPrint('[SourceProbe] $path: $e');
       return null;
     }
   }

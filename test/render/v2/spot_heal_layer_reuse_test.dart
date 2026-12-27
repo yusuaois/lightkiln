@@ -143,49 +143,49 @@ void main() {
   const offset = Vec2(-150, 40);
 
   for (final denoise in [false, true]) {
-    final tag = denoise ? '（带降噪）' : '';
+    final tag = denoise ? ' (with denoise)' : '';
     // The case with denoise is slow and can exceed the default of 30 s when the whole host suite
     // runs in parallel, so allow 2 minutes.
-    test('① 后面没有笔压上来：合成，≡ 冷渲染；其余笔画没有重算$tag', () async {
+    test('no later stroke overlaps it: composed, matches the cold render; the other strokes are not computed again$tag', () async {
       final before = _doc([RetouchLayer(id: const NodeId('r'), strokes: [..._others(), _spot()])], denoise: denoise);
       final after = _doc([RetouchLayer(id: const NodeId('r'), strokes: [..._others(), _spot(offset: offset)])], denoise: denoise);
-      for (final (what, req) in [('规范层', snapshotReq), ('整图', viewportReq)]) {
+      for (final (what, req) in [('canonical layer', snapshotReq), ('whole image', viewportReq)]) {
         final ex = fresh();
         final patches0 = ex.debugPatchesComputed;
         final (got, reused, segments) = await beforeThenAfter(ex, before, after, req);
-        expect(reused, isTrue, reason: '$what：应当走合成');
-        expect(DocRenderExecutor.debugSpotLayerReuses.last['direct'], isTrue, reason: '$what：直接在那一层上画这一笔');
-        expect(segments, 0, reason: '$what：修饰段不该整层重画');
+        expect(reused, isTrue, reason: '$what: should be composed');
+        expect(DocRenderExecutor.debugSpotLayerReuses.last['direct'], isTrue, reason: '$what: the stroke is drawn directly on that layer');
+        expect(segments, 0, reason: '$what: no retouch segment should be drawn for the whole layer');
         // Only the patch of this stroke is computed, and none of the others.
-        expect(ex.debugPatchesComputed - patches0, 1, reason: '$what：只算这一笔的补丁');
-        expect(_diff(got, await cold(req(after))), 0, reason: '$what：合成的 ≠ 冷渲染');
+        expect(ex.debugPatchesComputed - patches0, 1, reason: '$what: only the patch of this stroke');
+        expect(_diff(got, await cold(req(after))), 0, reason: '$what: composed ≠ cold render');
       }
     }, timeout: denoise ? const Timeout(Duration(minutes: 2)) : null);
   }
 
-  test('② 后面有一笔压在它上面、或者从它那里取样：不合成，照常现算，≡ 冷渲染', () async {
+  test('a later stroke overlaps it or samples from it: not composed, computed as usual, matches the cold render', () async {
     final cases = <(String, RetouchStroke)>[
-      ('压在上面', _clone('late', const [Vec2(1120, 770), Vec2(1180, 800)], 20, const Vec2(-400, -300))),
-      ('从这里取样', _clone('late', const [Vec2(500, 500), Vec2(540, 520)], 18, const Vec2(620, 265))),
-      ('修复的膜那一圈碰到它', _heal('late', const [Vec2(1100, 840), Vec2(1150, 850)], 14, const Vec2(-300, 0))),
+      ('overlaps it', _clone('late', const [Vec2(1120, 770), Vec2(1180, 800)], 20, const Vec2(-400, -300))),
+      ('samples from it', _clone('late', const [Vec2(500, 500), Vec2(540, 520)], 18, const Vec2(620, 265))),
+      ('membrane ring of a heal touches it', _heal('late', const [Vec2(1100, 840), Vec2(1150, 850)], 14, const Vec2(-300, 0))),
     ];
     for (final (name, late) in cases) {
       final before = _doc([RetouchLayer(id: const NodeId('r'), strokes: [..._others(), _spot(), late])]);
       final after = _doc([RetouchLayer(id: const NodeId('r'), strokes: [..._others(), _spot(offset: offset), late])]);
       final ex = fresh();
       final (got, reused, _) = await beforeThenAfter(ex, before, after, snapshotReq);
-      expect(reused, isFalse, reason: '$name：不该合成');
-      expect(_diff(got, await cold(snapshotReq(after))), 0, reason: '$name：≠ 冷渲染');
+      expect(reused, isFalse, reason: '$name: should not be composed');
+      expect(_diff(got, await cold(snapshotReq(after))), 0, reason: '$name: ≠ cold render');
     }
   });
 
-  test('③ 层不透明度 < 1；之前的那一层不在缓存里：不合成，≡ 冷渲染', () async {
+  test('layer opacity < 1, or the earlier layer is not cached: not composed, matches the cold render', () async {
     final before = _doc([RetouchLayer(id: const NodeId('r'), opacity: 0.7, strokes: [..._others(), _spot()])]);
     final after = _doc([RetouchLayer(id: const NodeId('r'), opacity: 0.7, strokes: [..._others(), _spot(offset: offset)])]);
     var ex = fresh();
     var (got, reused, _) = await beforeThenAfter(ex, before, after, snapshotReq);
-    expect(reused, isFalse, reason: '层不透明度 0.7');
-    expect(_diff(got, await cold(snapshotReq(after))), 0, reason: '层不透明度 0.7：≠ 冷渲染');
+    expect(reused, isFalse, reason: 'layer opacity 0.7');
+    expect(_diff(got, await cold(snapshotReq(after))), 0, reason: 'layer opacity 0.7: ≠ cold render');
 
     final b2 = _doc([RetouchLayer(id: const NodeId('r'), strokes: [..._others(), _spot()])]);
     final a2 = _doc([RetouchLayer(id: const NodeId('r'), strokes: [..._others(), _spot(offset: offset)])]);
@@ -193,29 +193,29 @@ void main() {
     final r = await ex.render(snapshotReq(a2));
     got = await _bytes(r.image);
     r.dispose();
-    expect(ex.debugSpotLayerReused, 0, reason: '缓存是空的');
+    expect(ex.debugSpotLayerReused, 0, reason: 'the cache is empty');
     expect(_diff(got, await cold(snapshotReq(a2))), 0);
     // On the same cache the earlier layer is missing and the new one is there: a hit, nothing to
     // compose.
     (got, reused, _) = await beforeThenAfter(ex, b2, a2, snapshotReq);
-    expect(reused, isFalse, reason: '新的一层已经在缓存里：直接命中');
+    expect(reused, isFalse, reason: 'the new layer is already cached: a hit');
   });
 
-  test('④ 两个修饰层：后一层的笔离它远时合成，压在它上面时不合成；都 ≡ 冷渲染', () async {
+  test('two retouch layers: composed when the strokes of the later layer are far away, not when they overlap it; both match the cold render', () async {
     final far = RetouchLayer(id: const NodeId('r2'), strokes: [_clone('far', const [Vec2(200, 200), Vec2(240, 230)], 16, const Vec2(100, 400))]);
     final over = RetouchLayer(id: const NodeId('r2'), strokes: [_heal('over', const [Vec2(1110, 770), Vec2(1150, 780)], 16, const Vec2(-500, -200))]);
-    for (final (name, second, expectReuse) in [('后一层离得远', far, true), ('后一层压在上面', over, false)]) {
+    for (final (name, second, expectReuse) in [('later layer far away', far, true), ('later layer overlaps', over, false)]) {
       // The spot heal is the last stroke of the first layer; the second layer comes after it.
       final before = _doc([RetouchLayer(id: const NodeId('r'), strokes: [..._others(), _spot()]), second]);
       final after = _doc([RetouchLayer(id: const NodeId('r'), strokes: [..._others(), _spot(offset: offset)]), second]);
       final ex = fresh();
       final (got, reused, _) = await beforeThenAfter(ex, before, after, snapshotReq);
       expect(reused, expectReuse, reason: name);
-      expect(_diff(got, await cold(snapshotReq(after))), 0, reason: '$name：≠ 冷渲染');
+      expect(_diff(got, await cold(snapshotReq(after))), 0, reason: '$name: ≠ cold render');
     }
   });
 
-  test('⑥ 后面有一笔落在它读的那一块里（不压在它上面、不从它取样）：合成，补丁按区域现算，≡ 冷渲染', () async {
+  test('a later stroke lies in the area it reads, without overlapping it or sampling from it: composed, with the patch computed by region, matches the cold render', () async {
     // The spot heal reads the bounds of target and source (offset (-150, 40)). The later stroke
     // lies in the middle of the source side, the target (1100, 760)–(1160, 790) moved by (-150,
     // 40), where heal really samples. Its rectangle does not intersect the one that the spot heal
@@ -225,13 +225,13 @@ void main() {
     final after = _doc([RetouchLayer(id: const NodeId('r'), strokes: [..._others(), _spot(offset: offset), late])]);
     final ex = fresh();
     final (got, reused, segments) = await beforeThenAfter(ex, before, after, snapshotReq);
-    expect(reused, isTrue, reason: '后面那一笔不依赖这一笔：应当合成');
-    expect(DocRenderExecutor.debugSpotLayerReuses.last['direct'], isFalse, reason: '那一层在它读的那一块上有后面那一笔：按区域现算');
+    expect(reused, isTrue, reason: 'the later stroke does not depend on this one: should be composed');
+    expect(DocRenderExecutor.debugSpotLayerReuses.last['direct'], isFalse, reason: 'the layer has the later stroke in the area it reads: computed by region');
     expect(segments, 0);
-    expect(_diff(got, await cold(snapshotReq(after))), 0, reason: '≠ 冷渲染');
+    expect(_diff(got, await cold(snapshotReq(after))), 0, reason: '≠ cold render');
   });
 
-  test('⑦ 粗的 frame 上，同一段里更早的一笔在 C 里不碰它读的那一块、在像素上碰到：合成，补丁按区域现算，规范层和整图都 ≡ 冷渲染',
+  test('on a coarse frame, an earlier stroke of the same segment stays out of the area it reads in C but touches it in pixels: composed, with the patch computed by region; canonical layer and whole image match the cold render',
       () async {
     // Drawing directly uses the cached layer, which has W, as the segment input of U. When W and U
     // share a segment, the segment input of U must not have W. Segments are decided by footprints
@@ -256,10 +256,10 @@ void main() {
 
     // Precondition: W and U share a segment (disjoint in C), while at level 3 the rectangle of W
     // touches the area read by U.
-    expect(retouchStartsNewSegment([retouchTargetBounds(w)], resolved), isFalse, reason: 'C 里 W 的目标碰到了 U 的读取足迹');
+    expect(retouchStartsNewSegment([retouchTargetBounds(w)], resolved), isFalse, reason: 'in C the target of W touches the footprint read by U');
     final uRect = retouchCoverageRect(resolved.stroke, coarse, halo: rt.coverageHalo(resolved.stroke))!;
     final uRead = rt.readPixels(resolved, uRect, coarse)!;
-    expect(retouchCoverageRect(w.stroke, coarse)!.overlaps(uRead), isTrue, reason: '第 3 层上 W 的矩形应当碰到 U 读的那一块');
+    expect(retouchCoverageRect(w.stroke, coarse)!.overlaps(uRead), isTrue, reason: 'at level 3 the rectangle of W should touch the area read by U');
 
     final before = _doc([RetouchLayer(id: const NodeId('r'), strokes: [..._others(), w, spot()])]);
     final after = _doc([RetouchLayer(id: const NodeId('r'), strokes: [..._others(), w, resolved])]);
@@ -275,36 +275,36 @@ void main() {
       source: CanonicalSource(image, d.source),
       outputLod: lod,
     );
-    for (final (what, req) in [('规范层', layerReq), ('整图', wholeReq)]) {
+    for (final (what, req) in [('canonical layer', layerReq), ('whole image', wholeReq)]) {
       final ex = fresh();
       final (got, reused, segments) = await beforeThenAfter(ex, before, after, req);
       // Compare pixels first: drawing directly under a looser condition would fail here, with W in
       // the segment input of U.
-      expect(_diff(got, await cold(req(after))), 0, reason: '$what：合成的 ≠ 冷渲染');
-      expect(reused, isTrue, reason: '$what：后面没有笔依赖它，应当合成');
-      expect(DocRenderExecutor.debugSpotLayerReuses.last['direct'], isFalse, reason: '$what：同段的 W 碰到它读的那一块：按区域现算');
-      expect(segments, 0, reason: '$what：修饰段不该整层重画');
+      expect(_diff(got, await cold(req(after))), 0, reason: '$what: composed ≠ cold render');
+      expect(reused, isTrue, reason: '$what: no later stroke depends on it, should be composed');
+      expect(DocRenderExecutor.debugSpotLayerReuses.last['direct'], isFalse, reason: '$what: W of the same segment touches the area it reads: computed by region');
+      expect(segments, 0, reason: '$what: no retouch segment should be drawn for the whole layer');
     }
   });
 
-  test('⑤ 之后撤销（回到没有源点 / 没有这一笔）、重做：各次都 ≡ 冷渲染', () async {
+  test('undo afterwards (back to no source / no stroke) and redo: each matches the cold render', () async {
     final pending = _doc([RetouchLayer(id: const NodeId('r'), strokes: [..._others(), _spot()])]);
     final resolved = _doc([RetouchLayer(id: const NodeId('r'), strokes: [..._others(), _spot(offset: offset)])]);
     final without = _doc([RetouchLayer(id: const NodeId('r'), strokes: _others())]);
     final ex = fresh();
     final (_, reused, _) = await beforeThenAfter(ex, pending, resolved, snapshotReq);
     expect(reused, isTrue);
-    for (final (name, d) in [('撤销到没有源点', pending), ('重做', resolved), ('撤销到没有这一笔', without), ('再重做', resolved)]) {
+    for (final (name, d) in [('undo to no source', pending), ('重做', resolved), ('undo to no stroke', without), ('redo again', resolved)]) {
       final seg0 = ex.debugNodeRuns[DocNodeKind.retouchSegment] ?? 0;
       final r = await ex.render(snapshotReq(d));
       final got = await _bytes(r.image);
       r.dispose();
-      expect((ex.debugNodeRuns[DocNodeKind.retouchSegment] ?? 0) - seg0, 0, reason: '$name：两层都在缓存里');
-      expect(_diff(got, await cold(snapshotReq(d))), 0, reason: '$name：≠ 冷渲染');
+      expect((ex.debugNodeRuns[DocNodeKind.retouchSegment] ?? 0) - seg0, 0, reason: '$name: both layers are cached');
+      expect(_diff(got, await cold(snapshotReq(d))), 0, reason: '$name: ≠ cold render');
     }
   });
 
-  test('⑧ 合成途中取消（直接画、补丁按区域现算）：活着的图只有缓存里的；在同一个缓存上接着渲染 ≡ 冷渲染', () async {
+  test('cancel while composing (drawn directly, patch computed by region): only cached images are alive; rendering again on the same cache matches the cold render', () async {
     final late = _clone('late', const [Vec2(965, 812), Vec2(990, 818)], 9, const Vec2(-500, 300));
     // Cancel at check number [cancelAt] (0: never).
     var cancelAt = 0, checks = 0;
@@ -332,7 +332,7 @@ void main() {
       }
     }
 
-    for (final (name, direct, tail) in [('直接画', true, <RetouchItem>[]), ('按区域现算', false, <RetouchItem>[late])]) {
+    for (final (name, direct, tail) in [('drawn directly', true, <RetouchItem>[]), ('by region', false, <RetouchItem>[late])]) {
       final before = _doc([RetouchLayer(id: const NodeId('r'), strokes: [..._others(), _spot(), ...tail])]);
       final after = _doc([RetouchLayer(id: const NodeId('r'), strokes: [..._others(), _spot(offset: offset), ...tail])]);
       final want = await cold(snapshotReq(after));
@@ -343,10 +343,10 @@ void main() {
       final reused0 = ex0.debugSpotLayerReused;
       await run(ex0, after);
       final total = checks;
-      expect(ex0.debugSpotLayerReused, reused0 + 1, reason: '$name：应当合成');
+      expect(ex0.debugSpotLayerReused, reused0 + 1, reason: '$name: should be composed');
       expect(DocRenderExecutor.debugSpotLayerReuses.last['direct'], direct, reason: name);
       for (var k = 1; k <= total; k++) {
-        final what = '$name，第 $k / $total 次问的时候取消';
+        final what = '$name, cancelled at check $k / $total';
         final live = LiveImages();
         final cache = TileCache(budgetBytes: 512 << 20);
         try {
@@ -356,11 +356,11 @@ void main() {
           cancelAt = k;
           final hits0 = cache.hitsOf(CacheKind.retouched);
           await expectLater(run(ex, after), throwsA(isA<DocRenderCancelled>()), reason: what);
-          expect(cache.hitsOf(CacheKind.retouched), hits0 + 1, reason: '$what：取消在合成里（「其余单元」那一层已经取出来）');
+          expect(cache.hitsOf(CacheKind.retouched), hits0 + 1, reason: '$what: cancelled while composing (the layer of the other units is already taken)');
           await settled(live, cache);
-          expect(live.count, cache.length, reason: '$what：活着的图只有缓存里的');
+          expect(live.count, cache.length, reason: '$what: only cached images are alive');
           cancelAt = 0;
-          expect(_diff(await run(ex, after), want), 0, reason: '$what：接着渲染 ≠ 冷渲染');
+          expect(_diff(await run(ex, after), want), 0, reason: '$what: rendering again ≠ cold render');
           await settled(live, cache);
           expect(live.count, cache.length, reason: what);
           cache.clear();

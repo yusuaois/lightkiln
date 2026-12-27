@@ -92,7 +92,7 @@ Future<(int, int)> timed(Future<ui.Image> Function() run) async {
     // toImage returns.
     final bd = await img.toByteData(format: ui.ImageByteFormat.rawRgba);
     sw.stop();
-    if (bd == null) throw StateError('读回失败');
+    if (bd == null) throw StateError('readback failed');
     img.dispose();
     ms.add(sw.elapsedMilliseconds);
   }
@@ -103,7 +103,7 @@ Future<(int, int)> timed(Future<ui.Image> Function() run) async {
 Future<void> probe() async {
   installGpuFrameHook();
   final shaders = await ShaderRegistry.load(ShaderId.all);
-  if (shaders.failures.isNotEmpty) throw StateError('shader 加载失败：${shaders.failures}');
+  if (shaders.failures.isNotEmpty) throw StateError('failed to load shaders: ${shaders.failures}');
   final raw = await RawBridge.decodePreview(_source);
   final full = await rawToUiImage(raw, maxEdge: -1);
   final sw = full.width, sh = full.height;

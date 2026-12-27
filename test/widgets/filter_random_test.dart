@@ -29,7 +29,7 @@ class _Photo {
 
 void main() {
   for (var seed = _base; seed < _base + _seeds; seed++) {
-    testWidgets('随机地走：种子 $seed', (tester) async => _Walk(tester, seed).run());
+    testWidgets('random walk: seed $seed', (tester) async => _Walk(tester, seed).run());
   }
 }
 
@@ -114,7 +114,7 @@ class _Walk {
     final next = chance(50);
     await tester.sendKeyEvent(next ? LogicalKeyboardKey.arrowDown : LogicalKeyboardKey.arrowUp);
     step(next ? 1 : -1);
-    return next ? '下一张' : '上一张';
+    return next ? 'next photo' : 'previous photo';
   }
 
   /// Changes a rating or a flag. When the current photo is not visible, it changes others more
@@ -133,7 +133,7 @@ class _Walk {
     }
     if (was) leaveHidden();
     selected = selected.intersection(visible.toSet());
-    return '${name(x.path)} 改成 ${x.rating} 星、${x.flag.name}';
+    return '${name(x.path)} changed to ${x.rating} stars, ${x.flag.name}';
   }
 
   Future<String> _changeFilter() async {
@@ -157,34 +157,34 @@ class _Walk {
         n.reset();
     }
     leaveHidden();
-    return '筛选 ${filter.minRating} 星、${filter.flag.name}';
+    return 'filter ${filter.minRating} stars, ${filter.flag.name}';
   }
 
   Future<String> _click() async {
     active = pick(visible);
     h.c.read(selectShotProvider)(shots.shotByPath(active!)!);
-    return '点 ${name(active)}';
+    return 'tap ${name(active)}';
   }
 
   Future<String> _toggleMulti() async {
     multi = !multi;
     selected = {};
     h.c.read(exportSelectionNotifierProvider.notifier).toggleMode();
-    return '多选 $multi';
+    return 'multi-select $multi';
   }
 
   Future<String> _toggleOne() async {
     final path = pick(visible);
     selected = selected.contains(path) ? ({...selected}..remove(path)) : {...selected, path};
     h.c.read(exportSelectionNotifierProvider.notifier).toggleShot(path);
-    return '选上 / 去掉 ${name(path)}';
+    return 'select / deselect ${name(path)}';
   }
 
   Future<String> _toggleAll() async {
     final all = visible.isNotEmpty && selected.length == visible.length;
     await tester.tap(find.byIcon(all ? Icons.deselect : Icons.select_all));
     selected = all ? {} : visible.toSet();
-    return all ? '全不选' : '全选';
+    return all ? 'deselect all' : 'select all';
   }
 
   /// The edit file on disk was replaced and is read again. Not for the current photo.
@@ -194,13 +194,13 @@ class _Walk {
     x.flag = pick(ShotFlag.values);
     shots.applySidecar(x.path, null, x.rating, x.flag);
     selected = selected.intersection(visible.toSet());
-    return '${name(x.path)} 重新读取：${x.rating} 星、${x.flag.name}';
+    return '${name(x.path)} read again: ${x.rating} stars, ${x.flag.name}';
   }
 
   Future<String> _edit() async {
     final exposure = random.nextDouble();
     h.c.read(documentProvider.notifier).apply((d) => d.copyWith(develop: d.develop.copyWith(exposure: exposure)));
-    return '改一下';
+    return 'edit';
   }
 
   Future<String> _newShot() async {
@@ -208,7 +208,7 @@ class _Walk {
     await tester.runAsync(() => shots.onNewShot(File(path)));
     photos.add(_Photo(path));
     if (shows(photos.last)) active = path;
-    return '新照片 ${name(path)}';
+    return 'new photo ${name(path)}';
   }
 
   Future<String> _import() async {
@@ -222,7 +222,7 @@ class _Walk {
     final from = fresh.isEmpty ? given : fresh, shown = from.where(visible.contains).firstOrNull;
     if (shown == null) filter = const ShotFilter();
     active = shown ?? from.first;
-    return '导入 ${given.map(name)}';
+    return 'import ${given.map(name)}';
   }
 
   Future<void> run() async {
@@ -238,7 +238,7 @@ class _Walk {
       shots.updateRating(x.path, x.rating = random.nextInt(4));
       shots.updateFlag(x.path, x.flag = pick(ShotFlag.values));
     }
-    check('开始');
+    check('start');
     for (var i = 0; i < _steps; i++) {
       final what = await act();
       await tester.pump();
@@ -249,22 +249,22 @@ class _Walk {
   }
 
   void check(String what) {
-    log.add('$what；当前 ${name(active)}，看得见 ${visible.map(name)}');
+    log.add('$what; current ${name(active)}, visible ${visible.map(name)}');
     void same(Object? got, Object? want, String of) {
-      if ('$got' != '$want') fail('$of 是 $got，应当是 $want\n  ${log.join('\n  ')}');
+      if ('$got' != '$want') fail('$of is $got, should be $want\n  ${log.join('\n  ')}');
     }
 
-    same(tester.takeException(), null, '抛错');
-    same([for (final s in h.c.read(shotsNotifierProvider)) name(s.path)], [for (final x in photos) name(x.path)], '列表');
+    same(tester.takeException(), null, 'exception');
+    same([for (final s in h.c.read(shotsNotifierProvider)) name(s.path)], [for (final x in photos) name(x.path)], 'list');
     final f = h.c.read(shotFilterProvider);
-    same((f.minRating, f.flag), (filter.minRating, filter.flag), '筛选');
-    same(name(h.c.read(activeShotPathProvider)), name(active), '当前');
-    same(name(h.c.read(activeFilePathProvider)), name(active), '画面');
+    same((f.minRating, f.flag), (filter.minRating, filter.flag), 'filter');
+    same(name(h.c.read(activeShotPathProvider)), name(active), 'current');
+    same(name(h.c.read(activeFilePathProvider)), name(active), 'picture');
     final s = h.c.read(exportSelectionNotifierProvider);
-    same((s.multiSelectMode, s.selectedPaths.map(name).toList()..sort()), (multi, selected.map(name).toList()..sort()), '选中的');
+    same((s.multiSelectMode, s.selectedPaths.map(name).toList()..sort()), (multi, selected.map(name).toList()..sort()), 'selected photos');
     if (multi) {
       final all = visible.isNotEmpty && selected.length == visible.length;
-      same(find.byIcon(Icons.deselect).evaluate().length, all ? 1 : 0, '「全不选」');
+      same(find.byIcon(Icons.deselect).evaluate().length, all ? 1 : 0, 'deselect-all button');
     }
   }
 }

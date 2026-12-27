@@ -44,8 +44,8 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   group('mergeDocument', () {
-    for (final (name, grid) in [('网格相同', _grid), ('网格不同', const SourceInfo(1600, 1200))]) {
-      test('另一张照片（$name）：恢复历史画面不带，别的局部调整照带、次序不变；快照不写过去', () {
+    for (final (name, grid) in [('same grid', _grid), ('different grid', const SourceInfo(1600, 1200))]) {
+      test('another photo ($name): history restore is left out, other local adjustments are included in the same order, and no snapshot is written', () {
         final target = EditDocument(source: grid, locals: [_params('l_old')]);
         final out = mergeDocument(target, _source(_grid), {SyncItem.locals});
         expect(_ids(out), ['l_1', 'l_3']);
@@ -54,14 +54,14 @@ void main() {
       });
     }
 
-    test('目标里它的快照能用才带：同一张照片的能用的留着，读不懂的不带', () {
+    test('included only when its snapshot works in the target: on the same photo working ones stay and unreadable ones are left out', () {
       final src = _source(_grid);
       final out = mergeDocument(src, src, {SyncItem.locals});
       expect(_ids(out), ['l_1', 'l_2', 'l_3']);
       expect(out.snapshots, src.snapshots);
     });
 
-    test('没选局部调整：目标的局部调整原样，它自己的恢复历史画面不动', () {
+    test('local adjustments not selected: those of the target are unchanged, including its own history restore', () {
       final target = EditDocument(source: _grid, locals: [_restore('l_t', _a)], snapshots: {_a: _snap()});
       final out = mergeDocument(target, _source(_grid), {SyncItem.tone});
       expect(_ids(out), ['l_t']);
@@ -70,7 +70,7 @@ void main() {
     });
   });
 
-  test('同步到选中的照片：当前这张也在目标里时它的项还在，另一张没有', () async {
+  test('syncing to selected photos: the current photo keeps its item when it is among the targets, another one does not get it', () async {
     SharedPreferences.setMockInitialValues({'sidecar_enabled': false});
     SourceProbe.debugClear();
     SourceProbe.debugOverride = (_) async => _grid;

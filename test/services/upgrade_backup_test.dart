@@ -42,7 +42,7 @@ void main() {
     return root.existsSync() ? (root.listSync().cast<Directory>()..sort((a, b) => a.path.compareTo(b.path))) : [];
   }
 
-  test('换了版本才备份，抄的是原来的', () async {
+  test('backs up only when the version changed, and copies the original', () async {
     SharedPreferences.setMockInitialValues({'export_folder': '/照片', 'sr_pace': 1.5});
     File(p.join(dir.path, 'documents', 'presets', '我的.xmp'))
       ..createSync(recursive: true)
@@ -62,7 +62,7 @@ void main() {
     expect([for (final d in backups()) p.basename(d.path)], contains(endsWith('_3.0.0')));
   });
 
-  test('没有「文档」文件夹：设置照样备份，只备份一次', () async {
+  test('without a documents folder the settings are still backed up, and only once', () async {
     SharedPreferences.setMockInitialValues({'a': 1});
     documents = null;
     await start('3.0.0');
@@ -70,14 +70,14 @@ void main() {
     expect(File(p.join(backups().single.path, 'shared_preferences.json')).existsSync(), isTrue);
   });
 
-  test('设置是空的，有预设：照样备份', () async {
+  test('empty settings but presets: backed up as well', () async {
     SharedPreferences.setMockInitialValues({});
     File(p.join(dir.path, 'documents', 'presets', '我的.xmp')).createSync(recursive: true);
     await start('3.0.0');
     expect(File(p.join(backups().single.path, 'presets', '我的.xmp')).existsSync(), isTrue);
   });
 
-  test('没有做成：下次再来', () async {
+  test('not completed: tries again next time', () async {
     SharedPreferences.setMockInitialValues({'a': 1});
     // A file of the same name is in the way of the folder.
     File(p.join(dir.path, 'support', 'backups')).createSync(recursive: true);
@@ -87,13 +87,13 @@ void main() {
     expect(backups(), hasLength(1));
   });
 
-  test('刚装上的不备份', () async {
+  test('a fresh installation is not backed up', () async {
     SharedPreferences.setMockInitialValues({});
     await start('3.0.0');
     expect(backups(), isEmpty);
   });
 
-  test('留最近三份', () async {
+  test('keeps the latest three', () async {
     SharedPreferences.setMockInitialValues({'a': 1});
     for (final old in ['20260101-000000_1.0.0', '20260102-000000_1.0.1', '20260103-000000_1.0.2']) {
       Directory(p.join(dir.path, 'support', 'backups', old)).createSync(recursive: true);

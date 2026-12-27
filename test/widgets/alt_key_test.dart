@@ -53,51 +53,51 @@ void main() {
     expect(strokes(h), n + 1, reason: reason);
   }
 
-  testWidgets('按着 Alt 切走窗口再回来，松开没有收到：点一下是画，不是取样；再按 Alt 照常取样', (tester) async {
+  testWidgets('switching the window away and back with Alt held, without getting the release: a click paints instead of sampling; pressing Alt again samples as usual', (tester) async {
     final h = await clone(tester);
     await tester.sendKeyDownEvent(_alt);
-    await expectSamples(h, reason: '按着');
+    await expectSamples(h, reason: 'held');
     state(h, AppLifecycleState.inactive);
     await tester.pump();
     state(h, AppLifecycleState.resumed);
     await tester.pump();
-    await expectPaints(h, reason: '回来之后没有再按');
+    await expectPaints(h, reason: 'not pressed again after coming back');
     await tester.sendKeyDownEvent(LogicalKeyboardKey.keyK);
     await tester.sendKeyUpEvent(LogicalKeyboardKey.keyK);
-    await expectPaints(h, reason: '按别的键不算');
+    await expectPaints(h, reason: 'other keys do not count');
     // The engine sends the missing release before the next press.
     await tester.sendKeyUpEvent(_alt);
     await tester.sendKeyDownEvent(_alt);
-    await expectSamples(h, reason: '又按下了');
+    await expectSamples(h, reason: 'pressed again');
     await tester.sendKeyUpEvent(_alt);
-    await expectPaints(h, reason: '松开了');
+    await expectPaints(h, reason: 'released');
     await h.finish();
   });
 
-  testWidgets('回来时还按着：重复的按下算按着', (tester) async {
+  testWidgets('still held after coming back: a repeated key down counts as held', (tester) async {
     final h = await clone(tester);
     await tester.sendKeyDownEvent(_alt);
     state(h, AppLifecycleState.inactive);
     state(h, AppLifecycleState.resumed);
     await tester.pump();
     await tester.sendKeyRepeatEvent(_alt);
-    await expectSamples(h, reason: '重复');
+    await expectSamples(h, reason: 'repeat');
     await tester.sendKeyUpEvent(_alt);
     await h.finish();
   });
 
-  testWidgets('Ctrl + Alt（AltGr）是画；松开 Ctrl 之后是取样', (tester) async {
+  testWidgets('Ctrl + Alt (AltGr) paints; samples after Ctrl is released', (tester) async {
     final h = await clone(tester);
     await tester.sendKeyDownEvent(_ctrl);
     await tester.sendKeyDownEvent(_alt);
     await expectPaints(h, reason: 'Ctrl + Alt');
     await tester.sendKeyUpEvent(_ctrl);
-    await expectSamples(h, reason: '只有 Alt');
+    await expectSamples(h, reason: 'only Alt');
     await tester.sendKeyUpEvent(_alt);
     await h.finish();
   });
 
-  testWidgets('对话框开着时按下 Alt，关掉之后是取样', (tester) async {
+  testWidgets('Alt pressed while a dialog is open: samples after it closes', (tester) async {
     final h = await clone(tester);
     final context = tester.element(find.byType(Scaffold).first);
     showDialog<void>(
@@ -108,7 +108,7 @@ void main() {
     await tester.sendKeyDownEvent(_alt);
     Navigator.of(context).pop();
     await h.settle();
-    await expectSamples(h, reason: '还按着');
+    await expectSamples(h, reason: 'still held');
     await tester.sendKeyUpEvent(_alt);
     await h.finish();
   });

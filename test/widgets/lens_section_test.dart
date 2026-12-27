@@ -141,7 +141,7 @@ void main() {
       dir.path,
       read: (_) async {
         reads++;
-        if (broken) throw const FileSystemException('读不了');
+        if (broken) throw const FileSystemException('unreadable');
         return data;
       },
     );
@@ -208,15 +208,15 @@ void main() {
   );
   Finder tile(String label) => find.byWidgetPredicate((w) => w is DevelopSliderTile && w.label == label);
 
-  testWidgets('认得的：三样都照镜头库的，光心回正中间，说出是哪一支；撤销一次回去', (tester) async {
+  testWidgets('recognized lens: all three come from the lens database, the optical center returns to the middle, and it says which lens; one undo returns to the previous values', (tester) async {
     final m = _metadata();
     await open(tester, m);
-    expect(reads, 1, reason: '打开这一页就先读');
+    expect(reads, 1, reason: 'reads it as soon as the page opens');
     await auto(tester);
     final want = expected(m)!;
     expect(lens(), want.params);
     expect((want.params.enabled, want.params.distortionEnabled, want.params.vignettingEnabled), (true, true, true));
-    expect(want.params.distortionK1, greaterThan(0), reason: '桶形的往外拉');
+    expect(want.params.distortionK1, greaterThan(0), reason: 'barrel distortion is pulled outward');
     expect((lens().opticalCenterX, lens().opticalCenterY), (0.5, 0.5));
     expect(find.text('已按 Acme 24-70mm f/4 校正'), findsOneWidget);
     expect(reads, 1);
@@ -226,7 +226,7 @@ void main() {
     expect(lens(), _manual);
   });
 
-  testWidgets('镜头库里没有的那一样关掉、归零', (tester) async {
+  testWidgets('a calibration that the lens database lacks is switched off and set to zero', (tester) async {
     await open(tester, _metadata(lens: 'Acme 50mm f/2', focal: 50));
     await auto(tester);
     expect(lens().distortionEnabled, isTrue);
@@ -235,25 +235,25 @@ void main() {
     expect(find.text('已按 Acme 50mm f/2 校正'), findsOneWidget);
   });
 
-  testWidgets('光圈不知道：不做暗角，别的照做', (tester) async {
+  testWidgets('aperture unknown: no vignetting correction, and the others are done as usual', (tester) async {
     await open(tester, _metadata(aperture: 0));
     await auto(tester);
     expect((lens().enabled, lens().distortionEnabled, lens().vignettingEnabled), (true, true, false));
   });
 
-  testWidgets('镜头的名字记在厂名那一栏的机身', (tester) async {
+  testWidgets('camera body whose lens name is stored in the manufacturer field', (tester) async {
     await open(tester, _metadata(lens: '', lensMake: 'Acme 24-70mm f/4'));
     await auto(tester);
     expect(find.text('已按 Acme 24-70mm f/4 校正'), findsOneWidget);
   });
 
   for (final (why, m, said) in [
-    ('没有这支镜头', _metadata(lens: 'Acme 85mm f/1.4', focal: 85), '无镜头配置文件：One / Acme 85mm f/1.4'),
-    ('装不上这台机身', _metadata(lens: 'Other 35mm f/2', focal: 35), '无镜头配置文件：One / Other 35mm f/2'),
-    ('没有写镜头', _metadata(lens: ' '), '无镜头配置文件：One / —'),
-    ('没有这台机身', _metadata(model: 'Nine'), '无镜头配置文件：Nine / Acme 24-70mm f/4'),
+    ('no such lens', _metadata(lens: 'Acme 85mm f/1.4', focal: 85), '无镜头配置文件：One / Acme 85mm f/1.4'),
+    ('does not fit this camera body', _metadata(lens: 'Other 35mm f/2', focal: 35), '无镜头配置文件：One / Other 35mm f/2'),
+    ('no lens recorded', _metadata(lens: ' '), '无镜头配置文件：One / —'),
+    ('no such camera', _metadata(model: 'Nine'), '无镜头配置文件：Nine / Acme 24-70mm f/4'),
   ]) {
-    testWidgets('认不出（$why）：什么都不动，说一句', (tester) async {
+    testWidgets('not recognized ($why): nothing changes, and it says so', (tester) async {
       await open(tester, m);
       final before = c.read(documentProvider);
       await auto(tester);
@@ -263,14 +263,14 @@ void main() {
     });
   }
 
-  testWidgets('没有拍摄信息', (tester) async {
+  testWidgets('no shooting info', (tester) async {
     await open(tester, null);
     await auto(tester);
     expect(lens(), _manual);
     expect(find.text('无镜头信息'), findsOneWidget);
   });
 
-  testWidgets('更新过镜头库：再点用的是新的', (tester) async {
+  testWidgets('lens database updated: the next tap uses the new one', (tester) async {
     await open(tester, _metadata(lens: 'Acme 50mm f/1.4', focal: 50));
     await auto(tester);
     expect(lens(), _manual);
@@ -283,10 +283,10 @@ void main() {
     expect(reads, 2);
   });
 
-  testWidgets('镜头库读不了：说一句，不动文档；好了之后再点就行', (tester) async {
+  testWidgets('lens database cannot be read: says so and leaves the document; the next tap works once it can be read', (tester) async {
     broken = true;
     await open(tester, _metadata());
-    expect(find.byType(SnackBar), findsNothing, reason: '打开这一页时先不说');
+    expect(find.byType(SnackBar), findsNothing, reason: 'says nothing when the page opens');
     await auto(tester);
     expect(find.text('无法加载 LensFun 数据库'), findsOneWidget);
     expect(lens(), _manual);
@@ -297,7 +297,7 @@ void main() {
     expect(find.text('已按 Acme 24-70mm f/4 校正'), findsOneWidget);
   });
 
-  testWidgets('畸变的几个滑块：缩放在最前面，双击回 1；超出滑块的数照样留着', (tester) async {
+  testWidgets('distortion sliders: the scale comes first, and a double tap returns it to 1; a value outside the slider range is kept', (tester) async {
     await open(tester, _metadata());
     c
         .read(documentProvider.notifier)

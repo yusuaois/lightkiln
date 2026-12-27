@@ -31,7 +31,7 @@ final class ExportPixels implements Finalizable {
 
   /// Allocates an uninitialized [width]×[height] buffer. The caller must fill it.
   factory ExportPixels.allocate(int width, int height) {
-    if (width <= 0 || height <= 0) throw ArgumentError('尺寸无效：$width×$height');
+    if (width <= 0 || height <= 0) throw ArgumentError('invalid size: $width×$height');
     final bytes = width * height * 4;
     final ptr = malloc<Uint8>(bytes);
     if (ptr == nullptr) throw const OutOfMemoryError();
@@ -44,7 +44,7 @@ final class ExportPixels implements Finalizable {
   /// Copies [rgba], [width]×[height] pixels, into a new buffer.
   factory ExportPixels.copyOf(Uint8List rgba, int width, int height) {
     if (rgba.length != width * height * 4) {
-      throw ArgumentError('像素数 ${rgba.length} 与 $width×$height 不符');
+      throw ArgumentError('${rgba.length} bytes do not match $width×$height');
     }
     return ExportPixels.allocate(width, height)..bytes.setAll(0, rgba);
   }
@@ -61,18 +61,18 @@ final class ExportPixels implements Finalizable {
 
   /// The pixels in native memory, not copied. Must not be used after [dispose].
   Uint8List get bytes {
-    if (_disposed) throw StateError('ExportPixels 已释放');
+    if (_disposed) throw StateError('ExportPixels is disposed');
     return _ptr.asTypedList(lengthInBytes);
   }
 
   /// Writes [rgba] to [rect]. It must have the size of [rect], row-major.
   void writeRect(TileRect rect, Uint8List rgba) {
     if (rect.left < 0 || rect.top < 0 || rect.right > width || rect.bottom > height) {
-      throw ArgumentError('$rect 不在 $width×$height 之内');
+      throw ArgumentError('$rect is outside $width×$height');
     }
     final rowBytes = rect.width * 4;
     if (rgba.length != rowBytes * rect.height) {
-      throw ArgumentError('像素数 ${rgba.length} 与 $rect 不符');
+      throw ArgumentError('${rgba.length} bytes do not match $rect');
     }
     final dst = bytes;
     for (var y = 0; y < rect.height; y++) {
@@ -84,7 +84,7 @@ final class ExportPixels implements Finalizable {
   /// Returns a row-major copy of the pixels in [rect].
   Uint8List readRect(TileRect rect) {
     if (rect.left < 0 || rect.top < 0 || rect.right > width || rect.bottom > height) {
-      throw ArgumentError('$rect 不在 $width×$height 之内');
+      throw ArgumentError('$rect is outside $width×$height');
     }
     final rowBytes = rect.width * 4;
     final out = Uint8List(rowBytes * rect.height);

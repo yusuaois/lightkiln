@@ -47,8 +47,8 @@ BrushComponent _brushOf(EditDocument d, [NodeId local = _l]) => d.localById(loca
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  group('画笔组件里的一笔', () {
-    test('换掉一笔：别的笔画还是原来的对象；找不到、换成它自己时是原来的组件', () {
+  group('strokes of a brush component', () {
+    test('replacing a stroke keeps the other objects; not found, or replaced by itself, returns the same component', () {
       final c = _brush();
       final next = c.replaceStroke(_s2, c.strokes[1].copyWith(radius: 40));
       expect(next.strokes.map((s) => s.radius), [20, 40, 20]);
@@ -61,7 +61,7 @@ void main() {
       expect(c.strokeById(const NodeId('s_x')), isNull);
     });
 
-    test('去掉一笔：次序不变；找不到时是原来的组件；一笔不剩时组件还在', () {
+    test('removing a stroke keeps the order; not found returns the same component; without strokes the component stays', () {
       final c = _brush();
       final next = c.removeStroke(_s2);
       expect(next.strokes.map((s) => s.id), [_s1, _s3]);
@@ -73,7 +73,7 @@ void main() {
     });
   });
 
-  group('改一笔、删一笔', () {
+  group('changing and deleting a stroke', () {
     late Directory dir;
     late ProviderContainer c;
 
@@ -104,7 +104,7 @@ void main() {
     LocalAdjustmentActions actions() => LocalAdjustmentActions.reading(c.read);
     List<double> radii() => [for (final s in _brushOf(st().doc!).strokes) s.radius];
 
-    test('不拖着改：一步历史，名字是「修改笔画」；别的笔画、别的字段不变', () {
+    test('without a drag: one history step named after the change, and other strokes and fields stay', () {
       final before = st().doc!, n = st().history.length;
       actions().editStroke(_l, _c, _s2, (s) => s.copyWith(radius: 35));
       expect(radii(), [20, 35, 20]);
@@ -115,7 +115,7 @@ void main() {
       expect(now.strokes[1], was.strokes[1].copyWith(radius: 35));
     });
 
-    test('拖着滑块改几次：一步历史；撤销回到拖之前，重做回来', () {
+    test('several changes in one slider drag are one history step; undo returns to before the drag and redo brings it back', () {
       final n = st().history.length;
       final drag = c.read(isUserDraggingSliderProvider.notifier);
       drag.set(true);
@@ -132,7 +132,7 @@ void main() {
       expect(radii(), [40, 20, 20]);
     });
 
-    test('找不到那一笔、那个组件、那个局部调整，或者改完和原来一样：文档是同一个对象，不进历史', () {
+    test('a missing stroke, component or adjustment, or a change without effect, returns the same document and adds no history', () {
       final before = st().doc!, n = st().history.length;
       actions().editStroke(_l, _c, const NodeId('s_x'), (s) => s.copyWith(radius: 99));
       actions().editStroke(_l, const NodeId('c_x'), _s1, (s) => s.copyWith(radius: 99));
@@ -143,7 +143,7 @@ void main() {
       expect(st().history, hasLength(n));
     });
 
-    test('删一笔：一步历史，名字是「删除笔画」；删到一笔不剩，组件还在；撤销回来', () {
+    test('deleting a stroke is one history step named after it, the component stays when the last stroke goes, and undo brings it back', () {
       final n = st().history.length;
       actions().deleteStroke(_l, _c, _s2);
       expect(_brushOf(st().doc!).strokes.map((s) => s.id), [_s1, _s3]);
@@ -158,12 +158,12 @@ void main() {
     });
   });
 
-  group('存盘', () {
+  group('saving', () {
     Map<String, dynamic> json(SidecarV2 f) => jsonDecode(utf8.decode(encodeV2Bytes(f))) as Map<String, dynamic>;
     Map<String, dynamic> strokeJson(SidecarV2 f, int i) =>
         (json(f)['document']['locals'][0]['components'][0]['strokes'][i]) as Map<String, dynamic>;
 
-    test('读不懂的字段跟着改过的一笔走：写出来只有半径变了', () {
+    test('unknown fields stay with a changed stroke: only the radius differs in the file', () {
       final odd = _stroke(
         _s2,
         150,
@@ -184,7 +184,7 @@ void main() {
       expect(after.keys.toList(), before.keys.toList());
     });
 
-    test('快照里的同一笔不跟着变：存、读、再存逐字节相同；改回原来的数，写出来和改之前一样', () {
+    test('the same stroke in a snapshot does not change: save, load and save give identical bytes, and restoring the old values gives the old file', () {
       final old = _brush();
       HistorySnapshot snap(int day) => HistorySnapshot(
         label: 'd$day',
@@ -212,7 +212,7 @@ void main() {
       expect(_brushOf(back.document).strokes[1].radius, 40);
       for (final s in back.document.snapshots.values) {
         final inSnap = (s as HistorySnapshot).locals.single.components.single as BrushComponent;
-        expect(inSnap.strokes[1].radius, 20, reason: '快照是那个时刻的文档');
+        expect(inSnap.strokes[1].radius, 20, reason: 'a snapshot is the document of its time');
         expect(inSnap.strokes[1], old.strokes[1]);
       }
       // 200 % and then 50 % returns to the original value.

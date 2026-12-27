@@ -74,8 +74,8 @@ void main() {
       .read(exportSelectionNotifierProvider.notifier)
       .selectAll([for (final s in c.read(shotsNotifierProvider)) s.path]);
 
-  group('多选里不留看不见的', () {
-    test('改筛选条件', () async {
+  group('the selection keeps no hidden photos', () {
+    test('changing the filter', () async {
       await start(['a.jpg', 'c.jpg']);
       filter().reset();
       selectAll();
@@ -83,7 +83,7 @@ void main() {
       expect(selected(), ['a.jpg', 'c.jpg']);
     });
 
-    test('选中的一张改得不合条件', () async {
+    test('a selected photo that no longer matches', () async {
       await start(['a.jpg', 'b.jpg', 'c.jpg']);
       c.read(exportSelectionNotifierProvider.notifier).selectAll([path('a.jpg'), path('b.jpg')]);
       shots().updateFlag(path('b.jpg'), ShotFlag.none);
@@ -91,7 +91,7 @@ void main() {
       expect(active(), 'a.jpg');
     });
 
-    test('「RAW 优先」里被 RAW 顶掉的 JPG', () async {
+    test('a JPG hidden by its RAW with "RAW first"', () async {
       await start(['a.jpg', 'b.jpg'], mode: ImportMode.rawPriority);
       c.read(exportSelectionNotifierProvider.notifier).selectAll([path('a.jpg'), path('b.jpg')]);
       await shots().onNewShot(File(photo('b.nef')));
@@ -99,8 +99,8 @@ void main() {
     });
   });
 
-  group('当前这张看不见了', () {
-    test('改旗标、改星级：换到后面一张看得见的，后面没有就往前', () async {
+  group('the active photo becomes hidden', () {
+    test('changing its flag or rating moves to the next visible photo, or to the previous one when there is none after it', () async {
       await start(['a.jpg', 'b.jpg', 'd.jpg']);
       select('b.jpg');
       shots().updateFlag(path('b.jpg'), ShotFlag.none);
@@ -113,10 +113,10 @@ void main() {
       expect(active(), 'a.jpg');
     });
 
-    test('改筛选条件：当前这张本来就看不见，新的条件里有看得见的，也换', () async {
+    test('changing the filter while the active photo is already hidden also moves when the new filter shows something', () async {
       await start(['a.jpg']);
       shots().updateFlag(path('a.jpg'), ShotFlag.reject);
-      expect(active(), 'a.jpg', reason: '一张都看不见时不换');
+      expect(active(), 'a.jpg', reason: 'no change when nothing is visible');
       shots().updateRating(path('c.jpg'), 5);
       filter().setFlag(FlagFilter.rejectHidden);
       expect(active(), 'b.jpg');
@@ -124,13 +124,13 @@ void main() {
       expect(active(), 'c.jpg');
     });
 
-    test('重新读取：不换，画面上还是它', () async {
+    test('a reload stays on the photo on screen', () async {
       await start(['a.jpg', 'b.jpg']);
       shots().applySidecar(path('a.jpg'), null, 0, ShotFlag.none);
       expect(active(), 'a.jpg');
     });
 
-    test('本来就看不见的一张上打星、写旗标：不换', () async {
+    test('rating or flagging a photo that was already hidden stays on it', () async {
       await start(['a.jpg', 'b.jpg']);
       shots().applySidecar(path('a.jpg'), null, 0, ShotFlag.none);
       shots().updateRating(path('a.jpg'), 4);
@@ -138,22 +138,22 @@ void main() {
     });
   });
 
-  group('导入', () {
-    test('新加的都不合筛选：筛选清掉，选新加的第一张', () async {
+  group('import', () {
+    test('when no new photo matches, the filter is cleared and the first new one selected', () async {
       await start(['a.jpg']);
       await shots().addFiles([photo('f.jpg'), photo('g.jpg')]);
       expect(active(), 'f.jpg');
       expect(c.read(shotFilterProvider).flag, FlagFilter.all);
     });
 
-    test('新旧混着给：在新加的里面挑，不因为旧的看得见就选旧的', () async {
+    test('with new and existing photos mixed, one of the new ones is selected even if an existing one is visible', () async {
       await start(['a.jpg', 'b.jpg']);
       await shots().addFiles([path('b.jpg'), photo('f.jpg')]);
       expect(active(), 'f.jpg');
       expect(c.read(shotFilterProvider).flag, FlagFilter.all);
     });
 
-    test('给的都已经在列表里：选里面第一张看得见的，筛选不变；一张都看不见才清掉', () async {
+    test('when all are already listed, the first visible one is selected and the filter stays; it is cleared only if none is visible', () async {
       await start(['a.jpg', 'd.jpg']);
       await shots().addFiles([path('b.jpg'), path('d.jpg')]);
       expect(active(), 'd.jpg');

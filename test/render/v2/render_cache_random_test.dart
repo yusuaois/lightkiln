@@ -135,7 +135,7 @@ void main() {
     final plain = DocRenderExecutor(shaders);
     var tilesCompared = 0, wholes = 0, masks = 0, lives = 0;
 
-    String where(int i) => '种子 $seed，第 $i 步（${s.log.isEmpty ? '开始' : s.log.last}）\n最近的操作：${s.log.skip(math.max(0, s.log.length - 12)).join(' → ')}';
+    String where(int i) => 'seed $seed, step $i (${s.log.isEmpty ? 'start' : s.log.last})\nlast edits: ${s.log.skip(math.max(0, s.log.length - 12)).join(' → ')}';
 
     Future<Map<TileId, Uint8List>> tiles(DocRenderExecutor e, List<TileId> ids, {bool transient = false}) async {
       final images = <TileId, ui.Image>{};
@@ -163,7 +163,7 @@ void main() {
       final a = await ex.render(r);
       final b = await plain.render(r);
       try {
-        expect(listEquals(await _pixels(a.image), await _pixels(b.image)), isTrue, reason: '${purpose.name} 整图：${where(i)}');
+        expect(listEquals(await _pixels(a.image), await _pixels(b.image)), isTrue, reason: '${purpose.name} whole image: ${where(i)}');
       } finally {
         a.dispose();
         b.dispose();
@@ -206,7 +206,7 @@ void main() {
       }
       if (s.rnd.nextInt(4) == 0) {
         session.cancel();
-        s.log.add('实时的一笔：放弃');
+        s.log.add('live stroke: cancelled');
         return true;
       }
       final fin = strokeCommitted(stroke);
@@ -214,7 +214,7 @@ void main() {
       await promo.coverageStored;
       promo.dispose();
       lives++;
-      s.commit('实时的一笔（$points 点，晋升 ${promo.finals.length} 个 tile）', p.apply(s.doc, fin));
+      s.commit('live stroke ($points points, ${promo.finals.length} tiles promoted)', p.apply(s.doc, fin));
       return true;
     }
 
@@ -240,7 +240,7 @@ void main() {
       for (final id in ids) {
         tilesCompared++;
         if (!listEquals(a[id], b[id])) {
-          fail('tile $id（LOD ${s.lod}）带缓存的渲染与冷渲染不同：${where(i)}');
+          fail('tile $id (LOD ${s.lod}) differs between cached and cold: ${where(i)}');
         }
       }
       if (i % 4 == 0) {
@@ -262,14 +262,14 @@ void main() {
     }
     // ignore: avoid_print
     print(
-      '种子 $seed：$_steps 步（其中实时的一笔提交了 $lives 次），比了 $tilesCompared 个 tile、$wholes 次整图、$masks 次蒙版显示；'
-      '缓存 ${cache.length} 项 ${(cache.bytes / (1 << 20)).toStringAsFixed(1)} MB，'
-      '命中 ${cache.hits}，淘汰 ${cache.evictions}，内存下限拒绝 ${cache.refusedByMemory} / 清空 ${cache.clearedByMemory}',
+      'seed $seed: $_steps steps ($lives live strokes committed), compared $tilesCompared tiles, $wholes whole images, $masks mask views;'
+      ' cache ${cache.length} entries ${(cache.bytes / (1 << 20)).toStringAsFixed(1)} MB,'
+      ' ${cache.hits} hits, ${cache.evictions} evictions, refused by memory ${cache.refusedByMemory} / cleared ${cache.clearedByMemory}',
     );
   }
 
   for (final seed in [1, 2, 3, 4]) {
-    test('随机编辑序列（种子 $seed）：带缓存的渲染 ≡ 冷渲染', () async {
+    test('random edits (seed $seed): cached matches cold', () async {
       await session(
         seed,
         make: (s, avail) => switch (seed % 4) {
@@ -289,7 +289,7 @@ void main() {
   }
 
   for (final seed in [5, 6]) {
-    test('随机编辑序列（种子 $seed，画笔组件带颜色门）：带缓存的渲染 ≡ 冷渲染', () async {
+    test('random edits (seed $seed, brush component with a color gate): cached matches cold', () async {
       await session(
         seed,
         gated: true,
@@ -301,12 +301,12 @@ void main() {
     }, timeout: const Timeout(Duration(minutes: 30)));
   }
 
-  test('随机编辑序列（种子 5，组件里有颜色范围）：带缓存的渲染 ≡ 冷渲染', () async {
+  test('random edits (seed 5, components include a color range): cached matches cold', () async {
     await session(5, componentKinds: 6, make: (s, avail) => TileCache(availableMemory: () => null));
   }, timeout: const Timeout(Duration(minutes: 30)));
 
   for (final seed in [6, 7, 8]) {
-    test('随机编辑序列（种子 $seed，改画过的笔画：大小、硬度、流量，连着改同一笔）：带缓存的渲染 ≡ 冷渲染', () async {
+    test('random edits (seed $seed, changing painted strokes: size, hardness, flow, several times in a row): cached matches cold', () async {
       await session(
         seed,
         strokeEdits: true,
@@ -320,7 +320,7 @@ void main() {
   // History restore: add / delete it, use another snapshot, change the current develop, add a
   // stroke to its brush, write back a spot heal in the snapshot, undo / redo, with transient and
   // final renders alternating. After every step cached matches cold, for tiles and the whole layer.
-  group('恢复历史画面', () {
+  group('history restore', () {
     const hr = NodeId('l_hr'), spotId = NodeId('s_hr_spot');
 
     EditDocument first() {
@@ -341,7 +341,7 @@ void main() {
     // smaller than those of the current document, and checkpoints with equal keys are cut from its
     // entries.
     for (final (seed, cells) in [(1, false), (2, false), (3, false), (4, true), (5, true)]) {
-      test('随机编辑序列（种子 $seed${cells ? '，快照的画面按格子算' : ''}）：带缓存的渲染 ≡ 冷渲染', () async {
+      test('random edits (seed $seed${cells ? ', snapshot picture in cells' : ''}): cached matches cold', () async {
         if (cells) {
           DocRenderExecutor.debugHistoryCropCell = 32;
           DocRenderExecutor.debugSplitSnapshot = true;
@@ -421,11 +421,11 @@ void main() {
           final a = await tiles(warm), b = await tiles(DocRenderExecutor(shaders));
           expect(a.keys.toSet(), b.keys.toSet());
           for (final id in ids) {
-            expect(a[id], b[id], reason: '种子 $seed 第 $step 步（操作 $op，transient $transient）tile $id');
+            expect(a[id], b[id], reason: 'seed $seed step $step (edit $op, transient $transient) tile $id');
           }
           final wa = await warm.render(req(DocPurpose.viewport, 1));
           final wb = await DocRenderExecutor(shaders).render(req(DocPurpose.viewport, 1));
-          expect(await _pixels(wa.image), await _pixels(wb.image), reason: '种子 $seed 第 $step 步（操作 $op）整层');
+          expect(await _pixels(wa.image), await _pixels(wb.image), reason: 'seed $seed step $step (edit $op) whole layer');
           wa.dispose();
           wb.dispose();
         }
@@ -448,7 +448,7 @@ void main() {
   //   render that had them from the start.
   // - A final render after a transient one and after `prewarmIntermediates`, which computes like a
   //   transient request and stores normal entries.
-  group('请求的属性与缓存', () {
+  group('request properties and the cache', () {
     const lod = 1;
     final info = sourceOf(_w, _h);
 
@@ -564,7 +564,7 @@ void main() {
     void sameTiles(Map<TileId, Uint8List> a, Map<TileId, Uint8List> b, String what) {
       expect(a.keys.toSet(), b.keys.toSet(), reason: what);
       for (final id in a.keys) {
-        if (!listEquals(a[id], b[id])) fail('$what：tile $id 不同');
+        if (!listEquals(a[id], b[id])) fail('$what: tile $id differs');
       }
     }
 
@@ -577,7 +577,7 @@ void main() {
         for (var y = 0; y < rect.height; y++) {
           for (var x = 0; x < rect.width * 4; x++) {
             if (whole[((rect.top + y) * lw + rect.left) * 4 + x] != en.value[y * rect.width * 4 + x]) {
-              fail('$what：tile ${en.key} 与整层渲染在 (${rect.left + x ~/ 4}, ${rect.top + y}) 不同');
+              fail('$what: tile ${en.key} differs from the whole layer at (${rect.left + x ~/ 4}, ${rect.top + y})');
             }
           }
         }
@@ -600,7 +600,7 @@ void main() {
       for (final (i, (transient, whole)) in steps.indexed) {
         final r = req(d, src, k, transient: transient);
         final c = req(cold?.call() ?? d, src, k, transient: transient);
-        final label = '$what，第 ${i + 1} 步（${transient ? '拖动途中' : '正式'}，${whole ? '整层' : 'tile'}）';
+        final label = '$what, step ${i + 1} (${transient ? 'transient' : 'final'}, ${whole ? 'whole layer' : 'tiles'})';
         if (whole) {
           expect(listEquals(await wholeOf(ex, r), await wholeOf(DocRenderExecutor(shaders), c)), isTrue, reason: label);
         } else {
@@ -615,13 +615,13 @@ void main() {
       return c;
     }
 
-    test('① 历史画笔引用带降噪的快照、当前文档不带降噪：拖动途中和正式的渲染交替，带缓存 ≡ 冷渲染；tile ≡ 整层', () async {
+    test('history brush of a snapshot with denoise that the current document lacks: with transient and final renders alternating, cached matches cold and tiles match the whole layer', () async {
       final d = histDoc();
       // The two ways to denoise the snapshot do differ at this level, otherwise this measures
       // nothing.
       final a = await wholeOf(DocRenderExecutor(shaders), req(d, source, lod));
       final b = await wholeOf(DocRenderExecutor(shaders), req(d, source, lod, transient: true));
-      expect(listEquals(a, b), isFalse, reason: '历史画笔恢复的内容：全尺寸上降噪再缩小 ≠ 在这一层上直接降噪');
+      expect(listEquals(a, b), isFalse, reason: 'content restored by the history brush: denoise at full size and downsample ≠ denoise on the level itself');
       // For the same request, tiles match the whole layer.
       for (final transient in [false, true]) {
         final r = req(d, source, lod, transient: transient);
@@ -629,22 +629,22 @@ void main() {
           await tilesOf(DocRenderExecutor(shaders), r),
           transient ? b : a,
           r,
-          transient ? '拖动途中' : '正式',
+          transient ? 'transient' : 'final',
         );
       }
       const t = true, f = false;
       for (final (name, steps) in <(String, List<(bool, bool)>)>[
-        ('先拖动、后正式（tile）', [(t, f), (f, f), (t, f)]),
-        ('先正式、后拖动（tile）', [(f, f), (t, f), (f, f)]),
-        ('先拖动、后正式（整层）', [(t, t), (f, t), (t, t)]),
-        ('tile 和整层交替', [(t, f), (f, t), (t, t), (f, f)]),
-        ('整层在前', [(f, t), (t, f), (f, f), (t, t)]),
+        ('transient, then final (tiles)', [(t, f), (f, f), (t, f)]),
+        ('final, then transient (tiles)', [(f, f), (t, f), (f, f)]),
+        ('transient, then final (whole layer)', [(t, t), (f, t), (t, t)]),
+        ('tiles and whole layer alternating', [(t, f), (f, t), (t, t), (f, f)]),
+        ('whole layer first', [(f, t), (t, f), (f, f), (t, t)]),
       ]) {
         await sequence(name, DocRenderExecutor(shaders, cache: newCache()), d, source, steps);
       }
     });
 
-    test('② 先在没有全尺寸像素时渲染，再把像素挂到同一张图上：≡ 一开始就有像素的冷渲染', () async {
+    test('rendering without full-size pixels first and then attaching them to the same image matches a cold render that had them from the start', () async {
       // Like a RAW: the UI holds level 1 of the pyramid and the full-size pixels are in memory (not
       // attached yet).
       final px = await sourcePixelsOf(image);
@@ -658,10 +658,10 @@ void main() {
       final src = CanonicalSource(level, info);
       const f = false, t = true;
       final docs = <(String, EditDocument Function())>[
-        ('历史画笔 + 带降噪的快照', histDoc),
-        ('带降噪的文档', denoiseDoc),
-        ('还没有源点的污点修复', spotDoc),
-        ('要重采样的文档', straightenDoc),
+        ('history brush + snapshot with denoise', histDoc),
+        ('document with denoise', denoiseDoc),
+        ('spot heals without a source', spotDoc),
+        ('document that needs resampling', straightenDoc),
       ];
       // A cache and an executor for every document, which first draw all kinds of requests without
       // the pixels.
@@ -672,7 +672,7 @@ void main() {
         final ex = DocRenderExecutor(shaders, cache: newCache());
         expect(src.pixels, isNull);
         for (final k in [1, 2]) {
-          await sequence('$name，没有像素，LOD $k', ex, d, src, steps, cold: make, k: k);
+          await sequence('$name, without pixels, LOD $k', ex, d, src, steps, cold: make, k: k);
         }
         sessions.add((name, d, make, ex));
       }
@@ -682,18 +682,18 @@ void main() {
       expect(src.pixels, isNotNull);
       for (final (name, d, make, ex) in sessions) {
         for (final k in [1, 2]) {
-          await sequence('$name，像素挂上之后，LOD $k', ex, d, src, steps, cold: make, k: k);
+          await sequence('$name, with pixels attached, LOD $k', ex, d, src, steps, cold: make, k: k);
         }
       }
     });
 
-    test('③ 拖动途中的渲染、prewarmIntermediates 之后接正式的渲染：带缓存 ≡ 冷渲染', () async {
+    test('final renders after transient ones and after prewarmIntermediates: cached matches cold', () async {
       const f = false, t = true;
       for (final (name, make) in <(String, EditDocument Function())>[
-        ('历史画笔 + 带降噪的快照', histDoc),
-        ('带降噪的文档', denoiseDoc),
-        ('还没有源点的污点修复', spotDoc),
-        ('要重采样的文档', straightenDoc),
+        ('history brush + snapshot with denoise', histDoc),
+        ('document with denoise', denoiseDoc),
+        ('spot heals without a source', spotDoc),
+        ('document that needs resampling', straightenDoc),
       ]) {
         final d = make();
         // Prepare intermediates: computed like a transient request and stored as normal entries.
@@ -702,10 +702,10 @@ void main() {
         final layer = DocRenderExecutor.outputLayer(d, DocPurpose.viewport, lod);
         final warmed = await ex.prewarmIntermediates(r, layer.tiles);
         expect(warmed.rendered, greaterThan(0), reason: name);
-        await sequence('$name，备料之后', ex, d, source, [(f, f), (t, f), (f, t), (t, t)], cold: make);
+        await sequence('$name, after preparation', ex, d, source, [(f, f), (t, f), (f, t), (t, t)], cold: make);
         // Transient whole layer / tiles first.
         await sequence(
-          '$name，拖动在前',
+          '$name, transient first',
           DocRenderExecutor(shaders, cache: newCache()),
           d,
           source,
@@ -715,15 +715,15 @@ void main() {
       }
     });
 
-    test('④ 实时会话的晋升按开会话时的请求：像素在涂抹中途才挂上、拖动途中的请求开的会话，松手之后带缓存 ≡ 冷渲染', () async {
+    test('a live session promotes by the request it opened with: when pixels are attached while painting, or for a transient request, cached matches cold after release', () async {
       const f = false, t = true;
       const steps = [(f, f), (f, t), (t, f), (t, t)];
       const local = NodeId('l_brush'), comp = NodeId('c_brush');
       final locals = sampleDocs(_w, _h)['locals']!.locals;
       final place = placeInto(local, comp);
       final docs = <(String, EditDocument Function())>[
-        ('带降噪的文档', denoiseDoc),
-        ('要重采样的文档', () => straightenDoc().copyWith(locals: locals)),
+        ('document with denoise', denoiseDoc),
+        ('document that needs resampling', () => straightenDoc().copyWith(locals: locals)),
       ];
 
       /// Opens a live session for [d] on [ex] with the properties of [r], paints a stroke (calling
@@ -782,11 +782,11 @@ void main() {
         final ex = DocRenderExecutor(shaders, cache: newCache());
         // The document before the stroke was drawn with all kinds of requests without pixels, so
         // its checkpoints are cached.
-        await sequence('$name，没有像素', ex, d, src, steps, cold: make);
+        await sequence('$name, without pixels', ex, d, src, steps, cold: make);
         final committed = await paint(ex, d, req(d, src, lod), 81, midway: () => SourcePixels.attach(level, px));
         expect(src.pixels, isNotNull);
         for (final k in [1, 2]) {
-          await sequence('$name，像素在涂抹中途挂上，松手之后，LOD $k', ex, committed, src, steps, k: k);
+          await sequence('$name, pixels attached while painting, after release, LOD $k', ex, committed, src, steps, k: k);
         }
       }
 
@@ -796,16 +796,16 @@ void main() {
         final d = make();
         final ex = DocRenderExecutor(shaders, cache: newCache());
         final committed = await paint(ex, d, req(d, source, lod, transient: true), 82);
-        await sequence('$name，拖动途中开的会话，松手之后', ex, committed, source, steps);
+        await sequence('$name, session from a transient request, after release', ex, committed, source, steps);
         // The other way round: after a session from a final request, transient requests must not
         // get its pixels.
         final ex2 = DocRenderExecutor(shaders, cache: newCache());
         final committed2 = await paint(ex2, d, req(d, source, lod), 83);
-        await sequence('$name，正式的请求开的会话，松手之后', ex2, committed2, source, [(t, f), (t, t), (f, f), (f, t)]);
+        await sequence('$name, session from a final request, after release', ex2, committed2, source, [(t, f), (t, t), (f, f), (f, t)]);
       }
     }, timeout: const Timeout(Duration(minutes: 10)));
 
-    test('⑤ 一次渲染进行到一半全尺寸的像素才挂上：这一次的键和像素都按没有像素；之后有像素的渲染 ≡ 冷渲染', () async {
+    test('full-size pixels attached in the middle of a render: its keys and pixels are those without them, and later renders with them match a cold render', () async {
       // A request reads only once whether there are pixels, so its keys (canonical layer, source
       // levels, child renders of snapshots) and its pixels belong to the same moment. Asking the
       // source again midway would store a level enlarged from the small image under the key with
@@ -822,13 +822,13 @@ void main() {
       final src = CanonicalSource(level, info);
       const f = false, t = true;
       for (final (name, make) in <(String, EditDocument Function())>[
-        ('要重采样的文档', straightenDoc),
-        ('带降噪的文档', denoiseDoc),
-        ('历史画笔 + 带降噪的快照', histDoc),
+        ('document that needs resampling', straightenDoc),
+        ('document with denoise', denoiseDoc),
+        ('history brush + snapshot with denoise', histDoc),
       ]) {
         for (final whole in [true, false]) {
           for (final k in [0, 1, 2]) {
-            final what = '$name，${whole ? '整层' : 'tile'}，LOD $k';
+            final what = '$name, ${whole ? 'whole layer' : 'tiles'}, LOD $k';
             SourcePixels.attach(level, null);
             final d = make();
             // Reference: cold render without pixels.
@@ -851,17 +851,17 @@ void main() {
             } finally {
               DocRenderExecutor.debugStepDelay = null;
             }
-            expect(attached, isTrue, reason: '$what：这一次渲染没有经过检查点');
+            expect(attached, isTrue, reason: '$what: this render passed no checkpoint');
             expect(src.pixels, isNotNull);
             if (whole) {
-              expect(listEquals(gotWhole, coldWhole), isTrue, reason: '$what：途中挂上像素的那一次 ≠ 没有像素的冷渲染');
+              expect(listEquals(gotWhole, coldWhole), isTrue, reason: '$what: the render with pixels attached midway ≠ cold render without pixels');
             } else {
-              sameTiles(gotTiles!, coldTiles!, '$what：途中挂上像素的那一次与没有像素的冷渲染');
+              sameTiles(gotTiles!, coldTiles!, '$what: render with pixels attached midway against the cold render without pixels');
             }
             // Later, with the pixels there: all kinds of requests on the same cache match a cold
             // render that had them from the start.
             for (final k2 in [k, if (k != 1) 1]) {
-              await sequence('$what，之后 LOD $k2', ex, d, src, [(f, whole), (f, !whole), (t, f), (t, t)], cold: make, k: k2);
+              await sequence('$what, later at LOD $k2', ex, d, src, [(f, whole), (f, !whole), (t, f), (t, t)], cold: make, k: k2);
             }
           }
         }

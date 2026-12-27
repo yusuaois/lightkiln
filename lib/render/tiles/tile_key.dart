@@ -395,7 +395,7 @@ final class TileKeyer {
     ...switch (c) {
       BrushComponent() => ['brush', coverageKey(c, rect)],
       RasterComponent() => ['raster', _rasterContent(c)],
-      _ => throw ArgumentError('${c.runtimeType} 没有输出空间的覆盖率'),
+      _ => throw ArgumentError('${c.runtimeType} has no output-space coverage'),
     },
   ]);
 
@@ -436,7 +436,7 @@ final class TileKeyer {
   ]);
 
   MaskComposeNode composeOf(NodeId local) =>
-      _compose[local] ?? (throw ArgumentError('图里没有局部调整 ${local.value} 的蒙版'));
+      _compose[local] ?? (throw ArgumentError('the graph has no mask for local adjustment ${local.value}'));
 
   /// Forgets everything memoized for [rect] (input regions, strokes, keys). Live frames use a
   /// different patch rectangle each time, and these tables would otherwise grow with every frame.
@@ -479,7 +479,7 @@ final class TileKeyer {
   final _snapshotLayer = <NodeId, int>{};
 
   TileKeyer _snapshotKeyer(NodeId id) =>
-      snapshotKeyers[id] ?? (throw ArgumentError('没有快照 ${id.value} 的键的计算器'));
+      snapshotKeyers[id] ?? (throw ArgumentError('no key calculator for snapshot ${id.value}'));
 
   /// Returns the key of the result at [tap] on [outRect]. [rect] is where the nodes before sharpen
   /// run: [outRect] with its halo, or [outRect] itself without sharpen.

@@ -88,7 +88,7 @@ void main() {
     await h.settle();
   }
 
-  testWidgets('组件里有笔画：开关、「容差」是它的；开、拖、关各是一步历史，撤销后面板跟着回来', (tester) async {
+  testWidgets('component with strokes: the switch and the tolerance belong to it; switching on, dragging and switching off are one history step each, and the panel follows an undo', (tester) async {
     final h = await open(tester, [
       BrushComponent(id: _brush, strokes: [_stroke('s_1', 1000), _stroke('s_2', 2000)]),
     ]);
@@ -105,11 +105,11 @@ void main() {
     final seen = <double>{};
     await drag(h, each: () => seen.add(brush(h).refine!.tolerance));
     final dragged = brush(h).refine!.tolerance;
-    expect(seen.length, greaterThan(2), reason: '拖动中就改组件');
+    expect(seen.length, greaterThan(2), reason: 'the component changes during the drag');
     expect(dragged, greaterThan(0.15));
     expect(shown(tester), dragged);
-    expect(h.c.read(brushSettingsProvider).tolerance, dragged, reason: '画笔自己的跟着记');
-    expect(steps(h), ++n, reason: '一次拖动一步');
+    expect(h.c.read(brushSettingsProvider).tolerance, dragged, reason: 'the brush remembers it too');
+    expect(steps(h), ++n, reason: 'one step per drag');
 
     h.c.read(documentProvider.notifier).undo();
     await h.settle();
@@ -125,7 +125,7 @@ void main() {
     await h.finish();
   });
 
-  testWidgets('组件里还没有笔画：改的是画笔自己的，文档不变；第一笔写进组件，之后画的不改它', (tester) async {
+  testWidgets('component without strokes: changes the brush and not the document; the first stroke writes it to the component, and later strokes do not change it', (tester) async {
     final h = await open(tester, const [BrushComponent(id: _brush)]);
     final n = steps(h);
     await tapToggle(h);
@@ -144,19 +144,19 @@ void main() {
       ..setAutoMask(false)
       ..setTolerance(0.5);
     await h.settle();
-    expect(on(tester), isTrue, reason: '显示的是组件的');
+    expect(on(tester), isTrue, reason: 'shows the value of the component');
     await paint(h);
     expect(brush(h).strokes.length, 2);
     expect(brush(h).refine, EdgeRefine(tolerance: tol));
     await h.finish();
   });
 
-  testWidgets('两个画笔组件：显示、改的是选中的那一个', (tester) async {
+  testWidgets('two brush components: shows and changes the selected one', (tester) async {
     final h = await open(tester, [
       BrushComponent(id: _brush, strokes: [_stroke('s_1', 1000)], refine: const EdgeRefine(tolerance: 0.3)),
       BrushComponent(id: _brush2, strokes: [_stroke('s_2', 2000)]),
     ]);
-    expect(on(tester), isFalse, reason: '没有选中的：最后一个');
+    expect(on(tester), isFalse, reason: 'none selected: the last one');
     h.c.read(selectedComponentIdProvider.notifier).set(_brush);
     await h.settle();
     expect(on(tester), isTrue);
@@ -164,7 +164,7 @@ void main() {
     await tapToggle(h);
     expect(brush(h).refine, isNull);
     await tapToggle(h);
-    expect(brush(h).refine, const EdgeRefine(tolerance: 0.3), reason: '再打开时是关掉之前的容差');
+    expect(brush(h).refine, const EdgeRefine(tolerance: 0.3), reason: 'switching it on again brings back the tolerance from before');
     expect(brush(h, _brush2).refine, isNull);
     await h.finish();
   });

@@ -97,12 +97,12 @@ void main() {
   Future<void> until(bool Function() done) async {
     final sw = Stopwatch()..start();
     while (!done()) {
-      if (sw.elapsed > const Duration(seconds: 10)) fail('等不到');
+      if (sw.elapsed > const Duration(seconds: 10)) fail('timed out');
       await Future<void>.delayed(const Duration(milliseconds: 10));
     }
   }
 
-  group('真的起进程', () {
+  group('real processes', () {
     late String gphoto2;
 
     String script(String name, String body) {
@@ -121,9 +121,9 @@ void main() {
 
     Gphoto2CameraController native() => Gphoto2CameraController(command: gphoto2, bundled: false);
 
-    final here = Platform.isWindows ? '假的命令是一段 sh' : false;
+    final here = Platform.isWindows ? 'the fake command is a sh script' : false;
 
-    test('照片落在保存的文件夹里，已有的不变；停下时干净地退出，收件夹没了', () async {
+    test('photos reach the save folder and existing files stay; a stop exits cleanly and removes the inbox', () async {
       File(p.join(saves.path, 'IMG_1.JPG')).writeAsStringSync('old');
       final controller = native();
       final events = <CameraEvent>[];
@@ -157,7 +157,7 @@ void main() {
       ]);
     }, skip: here);
 
-    test('自己退出（拔线、没电）：说明原因，回到没连接，传完的都在', () async {
+    test('when it exits by itself (unplugged, battery empty) the reason is reported, the state is disconnected and finished photos are kept', () async {
       settings(shots: 'IMG_1 IMG_2', fails: true);
       final controller = native();
       final events = await collect(controller.startTether(camera: _camera, saveFolder: saves.path));
@@ -179,7 +179,7 @@ void main() {
       expect(names(), ['IMG_1.JPG', 'IMG_2.JPG', 'IMG_3.JPG']);
     }, skip: here);
 
-    test('刚开始就停、停两次：照样干净地停下', () async {
+    test('stopping right after the start, or twice, still stops cleanly', () async {
       final controller = native();
       final events = collect(controller.startTether(camera: _camera, saveFolder: saves.path));
       await Future.wait([controller.stopTether(), controller.stopTether()]);
@@ -189,7 +189,7 @@ void main() {
       await controller.stopTether();
     }, skip: here);
 
-    test('正在联机时再开一次：抛错，不影响正在联机的', () async {
+    test('starting during a session throws and leaves that session alone', () async {
       final controller = native();
       final events = collect(controller.startTether(camera: _camera, saveFolder: saves.path));
       expect(
@@ -201,7 +201,7 @@ void main() {
       await events;
     }, skip: here);
 
-    test('随应用带着的小程序：说连上了才算连上，按快门，关上标准输入就干净地退出', () async {
+    test('bundled helper: connected only once it says so, takes a photo on request, and exits cleanly when stdin closes', () async {
       final folder = Directory(p.join(root.path, r"100% (照片) &a;$HOME'b"))..createSync();
       final controller = Gphoto2CameraController(command: script('fake helper', _fakeHelper), bundled: true);
       final events = <CameraEvent>[];
@@ -231,7 +231,7 @@ void main() {
       ]);
     }, skip: here);
 
-    test('退出应用时还连着：停好了才回来，小程序是自己退出的', () async {
+    test('exiting the app while connected waits for the stop, and the helper exits by itself', () async {
       TestWidgetsFlutterBinding.ensureInitialized();
       SharedPreferences.setMockInitialValues({'sidecar_enabled': false});
       TetherNotificationService.debugDisabled = true;
@@ -250,10 +250,10 @@ void main() {
       await stopTethering(c);
       expect(isTethering(c), isFalse);
       expect(log.readAsLinesSync().last, 'closed');
-      expect(names(), isEmpty, reason: '收件夹删了');
+      expect(names(), isEmpty, reason: 'the inbox is deleted');
     }, skip: here);
 
-    group('探测的进程', () {
+    group('detection processes', () {
       late File pid;
 
       setUp(() {
@@ -270,7 +270,7 @@ void main() {
 
       bool alive() => Process.runSync('kill', ['-0', pid.readAsStringSync().trim()]).exitCode == 0;
 
-      test('一直不回话：到时间说超时，进程也结束了', () async {
+      test('no answer: reports a timeout in time, and the process has ended', () async {
         File(p.join(root.path, 'hang')).createSync();
         await expectLater(
           detector(wait: const Duration(milliseconds: 300)).detectCameras(),
@@ -279,7 +279,7 @@ void main() {
         await until(() => !alive());
       }, skip: here);
 
-      test('还没回来就开始联机：先结束它，两个进程不同时碰相机', () async {
+      test('tethering before the answer: ends the detection first, so that two processes never use the camera at once', () async {
         final found = detector().detectCameras().then<Object>((cameras) => cameras, onError: (Object e) => e);
         await running();
         await collect(detector().startTether(camera: _camera, saveFolder: saves.path));
@@ -287,7 +287,7 @@ void main() {
         expect(await found, isA<CameraException>());
       }, skip: here);
 
-      test('退出应用时还没回来：结束它', () async {
+      test('quitting the app before the answer: ends the detection', () async {
         File(p.join(root.path, 'hang')).createSync();
         final found = detector().detectCameras().then<Object>((cameras) => cameras, onError: (Object e) => e);
         await running();
@@ -298,7 +298,7 @@ void main() {
     });
 
     final helper = File('build/camera/test/e4pix_camera').absolute;
-    test('真的小程序连着假相机：认出来、拍、拔线再插、停', () async {
+    test('the real helper with the fake camera: detect, take a photo, unplug and plug in again, stop', () async {
       final camera = Directory(p.join(root.path, 'camera'))..createSync();
       final fake = {'FAKE_DIR': camera.path, 'FAKE_BRAND': 'panasonic', 'FAKE_FILES': 'JPG,RW2'};
       void hand(String action) =>
@@ -330,10 +330,10 @@ void main() {
       await done;
       expect(events.whereType<CameraError>(), isEmpty);
       expect(names(), hasLength(4));
-    }, skip: helper.existsSync() ? here : '先跑 native/camera/build.sh');
+    }, skip: helper.existsSync() ? here : 'run native/camera/build.sh first');
   });
 
-  group('假的进程', () {
+  group('fake processes', () {
     late _FakeProcess process;
     late List<List<String>> started, ran;
     late List<Map<String, String>?> environments;
@@ -370,7 +370,7 @@ void main() {
 
     String inbox(Directory folder) => p.join(folder.path, 'e4pix-in-20260304-050607');
 
-    test('命令：当前目录是收件夹，文件名不带路径，照片留在卡里（富士除外）', () async {
+    test('command: runs in the inbox with a file name without a path, and keeps photos on the card except on Fujifilm cameras', () async {
       final folder = Directory(p.join(saves.path, '100% (照片)'))..createSync();
       const fuji = DetectedCamera(model: 'Fuji Fujifilm X-T4', port: 'usb:001,003');
       for (final (bundled, camera, keep) in [(false, _camera, true), (false, fuji, false), (true, _camera, false)]) {
@@ -397,12 +397,12 @@ void main() {
       }
     });
 
-    test('小程序在 e4pix 旁边找', () async {
+    test('the helper is looked up next to e4pix', () async {
       await controller(bundled: true).detectCameras();
       expect(ran.single, [p.join(p.dirname(Platform.resolvedExecutable), 'e4pix_camera.exe'), '--auto-detect']);
     });
 
-    test('PATH 里没有 gphoto2：再试别的地方，找到之后只用那一个；都没有就说没有装', () async {
+    test('without gphoto2 in PATH other locations are tried and the one found is used from then on; with none, it is reported as not installed', () async {
       launch = (command) async => command == '/b/gphoto2' ? process : missing(command);
       answer = (command) async => command == '/b/gphoto2' ? _FakeProcess.ended(0) : missing(command);
       final camera = controller(bundled: false, fallbacks: ['/a/gphoto2', '/b/gphoto2', '/c/gphoto2']);
@@ -427,7 +427,7 @@ void main() {
       expect(ran.map((c) => c.first), ['gphoto2', '/a/gphoto2', 'gphoto2', '/a/gphoto2']);
     });
 
-    test('探测：读得出型号和端口；出错时说原因', () async {
+    test('detection reads model and port, and an error gives the reason', () async {
       const table =
           'Model                          Port\n'
           '----------------------------------------------------------\n'
@@ -460,21 +460,21 @@ void main() {
     Future<List<String>> fails({required bool bundled, String? folder}) async {
       final camera = controller(bundled: bundled);
       final events = await collect(camera.startTether(camera: _camera, saveFolder: folder ?? saves.path));
-      expect(events.last, isA<CameraDisconnected>(), reason: '回到没连接的样子');
+      expect(events.last, isA<CameraDisconnected>(), reason: 'back to disconnected');
       expect(events.whereType<CameraConnected>(), isEmpty);
       expect(camera.isActive, isFalse);
-      if (folder == null) expect(names(), isEmpty, reason: '收件夹删了');
+      if (folder == null) expect(names(), isEmpty, reason: 'the inbox is deleted');
       return [for (final e in events.whereType<CameraError>()) e.message];
     }
 
-    test('起不来：没有这个程序、文件夹不存在', () async {
+    test('cannot start: program missing, folder missing', () async {
       launch = (command) async => missing(command);
       expect(await fails(bundled: true), ['cameraHelperMissing']);
       expect(await fails(bundled: false), ['cameraGphoto2Missing']);
       expect(await fails(bundled: false, folder: p.join(saves.path, 'gone')), ['cameraStartFailed']);
     });
 
-    test('连不上：每一种只说一句', () async {
+    test('cannot connect: one message for each cause', () async {
       const claim = 'Could not claim the USB device';
       for (final (bundled, code, line, messages) in [
         (true, 3, '*** Error: cannot connect: Unspecified error', ['cameraNoMediaFeature']),
@@ -493,7 +493,7 @@ void main() {
       }
     });
 
-    test('小程序：断开了等它回来，不算结束；出错的各有说法', () async {
+    test('helper: a disconnect waits for the camera to come back and does not end the session; each error has its own message', () async {
       final camera = controller(bundled: true);
       final events = <CameraEvent>[];
       final done = camera.startTether(camera: _camera, saveFolder: saves.path).listen(events.add).asFuture<void>();
@@ -526,7 +526,7 @@ void main() {
       ]);
     });
 
-    test('按快门：小程序写一行，gphoto2 发 USR1；停了之后不再发', () async {
+    test('shutter: a line to the helper, USR1 to gphoto2, nothing after a stop', () async {
       for (final bundled in [true, false]) {
         process = _FakeProcess();
         started.clear();
@@ -545,7 +545,7 @@ void main() {
       }
     });
 
-    test('停：请它自己收尾；四秒不听就强行结束；停两次只做一次', () async {
+    test('stop: asks it to finish, kills it after four seconds, and does so only once when called twice', () async {
       for (final (bundled, asked) in [(true, const <ProcessSignal>[]), (false, const [ProcessSignal.sigint])]) {
         process = _FakeProcess()..obeys = true;
         started.clear();
@@ -567,7 +567,7 @@ void main() {
       }
     });
 
-    test('还没有起来的时候就停：起来之后马上停', () async {
+    test('a stop before the process is up stops it as soon as it is', () async {
       final slow = Completer<Process>();
       launch = (_) => slow.future;
       process.obeys = true;
@@ -582,7 +582,7 @@ void main() {
       expect((await events).last, isA<CameraDisconnected>());
     });
 
-    test('退出之后才读到最后几行：为什么退出也说了，排在退出码前面', () async {
+    test('last lines that arrive after the exit still give the reason, before the exit code', () async {
       final camera = controller(bundled: false);
       final events = collect(camera.startTether(camera: _camera, saveFolder: saves.path));
       await until(() => started.isNotEmpty);
@@ -596,7 +596,7 @@ void main() {
       ]);
     });
 
-    test('管子一直不关：照样结束，之后再来的不理', () async {
+    test('pipes that never close: the session still ends, and later output is ignored', () async {
       final camera = controller(bundled: false);
       final events = collect(camera.startTether(camera: _camera, saveFolder: saves.path));
       await until(() => started.isNotEmpty);
@@ -607,7 +607,7 @@ void main() {
       await pumpEventQueue();
     });
 
-    test('输出里有不是 UTF-8 的字节：不抛错，后面的照常读', () async {
+    test('bytes that are not UTF-8 do not throw, and the rest is read as usual', () async {
       final camera = controller(bundled: false);
       final events = collect(camera.startTether(camera: _camera, saveFolder: saves.path));
       await until(() => started.isNotEmpty);

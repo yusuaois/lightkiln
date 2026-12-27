@@ -87,8 +87,8 @@ void main() {
   final unrotated = _applied(1);
 
   for (final ext in ['jpg', 'webp']) {
-    group('$ext：应用 EXIF 方向', () {
-      test('没有 EXIF：原样', () async {
+    group('$ext: applies the EXIF orientation', () {
+      test('no EXIF: unchanged', () async {
         expect(await _decode(_bytes('onone.$ext')), unrotated);
       });
       for (var o = 1; o <= 8; o++) {
@@ -96,14 +96,14 @@ void main() {
           expect(await _decode(_bytes('o$o.$ext')), _applied(o));
         });
       }
-      test('targetWidth 是摆正之后的宽', () async {
+      test('targetWidth is the width of the upright image', () async {
         expect(await _decode(_bytes('o6.$ext'), targetWidth: 24), '24x36:BRWG');
         expect(await _decode(_bytes('o8.$ext'), targetWidth: 24), '24x36:GWRB');
       });
     });
   }
 
-  group('png：不应用 eXIf 里的方向', () {
+  group('png: the orientation in eXIf is not applied', () {
     for (var o = 1; o <= 8; o++) {
       test('Orientation $o', () async {
         expect(await _decode(_bytes('o$o.png')), unrotated);
@@ -113,20 +113,20 @@ void main() {
 
   group('tif', () {
     if (Platform.isAndroid) {
-      test('Android 上解码失败', () async {
+      test('decoding fails on Android', () async {
         await expectLater(_decode(_bytes('onone.tif')), throwsA(isA<Exception>()));
         await expectLater(_decode(_bytes('o6.tif')), throwsA(isA<Exception>()));
       });
     } else if (Platform.isWindows) {
       for (var o = 1; o <= 8; o++) {
-        test('Windows 上能解码，不应用方向（Orientation $o）', () async {
+        test('decodes on Windows without applying the orientation ($o)', () async {
           expect(await _decode(_bytes('o$o.tif')), unrotated);
         });
       }
     }
   });
 
-  test('ImageDescriptor 的宽高与解码结果一致（不解码全图就能拿到 S0 尺寸）', () async {
+  test('ImageDescriptor reports the decoded size, so S0 is known without decoding the whole image', () async {
     for (final name in ['o1.jpg', 'o6.jpg', 'o8.jpg', 'o5.webp', 'o7.webp', 'o6.png']) {
       final bytes = _bytes(name);
       final buf = await ui.ImmutableBuffer.fromUint8List(bytes);
@@ -138,12 +138,12 @@ void main() {
     }
   });
 
-  test('bmp：原样', () async {
+  test('bmp: unchanged', () async {
     expect(await _decode(_bytes('onone.bmp')), unrotated);
   });
 
   group('package:image', () {
-    test('decodeJpg 烘焙方向并清掉标签；decodeJpgExif 读得到原值', () {
+    test('decodeJpg applies the orientation and clears the tag; decodeJpgExif returns the stored value', () {
       for (final o in [1, 3, 6, 8]) {
         final bytes = _bytes('o$o.jpg');
         final decoded = img.decodeJpg(bytes)!;

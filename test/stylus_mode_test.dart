@@ -61,12 +61,12 @@ Widget _app(ProviderContainer c, List<String> log) {
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
-  test('① 拨开关：开关和「已经提示过」都写进偏好，重新读回来一样', () async {
+  test('using the switch stores its state and that the notice was shown, and both are read back the same', () async {
     final c = ProviderContainer();
     addTearDown(c.dispose);
     final n = c.read(stylusModeProvider.notifier);
     await n.loaded;
-    expect(c.read(stylusModeProvider), const StylusModeState(), reason: '默认关、没提示过');
+    expect(c.read(stylusModeProvider), const StylusModeState(), reason: 'off by default, notice not shown');
     await n.set(true);
     final p = await SharedPreferences.getInstance();
     expect(p.getBool('stylus_mode'), isTrue);
@@ -84,7 +84,7 @@ void main() {
     expect(c3.read(stylusModeProvider), const StylusModeState(enabled: false, prompted: true));
   });
 
-  test('① 补：偏好还没读回来时拨了开关，读回来的旧值不盖上去', () async {
+  test('switch used before the preferences are read: the old value does not overwrite it', () async {
     SharedPreferences.setMockInitialValues({'stylus_mode': true, 'stylus_mode_prompted': true});
     final c = ProviderContainer();
     addTearDown(c.dispose);
@@ -95,7 +95,7 @@ void main() {
     expect(c.read(stylusModeProvider), const StylusModeState(enabled: false, prompted: true));
   });
 
-  testWidgets('② 设置页「编辑」一节：触控笔模式的开关，拨一下就改、写进偏好', (tester) async {
+  testWidgets('Editing section of the settings page: tapping the stylus mode switch changes it and stores it', (tester) async {
     final c = ProviderContainer();
     addTearDown(c.dispose);
     await tester.pumpWidget(
@@ -119,7 +119,7 @@ void main() {
     expect((await SharedPreferences.getInstance()).getBool('stylus_mode'), isFalse);
   });
 
-  testWidgets('③ 第一次收到笔的悬停：提示一次，开关打开，记下已经提示过；之后的笔事件不再提示', (tester) async {
+  testWidgets('the first hover of a pen shows the notice once, turns the mode on and records it; later pen events show nothing', (tester) async {
     final c = ProviderContainer();
     addTearDown(c.dispose);
     final log = <String>[];
@@ -167,7 +167,7 @@ void main() {
     await mouse.removePointer();
   });
 
-  testWidgets('③ 补：第一次是笔落下（没有悬停）也一样；橡皮端按笔算', (tester) async {
+  testWidgets('the same when the first event is a pen down without a hover; the eraser end counts as a pen', (tester) async {
     for (final kind in [PointerDeviceKind.stylus, PointerDeviceKind.invertedStylus]) {
       SharedPreferences.setMockInitialValues({});
       final c = ProviderContainer();
@@ -185,7 +185,7 @@ void main() {
     }
   });
 
-  testWidgets('④ 用户在这之前拨过开关（开或关）：第一次用笔不提示、不自动改开关', (tester) async {
+  testWidgets('the user has used the switch before (on or off): the first use of a pen neither shows the notice nor changes the switch', (tester) async {
     for (final before in [false, true]) {
       SharedPreferences.setMockInitialValues({});
       final c = ProviderContainer();
@@ -197,7 +197,7 @@ void main() {
       await pen.addPointer(location: const Offset(200, 200));
       await pen.moveTo(const Offset(210, 205));
       await _settle(tester);
-      expect(_notice, findsNothing, reason: '拨过开关（$before）');
+      expect(_notice, findsNothing, reason: 'switch used ($before)');
       expect(c.read(stylusModeProvider).enabled, before);
       await pen.removePointer();
       await tester.pumpWidget(const SizedBox());
@@ -205,7 +205,7 @@ void main() {
     }
   });
 
-  testWidgets('④ 补：偏好里已经提示过（上一次运行）：不提示；偏好读回来之前来的笔事件也按读回来的判断', (tester) async {
+  testWidgets('the preferences say the notice was shown in an earlier run: no notice, also for pen events before they are read', (tester) async {
     SharedPreferences.setMockInitialValues({'stylus_mode': false, 'stylus_mode_prompted': true});
     final c = ProviderContainer();
     addTearDown(c.dispose);
@@ -220,7 +220,7 @@ void main() {
     await _settle(tester);
   });
 
-  testWidgets('⑤ 开关在下一次落下时生效：手指正在画的一笔、笔的第一笔都照原来的路画完', (tester) async {
+  testWidgets('the switch takes effect at the next pointer down: a finger stroke in progress and the first pen stroke finish the way they started', (tester) async {
     final c = ProviderContainer();
     addTearDown(c.dispose);
     final log = <String>[];
@@ -256,7 +256,7 @@ void main() {
     await finger2.moveBy(const Offset(40, 0));
     await finger2.up();
     await tester.pump();
-    expect(log.length, n, reason: '笔模式开了：手指不画');
+    expect(log.length, n, reason: 'stylus mode is on: fingers do not paint');
     await pen.removePointer();
     await tester.pump(const Duration(seconds: 10));
     await tester.pumpWidget(const SizedBox());

@@ -24,7 +24,7 @@ void main() {
   );
 
   group('Windows', () {
-    test('没有打包时的清单、文件夹写不了：不能在应用里装', () async {
+    test('no package record, or a folder that is not writable: cannot be installed from the app', () async {
       final installer = WindowsInstaller(dir.path);
       expect(await installer.canInstall(), isFalse);
       File(p.join(dir.path, 'e4pix-files.txt')).createSync();
@@ -33,7 +33,7 @@ void main() {
       expect(dir.listSync().map((f) => p.basename(f.path)), unorderedEquals(['e4pix-files.txt', 'update']));
     });
 
-    test('给安装程序的参数', () async {
+    test('arguments for the installer', () async {
       final runs = <(String, List<String>, String?, ProcessStartMode)>[];
       final installer = WindowsInstaller(
         r'D:\照片 工具\e4pix',
@@ -68,7 +68,7 @@ void main() {
 
     List<String> names() => [for (final f in dir.listSync()) p.basename(f.path)]..sort();
 
-    test('换掉，能执行，旁边不留东西', () async {
+    test('replaces it, executable, with nothing left next to it', () async {
       final running = image.openSync();
       final installer = AppImageInstaller(image.path);
       expect(await installer.canInstall(), isTrue);
@@ -81,7 +81,7 @@ void main() {
       running.closeSync();
     });
 
-    test('抄过去的对不上：旧的不动', () async {
+    test('the copy does not match: the old one is untouched', () async {
       await expectLater(
         AppImageInstaller(image.path).install(package, assetOf('new?'), reopen: false, language: 'zh'),
         throwsA(isA<UpdateException>().having((e) => e.problem, 'problem', UpdateProblem.mismatch)),
@@ -90,7 +90,7 @@ void main() {
       expect(names(), ['My e4pix.AppImage', 'update']);
     });
 
-    test('是个链接：换它指的那个文件', () async {
+    test('a link: the file it points to is replaced', () async {
       final link = Link(p.join(dir.path, 'e4pix'))..createSync(image.path);
       await AppImageInstaller(link.path).install(package, assetOf('new!'), reopen: false, language: 'zh');
       expect(FileSystemEntity.isLinkSync(link.path), isTrue);

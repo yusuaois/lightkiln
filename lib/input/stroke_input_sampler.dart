@@ -256,11 +256,11 @@ final class _OffsetView extends ListBase<Offset> {
   int get length => _xy.length >> 1;
 
   @override
-  set length(int _) => throw UnsupportedError('只读');
+  set length(int _) => throw UnsupportedError('read-only');
 
   @override
   Offset operator [](int i) => Offset(_xy[2 * i], _xy[2 * i + 1]);
 
   @override
-  void operator []=(int i, Offset v) => throw UnsupportedError('只读');
+  void operator []=(int i, Offset v) => throw UnsupportedError('read-only');
 }

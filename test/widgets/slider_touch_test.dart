@@ -75,7 +75,7 @@ void main() {
   /// A point on the track far from the thumb.
   Offset far(WidgetTester tester) => tester.getCenter(slider()) + const Offset(150, 0);
 
-  testWidgets('触屏：按着停一下再往上滚，面板滚了，数值没动', variant: _touch, (tester) async {
+  testWidgets('touch: pressing, waiting and then scrolling up scrolls the panel without changing the value', variant: _touch, (tester) async {
     await show(tester, 0.35);
     final g = await tester.startGesture(far(tester));
     await tester.pump(const Duration(milliseconds: 600));
@@ -89,7 +89,7 @@ void main() {
     expect(log, isEmpty);
   });
 
-  testWidgets('触屏：点一下、按久一点再放开，都不动。0–1 和滑块的范围来回换算差在末位的数也一样', variant: _touch, (tester) async {
+  testWidgets('touch: a tap or a longer press changes nothing, also for a value whose last digit differs after a conversion between 0–1 and the slider range', variant: _touch, (tester) async {
     for (final start in [0.0, 0.1, 0.35, -1.7, 4.9, 1 / 3]) {
       await show(tester, start);
       await tester.tapAt(far(tester));
@@ -103,7 +103,7 @@ void main() {
     }
   });
 
-  testWidgets('触屏：从哪里横着拖都行，数值从现在的地方跟着手指走', variant: _touch, (tester) async {
+  testWidgets('touch: a sideways drag may start anywhere, and the value follows the finger from where it is', variant: _touch, (tester) async {
     for (final wait in const [Duration.zero, Duration(milliseconds: 600)]) {
       await show(tester, 1);
       final g = await tester.startGesture(far(tester));
@@ -120,12 +120,12 @@ void main() {
       // 80 pixels ÷ 400 pixels of track × 10 = 2. The part before the drag is recognized adds at
       // most 0.5.
       expect(value, inInclusiveRange(-1.55, -0.95), reason: '$wait');
-      expect((log.first, log.last), (true, false), reason: '先算开始拖，再报数值');
+      expect((log.first, log.last), (true, false), reason: 'the drag starts first, and then the values are reported');
       expect(log.whereType<bool>(), [true, false]);
     }
   });
 
-  testWidgets('触屏：拖出去再拖回原来的数，照样报', variant: _touch, (tester) async {
+  testWidgets('touch: dragging away and back to the original value is still reported', variant: _touch, (tester) async {
     await show(tester, 0);
     final g = await tester.startGesture(tester.getCenter(slider()));
     await g.moveBy(const Offset(kTouchSlop + 1, 0));
@@ -141,7 +141,7 @@ void main() {
     expect(value, closeTo(0, 0.05));
   });
 
-  testWidgets('电脑：点轨道就跳到那里，算一次拖动', variant: _desktop, (tester) async {
+  testWidgets('desktop: a click on the track jumps there and counts as a drag', variant: _desktop, (tester) async {
     await show(tester, 0);
     await tester.tapAt(far(tester), kind: PointerDeviceKind.mouse);
     await tester.pumpAndSettle();
@@ -150,7 +150,7 @@ void main() {
     expect(log.first, isTrue);
   });
 
-  testWidgets('电脑：方向键照样动', variant: _desktop, (tester) async {
+  testWidgets('desktop: the arrow keys work as before', variant: _desktop, (tester) async {
     await show(tester, 0);
     await tester.sendKeyEvent(LogicalKeyboardKey.tab);
     await tester.pump();
@@ -160,7 +160,7 @@ void main() {
     expect(log.whereType<bool>(), [true, false]);
   });
 
-  testWidgets('整个开发页：手指在曝光上停一下再滚，文档和历史都不变', (tester) async {
+  testWidgets('whole develop screen: a finger waits on the exposure and then scrolls, and neither document nor history changes', (tester) async {
     final h = await DevelopHarness.pump(tester, size: const Size(1400, 420));
     final tile = find.byWidgetPredicate((w) => w is DevelopSliderTile && w.label == 'exposure');
     final track = tester.getRect(find.descendant(of: tile, matching: find.byType(TrackedSlider)));
@@ -173,7 +173,7 @@ void main() {
     }
     await g.up();
     await h.settle();
-    expect(tester.getRect(tile).top, lessThan(track.top - 30), reason: '面板滚了');
+    expect(tester.getRect(tile).top, lessThan(track.top - 30), reason: 'the panel scrolled');
     expect(h.c.read(documentProvider).doc, same(before.doc));
     expect(h.c.read(documentProvider).canUndo, before.canUndo);
     await h.finish();

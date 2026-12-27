@@ -92,7 +92,7 @@ void main() {
   }
 
   for (final neutral in [false, true]) {
-    test('这一笔新建局部调整（${neutral ? '效果中性' : '减淡'}）：蒙版的会话按 tile，每次 update ≡ 冷渲染；晋升之后一个节点都不执行', () async {
+    test('a stroke creates the local adjustment (${neutral ? 'neutral effect' : 'dodge'}): the mask session works in tiles, every update matches a cold render, and no node runs after promotion', () async {
       final BrushStrokePlacement p = placeNew(created, comp, neutral ? const {} : const {'exposure': 0.7});
       final cache = TileCache(budgetBytes: 256 << 20);
       addTearDown(cache.clear);
@@ -107,7 +107,7 @@ void main() {
         apply: p.apply,
         targets: [for (final id in ids) LiveTarget(layer.rectOf(id))],
       );
-      expect(session.affects, isTrue, reason: '新建的局部调整的蒙版：这一笔改变它');
+      expect(session.affects, isTrue, reason: 'the stroke changes the mask of the new local adjustment');
       final shown = <TileRect, Uint8List>{};
       for (final n in const [1, 2, 4, 5]) {
         final part = strokePrefix(stroke, n);
@@ -118,17 +118,17 @@ void main() {
           shown[e.key] = await _rgba(e.value);
         }
         o.dispose();
-        expect(shown.length, ids.length, reason: '第一帧把各个目标整块画过一次');
+        expect(shown.length, ids.length, reason: 'the first frame draws every target once as a whole');
         final cold = await coldMask(p.apply(base, part), ids);
         var nonZero = false;
         for (final id in ids) {
           final px = shown[layer.rectOf(id)]!;
-          if (!_same(px, cold[id]!)) fail('前 $n 个点：tile $id 的蒙版提示与冷渲染不同');
+          if (!_same(px, cold[id]!)) fail('first $n points: the mask hint of tile $id differs from the cold render');
           for (var i = 3; i < px.length && !nonZero; i += 4) {
             nonZero = px[i] != 0;
           }
         }
-        if (n > 1) expect(nonZero, isTrue, reason: '前 $n 个点：蒙版处处为 0，这个用例什么都没测');
+        if (n > 1) expect(nonZero, isTrue, reason: 'first $n points: the mask is 0 everywhere, so this tests nothing');
       }
       final fin = strokePrefix(stroke, 5);
       final promo = await session.commit(fin);
@@ -143,10 +143,10 @@ void main() {
         ids,
         (id, img) => got[id] = img,
       );
-      expect(ex.debugNodeRuns, runs, reason: '晋升之后提交后的蒙版提示全部命中缓存');
+      expect(ex.debugNodeRuns, runs, reason: 'after promotion the committed mask hint comes entirely from the cache');
       final cold = await coldMask(committed, ids);
       for (final e in got.entries) {
-        if (!_same(await _rgba(e.value), cold[e.key]!)) fail('提交后 tile ${e.key} 与冷渲染不同');
+        if (!_same(await _rgba(e.value), cold[e.key]!)) fail('committed tile ${e.key} differs from the cold render');
         e.value.dispose();
       }
     });

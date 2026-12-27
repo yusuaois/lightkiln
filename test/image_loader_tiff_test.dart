@@ -98,7 +98,7 @@ void main() {
   const unrotated = '${_w}x$_h:RGBW';
   final tiffs = ['onone.tif', for (var o = 1; o <= 8; o++) 'o$o.tif'];
 
-  test('识别 TIFF 文件头', () {
+  test('recognizes the TIFF header', () {
     for (final name in tiffs) {
       expect(ImageLoader.isTiff(_bytes(name)), isTrue, reason: name);
     }
@@ -108,7 +108,7 @@ void main() {
   });
 
   for (final name in tiffs) {
-    test('Android：$name 用 package:image 解码，不应用方向', () async {
+    test('Android: $name is decoded by package:image without applying the orientation', () async {
       final image = await _onAndroid(
         () => ImageLoader.decodeBytes(_bytes(name)),
       );
@@ -126,7 +126,7 @@ void main() {
     });
   }
 
-  test('Android：读文件的全图、缩略图入口也走 package:image', () async {
+  test('Android: reading a file at full size and as a thumbnail also uses package:image', () async {
     final dir = await Directory.systemTemp.createTemp('e4pix_tiff_');
     addTearDown(() => dir.delete(recursive: true));
     final path = '${dir.path}${Platform.pathSeparator}o6.tif';
@@ -146,7 +146,7 @@ void main() {
     thumb.dispose();
   });
 
-  test('Android：16 位 TIFF 转成 8 位', () async {
+  test('Android: a 16-bit TIFF becomes 8-bit', () async {
     final src = img.Image(
       width: 4,
       height: 2,
@@ -166,12 +166,12 @@ void main() {
     image.dispose();
   });
 
-  group('Android：写坏的 TIFF', () {
+  group('Android: damaged TIFF', () {
     final strip = Uint8List.fromList([for (var i = 0; i < 4 * 2 * 3; i++) i * 10]);
     Future<ui.Image> decode(Uint8List bytes) =>
         _onAndroid(() => ImageLoader.decodeBytes(bytes)).timeout(const Duration(seconds: 5));
 
-    test('目录连成圈、指到外面：照常读第一页', () async {
+    test('directories in a cycle or outside the file: the first page is read as usual', () async {
       for (final next in [0, 8, 10, 99999]) {
         final image = await decode(_tiff(_rgb(4, 2), strip, next: next));
         expect((image.width, image.height), (4, 2), reason: '$next');
@@ -180,7 +180,7 @@ void main() {
       }
     });
 
-    test('一条的行数写得比图高：当作整张图是一条', () async {
+    test('more rows per strip than the image has: read as one strip', () async {
       for (final rows in [2, 3, 65535, 0xFFFFFFF0, 0xFFFFFFFF]) {
         final image = await decode(_tiff(_rgb(4, 2, rows: rows), strip));
         expect((await _rgba(image)).sublist(0, 4), [0, 10, 20, 255], reason: '$rows');
@@ -188,7 +188,7 @@ void main() {
       }
     });
 
-    test('尺寸、通道数大得离谱：说打不开，不照它分配', () async {
+    test('absurd size or channel count: reported as unreadable, without allocating for it', () async {
       for (final tags in [
         _rgb(100000, 100000),
         _rgb(0xFFFFFFFF, 0xFFFFFFFF),
@@ -201,7 +201,7 @@ void main() {
       }
     });
 
-    test('一片纯色压得很小的大图：照样打得开', () async {
+    test('a large image of one color that compresses to very little still opens', () async {
       final blank = Uint8List.fromList(zlib.encode(Uint8List(3000 * 2000 * 3)..fillRange(0, 3, 200)));
       final bytes = _tiff(_rgb(3000, 2000, compression: 8), blank);
       expect(bytes.length, lessThan(3000 * 2000 * 3 ~/ 900));
@@ -211,7 +211,7 @@ void main() {
       image.dispose();
     });
 
-    test('随便改坏的：几秒之内要么解得出来，要么抛异常', () async {
+    test('a randomly damaged file either decodes or throws within seconds', () async {
       final seeds = [
         for (final name in tiffs) _bytes(name),
         _tiff(_rgb(4, 2), strip),
@@ -235,7 +235,7 @@ void main() {
     });
   });
 
-  test('Android：不是 TIFF 的照常由 Flutter 解码（JPEG 应用 EXIF 方向）', () async {
+  test('Android: other formats are decoded by Flutter as usual (JPEG applies the EXIF orientation)', () async {
     final image = await _onAndroid(
       () => ImageLoader.decodeBytes(_bytes('o6.jpg')),
       fallbacks: 0,

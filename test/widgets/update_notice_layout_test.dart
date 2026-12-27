@@ -32,9 +32,9 @@ const _info = UpdateInfo(
   hasUpdate: true,
 );
 const _states = {
-  '发现新版本': UpdateFound(_info, _asset, installs: true),
-  '正在下载': UpdateDownloading(_info, _asset, 48000000),
-  '已下载': UpdateReady(_info, _asset, installsOnExit: true),
+  'new version found': UpdateFound(_info, _asset, installs: true),
+  'downloading': UpdateDownloading(_info, _asset, 48000000),
+  'downloaded': UpdateReady(_info, _asset, installsOnExit: true),
 };
 
 class _Update extends UpdateNotifier {
@@ -95,14 +95,14 @@ void main() {
   final actions = find.descendant(of: find.byType(UpdateNotice), matching: find.byType(TextButton));
 
   for (final (name, size, textScale) in [
-    ('手机横屏', const Size(780, 360), 1.0),
-    ('手机横屏，字 2 倍', const Size(780, 360), 2.0),
-    ('分屏', const Size(360, 400), 1.0),
-    ('矮的分屏', const Size(390, 300), 1.0),
-    ('小窗口', const Size(400, 520), 1.0),
-    ('手机竖屏，字 2 倍', const Size(360, 720), 2.0),
+    ('phone, landscape', const Size(780, 360), 1.0),
+    ('phone, landscape, font 2×', const Size(780, 360), 2.0),
+    ('split screen', const Size(360, 400), 1.0),
+    ('low split screen', const Size(390, 300), 1.0),
+    ('small window', const Size(400, 520), 1.0),
+    ('phone, portrait, font 2×', const Size(360, 720), 2.0),
   ]) {
-    testWidgets('$name：不盖住导入按钮', (tester) async {
+    testWidgets('$name: does not cover the import button', (tester) async {
       final update = await open(tester, size, textScale);
       for (final MapEntry(key: state, :value) in _states.entries) {
         update.show(value);
@@ -120,10 +120,10 @@ void main() {
   }
 
   for (final size in const [Size(1440, 900), Size(1100, 700), Size(412, 915)]) {
-    testWidgets('$size：这时插上相机，提示条在更新提示上面，不盖住它的按钮', (tester) async {
+    testWidgets('$size: a camera connected now shows its message above the update notice, clear of its buttons', (tester) async {
       final camera = FakeCamera()..found = const [DetectedCamera(model: 'DC-S5', port: 'usb:04da,2382')];
       final update = await open(tester, size, 1, camera: camera);
-      update.show(_states['发现新版本']!);
+      update.show(_states['new version found']!);
       await tester.pump();
       await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
         'e4pix/devices',
@@ -144,9 +144,9 @@ void main() {
     });
   }
 
-  testWidgets('「更新内容」：标题和它那一行点哪里都打开，旁边空的地方不算', (tester) async {
+  testWidgets('release notes: the title and its line open them anywhere, the empty space beside them does not', (tester) async {
     final update = await open(tester, const Size(412, 915), 1);
-    update.show(_states['发现新版本']!);
+    update.show(_states['new version found']!);
     await tester.pump();
     final title = tester.getRect(find.textContaining('发现新版本').first);
     final line = tester.getRect(find.textContaining('更新内容').first);
@@ -168,7 +168,7 @@ void main() {
     }
   });
 
-  testWidgets('放得下：出现、收起时导入按钮不动', (tester) async {
+  testWidgets('fits: the import button does not move when it appears and closes', (tester) async {
     final update = await open(tester, const Size(1100, 700), 1);
     final at = tester.getRect(button);
     expect(at.center.dy, closeTo(tester.getRect(find.byType(PreviewArea)).center.dy, 30));

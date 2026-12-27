@@ -10,13 +10,13 @@ import 'package:e4pix/services/app/system_info.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  test('Windows 的名字：注册表里 11 也叫 10，按内部版本号分', () {
+  test('name of Windows: the registry calls 11 "10" too, so the build number decides', () {
     expect(SystemInfo.windowsName(26100, '24H2'), 'Windows 11 24H2 (26100)');
     expect(SystemInfo.windowsName(19045, '22H2'), 'Windows 10 22H2 (19045)');
     expect(SystemInfo.windowsName(17763, ''), 'Windows 10 (17763)');
   });
 
-  test('内存：系统报的比标称少一点，往上取整；没有的项不列', () {
+  test('memory: the system reports a little less than the nominal size, so round up; missing items are not listed', () {
     const phone = SystemInfo(app: '3.0.0 (98)', os: 'Android 14', model: 'Xiaomi 13', memoryBytes: 11500000000);
     expect(phone.memory, '11 GB');
     expect(phone.toMap().keys, containsAll(['app', 'os', 'model', 'memory']));
@@ -25,7 +25,7 @@ void main() {
     expect(bare.memory, isNull);
   });
 
-  test('读不到插件时也有结果；里面没有用户名、电脑名', () async {
+  test('there is a result even without the plugin, and it has no user or computer name', () async {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
       const MethodChannel('dev.fluttercommunity.plus/package_info'),
       (_) async => throw PlatformException(code: 'none'),
@@ -38,7 +38,7 @@ void main() {
     }
   });
 
-  test('显卡的名字读得出来', () {
+  test('the name of the graphics card is readable', () {
     expect(SystemInfo.displayAdapters(), Platform.isWindows ? isNotEmpty : isEmpty);
   });
 }

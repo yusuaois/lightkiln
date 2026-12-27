@@ -169,7 +169,7 @@ void main() {
   setUp(() => debugDisableDither = true);
   tearDown(() => debugDisableDither = false);
 
-  test('打包的每个预设都有对照', () async {
+  test('every bundled preset has reference values', () async {
     final manifest = await AssetManifest.loadFromAssetBundle(rootBundle);
     expect(
       {
@@ -180,7 +180,7 @@ void main() {
     );
   });
 
-  test('套上去的颜色和公式算的差不超过 1 级', () async {
+  test('applied colors are within 1 level of the formulas', () async {
     final shaders = await loadShaderRegistry();
     final w = _inputs.length;
     final info = SourceInfo(w, 2);
@@ -212,7 +212,7 @@ void main() {
         final got = [for (var c = 0; c < 3; c++) out.px[x * 4 + c]];
         final (red, green, blue) = want[x];
         if ([(got[0], red), (got[1], green), (got[2], blue)].any((p) => (p.$1 - p.$2.round()).abs() > 1)) {
-          off.add('$name ${_inputs[x]} → $got，应当是 ${want[x]}');
+          off.add('$name ${_inputs[x]} → $got, expected ${want[x]}');
         }
       }
     }

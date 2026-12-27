@@ -53,7 +53,7 @@ void main() {
       for (final c in l.components.whereType<BrushComponent>()) ...c.strokes,
   ].length;
 
-  testWidgets('画到一半来了新照片：这一笔、马上接着画的一笔都在这一张上，松开满 1 秒才切', (tester) async {
+  testWidgets('new photo during a stroke: this stroke and the one right after it are on this photo, and the change comes one full second after the release', (tester) async {
     final h = await DevelopHarness.pump(tester, viewport: _Viewport.new);
     h.c.read(documentProvider.notifier).apply(
       (d) => d.copyWith(
@@ -103,7 +103,7 @@ void main() {
     await h.finish();
   });
 
-  group('裁剪开着', () {
+  group('while cropping', () {
     const draft = CropParams(x: 0.25, y: 0.25, width: 0.5, height: 0.5);
     late DevelopHarness h;
 
@@ -117,7 +117,7 @@ void main() {
       expect(h.c.read(cropEditModeProvider), isTrue);
     }
 
-    testWidgets('来了新照片：留在这一张，「应用」写到它上面', (tester) async {
+    testWidgets('new photo: stays on this one, and applying writes to it', (tester) async {
       await open(tester);
       final fresh = await arrive(h);
       expect(h.c.read(activeShotPathProvider), h.a);
@@ -130,7 +130,7 @@ void main() {
       await h.finish();
     });
 
-    testWidgets('换到另一张：裁剪关掉，面板收起之前再「应用」什么都不写', (tester) async {
+    testWidgets('change to another photo: the crop closes, and applying before the panel has closed writes nothing', (tester) async {
       await open(tester);
       final before = docOf(h, h.a);
       h.c.read(selectShotProvider)(h.c.read(shotsNotifierProvider.notifier).shotByPath(h.b)!);

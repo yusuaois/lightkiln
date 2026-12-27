@@ -144,8 +144,8 @@ void main() {
     await h.settle();
   }
 
-  group('取到的颜色写成什么', () {
-    test('加在末尾，每个分量取到四位小数、收在 0–1；别的都不动', () {
+  group('how a sampled color is written', () {
+    test('added at the end, each component rounded to four decimals and clamped to 0–1; nothing else changes', () {
       const before = ColorRangeComponent(
         id: _color,
         op: MaskOp.subtract,
@@ -169,7 +169,7 @@ void main() {
       ]);
     });
 
-    test('已经有 4 个：原样（同一个对象）', () {
+    test('already 4: unchanged (same object)', () {
       final four = _range(const [_red, _green, _blue, _gray]);
       expect(four.samples, hasLength(kColorRangeMaxSamples));
       expect(applySampledColor(four, (r: 0.3, g: 0.3, b: 0.3)), same(four));
@@ -178,7 +178,7 @@ void main() {
     });
   });
 
-  testWidgets('「添加组件」→「颜色范围」：已有组件时是相交，选中它，取样开着；点一下照片多一个颜色，一条历史，取样关了', (tester) async {
+  testWidgets('color range from the menu: intersects when there are components, is selected, and sampling is on; a click on the photo adds a color with one history step, and sampling is off', (tester) async {
     final h = await open(tester, [
       _local([
         BrushComponent(id: _brushId, strokes: [_old]),
@@ -214,11 +214,11 @@ void main() {
     expect(removes(), findsOneWidget);
     final row = tester.widget<MiniSlider>(rangeRow());
     expect((row.value, row.min, row.max, row.formatter!(row.value)), (0.5, 0.0, 1.0, '50'));
-    expect(painted(h), 1, reason: '没有多出笔画');
+    expect(painted(h), 1, reason: 'no stroke was added');
     await h.finish();
   });
 
-  testWidgets('空的局部调整里加的颜色范围是相加', (tester) async {
+  testWidgets('a color range added to an empty local adjustment is additive', (tester) async {
     final h = await open(tester, [_local(const [])], select: null);
     await addFromMenu(h);
     final added = local(h).components.single as ColorRangeComponent;
@@ -227,7 +227,7 @@ void main() {
     await h.finish();
   });
 
-  testWidgets('新建的「颜色」：列表多一项「颜色 1」，选中它的颜色范围，取样开着；撤销一次就没有了，取样也关着', (tester) async {
+  testWidgets('new color adjustment: one more item in the list, its color range is selected and sampling is on; one undo removes it and switches sampling off', (tester) async {
     final h = await open(tester, const []);
     final palettes = find.byIcon(Icons.palette_outlined, skipOffstage: false).evaluate().length;
     final before = st(h).history.length;
@@ -265,11 +265,11 @@ void main() {
     h.c.read(documentProvider.notifier).redo();
     await h.settle();
     expect(st(h).doc!.locals, hasLength(1));
-    expect(sampling(h), isNull, reason: '重做回来不会又开着');
+    expect(sampling(h), isNull, reason: 'a redo does not switch it on again');
     await h.finish();
   });
 
-  testWidgets('新建之后马上撤销：局部调整没有了，取样关着', (tester) async {
+  testWidgets('undo right after creating: the local adjustment is gone and sampling is off', (tester) async {
     final h = await open(tester, const []);
     final button = find.widgetWithText(OutlinedButton, '颜色', skipOffstage: false);
     await tester.ensureVisible(button);
@@ -286,7 +286,7 @@ void main() {
     await h.finish();
   });
 
-  testWidgets('取满 4 个之后没有「取样」、说明换了；去掉的是点的那一个，别的次序不变；去光之后只剩第一行', (tester) async {
+  testWidgets('with 4 colors there is no sampling button and the note changes; removes the one that was tapped and keeps the order of the others; with none left only the first line remains', (tester) async {
     final h = await open(tester, [
       _local([
         BrushComponent(id: _brushId, strokes: [_old]),
@@ -346,11 +346,11 @@ void main() {
     expect(rangeRow(), findsNothing);
     expect(said(empty), findsOneWidget);
     expect(chip(), findsOneWidget);
-    expect(sampling(h), isNull, reason: '去光了不会自己开取样');
+    expect(sampling(h), isNull, reason: 'removing all of them does not switch sampling on');
     await h.finish();
   });
 
-  testWidgets('读数回来时已经有 4 个：不加，不留历史，取样关了', (tester) async {
+  testWidgets('4 colors already there when the readout arrives: not added, no history, and sampling is off', (tester) async {
     final h = await open(tester, [
       _local([
         _range(const [_red, _green, _blue]),
@@ -385,7 +385,7 @@ void main() {
     await h.finish();
   });
 
-  testWidgets('等读数的时候换了照片、删了组件、撤销掉加上它的那一步：不写，不抛错', (tester) async {
+  testWidgets('photo changed, component deleted, or the step that added it undone while waiting for the readout: nothing is written or thrown', (tester) async {
     final h = await open(tester, [
       _local([
         _range(const [_red]),
@@ -448,7 +448,7 @@ void main() {
     await h.finish();
   });
 
-  group('拖「范围」', () {
+  group('dragging the range slider', () {
     Future<(DevelopHarness, Rect)> opened(WidgetTester tester) async {
       final h = await open(tester, [
         _local([
@@ -462,7 +462,7 @@ void main() {
 
     Offset at(Rect r, double v) => Offset(r.left + 16 + v * (r.width - 32), r.center.dy);
 
-    testWidgets('一条历史，拖动中不加；数是 0.01 的整数倍；色块和说明不动', (tester) async {
+    testWidgets('one history step, none during the drag; values are multiples of 0.01; swatches and note stay the same', (tester) async {
       final (h, r) = await opened(tester);
       final before = st(h).history.length;
       final g = await tester.startGesture(at(r, 0.5), kind: PointerDeviceKind.mouse);
@@ -471,8 +471,8 @@ void main() {
         await g.moveBy(Offset(0.3 * (r.width - 32) / 8, 0));
         await tester.pump(const Duration(milliseconds: 16));
       }
-      expect(rangeOf(h).range, greaterThan(0.6), reason: '拖动中文档跟着变');
-      expect(st(h).history, hasLength(before), reason: '拖动中不加历史');
+      expect(rangeOf(h).range, greaterThan(0.6), reason: 'the document follows during the drag');
+      expect(st(h).history, hasLength(before), reason: 'no history during the drag');
       await g.up();
       await g.removePointer();
       await h.settle();
@@ -489,7 +489,7 @@ void main() {
       await h.finish();
     });
 
-    testWidgets('拖动中面板被卸载：照样进历史', (tester) async {
+    testWidgets('panel unmounted during the drag: still goes into the history', (tester) async {
       final (h, r) = await opened(tester);
       final before = st(h).history.length;
       final g = await tester.startGesture(at(r, 0.5), kind: PointerDeviceKind.mouse);
@@ -514,7 +514,7 @@ void main() {
     });
   });
 
-  testWidgets('只读：没有取样、色块、范围；读不懂的组件那一行照旧', (tester) async {
+  testWidgets('read-only: no sampling, swatches or range; the row of the unknown component stays', (tester) async {
     final unknown = UnknownComponent(RawJson(const {'type': 'depthRange', 'id': 'c_depth', 'near': 0.2}));
     final h = await open(tester, [
       _local([
@@ -527,12 +527,12 @@ void main() {
     expect(removes(), findsNothing);
     expect(rangeRow(), findsNothing);
     expect(find.widgetWithText(OutlinedButton, '颜色', skipOffstage: false), findsNothing);
-    expect(said('颜色范围'), findsOneWidget, reason: '组件那一行还在');
+    expect(said('颜色范围'), findsOneWidget, reason: 'the row of the component is still there');
     expect(said('无法识别的项目（原样保留）'), findsOneWidget);
     await h.finish();
   });
 
-  testWidgets('选中读不懂的组件：没有多出来的控件', (tester) async {
+  testWidgets('unknown component selected: no additional controls', (tester) async {
     final unknown = UnknownComponent(RawJson(const {'type': 'depthRange', 'id': 'c_depth', 'near': 0.2}));
     final h = await open(tester, [
       _local([
@@ -547,7 +547,7 @@ void main() {
   });
 
   for (final lang in ['zh-CN', 'en-US']) {
-    testWidgets('手机竖屏的宽度（320）：四个新建的按钮、四个颜色都放得下（$lang）', (tester) async {
+    testWidgets('width of a phone in portrait (320): the four buttons for new items and four colors all fit ($lang)', (tester) async {
       loadTranslations(lang);
       final h = await open(tester, [
         _local([
@@ -568,7 +568,7 @@ void main() {
               .descendant(of: buttons, matching: find.byType(RichText, skipOffstage: false), skipOffstage: false)
               .evaluate()) {
         final p = e.renderObject! as RenderParagraph;
-        expect(p.didExceedMaxLines, isFalse, reason: '按钮上的字没有被截掉：${p.text.toPlainText()}');
+        expect(p.didExceedMaxLines, isFalse, reason: 'the text on a button is not cut off: ${p.text.toPlainText()}');
       }
       // Four colors fit in one row.
       final tooltip = lang == 'zh-CN' ? '移除此颜色' : 'Remove Color';
@@ -578,12 +578,12 @@ void main() {
       final hit = find.ancestor(of: xs, matching: find.byType(IconButton, skipOffstage: false));
       expect(hit, findsNWidgets(4));
       final rects = [for (var i = 0; i < 4; i++) tester.getRect(hit.at(i))];
-      expect({for (final r in rects) r.center.dy.round()}, hasLength(1), reason: '四个颜色在同一行');
+      expect({for (final r in rects) r.center.dy.round()}, hasLength(1), reason: 'all four colors are in one row');
       for (final r in rects) {
-        expect(r.size.shortestSide, greaterThanOrEqualTo(32), reason: '点得到');
+        expect(r.size.shortestSide, greaterThanOrEqualTo(32), reason: 'can be tapped');
         expect(r.right, lessThanOrEqualTo(320));
       }
-      expect(tester.takeException(), isNull, reason: '没有溢出');
+      expect(tester.takeException(), isNull, reason: 'no overflow');
       await h.finish();
     });
   }

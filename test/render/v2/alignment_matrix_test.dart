@@ -52,14 +52,14 @@ import '../../helpers/alignment_v2_helpers.dart';
 import '../../helpers/render_helpers.dart';
 
 const lenses = <String, LensCorrectionParams>{
-  '无镜头': LensCorrectionParams(),
-  '桶形': LensCorrectionParams(distortionEnabled: true, distortionK1: -0.08),
-  '枕形': LensCorrectionParams(distortionEnabled: true, distortionK1: 0.05),
-  '胡子形': LensCorrectionParams(distortionEnabled: true, distortionK1: -0.10, distortionK2: 0.12),
+  'no lens': LensCorrectionParams(),
+  'barrel': LensCorrectionParams(distortionEnabled: true, distortionK1: -0.08),
+  'pincushion': LensCorrectionParams(distortionEnabled: true, distortionK1: 0.05),
+  'mustache': LensCorrectionParams(distortionEnabled: true, distortionK1: -0.10, distortionK2: 0.12),
 };
 const perspectives = <String, PerspectiveParams>{
-  '无透视': PerspectiveParams(),
-  '梯形': PerspectiveParams(topLeftX: 0.08, topRightX: -0.08),
+  'no perspective': PerspectiveParams(),
+  'trapezoid': PerspectiveParams(topLeftX: 0.08, topRightX: -0.08),
 };
 
 /// Crop boxes that land on whole pixels in both 240×160 and 160×240 oriented space.
@@ -94,7 +94,7 @@ final class Config {
   @override
   String toString() =>
       '$lens/$persp/q${orient.quarterTurns}${orient.flipH ? 'H' : ''}${orient.flipV ? 'V' : ''}'
-      '/st${orient.straighten}/${crop == CropBox.full ? '全幅' : '偏心'}';
+      '/st${orient.straighten}/${crop == CropBox.full ? 'full' : 'off-center'}';
 }
 
 List<Config> allConfigs() => [
@@ -367,12 +367,12 @@ void main() {
         if (robust(inB, s) == true) decoy = math.max(decoy, c);
       }
     }
-    expect(n, greaterThan(20), reason: '$what：可比较的样本太少');
-    expect(agree / n, greaterThanOrEqualTo(0.99), reason: '$what：一致率 ${agree / n}');
-    expect(sw, greaterThan(0), reason: '$what：没有覆盖');
+    expect(n, greaterThan(20), reason: '$what: too few samples to compare');
+    expect(agree / n, greaterThanOrEqualTo(0.99), reason: '$what: agreement ${agree / n}');
+    expect(sw, greaterThan(0), reason: '$what: no coverage');
     final centroidErr = math.sqrt(math.pow(sx / sw - ex / ew, 2) + math.pow(sy / sw - ey / ew, 2));
-    expect(centroidErr, lessThanOrEqualTo(0.5), reason: '$what：质心误差 $centroidErr');
-    expect(decoy, lessThan(1 / 255), reason: '$what：诱饵 B 上有覆盖 $decoy');
+    expect(centroidErr, lessThanOrEqualTo(0.5), reason: '$what: centroid error $centroidErr');
+    expect(decoy, lessThan(1 / 255), reason: '$what: coverage on decoy B $decoy');
   }
 
   for (final g1 in configs) {
@@ -474,10 +474,10 @@ void main() {
           locals: [local('l_samR', samR), local('l_smartR', smartR)],
         );
         final shownAt = await renderShown(shaders, images, EditDocument(source: kAlignSource, geometry: cfg.geometry));
-        final where = '$cfg（$label）';
+        final where = '$cfg ($label)';
 
         await checkCoverage(
-          '画笔 $where',
+          'brush $where',
           doc,
           const NodeId('l_brush'),
           shownAt,
@@ -495,13 +495,13 @@ void main() {
           final cov = await readRgba(r.image);
           final pts = isoPoints(cov, r.image.width, r.image.height);
           r.dispose();
-          expect(pts.length, greaterThan(10), reason: '线性 $where');
+          expect(pts.length, greaterThan(10), reason: 'linear $where');
           final (m, dir, resid) = fitLine(pts);
-          expect(resid, lessThan(0.5), reason: '线性 $where：直线残差 $resid');
+          expect(resid, lessThan(0.5), reason: 'linear $where: line residual $resid');
           final mid = (chain.toOutput(lin.start)! + chain.toOutput(lin.end)!) * 0.5;
           final off = mid - m;
           final dist = (off.x * dir.y - off.y * dir.x).abs();
-          expect(dist, lessThan(0.5), reason: '线性 $where：中点离等值线 $dist');
+          expect(dist, lessThan(0.5), reason: 'linear $where: midpoint is $dist from the contour');
         }
 
         // Radial gradient: the axis ratio equals the stored value and the center is at the
@@ -513,11 +513,11 @@ void main() {
           r.dispose();
           final c = chain.toOutput(rad.center)!;
           final (center, ratio) = fitEllipse(pts, c);
-          expect(center.distanceTo(c), lessThanOrEqualTo(0.5), reason: '径向 $where：中心');
+          expect(center.distanceTo(c), lessThanOrEqualTo(0.5), reason: 'radial $where: center');
           expect(
             (ratio - rad.ry / rad.rx).abs() / (rad.ry / rad.rx),
             lessThanOrEqualTo(0.02),
-            reason: '径向 $where：轴比 $ratio',
+            reason: 'radial $where: axis ratio $ratio',
           );
         }
 
@@ -533,7 +533,7 @@ void main() {
           r.dispose();
           final shown = decode(px, i);
           final want = const Vec2(188, 110) + (chain.toCanonical(Vec2(o.x.floor() + 0.5, o.y.floor() + 0.5))! - target);
-          expect(shown.distanceTo(want), lessThanOrEqualTo(1.5), reason: '仿制 $where：显示 $shown，应为 $want');
+          expect(shown.distanceTo(want), lessThanOrEqualTo(1.5), reason: 'clone $where: shows $shown, expected $want');
         }
       }
     }, timeout: const Timeout(Duration(minutes: 2)));

@@ -169,7 +169,7 @@ void main() {
         most = math.max(most, d);
       }
     }
-    expect(n, 0, reason: '$n 个像素不同，最多差 $most 级');
+    expect(n, 0, reason: '$n pixels differ, by at most $most levels');
     return a;
   }
 
@@ -181,22 +181,22 @@ void main() {
     showExif: false,
   );
 
-  group('背景', () {
+  group('background', () {
     // On a canvas higher than the photo, the background image is cropped on the left and right.
     for (final ratio in [CanvasAspectRatio.auto, CanvasAspectRatio.square]) {
       final config = plain.copyWith(canvasAspectRatio: ratio);
-      testWidgets('模糊原图：${ratio.name}', (tester) => expectSame(tester, config, halves: true));
-      testWidgets('自定义图片，铺满、不拉伸：${ratio.name}', (tester) async {
+      testWidgets('blurred original: ${ratio.name}', (tester) => expectSame(tester, config, halves: true));
+      testWidgets('custom image, fills without stretching: ${ratio.name}', (tester) async {
         final picture = await expectSame(
           tester,
           config.copyWith(backgroundType: BackgroundType.image, customBackgroundPath: 'stripes.png'),
         );
-        expect(picture.rgba.sublist(0, 3), [0, 255, 0], reason: '红的那一条裁掉了');
+        expect(picture.rgba.sublist(0, 3), [0, 255, 0], reason: 'the red stripe is cropped away');
       });
     }
 
     testWidgets(
-      '自定义图片，比画布大得多',
+      'custom image much larger than the canvas',
       (tester) => expectSame(
         tester,
         plain.copyWith(backgroundType: BackgroundType.image, customBackgroundPath: 'lines.bmp'),
@@ -204,12 +204,12 @@ void main() {
     );
 
     testWidgets(
-      '自定义图片，还没有选',
+      'custom image not chosen yet',
       (tester) => expectSame(tester, plain.copyWith(backgroundType: BackgroundType.image)),
     );
   });
 
-  group('Logo 和字', () {
+  group('logo and text', () {
     final config = plain.copyWith(
       backgroundType: BackgroundType.solidColor,
       showExif: true,
@@ -217,29 +217,29 @@ void main() {
       customExifText: 'e4pix 50mm f/1.8',
       logoSize: 1,
     );
-    testWidgets('缩小了很多倍的', (tester) => expectSame(tester, config.copyWith(logoBrand: 'leica')));
+    testWidgets('scaled down many times', (tester) => expectSame(tester, config.copyWith(logoBrand: 'leica')));
     // 13 times as wide as high, and the info area is only as wide as the photo.
     final wide = config.copyWith(logoBrand: 'hasselblad');
-    testWidgets('比信息区宽的', (tester) => expectSame(tester, wide.copyWith(imageScale: 0.5)));
+    testWidgets('wider than the info area', (tester) => expectSame(tester, wide.copyWith(imageScale: 0.5)));
     testWidgets(
-      '比信息区宽的，叠在照片上',
+      'wider than the info area, on top of the photo',
       (tester) => expectSame(tester, wide.copyWith(infoPlacement: InfoPlacement.overlayTopLeft)),
     );
-    testWidgets('放在照片上方：不叠在照片上，照片下面只剩边框', (tester) async {
+    testWidgets('above the photo: does not overlap the photo, and only the border remains below it', (tester) async {
       final above = config.copyWith(infoPlacement: InfoPlacement.above);
       await expectSame(tester, above);
       final g = WatermarkGeometry.compute(imageAspectRatio: _w / _h, config: above, hasLogo: false, showExif: true);
       expect(g.infoRect.bottom, lessThanOrEqualTo(g.imageRect.top));
       expect(g.canvasSize.height - g.imageRect.bottom, _border);
     });
-    testWidgets('字形跟着界面的语言', (tester) async {
+    testWidgets('glyphs follow the language of the UI', (tester) async {
       if (!await loadRoboto(tester)) return;
       // In Romanian, the mark below Ş is a comma.
       final text = config.copyWith(customExifText: 'ŞŞŞŞ', fontFamily: 'Roboto', fontSize: 40);
       final pictures = [
         for (final language in ['en', 'ro']) await expectSame(tester, text, locale: Locale(language)),
       ];
-      expect(pictures.last.rgba, isNot(pictures.first.rgba), reason: '两种语言的字形一样，就测不出来了');
+      expect(pictures.last.rgba, isNot(pictures.first.rgba), reason: 'with equal glyphs in both languages the test would show nothing');
     });
   });
 }

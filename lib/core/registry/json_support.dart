@@ -17,7 +17,7 @@ final class JsonReader {
 
   factory JsonReader(Object? value, [String path = '']) {
     if (value is! Map) {
-      throw FormatException('$path 应为对象：${value.runtimeType}');
+      throw FormatException('$path should be an object: ${value.runtimeType}');
     }
     return JsonReader._(value.cast<String, Object?>(), path);
   }
@@ -34,21 +34,21 @@ final class JsonReader {
 
   Object? _req(String key) {
     _used.add(key);
-    if (!json.containsKey(key)) throw FormatException('缺少字段 ${_p(key)}');
+    if (!json.containsKey(key)) throw FormatException('missing field ${_p(key)}');
     return json[key];
   }
 
   static double _toDouble(Object? v, String path) {
-    if (v is! num) throw FormatException('$path 应为数：$v');
+    if (v is! num) throw FormatException('$path should be a number: $v');
     final d = v.toDouble();
-    if (!d.isFinite) throw FormatException('$path 不是有限数：$v');
+    if (!d.isFinite) throw FormatException('$path is not a finite number: $v');
     return d;
   }
 
   static int _toInt(Object? v, String path) {
     if (v is int) return v;
     if (v is double && v.isFinite && v == v.roundToDouble()) return v.toInt();
-    throw FormatException('$path 应为整数：$v');
+    throw FormatException('$path should be an integer: $v');
   }
 
   double dbl(String key) => _toDouble(_req(key), _p(key));
@@ -67,7 +67,7 @@ final class JsonReader {
 
   bool boolean(String key) {
     final v = _req(key);
-    if (v is! bool) throw FormatException('${_p(key)} 应为布尔值：$v');
+    if (v is! bool) throw FormatException('${_p(key)} should be a boolean: $v');
     return v;
   }
 
@@ -75,7 +75,7 @@ final class JsonReader {
 
   String str(String key) {
     final v = _req(key);
-    if (v is! String) throw FormatException('${_p(key)} 应为字符串：$v');
+    if (v is! String) throw FormatException('${_p(key)} should be a string: $v');
     return v;
   }
 
@@ -85,7 +85,7 @@ final class JsonReader {
     if (!has(key)) return null;
     final v = raw(key);
     if (v == null) return null;
-    if (v is! String) throw FormatException('${_p(key)} 应为字符串：$v');
+    if (v is! String) throw FormatException('${_p(key)} should be a string: $v');
     return v;
   }
 
@@ -96,7 +96,7 @@ final class JsonReader {
     for (final v in values) {
       if (v.name == name) return v;
     }
-    throw FormatException('${_p(key)} 是未知的值：$name');
+    throw FormatException('${_p(key)} has an unknown value: $name');
   }
 
   T enumOr<T extends Enum>(String key, List<T> values, T fallback) =>
@@ -106,20 +106,20 @@ final class JsonReader {
   Vec2 vec2(String key) => vec2Of(_req(key), _p(key));
 
   static Vec2 vec2Of(Object? v, String path) {
-    if (v is! List || v.length != 2) throw FormatException('$path 应为 [x, y]：$v');
+    if (v is! List || v.length != 2) throw FormatException('$path should be [x, y]: $v');
     return Vec2(_toDouble(v[0], '$path[0]'), _toDouble(v[1], '$path[1]'));
   }
 
   List<Object?> list(String key) {
     final v = _req(key);
-    if (v is! List) throw FormatException('${_p(key)} 应为列表：${v.runtimeType}');
+    if (v is! List) throw FormatException('${_p(key)} should be a list: ${v.runtimeType}');
     return v;
   }
 
   List<double> doubles(String key, {int? length}) {
     final l = list(key);
     if (length != null && l.length != length) {
-      throw FormatException('${_p(key)} 应有 $length 项：${l.length}');
+      throw FormatException('${_p(key)} should have $length items: ${l.length}');
     }
     return [for (var i = 0; i < l.length; i++) _toDouble(l[i], '${_p(key)}[$i]')];
   }

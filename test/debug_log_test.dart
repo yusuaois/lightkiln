@@ -63,7 +63,7 @@ void main() {
       for (final l in log.readAsLinesSync()) l.substring(l.indexOf('] ') + 2),
   ];
 
-  test('关着：没有路径可给，主线程、后台都不写；打开之后都写', () async {
+  test('while off, no path is given out and neither the main isolate nor a background one writes; once on, both write', () async {
     final service = await start(enabled: false);
     expect(service.logFilePath, isNull);
     service.add('main');
@@ -89,29 +89,29 @@ void main() {
     expect(written(), ['again']);
   });
 
-  test('关着时记的只留在内存里；打开之后才写进文件，之前的不补写', () async {
+  test('messages logged while off stay in memory and are not added to the file later', () async {
     final service = await start(enabled: false);
     service.add('[A] before');
-    await background(service, '[A] 后台');
+    await background(service, '[A] background');
     await pumpEventQueue();
-    expect(messages(service), ['[A] before', '[A] 后台']);
+    expect(messages(service), ['[A] before', '[A] background']);
     expect(log.existsSync(), isFalse);
     service.enabled = true;
     service.add('[A] after');
-    await background(service, '[A] 后台写文件');
+    await background(service, '[A] background writes the file');
     await service.syncNewEntriesFromDisk();
-    expect(messages(service), ['[A] before', '[A] 后台', '[A] after', '[A] 后台写文件']);
-    expect(written(), ['[A] after', '[A] 后台写文件']);
+    expect(messages(service), ['[A] before', '[A] background', '[A] after', '[A] background writes the file']);
+    expect(written(), ['[A] after', '[A] background writes the file']);
   });
 
-  test('旧日志读完之前记的，排在旧日志后面', () async {
+  test('messages logged before the old log has been read come after it', () async {
     log.writeAsStringSync('[2026-03-04 05:06:07] old\n');
     final service = create(enabled: false)..add('early');
     await service.ensureLoaded();
     expect(messages(service), ['old', 'early']);
   });
 
-  test('反馈时带上的：最近两天，最多 1000 条，后台写的也有', () async {
+  test('a report includes the last two days, at most 1000 entries, background ones too', () async {
     log.writeAsStringSync('[2026-03-04 05:06:07] old\n[2026-03-06 05:06:07] yesterday\n');
     final service = await start();
     Future<List<String>> recent() async =>
@@ -126,18 +126,18 @@ void main() {
     expect((await recent()).last, 'main 1099');
   });
 
-  test('主线程、后台轮着写：每一行记下就在文件里，谁也不盖掉谁', () async {
+  test('the main isolate and a background one take turns: every line is in the file at once, and none overwrites another', () async {
     final service = await start();
     final expected = <String>[];
     for (var i = 0; i < 4; i++) {
-      service.add('主线程 $i');
-      expect(written(), expected..add('主线程 $i'));
-      await background(service, '后台 $i，比主线程的那一行长一些');
-      expect(written(), expected..add('后台 $i，比主线程的那一行长一些'));
+      service.add('main $i');
+      expect(written(), expected..add('main $i'));
+      await background(service, 'background $i, a line longer than the one from the main isolate');
+      expect(written(), expected..add('background $i, a line longer than the one from the main isolate'));
     }
   });
 
-  test('正在读很长的旧日志时记的行：等读完才往文件里写，文件照样换成短的', () async {
+  test('lines logged while a long old log is being read are written after the read, and the file is still shortened', () async {
     final sink = log.openSync(mode: FileMode.writeOnly);
     while (sink.positionSync() < 5 << 20) {
       sink.writeStringSync('[2026-03-04 05:06:07] ${'x' * 1000}\n' * 100);
@@ -162,8 +162,8 @@ void main() {
     expect(messages(service).sublist(service.length - 2), ['after', 'worker']);
   });
 
-  test('旧的日志有 5 MB：只留下末尾，最后 2000 条都对，第一条是完整的一行', () async {
-    String line(int i) => '[2026-03-04 05:06:07] [照片] 第 $i 条 ${'x' * 60}';
+  test('of a 5 MB old log only the end is kept: the last 2000 entries are right and the first one is a whole line', () async {
+    String line(int i) => '[2026-03-04 05:06:07] [Photo] entry $i ${'x' * 60}';
     var count = 0;
     final sink = log.openSync(mode: FileMode.writeOnly);
     while (sink.positionSync() < 5 << 20) {
@@ -189,7 +189,7 @@ void main() {
     expect(messages(service).sublist(DebugLogService.maxEntries - 2), ['new', 'worker']);
   });
 
-  test('不到 4 MB 的不动它', () async {
+  test('a log under 4 MB is left alone', () async {
     final text = [for (var i = 0; i < 40000; i++) '[2026-03-04 05:06:07] line $i\n'].join();
     log.writeAsStringSync(text);
     expect(log.lengthSync(), greaterThan(1 << 20));
@@ -200,7 +200,7 @@ void main() {
   });
 
   for (final mainFirst in [true, false]) {
-    test('主线程写一行（有中文）、后台写一行，${mainFirst ? '主线程' : '后台'}先：读回来各一次', () async {
+    test('one line with Chinese text from the main isolate and one from the background, ${mainFirst ? 'main' : 'background'} first: each is read back once', () async {
       final service = await start();
       if (mainFirst) service.add('[Sidecar] 存好了');
       await background(service, '[RawBridge] 解码 照片.ARW');
@@ -210,26 +210,26 @@ void main() {
         expect(messages(service)..sort(), ['[RawBridge] 解码 照片.ARW', '[Sidecar] 存好了']);
       }
       // Later messages are read back too.
-      await background(service, '再来一条');
+      await background(service, 'one more');
       service.add('main');
-      await background(service, '最后一条');
+      await background(service, 'last one');
       await service.syncNewEntriesFromDisk();
       expect(messages(service), hasLength(5));
       expect(messages(service).toSet(), hasLength(5));
     });
   }
 
-  test('一条有几行、有编不进 UTF-8 的字：不重复，后面的对得上', () async {
+  test('an entry with several lines or characters that UTF-8 cannot encode is not repeated, and later ones are right', () async {
     final service = await start();
-    service.add('[Error] 第一行\n第二行\r\n[2026] 第三行');
-    service.add('半个\uD800代理');
+    service.add('[Error] first line\nsecond line\r\n[2026] third line');
+    service.add('half a \uD800 surrogate');
     service.add('after');
     await background(service, 'worker');
     await service.syncNewEntriesFromDisk();
-    expect(messages(service), ['[Error] 第一行\n第二行\r\n[2026] 第三行', '半个\uD800代理', 'after', 'worker']);
+    expect(messages(service), ['[Error] first line\nsecond line\r\n[2026] third line', 'half a \uD800 surrogate', 'after', 'worker']);
   });
 
-  test('后台写了一半的一行：等它写完再读，中文不会被切开', () async {
+  test('a line the background has half written is read once it is complete, without splitting Chinese characters', () async {
     final service = await start();
     final bytes = utf8.encode('[2026-03-04 05:06:07] 写完了\n');
     log.writeAsBytesSync(bytes.sublist(0, 25));
@@ -240,7 +240,7 @@ void main() {
     expect(messages(service), ['写完了']);
   });
 
-  test('写了一半的一行后面接上了主线程的：只有那一条受影响', () async {
+  test('a half-written line continued by the main isolate affects only that entry', () async {
     final service = await start();
     log.writeAsStringSync('[2026-03-04 05:06:07] half');
     service.add('main 1');
@@ -251,7 +251,7 @@ void main() {
     expect(messages(service).where((m) => m == 'main 2' || m == 'worker'), hasLength(2));
   });
 
-  test('有坏的字节：照样读，后面的不丢', () async {
+  test('invalid bytes do not stop the read or lose later lines', () async {
     final service = await start();
     log.writeAsBytesSync([...utf8.encode('[2026-03-04 05:06:07] '), 0xff, 0xfe, 10]);
     await background(service, 'worker');
@@ -259,7 +259,7 @@ void main() {
     expect(messages(service).last, 'worker');
   });
 
-  test('文件被别的程序换短了：从那里接着读', () async {
+  test('a file shortened by another program is read on from its new end', () async {
     final service = await start();
     service.add('a long line, longer than the new content');
     service.add('another one');
@@ -273,7 +273,7 @@ void main() {
     expect(messages(service).sublist(3), ['after', 'worker']);
   });
 
-  test('清空：文件也空了；清空的时候正在读的那一次不算数', () async {
+  test('clearing empties the file too, and a read in progress is discarded', () async {
     final service = await start();
     await background(service, 'old');
     final reading = service.syncNewEntriesFromDisk();
@@ -287,7 +287,7 @@ void main() {
     expect(messages(service), ['new', 'worker']);
   });
 
-  test('没有人开着日志页，写了很多条：最多留 2000 条，不丢后台的、不重复', () async {
+  test('many messages while no log page is open: at most 2000 are kept, with none from the background lost or repeated', () async {
     final service = await start();
     await background(service, 'worker');
     for (var i = 0; i < 2 * DebugLogService.maxEntries + 100; i++) {
@@ -301,7 +301,7 @@ void main() {
     expect(messages(service).last, 'main ${2 * DebugLogService.maxEntries + 99}');
   });
 
-  test('同一分钟里导出两次：两份都在', () async {
+  test('two exports in the same minute give two files', () async {
     final target = Directory(p.join(dir.path, 'out'))..createSync();
     final source = File(p.join(dir.path, 'e4pix_log_20260304_0506.txt'));
     for (final (text, name) in [('one', 'e4pix_log_20260304_0506.txt'), ('two', 'e4pix_log_20260304_0506_1.txt')]) {

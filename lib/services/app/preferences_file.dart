@@ -41,7 +41,7 @@ abstract final class PreferencesFile {
     try {
       repaired = await repairIn((await getApplicationSupportDirectory()).path);
     } catch (e) {
-      debugPrint('[Settings] 检查设置文件失败：${e.runtimeType}');
+      debugPrint('[Settings] cannot check the settings file: ${e.runtimeType}');
     }
   }
 

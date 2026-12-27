@@ -93,7 +93,7 @@ void main() {
     return m;
   }
 
-  test('灰色和饱和度 ≤ 0.02 的像素不受 HSL 影响（以前红色明度 −100 把中灰压到 51）', () async {
+  test('HSL does not affect gray and pixels with saturation ≤ 0.02', () async {
     final neutral = await render(HslBands.neutral);
     const all = <double>[-100, -100, -100, -100, -100, -100, -100, -100];
     const allUp = <double>[100, 100, 100, 100, 100, 100, 100, 100];
@@ -104,12 +104,12 @@ void main() {
       HslBands.neutral.setLum(0, -100),
     ]) {
       final out = await render(hsl);
-      expect(rowMaxDelta(out, neutral, 0), 0, reason: '灰阶：$hsl');
-      expect(rowMaxDelta(out, neutral, 1), 0, reason: '饱和度 1 % 的暖灰：$hsl');
+      expect(rowMaxDelta(out, neutral, 0), 0, reason: 'gray ramp: $hsl');
+      expect(rowMaxDelta(out, neutral, 1), 0, reason: 'warm gray with 1% saturation: $hsl');
     }
   });
 
-  test('饱和色照常调整（红色明度 −100 压暗纯红，+100 提亮；饱和度 −100 去色）', () async {
+  test('saturated colors are adjusted as usual (red luminance −100 darkens pure red, +100 brightens it; saturation −100 removes color)', () async {
     final neutral = await render(HslBands.neutral);
     final down = await render(HslBands.neutral.setLum(0, -100));
     final up = await render(HslBands.neutral.setLum(0, 100));
@@ -121,10 +121,10 @@ void main() {
       final sum = up.px[i] + up.px[i + 1] + up.px[i + 2];
       if (sum > neutral.px[i] + neutral.px[i + 1] + neutral.px[i + 2] + 20) brighter++;
       final j = (3 * _w + x) * 4;
-      expect((desat.px[j] - desat.px[j + 1]).abs(), lessThanOrEqualTo(2), reason: '饱和度 −100 后应当是灰色（x = $x）');
+      expect((desat.px[j] - desat.px[j + 1]).abs(), lessThanOrEqualTo(2), reason: 'should be gray after saturation −100 (x = $x)');
     }
-    expect(darker, _w, reason: '纯红一行全部明显变暗');
-    expect(brighter, _w, reason: '纯红一行全部明显变亮');
+    expect(darker, _w, reason: 'the whole pure red row gets clearly darker');
+    expect(brighter, _w, reason: 'the whole pure red row gets clearly brighter');
   });
 
   /// Largest difference in any channel between neighboring pixels of row [y].
@@ -140,18 +140,18 @@ void main() {
     return m;
   }
 
-  test('接近白、接近黑的地方，调整跟着彩度渐渐加上去（蓝色明度）', () async {
+  test('near white and black, the adjustment grows gradually with chroma (blue luminance)', () async {
     for (final (y, lum) in [(4, -60.0), (4, -100.0), (5, 60.0), (5, 100.0)]) {
       final out = await render(HslBands.neutral.setLum(5, lum));
-      expect(largestStep(out, y), lessThanOrEqualTo(10), reason: '${y == 4 ? '白 → 淡蓝' : '黑 → 深蓝'}，蓝色明度 $lum');
+      expect(largestStep(out, y), lessThanOrEqualTo(10), reason: '${y == 4 ? 'white → light blue' : 'black → dark blue'}, blue luminance $lum');
     }
   });
 
-  test('很淡、但彩度够的颜色照常调（淡蓝，蓝色明度 −60）', () async {
+  test('light colors with enough chroma are adjusted as usual (light blue, blue luminance −60)', () async {
     final out = await render(HslBands.neutral.setLum(5, -60));
     const i = (4 * _w + _w - 1) * 4;
     for (final (c, want) in [161, 208, 255].indexed) {
-      expect(out.px[i + c], closeTo(want, 1), reason: '通道 $c');
+      expect(out.px[i + c], closeTo(want, 1), reason: 'channel $c');
     }
   });
 }

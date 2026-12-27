@@ -21,7 +21,7 @@ class TextureTooLarge implements Exception {
   @override
   String toString() =>
       'TextureTooLarge: $width×$height'
-      '${maxSize == null ? '' : '，这台设备的最大纹理边长是 $maxSize'}';
+      '${maxSize == null ? '' : ', the maximum texture size of this device is $maxSize'}';
 }
 
 /// Maximum texture size of the GPU.

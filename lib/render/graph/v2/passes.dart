@@ -89,7 +89,7 @@ Future<ui.Image> passToRect(NamedUniforms u, TileRect rect, {bool deferred = fal
 /// Whether [image], which shows [width] pixels per row, is a wide image: each pixel takes two
 /// texels side by side (`core/wide.frag`).
 bool isWide(ui.Image image, int width) {
-  assert(image.width == width || image.width == width * 2, '${image.width} 个纹素宽的图画不了 $width 个像素');
+  assert(image.width == width || image.width == width * 2, 'an image ${image.width} texels wide cannot show $width pixels');
   return image.width != width;
 }
 

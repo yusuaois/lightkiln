@@ -153,7 +153,7 @@ void main() {
     const w = 509, h = 381;
     const whole = TileRect(0, 0, w, h);
 
-    test('①②③ 每一步对参照：系数的码、码的整数平均（逐格相同）、应用', () async {
+    test('every step against the reference: codes of the coefficients, integer mean of the codes (equal in every cell), apply', () async {
       final gBytes = refinePhotoLike(w, h, 1), cBytes = refineSoftDisks(whole, _disks);
       final guide = await _toImage(gBytes, w, h), cov = await _toImage(cBytes, w, h);
       for (final f in [1, 2, 4, 8]) {
@@ -197,16 +197,16 @@ void main() {
             'coeffOff': off, 'coeffMaxCodes': maxD, 'meanBad': badMean,
             'applyMaxDev': _r(maxDev), 'applyDiffers': differs,
           });
-          expect(maxD, lessThanOrEqualTo(2), reason: '① 系数 f = $f，容差 $tol');
-          expect(badMean, 0, reason: '② 平均 f = $f，容差 $tol');
-          expect(maxDev, lessThanOrEqualTo(0.5 + _slack), reason: '③ 应用 f = $f，容差 $tol');
+          expect(maxD, lessThanOrEqualTo(2), reason: 'coefficients f = $f, tolerance $tol');
+          expect(badMean, 0, reason: 'mean f = $f, tolerance $tol');
+          expect(maxDev, lessThanOrEqualTo(0.5 + _slack), reason: 'apply f = $f, tolerance $tol');
         }
       }
       guide.dispose();
       cov.dispose();
     }, timeout: const Timeout(Duration(minutes: 20)));
 
-    test('④ tile ≡ 整层、分块 ≡ 不分块（逐位）：64 px 的 tile，输入只给要读的那一块', () async {
+    test('tiles match the whole layer and blocks match no blocks, bit for bit: 64 px tiles, input cut to the part that is read', () async {
       final gBytes = refinePhotoLike(w, h, 1), cBytes = refineSoftDisks(whole, _disks);
       final guide = await _toImage(gBytes, w, h), cov = await _toImage(cBytes, w, h);
       final params = EdgeRefineParams.of(const EdgeRefine(tolerance: 0.15, edgeStrength: 1));
@@ -242,16 +242,16 @@ void main() {
           if (blocked[i] != all[i]) badBlocks++;
         }
         _say({'test': 'tile', 'f': f, 'haloPx': maxHalo, 'differing': bad, 'oddRect': badOdd, 'blocks': badBlocks});
-        expect(bad, 0, reason: 'tile，f = $f');
-        expect(badOdd, 0, reason: '不对齐的矩形，f = $f');
-        expect(badBlocks, 0, reason: '分块，f = $f');
+        expect(bad, 0, reason: 'tiles, f = $f');
+        expect(badOdd, 0, reason: 'unaligned rectangle, f = $f');
+        expect(badBlocks, 0, reason: 'blocks, f = $f');
         expect(maxHalo, lessThanOrEqualTo(5 * f));
       }
       guide.dispose();
       cov.dispose();
     }, timeout: const Timeout(Duration(minutes: 20)));
 
-    test('⑤ 同一条阶跃边在 L0 / L1 / L2：结果缩到同一层之后最大差 < 0.1，贴着底边、右边也成立；精修确实收了边', () async {
+    test('the same step edge at L0 / L1 / L2: largest difference < 0.1 after reduction to one level, also at the bottom and right edge; the refinement does pull in the edge', () async {
       const lw0 = 512, lh0 = 384;
       final rnd = math.Random(4);
       final g0 = Uint8List(lw0 * lh0 * 4);
@@ -315,7 +315,7 @@ void main() {
           if (nearEdge && dd > edgeMax) edgeMax = dd;
         }
         _say({'test': 'lod', 'level': m, 'cellPx': edgeRefineGridFor(m).cell, 'maxDiff': _r(maxD / 255, 4), 'nearBottomRight': _r(edgeMax / 255, 4)});
-        expect(maxD / 255, lessThan(0.1), reason: '第 $m 层对 L0');
+        expect(maxD / 255, lessThan(0.1), reason: 'level $m against L0');
       }
       // On the dark side of the edge (inside the disk, 6–20 px from the edge) the coverage is lower
       // than before.
@@ -332,7 +332,7 @@ void main() {
       expect(after, lessThan(before * 0.9));
     }, timeout: const Timeout(Duration(minutes: 20)));
 
-    test('⑥ 对 float64 的端到端参照（a、b 不量化）：容差 0.02 时不超过 2 级', () async {
+    test('end to end against float64 (a, b not quantized): at most 2 levels with tolerance 0.02', () async {
       final gBytes = refinePhotoLike(w, h, 2), cBytes = refineSoftDisks(whole, _disks);
       final guide = await _toImage(gBytes, w, h), cov = await _toImage(cBytes, w, h);
       const grid = EdgeRefineGrid(4, kEdgeRefineRadius);
@@ -347,13 +347,13 @@ void main() {
           sum += dd;
         }
         _say({'test': 'float64', 'tolerance': tol, 'amax': _r(params.amax), 'bScale': params.bScale, 'maxLevels': _r(maxD, 2), 'meanLevels': _r(sum / (w * h))});
-        expect(maxD, lessThanOrEqualTo(tol <= 0.02 ? 2.0 : 1.5), reason: '容差 $tol');
+        expect(maxD, lessThanOrEqualTo(tol <= 0.02 ? 2.0 : 1.5), reason: 'tolerance $tol');
       }
       guide.dispose();
       cov.dispose();
     }, timeout: const Timeout(Duration(minutes: 20)));
 
-    test('⑦ 窗口里覆盖率处处为 0 的地方输出恰好是 0，处处为 1 的地方恰好是 255', () async {
+    test('exactly 0 where the coverage is 0 in the whole window, exactly 255 where it is 1', () async {
       final gBytes = refinePhotoLike(w, h, 3, noise: 6);
       // A large solid area of 1 on the left, nothing on the right, a hard edge between them.
       final cBytes = Uint8List(w * h * 4);
@@ -381,15 +381,15 @@ void main() {
             }
           }
           _say({'test': 'flat', 'f': f, 'tolerance': tol, 'notOne': notOne, 'notZero': notZero, 'changedNearEdge': changed});
-          expect(notOne, 0, reason: 'f = $f，容差 $tol');
-          expect(notZero, 0, reason: 'f = $f，容差 $tol');
+          expect(notOne, 0, reason: 'f = $f, tolerance $tol');
+          expect(notZero, 0, reason: 'f = $f, tolerance $tol');
         }
       }
       guide.dispose();
       cov.dispose();
     }, timeout: const Timeout(Duration(minutes: 20)));
 
-    test('⑧ 覆盖率的层比规范层大：层外的像素对参照、tile ≡ 整块', () async {
+    test('coverage layer larger than the canonical layer: pixels outside match the reference, tiles match the whole block', () async {
       const covRect = TileRect(-70, -45, w + 60, h + 90);
       final gBytes = refinePhotoLike(w, h, 5);
       final cBytes = refineSoftDisks(covRect, const [(-10.0, 60.0, 80.0, 0.4), (480.0, 400.0, 90.0, 0.5), (250.0, 190.0, 60.0, 0.3)]);
@@ -420,14 +420,14 @@ void main() {
         _say({'test': 'outside', 'f': f, 'applyMaxDev': _r(maxDev), 'changedOutsideLayer': outside, 'tilesDiffering': bad});
         expect(maxDev, lessThanOrEqualTo(0.5 + _slack), reason: 'f = $f');
         expect(bad, 0, reason: 'f = $f');
-        expect(outside, greaterThan(0), reason: '层外的像素也精修');
+        expect(outside, greaterThan(0), reason: 'pixels outside the layer are refined too');
       }
       guide.dispose();
       cov.dispose();
     }, timeout: const Timeout(Duration(minutes: 20)));
   });
 
-  group('文档', () {
+  group('document', () {
     const kW = 640, kH = 480;
     const cx = kW / 2, cy = kH / 2;
     const local = NodeId('l_ref');
@@ -502,8 +502,8 @@ void main() {
       crop: CropBox(x: 0.1037, y: 0.0731, width: 0.8, height: 0.82),
     );
     Map<String, EditDocument> docs() => {
-      '一个组件': docOf([brush()]),
-      '组合': docOf(
+      'one component': docOf([brush()]),
+      'combination': docOf(
         [
           brush(),
           plain,
@@ -519,8 +519,8 @@ void main() {
           ], {'exposure': -0.8}),
         ],
       ),
-      '几何': docOf([brush(), plain], geometry: geo),
-      '修饰和降噪': docOf([brush()], retouch: cloneOnBrush, develop: const DevelopParams(exposure: 0.2, denoiseLuma: 40, sharpenAmount: 40)),
+      'geometry': docOf([brush(), plain], geometry: geo),
+      'retouch and denoise': docOf([brush()], retouch: cloneOnBrush, develop: const DevelopParams(exposure: 0.2, denoiseLuma: 40, sharpenAmount: 40)),
     };
 
     DocRenderRequest req(EditDocument d, DocPurpose purpose, int lod) => DocRenderRequest(
@@ -553,7 +553,7 @@ void main() {
       }
     }
 
-    test('⑨ tile ≡ 整图（出效果、蒙版显示；L0、L1）', () async {
+    test('tiles match the whole image (viewport and mask view, L0 and L1)', () async {
       for (final e in docs().entries) {
         for (final lod in [0, 1]) {
           for (final purpose in [DocPurpose.viewport, DocPurpose.maskView]) {
@@ -571,28 +571,28 @@ void main() {
                   final a = ((rect.top + y) * ww + rect.left + x) * 4, b = (y * rect.width + x) * 4;
                   if (wb[a] != te.value[b] || wb[a + 1] != te.value[b + 1] || wb[a + 2] != te.value[b + 2] || wb[a + 3] != te.value[b + 3]) {
                     differing++;
-                    first ??= '${te.key} 层里 (${rect.left + x}, ${rect.top + y})';
+                    first ??= '${te.key} at (${rect.left + x}, ${rect.top + y}) in the layer';
                   }
                 }
               }
             }
-            expect(differing, 0, reason: '${e.key} L$lod ${purpose.name}：$differing 个像素不同，第一处 $first');
+            expect(differing, 0, reason: '${e.key} L$lod ${purpose.name}: $differing pixels differ, first at $first');
           }
         }
       }
     }, timeout: const Timeout(Duration(minutes: 20)));
 
-    test('⑩ 带缓存 ≡ 冷渲染：再渲染一次、改容差、改强度、加一笔、修饰改了导向图、改回去', () async {
+    test('cached matches cold: render again, change tolerance, change strength, add a stroke, change the guide by retouch, change back', () async {
       final ex = DocRenderExecutor(shaders, cache: TileCache());
       final steps = <(String, EditDocument)>[
-        ('第一次', docOf([brush(), plain])),
-        ('再一次', docOf([brush(), plain])),
-        ('改容差', docOf([brush(refine: const EdgeRefine(tolerance: 0.4, edgeStrength: 0.8)), plain])),
-        ('改强度', docOf([brush(refine: const EdgeRefine(tolerance: 0.4, edgeStrength: 0.3)), plain])),
-        ('关掉', docOf([brush(refine: null), plain])),
-        ('加一笔', docOf([brush(more: true), plain])),
-        ('修饰改了导向图', docOf([brush(more: true), plain], retouch: cloneOnBrush)),
-        ('改回去', docOf([brush(), plain])),
+        ('first', docOf([brush(), plain])),
+        ('again', docOf([brush(), plain])),
+        ('change tolerance', docOf([brush(refine: const EdgeRefine(tolerance: 0.4, edgeStrength: 0.8)), plain])),
+        ('change strength', docOf([brush(refine: const EdgeRefine(tolerance: 0.4, edgeStrength: 0.3)), plain])),
+        ('turn off', docOf([brush(refine: null), plain])),
+        ('add a stroke', docOf([brush(more: true), plain])),
+        ('retouch changes the guide', docOf([brush(more: true), plain], retouch: cloneOnBrush)),
+        ('revert', docOf([brush(), plain])),
       ];
       for (final lod in [0, 1]) {
         for (final (step, d) in steps) {
@@ -601,7 +601,7 @@ void main() {
             final cold = await tiles(DocRenderExecutor(shaders), d, purpose, lod);
             expect(warm.keys.toSet(), cold.keys.toSet());
             for (final id in cold.keys) {
-              expect(warm[id], cold[id], reason: 'L$lod $step ${purpose.name}：$id 带缓存与冷渲染不同');
+              expect(warm[id], cold[id], reason: 'L$lod $step ${purpose.name}: cached $id differs from the cold render');
             }
           }
         }
@@ -610,11 +610,11 @@ void main() {
       for (final (step, d) in steps) {
         final (warm, _) = await whole(d, DocPurpose.viewport, 1, ex: ex);
         final (cold, _) = await whole(d, DocPurpose.viewport, 1);
-        expect(warm, cold, reason: '整图 $step：带缓存与冷渲染不同');
+        expect(warm, cold, reason: 'whole image $step: cached differs from the cold render');
       }
     }, timeout: const Timeout(Duration(minutes: 20)));
 
-    test('⑪ 导出 ≡ 预览（逐块导出对整图预览；L0、L1）', () async {
+    test('export matches preview (export blocks against the whole preview, L0 and L1)', () async {
       for (final e in docs().entries) {
         for (final lod in [0, 1]) {
           Exporter.debugBlockEdge = 200 >> lod;
@@ -627,7 +627,7 @@ void main() {
             for (var i = 0; i < vb.length; i++) {
               if (vb[i] != eb[i]) differing++;
             }
-            expect(differing, 0, reason: '${e.key} L$lod：导出与预览有 $differing 个字节不同');
+            expect(differing, 0, reason: '${e.key} L$lod: export and preview differ in $differing bytes');
           } finally {
             out.pixels.dispose();
           }
@@ -635,7 +635,7 @@ void main() {
       }
     }, timeout: const Timeout(Duration(minutes: 20)));
 
-    test('⑫ 精修确实改了蒙版；强度为 0 ≡ 不精修；只有擦除的组件（覆盖率为空）≡ 没有这个组件', () async {
+    test('refinement does change the mask; strength 0 matches no refinement; a component with only erase strokes (empty coverage) matches no component', () async {
       final (on, _) = await whole(docOf([brush(), plain]), DocPurpose.maskView, 0);
       final (off, _) = await whole(docOf([brush(refine: null), plain]), DocPurpose.maskView, 0);
       final (zero, _) = await whole(docOf([brush(refine: const EdgeRefine(tolerance: 0.15, edgeStrength: 0)), plain]), DocPurpose.maskView, 0);
@@ -655,11 +655,11 @@ void main() {
       for (final purpose in [DocPurpose.viewport, DocPurpose.maskView]) {
         final (a, _) = await whole(docOf([plain, empty]), purpose, 0);
         final (b, _) = await whole(docOf([plain]), purpose, 0);
-        expect(a, b, reason: '${purpose.name}：覆盖率为空的带精修的组件不该改变画面');
+        expect(a, b, reason: '${purpose.name}: a refined component with empty coverage should not change the picture');
       }
     }, timeout: const Timeout(Duration(minutes: 20)));
 
-    test('⑬ 导向图是修饰之后的图：一笔仿制只让它外 5 格以内的精修结果变，别处的组件覆盖率不重算', () async {
+    test('the guide is the retouched image: a clone stroke changes the refined result only within 5 cells of it, and coverage of components elsewhere is not computed again', () async {
       // One clone stroke lies across the edge of the brush. The other is at the bottom left: its
       // tile, grown by the support, has no brush strokes, and neither has any tile that reads it.
       final near = docOf([brush()], retouch: cloneOnBrush);
@@ -686,9 +686,9 @@ void main() {
         }
       }
       _say({'test': 'guide', 'changedInside': inside, 'changedOutside': outside});
-      expect(inside, greaterThan(0), reason: '导向图变了，精修的结果应当跟着变');
-      expect(outside, 0, reason: '修饰改到的地方外 5 格以外不该变');
-      expect(m2, m0, reason: '离画笔很远的一笔仿制不该改变蒙版');
+      expect(inside, greaterThan(0), reason: 'the guide changed, so the refined result should change');
+      expect(outside, 0, reason: 'nothing should change more than 5 cells away from the retouched area');
+      expect(m2, m0, reason: 'a clone far from the brush must not change the mask');
 
       // With the cache, adding that clone stroke refines only the tiles again whose guide it
       // touches.
@@ -698,17 +698,17 @@ void main() {
       final before = Map.of(ex.debugNodeRuns);
       final drawn = ex.debugStrokesDrawn;
       await tiles(ex, far, DocPurpose.viewport, 0);
-      expect((ex.debugNodeRuns[DocNodeKind.coverageWarp] ?? 0) - (before[DocNodeKind.coverageWarp] ?? 0), 0, reason: '远处的仿制：组件覆盖率不该重算');
+      expect((ex.debugNodeRuns[DocNodeKind.coverageWarp] ?? 0) - (before[DocNodeKind.coverageWarp] ?? 0), 0, reason: "distant clone: the component's coverage must not be recomputed");
       await tiles(ex, near, DocPurpose.viewport, 0);
       final rewarped = (ex.debugNodeRuns[DocNodeKind.coverageWarp] ?? 0) - (before[DocNodeKind.coverageWarp] ?? 0);
       final refined = (ex.debugNodeRuns[DocNodeKind.edgeRefine] ?? 0) - (before[DocNodeKind.edgeRefine] ?? 0);
       _say({'test': 'guide', 'tiles': layer.tiles.length, 'rewarped': rewarped, 'refineRuns': refined});
       expect(rewarped, inInclusiveRange(1, layer.tiles.length - 1));
       expect(refined, greaterThan(0));
-      expect(ex.debugStrokesDrawn, drawn, reason: '导向图变了不该重新光栅化覆盖率');
+      expect(ex.debugStrokesDrawn, drawn, reason: 'a changed guide should not rasterize coverage again');
     }, timeout: const Timeout(Duration(minutes: 20)));
 
-    test('⑭ 改精修的参数不重新光栅化覆盖率，只重跑精修和 warp', () async {
+    test('changing refinement parameters does not rasterize coverage again and only reruns the refinement and warp', () async {
       final ex = DocRenderExecutor(shaders, cache: TileCache());
       final a = docOf([brush(), plain]);
       await tiles(ex, a, DocPurpose.viewport, 0);
@@ -718,18 +718,18 @@ void main() {
         final d = docOf([brush(refine: r), plain]);
         final warm = await tiles(ex, d, DocPurpose.viewport, 0);
         int delta(DocNodeKind k) => (ex.debugNodeRuns[k] ?? 0) - (before[k] ?? 0);
-        expect(ex.debugStrokesDrawn, drawn, reason: '$r：不该重画笔画');
+        expect(ex.debugStrokesDrawn, drawn, reason: '$r: strokes should not be drawn again');
         expect(ex.debugCoverageRegionsDrawn, 0);
         expect(delta(DocNodeKind.edgeRefine), greaterThan(0));
-        expect(delta(DocNodeKind.geometryWarp), 0, reason: '图像的 warp 结果应当命中');
+        expect(delta(DocNodeKind.geometryWarp), 0, reason: 'the warped image should hit the cache');
         final cold = await tiles(DocRenderExecutor(shaders), d, DocPurpose.viewport, 0);
         for (final id in cold.keys) {
-          expect(warm[id], cold[id], reason: '$r：$id');
+          expect(warm[id], cold[id], reason: '$r: $id');
         }
       }
     }, timeout: const Timeout(Duration(minutes: 20)));
 
-    test('⑮ 实时会话：画进带精修的组件、文档里有带精修的组件时的修饰笔画不开会话；别的照常', () async {
+    test('live session: none when painting in a refined component, or for a retouch stroke while the document has a refined component; others open one as usual', () async {
       final ex = DocRenderExecutor(shaders, cache: TileCache());
       final both = docOf([brush(), plain], retouch: cloneOnBrush);
       final layer = DocRenderExecutor.outputLayer(both, DocPurpose.viewport, 0);

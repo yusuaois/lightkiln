@@ -208,7 +208,7 @@ void main() {
           if (m == 0) continue;
           n++;
           maxD = math.max(maxD, m);
-          first ??= '${e.key} 层里 (${r.left + x}, ${r.top + y})：整层 ${wb.sublist(a, a + 4)}，tile ${e.value.sublist(b, b + 4)}';
+          first ??= '${e.key} at (${r.left + x}, ${r.top + y}) of the layer: whole layer ${wb.sublist(a, a + 4)}, tile ${e.value.sublist(b, b + 4)}';
         }
       }
     }
@@ -218,31 +218,31 @@ void main() {
   Future<void> expectSame(String what, EditDocument doc, int k, Map<TileId, Uint8List> t) async {
     final layer = DocRenderExecutor.outputLayer(doc, DocPurpose.viewport, k);
     final (n, m, first) = diff(await whole(doc, k), layer, t);
-    expect(n, 0, reason: '$what LOD $k：$n 个像素不同，最大差 $m；第一处 $first');
+    expect(n, 0, reason: '$what LOD $k: $n pixels differ, largest difference $m; first $first');
   }
 
-  group('① 按区域 ≡ 整层（逐位）', () {
+  group('by region matches the whole layer (bit for bit)', () {
     final cases = <String, EditDocument Function()>{
       'retouch': () => sampleDocs(_w, _h)['retouch']!,
       'everything': () => sampleDocs(_w, _h)['everything']!,
       'hard': hardRetouch,
-      'hard + 降噪': () => hardRetouch(denoise: 55),
+      'hard + denoise': () => hardRetouch(denoise: 55),
     };
     for (final e in cases.entries) {
-      test('${e.key}：每个 tile 单独请求；全部一起；LOD 0–3', () async {
+      test('${e.key}: one request per tile; all at once; LOD 0–3', () async {
         final doc = e.value();
         for (final k in [0, 1, 2, 3]) {
           tileSize(k);
           final layer = DocRenderExecutor.outputLayer(doc, DocPurpose.viewport, k);
           expect(layer.isSingle, isFalse);
           final ids = layer.tiles;
-          await expectSame('${e.key}（逐个）', doc, k, await tiles(doc, k, ids, oneByOne: true));
-          if (k <= 1) await expectSame('${e.key}（全部）', doc, k, await tiles(doc, k, ids));
+          await expectSame('${e.key} (one by one)', doc, k, await tiles(doc, k, ids, oneByOne: true));
+          if (k <= 1) await expectSame('${e.key} (all)', doc, k, await tiles(doc, k, ids));
         }
       }, timeout: const Timeout(Duration(minutes: 15)));
     }
 
-    test('长笔画切块（每块一个补丁）', () async {
+    test('long strokes are split into pieces (one patch each)', () async {
       debugRetouchPatchMaxPixels = 120 * 120;
       debugRetouchPieceEdge = 96;
       final doc = withLongClone(hardRetouch());
@@ -257,7 +257,7 @@ void main() {
         snapshotKey: (_) => 0,
       );
       final pieces = plan.units.where((u) => u.stroke?.stroke.id == const NodeId('long')).toList();
-      expect(pieces.length, greaterThan(4), reason: '长笔画应当切成好几块');
+      expect(pieces.length, greaterThan(4), reason: 'the long stroke should be split into several pieces');
       expect(pieces.every((u) => u.piece && u.rect.width <= 96 && u.rect.height <= 96), isTrue);
       // Only cells on the path are kept, so the pieces cover much less than the bounds of the
       // stroke.
@@ -266,13 +266,13 @@ void main() {
       for (final k in [0, 1]) {
         tileSize(k);
         final layer = DocRenderExecutor.outputLayer(doc, DocPurpose.viewport, k);
-        await expectSame('长笔画', doc, k, await tiles(doc, k, layer.tiles, oneByOne: true));
+        await expectSame('long stroke', doc, k, await tiles(doc, k, layer.tiles, oneByOne: true));
       }
     }, timeout: const Timeout(Duration(minutes: 15)));
   });
 
-  group('② 补丁 / 膜按键缓存', () {
-    test('再渲染一次、平移、改调色：不重算已有的补丁；结果 = 整层', () async {
+  group('patches / membranes are cached by key', () {
+    test('rendering again, panning and changing develop do not compute existing patches again; the result equals the whole layer', () async {
       tileSize(0);
       final doc = hardRetouch();
       final layer = DocRenderExecutor.outputLayer(doc, DocPurpose.viewport, 0);
@@ -284,26 +284,26 @@ void main() {
       final t1 = await tiles(doc, 0, left, executor: ex);
       final cold = ex.debugPatchesComputed;
       expect(cold, greaterThan(0));
-      expect(ex.debugLastCanonRegion, isNotNull, reason: '只请求左边几列：规范层只算一块');
-      await expectSame('冷', doc, 0, t1);
+      expect(ex.debugLastCanonRegion, isNotNull, reason: 'only the columns on the left are requested: one piece of the canonical layer');
+      await expectSame('cold', doc, 0, t1);
 
       await tiles(doc, 0, left, executor: ex);
-      expect(ex.debugPatchesComputed, cold, reason: '同一份文档、同一块区域：全部命中');
+      expect(ex.debugPatchesComputed, cold, reason: 'same document and same region: all hits');
 
       final t3 = await tiles(doc, 0, right, executor: ex);
       final afterPan = ex.debugPatchesComputed;
-      await expectSame('平移', doc, 0, t3);
+      await expectSame('pan', doc, 0, t3);
 
-      expect(afterPan, greaterThan(cold), reason: '右边几列有新的笔画');
+      expect(afterPan, greaterThan(cold), reason: 'the columns on the right have new strokes');
       await tiles(doc, 0, all, executor: ex);
       final full = ex.debugPatchesComputed;
       final graded = doc.copyWith(develop: doc.develop.copyWith(exposure: 0.9, contrast: 30));
       final t4 = await tiles(graded, 0, all, executor: ex);
-      expect(ex.debugPatchesComputed, full, reason: '改调色不改补丁的键');
-      await expectSame('改调色', graded, 0, t4);
+      expect(ex.debugPatchesComputed, full, reason: 'changing develop does not change the keys of patches');
+      await expectSame('change develop parameters', graded, 0, t4);
     }, timeout: const Timeout(Duration(minutes: 15)));
 
-    test('在别处加一笔、删掉中间一笔、改降噪：只重算受影响的补丁；结果 = 整层，且 ≠ 改之前', () async {
+    test('adding a stroke elsewhere, deleting one in the middle and changing denoise compute only the affected patches; the result equals the whole layer and differs from before', () async {
       tileSize(0);
       final doc = hardRetouch();
       final layer = DocRenderExecutor.outputLayer(doc, DocPurpose.viewport, 0);
@@ -331,10 +331,10 @@ void main() {
       final c0 = ex.debugPatchesComputed;
       final m0 = ex.debugMembranesComputed;
       final t1 = await tiles(added, 0, all, executor: ex);
-      expect(ex.debugPatchesComputed - c0, lessThanOrEqualTo(3), reason: '只有新的一笔和与它相交的混合补丁');
-      expect(ex.debugMembranesComputed - m0, 1, reason: '新的一笔的膜；已有的膜不重算');
-      await expectSame('加一笔', added, 0, t1);
-      expect(listEquals(before[all.first], t1[all.first]), isFalse, reason: '新的一笔在左上角那个 tile 里应当看得出来');
+      expect(ex.debugPatchesComputed - c0, lessThanOrEqualTo(3), reason: 'only the new stroke and the blended patches that intersect it');
+      expect(ex.debugMembranesComputed - m0, 1, reason: 'membranes of the new stroke; existing ones are not computed again');
+      await expectSame('add a stroke', added, 0, t1);
+      expect(listEquals(before[all.first], t1[all.first]), isFalse, reason: 'the new stroke should be visible in the tile at the top left');
 
       // Delete a stroke in the middle of the first layer.
       final strokes = [...l1.strokes]..removeAt(6);
@@ -343,8 +343,8 @@ void main() {
       );
       final c1 = ex.debugPatchesComputed;
       final t2 = await tiles(removed, 0, all, executor: ex);
-      expect(ex.debugPatchesComputed - c1, lessThan(total), reason: '与删掉的那一笔不相交的补丁不重算');
-      await expectSame('删一笔', removed, 0, t2);
+      expect(ex.debugPatchesComputed - c1, lessThan(total), reason: 'patches that do not intersect the deleted stroke are not computed again');
+      await expectSame('stroke deleted', removed, 0, t2);
 
       // Changing denoise changes the image below the strokes, so everything is computed again,
       // except the stroke of the snapshot: its image has the denoise of the snapshot.
@@ -353,11 +353,11 @@ void main() {
       final h2 = ex.debugPatchHits;
       final t3 = await tiles(denoised, 0, all, executor: ex);
       expect(ex.debugPatchesComputed - c2, total - 1);
-      expect(ex.debugPatchHits - h2, greaterThanOrEqualTo(1), reason: '快照的那一笔（两笔历史画笔各取一次）');
-      await expectSame('改降噪', denoised, 0, t3);
+      expect(ex.debugPatchHits - h2, greaterThanOrEqualTo(1), reason: 'the stroke of the snapshot (taken once by each of the two history brushes)');
+      await expectSame('denoise changed', denoised, 0, t3);
     }, timeout: const Timeout(Duration(minutes: 15)));
 
-    test('整层渲染（预览）也用膜缓存：在别处加一笔修复，已有的膜不重算；结果与不用缓存的相同', () async {
+    test('whole-layer renders (preview) use the membrane cache too: adding a heal stroke elsewhere does not compute existing membranes again; the result equals the one without a cache', () async {
       final doc = hardRetouch();
       final heals = doc.retouch.layers
           .expand((l) => l.strokes)
@@ -416,12 +416,12 @@ void main() {
       final before = ex.debugMembranesComputed;
       final r2 = await ex.render(req(under, 1));
       try {
-        expect(ex.debugMembranesComputed - before, greaterThanOrEqualTo(1), reason: '读到新仿制的那一笔修复的膜要重算');
+        expect(ex.debugMembranesComputed - before, greaterThanOrEqualTo(1), reason: 'the membranes of the heal stroke that reads the new clone are computed again');
         final fresh = await DocRenderExecutor(shaders).render(req(under, 1));
         final old = await DocRenderExecutor(shaders).render(req(doc, 1));
         try {
           final got = await _bytes(r2.image);
-          expect(got, await _bytes(fresh.image), reason: '带缓存的整层渲染 = 不带缓存的');
+          expect(got, await _bytes(fresh.image), reason: 'the whole-layer render with the cache equals the one without');
           expect(listEquals(got, await _bytes(old.image)), isFalse);
         } finally {
           fresh.dispose();
@@ -432,27 +432,27 @@ void main() {
       }
     }, timeout: const Timeout(Duration(minutes: 10)));
 
-    test('缓存预算极小（一次渲染里不断淘汰）：结果仍 = 整层；用到的补丁 / 膜先取出来，不受淘汰影响', () async {
+    test('tiny cache budget (constant eviction during a render): still equals the whole layer; the patches / membranes in use are taken first and not affected by eviction', () async {
       tileSize(0);
       final doc = hardRetouch(denoise: 30);
       final layer = DocRenderExecutor.outputLayer(doc, DocPurpose.viewport, 0);
       final ex = DocRenderExecutor(shaders, cache: TileCache(budgetBytes: 200 << 10));
       addTearDown(ex.cache!.clear);
       final t1 = await tiles(doc, 0, layer.tiles, executor: ex);
-      await expectSame('预算 1 字节', doc, 0, t1);
+      await expectSame('budget of 1 byte', doc, 0, t1);
       final t2 = await tiles(doc, 0, layer.tiles.reversed.toList(), executor: ex, oneByOne: true);
-      await expectSame('预算 1 字节，逐个 tile', doc, 0, t2);
+      await expectSame('budget of 1 byte, tile by tile', doc, 0, t2);
       final r = await ex.render(req(doc, 1));
       final fresh = await DocRenderExecutor(shaders).render(req(doc, 1));
       try {
-        expect(await _bytes(r.image), await _bytes(fresh.image), reason: '整层入口的膜缓存也一样');
+        expect(await _bytes(r.image), await _bytes(fresh.image), reason: 'same for the membrane cache of the whole-layer entry');
       } finally {
         r.dispose();
         fresh.dispose();
       }
     }, timeout: const Timeout(Duration(minutes: 15)));
 
-    test('改快照的修饰层、改第二层的不透明度、改中间一笔的偏移（id 不变）：结果 = 整层，且 ≠ 改之前', () async {
+    test('changing the retouch layer of the snapshot, the opacity of the second layer, or the offset of a stroke in the middle (same id): the result equals the whole layer and differs from before', () async {
       tileSize(0);
       final doc = hardRetouch();
       final layer = DocRenderExecutor.outputLayer(doc, DocPurpose.viewport, 0);
@@ -489,7 +489,7 @@ void main() {
       );
       final t1 = await tiles(snapDoc, 0, all, executor: ex);
       expect(changed(t1), isTrue);
-      await expectSame('改快照', snapDoc, 0, t1);
+      await expectSame('snapshot changed', snapDoc, 0, t1);
 
       // Opacity of the second layer.
       final l2 = doc.retouch.layers[1];
@@ -498,7 +498,7 @@ void main() {
       );
       final t2 = await tiles(opDoc, 0, all, executor: ex);
       expect(changed(t2), isTrue);
-      await expectSame('改不透明度', opDoc, 0, t2);
+      await expectSame('opacity changed', opDoc, 0, t2);
 
       // Offset of a clone stroke in the middle, with the same id and stroke.
       final l1 = doc.retouch.layers.first;
@@ -511,7 +511,7 @@ void main() {
       );
       final t3 = await tiles(offDoc, 0, all, executor: ex);
       expect(changed(t3), isTrue);
-      await expectSame('改偏移', offDoc, 0, t3);
+      await expectSame('change offset', offDoc, 0, t3);
 
       // Back to the original document: all hits, same as the first time.
       final c0 = ex.debugPatchesComputed;

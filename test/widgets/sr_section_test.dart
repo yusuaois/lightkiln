@@ -55,7 +55,7 @@ void main() {
       if (find.text(tr(key)).evaluate().isNotEmpty) key,
   ].join(' ');
 
-  testWidgets('照片本来就开着超分：打开面板就加载', (tester) async {
+  testWidgets('photo that already has super-resolution on: opening the panel loads the model', (tester) async {
     await open(tester, enabled: true);
     expect(status(), 'superResModelLoading');
     expect(loads, hasLength(1));
@@ -63,7 +63,7 @@ void main() {
     expect(status(), 'superResModelLoaded');
   });
 
-  testWidgets('关着不加载；打开开关、换到一张开着的照片时加载，一共一次', (tester) async {
+  testWidgets('off does not load; switching it on or changing to a photo with it on loads, once in total', (tester) async {
     await open(tester, enabled: false);
     expect(loads, isEmpty);
     await tester.tap(find.byType(Switch));
@@ -79,7 +79,7 @@ void main() {
     expect(loads, hasLength(1));
   });
 
-  testWidgets('没加载成：写出来，点「重试」再加载', (tester) async {
+  testWidgets('loading failed: says so, and the retry button loads again', (tester) async {
     await open(tester, enabled: true);
     await answer(tester, false);
     expect(status(), 'superResModelFailed');
@@ -93,7 +93,7 @@ void main() {
     expect(status(), 'superResModelLoaded');
   });
 
-  testWidgets('没加载成，再打开面板也会重试；加载到一半离开面板不出错', (tester) async {
+  testWidgets('loading failed: opening the panel again retries too; leaving the panel while it loads causes no error', (tester) async {
     await open(tester, enabled: true);
     await answer(tester, false);
     await tester.pumpWidget(const SizedBox());

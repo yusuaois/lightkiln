@@ -7,25 +7,25 @@ import 'package:flutter_test/flutter_test.dart';
 UpdateAsset asset(String name) => UpdateAsset(name: name, url: 'https://example.com/$name', size: 1);
 
 void main() {
-  group('装的是哪一种', () {
+  group('which kind is installed', () {
     const image = {'APPIMAGE': '/home/a/e4pix.AppImage', 'APPDIR': '/tmp/.mount_e4pixAb'};
     InstallKind? kind(String os, String executable, [Map<String, String> environment = const {}]) =>
         installKindOf(os: os, executable: executable, environment: environment);
 
-    test('各个平台', () {
+    test('each platform', () {
       expect(kind('windows', r'C:\e4pix\e4pix.exe'), InstallKind.windows);
       expect(kind('macos', '/Applications/e4pix.app/Contents/MacOS/e4pix'), InstallKind.macos);
       expect(kind('android', '/system/bin/app_process64'), InstallKind.android);
       expect(kind('fuchsia', '/pkg/bin/e4pix'), isNull);
     });
 
-    test('Linux 三种包', () {
+    test('three Linux packages', () {
       expect(kind('linux', '/tmp/.mount_e4pixAb/usr/bin/e4pix', image), InstallKind.appImage);
       expect(kind('linux', '/opt/e4pix/e4pix'), InstallKind.deb);
       expect(kind('linux', '/home/a/e4pix/e4pix'), InstallKind.tarGz);
     });
 
-    test('从别的 AppImage 里打开的，不算 AppImage', () {
+    test('opened from another AppImage: does not count as an AppImage', () {
       expect(kind('linux', '/home/a/e4pix/e4pix', image), InstallKind.tarGz);
       expect(kind('linux', '/opt/e4pix/e4pix', image), InstallKind.deb);
       expect(kind('linux', '/tmp/.mount_e4pixAbc/e4pix', image), InstallKind.tarGz);
@@ -33,7 +33,7 @@ void main() {
     });
   });
 
-  group('挑文件', () {
+  group('choosing the file', () {
     final release = [
       asset('e4pix_3.0.0_Linux_amd64.deb'),
       asset('e4pix_v3.0.0_Android_arm64-v8a.apk'),
@@ -48,7 +48,7 @@ void main() {
     String? pick(InstallKind kind, {String? abi, List<UpdateAsset>? from}) =>
         pickAsset(from ?? release, kind, abi: abi)?.name;
 
-    test('每一种拿自己的', () {
+    test('each kind takes its own', () {
       expect(pick(InstallKind.windows), 'e4pix_v3.0.0_Windows_Setup.exe');
       expect(pick(InstallKind.macos), 'e4pix_v3.0.0_macOS.dmg');
       expect(pick(InstallKind.appImage), 'e4pix_v3.0.0_Linux_AppImage.AppImage');
@@ -56,14 +56,14 @@ void main() {
       expect(pick(InstallKind.tarGz), 'e4pix_v3.0.0_Linux_Portable.tar.gz');
     });
 
-    test('安卓照设备的架构，没有单独的包用通用的', () {
+    test('Android goes by the architecture of the device, and uses the universal package when there is none for it', () {
       expect(pick(InstallKind.android, abi: 'arm64-v8a'), 'e4pix_v3.0.0_Android_arm64-v8a.apk');
       expect(pick(InstallKind.android, abi: 'armeabi-v7a'), 'e4pix_v3.0.0_Android_armeabi-v7a.apk');
       expect(pick(InstallKind.android, abi: 'x86_64'), 'e4pix_v3.0.0_Android_universal.apk');
       expect(pick(InstallKind.android), 'e4pix_v3.0.0_Android_universal.apk');
     });
 
-    test('以后多出别的架构的包，排在前面也不拿', () {
+    test('packages for other architectures added later are not picked, even when listed first', () {
       final later = [
         asset('e4pix_3.2.0_Linux_aarch64.deb'),
         asset('e4pix_3.2.0_Linux_amd64.deb'),
@@ -84,24 +84,24 @@ void main() {
       expect(pick(InstallKind.macos, from: later), 'e4pix_v3.2.0_macOS.dmg');
     });
 
-    test('只有别的架构的包时当没有', () {
+    test('only packages for other architectures: counts as none', () {
       expect(pick(InstallKind.appImage, from: [asset('e4pix_v3.2.0_Linux_AppImage-aarch64.AppImage')]), isNull);
       expect(pick(InstallKind.deb, from: [asset('e4pix_3.2.0_Linux_arm64.deb')]), isNull);
       expect(pick(InstallKind.tarGz, from: [asset('lensfun-db.tar.gz')]), isNull);
     });
 
-    test('发布里没有的不拿别的凑', () {
+    test('what the release does not have is not replaced by another', () {
       expect(pick(InstallKind.windows, from: [release[6]]), isNull);
       expect(pick(InstallKind.appImage, from: [release[0], release[5]]), isNull);
       expect(pick(InstallKind.android, abi: 'x86_64', from: [release[1]]), isNull);
     });
   });
 
-  test('发版流程核对的文件名，每一种装法都挑得到自己的', () {
+  test('every kind of installation finds its file among the names that the release workflow checks', () {
     final workflow = File('.github/workflows/build_release.yml').readAsStringSync().replaceAll('\r\n', '\n');
     final steps = RegExp(r'- name: [^\n]*Check the Files\n(.*?)\n\s*- name:', dotAll: true);
     final step = steps.firstMatch(workflow)?.group(1);
-    expect(step, isNotNull, reason: 'draft-release 里核对文件名的那一步');
+    expect(step, isNotNull, reason: 'the step of draft-release that checks the file names');
     final names = [
       for (final m in RegExp(r'"(e4pix_\$\{TAG[^"]+)"').allMatches(step!))
         m[1]!.replaceAll(r'${TAG#v}', '3.0.1').replaceAll(r'${TAG}', 'v3.0.1'),
@@ -118,7 +118,7 @@ void main() {
     expect(pick(InstallKind.android, 'x86_64'), 'e4pix_v3.0.1_Android_universal.apk');
   });
 
-  group('读发布', () {
+  group('reading a release', () {
     final digest = 'ab' * 32;
     Map<String, dynamic> json({List<Object?>? assets, String tag = 'v3.0.1'}) => {
       'tag_name': tag,
@@ -133,7 +133,7 @@ void main() {
       'digest': digest,
     };
 
-    test('版本、说明、文件', () {
+    test('version, notes, files', () {
       final info = UpdateService.parseRelease(
         json(assets: [file('a_Windows_Setup.exe', digest: 'sha256:$digest')]),
         current: '3.0.0',
@@ -145,7 +145,7 @@ void main() {
       expect(info.assets.single.sha256, digest);
     });
 
-    test('没有校验和、别的算法、写坏的：都当没有', () {
+    test('no checksum, another algorithm, or a malformed one: all count as none', () {
       final info = UpdateService.parseRelease(
         json(
           assets: [
@@ -161,7 +161,7 @@ void main() {
       expect(info.assets, hasLength(4));
     });
 
-    test('不是 https 的、名字带路径的不要', () {
+    test('files that are not https or have a path in their name are refused', () {
       final info = UpdateService.parseRelease(
         json(
           assets: [
@@ -177,7 +177,7 @@ void main() {
       expect(info.assets, isEmpty);
     });
 
-    test('有几项的写法变了：照样知道有新版本，能读的文件照样读', () {
+    test('some fields have another form: the new version is still reported, and readable files are still read', () {
       final info = UpdateService.parseRelease({
         'tag_name': 'v3.0.1',
         'html_url': 7,
@@ -197,7 +197,7 @@ void main() {
       expect(UpdateService.parseRelease({'tag_name': 301}, current: '3.0.0'), isNull);
     });
 
-    test('发布页的地址不像样时，给全部版本的那一页', () {
+    test('a release page address that looks wrong is replaced by the page of all releases', () {
       const all = 'https://github.com/yusuaois/e4pix/releases';
       const pages = [null, 7, '', 'x', 'http://github.com/yusuaois/e4pix/releases/tag/v3.0.1', 'file:///C:/a.exe'];
       for (final page in pages) {
@@ -207,7 +207,7 @@ void main() {
       expect(UpdateService.parseRelease(json(), current: '3.0.0')!.releaseUrl, '$all/tag/v3.0.1');
     });
 
-    test('版本号', () {
+    test('version number', () {
       expect(UpdateService.parseRelease(json(tag: ''), current: '3.0.0'), isNull);
       expect(UpdateService.parseRelease(json(tag: '3.0.0'), current: '3.0.0')!.hasUpdate, isFalse);
       expect(UpdateService.isNewer('3.0.0', '2.10.1'), isTrue);
@@ -221,7 +221,7 @@ void main() {
     });
   });
 
-  test('Windows 的代理设置', () {
+  test('Windows proxy settings', () {
     final api = Uri.parse('https://api.github.com/x');
     expect(proxyFor(api, '127.0.0.1:7890', ''), 'PROXY 127.0.0.1:7890');
     expect(proxyFor(api, 'http://127.0.0.1:7890', ''), 'PROXY 127.0.0.1:7890');

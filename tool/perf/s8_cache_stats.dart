@@ -91,7 +91,7 @@ Map<String, Object?> viewportPerf(ProviderContainer c) {
     // and the time it took.
     //
     // ignore: invalid_use_of_visible_for_testing_member
-    'coarsePrewarm': '${n.debugCoarsePrewarm.tiles} 个 / ${n.debugCoarsePrewarm.ms} ms',
+    'coarsePrewarm': '${n.debugCoarsePrewarm.tiles} tiles / ${n.debugCoarsePrewarm.ms} ms',
     'dragCoarse': ViewportRenderNotifier.dragCoarserTiles,
   };
 }

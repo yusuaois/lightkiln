@@ -443,7 +443,7 @@ class RawBridge {
       // Errors are thrown here; metadata is read as usual.
       final meta = _convertResult(r, isMetadataOnly: true).metadata;
       if (r.channels != (meta.wide ? 8 : 4) || r.bitsPerChannel != 8 || r.pixels == nullptr) {
-        throw StateError('e4pix_decode_rgba8 返回了 ${r.channels} 通道 ${r.bitsPerChannel} 位');
+        throw StateError('e4pix_decode_rgba8 returned ${r.channels} channels with ${r.bitsPerChannel} bits');
       }
       final out = RawNativeRgba8(address: r.pixels.address, width: r.width, height: r.height, metadata: meta);
       // The pixels are handed over: clear the pointer so that freeResult does not free them.

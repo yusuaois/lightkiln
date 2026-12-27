@@ -40,7 +40,7 @@ LensfunData _readDir(String dir) {
     }
   }
   if (files.isNotEmpty && skipped.length == files.length) {
-    throw FileSystemException('镜头库的文件都读不了，第一个是 ${skipped.first}', dir);
+    throw FileSystemException('no lens database file is readable, the first is ${skipped.first}', dir);
   }
   return LensfunData(cameras: cameras, lenses: lenses, compatibleMounts: compatible, skipped: skipped);
 }

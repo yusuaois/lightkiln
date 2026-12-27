@@ -16,7 +16,7 @@ void main() {
   /// Room for [n] characters.
   String cut(String name, int n) => shortenFileName(name, (s) => s.characters.length <= n);
 
-  test('放得下的不动；放不下的先省中间，再省扩展名前面的几个字，最后不写', () {
+  test('a name that fits is unchanged; otherwise the middle goes first, then the characters before the extension, then everything', () {
     expect(cut('DSC04512.ARW', 12), 'DSC04512.ARW');
     expect(cut('DSC04512.ARW', 11), 'DS…4512.ARW');
     expect(cut('DSC04512.ARW', 9), '…4512.ARW');
@@ -27,14 +27,14 @@ void main() {
     expect(cut('DSC04512 海边的日落.jpg', 14), 'DSC04…边的日落.jpg');
   });
 
-  test('很短的名字、没有扩展名的', () {
+  test('very short names and names without an extension', () {
     expect(cut('a.jpeg', 5), '');
     expect(cut('ab.jpg', 5), '….jpg');
     expect(cut('IMG1.jpeg', 8), '…G1.jpeg');
     expect(cut('没有扩展名的名字', 7), '没有…名的名字');
   });
 
-  test('一个字由几个码拼成的不切开', () {
+  test('a character made of several code points is not split', () {
     const family = '👨‍👩‍👧‍👦', flag = '🇫🇷', accent = 'e\u0301';
     final name = '$family$flag$accent$family$flag$accent$family$flag$accent.png';
     final whole = name.characters.toSet();
@@ -43,7 +43,7 @@ void main() {
     }
   });
 
-  test('随便什么名字、多宽：不出格，两头是原来的，前面留到放不下为止', () {
+  test('any name at any width: never overflows, both ends are original, and the start keeps as much as fits', () {
     final rng = math.Random(1);
     const letters = 'aB3_海日👨‍👩‍👧‍👦 -';
     final alphabet = letters.characters.toList();
@@ -52,7 +52,7 @@ void main() {
       final name = '$stem${['.jpg', '.ARW', '.tiff', ''][rng.nextInt(4)]}';
       final n = rng.nextInt(26);
       final shown = cut(name, n);
-      final reason = '「$name」 $n：「$shown」';
+      final reason = '"$name" $n: "$shown"';
       expect(shown.characters.length, lessThanOrEqualTo(n), reason: reason);
       if (name.characters.length <= n) {
         expect(shown, name);
@@ -65,7 +65,7 @@ void main() {
     }
   });
 
-  group('画出来', () {
+  group('drawing', () {
     /// Shows [name] in a box [width] wide and returns the text drawn. [scale] and [bold] are the
     /// system font settings.
     Future<String> show(WidgetTester tester, String name, double width, {double scale = 1, bool bold = false}) async {
@@ -88,25 +88,25 @@ void main() {
     }
 
     for (final (scale, bold) in [(1.0, false), (1.3, false), (2.0, false), (1.0, true)]) {
-      testWidgets('系统字号 $scale 倍${bold ? '、粗体' : ''}：量的和画的一样，不出格', (tester) async {
+      testWidgets('system font size $scale${bold ? ', bold' : ''}: measured as drawn, no overflow', (tester) async {
         if (!await loadRoboto(tester)) return;
         const name = 'IMG_20261225_160312.jpg';
         final lengths = <int>[];
         for (var width = 300.0; width >= 0; width -= 7) {
           final shown = await show(tester, name, width, scale: scale, bold: bold);
           final p = tester.renderObject<RenderParagraph>(find.byType(RichText));
-          expect(p.textSize.width, lessThanOrEqualTo(width), reason: '$width：$shown');
+          expect(p.textSize.width, lessThanOrEqualTo(width), reason: '$width: $shown');
           expect(shown, anyOf(endsWith('.jpg'), isEmpty), reason: '$width');
           lengths.add(shown.length);
         }
         expect(lengths.first, name.length);
         expect(lengths.last, 0);
-        expect(lengths, [...lengths]..sort((a, b) => b - a), reason: '越窄留得越少');
+        expect(lengths, [...lengths]..sort((a, b) => b - a), reason: 'the narrower, the less is kept');
         expect(tester.takeException(), isNull);
       });
     }
 
-    testWidgets('省略了的，悬停、长按看全名；没省略的不弹', (tester) async {
+    testWidgets('hovering or long-pressing a shortened name shows it in full, and a name that fits has no tooltip', (tester) async {
       const name = 'IMG_20261225_160312.jpg';
       await show(tester, name, 1000);
       expect(find.byType(Tooltip), findsNothing);

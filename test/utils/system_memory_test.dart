@@ -9,7 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:e4pix/utils/system_memory.dart';
 
 void main() {
-  test('parseMemAvailable：取 MemAvailable 那一行（kB → 字节）；没有这一行时为 null', () {
+  test('parseMemAvailable takes the MemAvailable line (kB → bytes), and gives null without it', () {
     const meminfo =
         'MemTotal:       11554244 kB\n'
         'MemFree:          233780 kB\n'
@@ -20,7 +20,7 @@ void main() {
     expect(SystemMemory.parseMemAvailable(''), isNull);
   });
 
-  test('parseMemTotal / totalBytes：物理内存（Android 的缓存预算按它分档）', () {
+  test('parseMemTotal / totalBytes: physical memory, which sets the cache budget on Android', () {
     const meminfo =
         'MemTotal:       11554244 kB\n'
         'MemFree:          233780 kB\n'
@@ -29,7 +29,7 @@ void main() {
     expect(SystemMemory.parseMemTotal('MemFree: 1 kB\n'), isNull);
     final total = SystemMemory.totalBytes();
     if (!(Platform.isAndroid || Platform.isLinux)) {
-      expect(total, isNull, reason: '别的平台没有实现（用不到）');
+      expect(total, isNull, reason: 'not implemented on other platforms, which do not need it');
       return;
     }
     // 1 GB – 1 TB, and at least the memory available now.
@@ -39,10 +39,10 @@ void main() {
     expect(total, greaterThanOrEqualTo(SystemMemory.availableBytes()!));
   });
 
-  test('availableBytes：这台设备上读得到，数值合理', () {
+  test('availableBytes can be read on this device and is plausible', () {
     final bytes = SystemMemory.availableBytes();
     if (!(Platform.isAndroid || Platform.isLinux || Platform.isWindows)) {
-      expect(bytes, isNull, reason: '没有实现的平台按「不知道」处理');
+      expect(bytes, isNull, reason: 'a platform without support counts as unknown');
       return;
     }
     expect(bytes, isNotNull);

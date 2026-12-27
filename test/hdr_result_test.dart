@@ -27,7 +27,7 @@ void main() {
   File at(String name) => File(p.join(dir.path, name));
   List<String> names() => [for (final e in dir.listSync()) p.basename(e.path)]..sort();
 
-  test('存成 <名字>_HDR.jpg；已经有了就加序号，原来的不变', () async {
+  test('saved as <name>_HDR.jpg, numbered when that exists, and the existing file stays', () async {
     final first = await save('X.jpg');
     expect(p.basename(first.path), 'X_HDR.jpg');
     final image = img.decodeJpg(first.readAsBytesSync())!;
@@ -40,20 +40,20 @@ void main() {
     expect(at('X_HDR.jpg').readAsStringSync(), 'old');
   });
 
-  test('图不在、它的编辑文件还在：也加序号', () async {
+  test('numbered too when the photo is gone but its edit file is still there', () async {
     at('X_HDR.jpg.e4pix.json').writeAsStringSync('{}');
     expect(p.basename((await save('X.jpg')).path), 'X_HDR_1.jpg');
     expect(at('X_HDR.jpg').existsSync(), isFalse);
   });
 
-  test('源图是无损格式：存 PNG，像素不变', () async {
+  test('lossless source: saved as PNG with the same pixels', () async {
     final file = await save('X.png');
     expect(p.basename(file.path), 'X_HDR.png');
     expect(img.decodePng(file.readAsBytesSync())!.getBytes(order: img.ChannelOrder.rgba), rgba);
   });
 
   for (final source in ['X.jpg', 'X.png']) {
-    test('编码失败：抛错，不留文件（$source）', () async {
+    test('a failed encoding throws and leaves no file ($source)', () async {
       await expectLater(save(source, pixels: Uint8List(16)), throwsA(anything));
       expect(names(), isEmpty);
     });

@@ -32,7 +32,7 @@ class _FakeDisk {
   int most = 0;
 
   Future<void> write(String path, SidecarWriteRequest r) async {
-    expect(_open, isNot(contains(path)), reason: '同一张同时写了两次');
+    expect(_open, isNot(contains(path)), reason: 'the same photo was written twice at the same time');
     started.add('$path:${r.rating}');
     final gate = _open[path] = Completer<void>();
     if (_open.length > most) most = _open.length;
@@ -53,11 +53,11 @@ class _FakeDisk {
 SidecarWriteRequest _request(int rating) => SidecarWriteRequest(null, rating, ShotFlag.none);
 
 void main() {
-  group('同时写几张', () {
+  group('writing several at the same time', () {
     late _FakeDisk disk;
     setUp(() => disk = _FakeDisk());
 
-    test('最多四张；名额空出来时，当前这张先写', () async {
+    test('at most four; when a slot becomes free the current photo goes first', () async {
       final writer = SidecarWriter(disk.write, first: () => 'i');
       const paths = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i'];
       for (final path in paths) {
@@ -75,7 +75,7 @@ void main() {
       expect(disk.most, SidecarWriter.maxConcurrent);
     });
 
-    test('等名额的时候又来新的，只写新的；取消的不写', () async {
+    test('a new request while waiting for a slot replaces the old one, and a canceled one is not written', () async {
       final writer = SidecarWriter(disk.write);
       for (final path in ['a', 'b', 'c', 'd', 'e', 'f']) {
         writer.writeNow(path, _request(1));
@@ -95,7 +95,7 @@ void main() {
       expect(disk.started, ['a:1', 'b:1', 'c:1', 'd:1', 'e:2']);
     });
 
-    test('同一张连着来三次：从来不同时写两次，最后是第三次的', () async {
+    test('three requests for one photo in a row: never two writes at the same time, and the third one is the result', () async {
       final writer = SidecarWriter(disk.write);
       for (var i = 1; i <= 3; i++) {
         writer.writeNow('a', _request(i));
@@ -108,7 +108,7 @@ void main() {
       expect(disk.content['a'], 3);
     });
 
-    test('写入抛错：报出来，排在后面的照写，flushAll 正常返回', () async {
+    test('a write throws: it is reported, the queued ones are written, and flushAll returns normally', () async {
       final errors = <String>[];
       final writer = SidecarWriter(disk.write, onError: (path, e) => errors.add('$path $e'));
       writer.writeNow('a', _request(1));
@@ -122,7 +122,7 @@ void main() {
       expect(disk.content['a'], 2);
     });
 
-    test('都写完了的那一声抛错：等着的照样放行', () async {
+    test('the callback after the last write throws: those waiting are still released', () async {
       final errors = <Object>[];
       await runZonedGuarded(() async {
         final writer = SidecarWriter((_, _) async {}, onIdle: () => throw StateError('idle'));
@@ -132,7 +132,7 @@ void main() {
       expect(errors, [isA<StateError>()]);
     });
 
-    testWidgets('同一张后来的请求顶掉先来的，不管各自等多久', (tester) async {
+    testWidgets('a later request for a photo replaces an earlier one, whatever their delays', (tester) async {
       final written = <int>[];
       final writer = SidecarWriter((_, r) async => written.add(r.rating));
       writer.schedule('a', _request(1), delay: const Duration(seconds: 3));
@@ -143,11 +143,11 @@ void main() {
     });
   });
 
-  group('提示合并', () {
+  group('merging notices', () {
     late StreamController<SidecarNotice> source;
     late List<String> shown;
 
-    SidecarNotice failed(String path) => SidecarWriteFailedNotice(path, SidecarWriteFailed('$path 写不了'));
+    SidecarNotice failed(String path) => SidecarWriteFailedNotice(path, SidecarWriteFailed('cannot write $path'));
     SidecarNotice conflict(String path) => SidecarConflictNotice(path, SidecarConflictKind.changedOnDisk);
 
     void listen() {
@@ -159,7 +159,7 @@ void main() {
       addTearDown(sub.cancel);
     }
 
-    testWidgets('300 毫秒里的几条写失败合成一条，写着第一张和另外几张', (tester) async {
+    testWidgets('write failures within 300 ms are merged into one, with the first photo and the number of others', (tester) async {
       listen();
       for (final path in ['a', 'b', 'c', 'd', 'e']) {
         source.add(failed(path));
@@ -167,14 +167,14 @@ void main() {
       }
       expect(shown, isEmpty);
       await tester.pump(const Duration(milliseconds: 50));
-      expect(shown, ['a 写不了 +4']);
+      expect(shown, ['cannot write a +4']);
 
       source.add(failed('f'));
       await tester.pump(const Duration(milliseconds: 300));
-      expect(shown, ['a 写不了 +4', 'f 写不了 +0']);
+      expect(shown, ['cannot write a +4', 'cannot write f +0']);
     });
 
-    testWidgets('别的提示照旧一条一条，不等', (tester) async {
+    testWidgets('other notices still come one by one without delay', (tester) async {
       listen();
       source
         ..add(failed('a'))
@@ -184,11 +184,11 @@ void main() {
       await tester.pump();
       expect(shown, ['b', 'd']);
       await tester.pump(const Duration(milliseconds: 300));
-      expect(shown, ['b', 'd', 'a 写不了 +1']);
+      expect(shown, ['b', 'd', 'cannot write a +1']);
     });
   });
 
-  group('再试', () {
+  group('trying again', () {
     late Directory dir;
     late ProviderContainer c;
     late List<SidecarNotice> notices;
@@ -224,7 +224,7 @@ void main() {
     Future<void> until(WidgetTester tester, bool Function() done, String what) async {
       final sw = Stopwatch()..start();
       while (!done()) {
-        if (sw.elapsed.inSeconds >= 10) fail('等不到：$what');
+        if (sw.elapsed.inSeconds >= 10) fail('not reached: $what');
         await step(tester);
       }
     }
@@ -234,7 +234,7 @@ void main() {
     Future<void> settled(WidgetTester tester) async {
       var done = false;
       unawaited(sync().settle().then((_) => done = true));
-      await until(tester, () => done, '都写完');
+      await until(tester, () => done, 'write everything');
     }
 
     Future<List<String>> import(WidgetTester tester, List<String> names) async {
@@ -273,25 +273,25 @@ void main() {
 
     double? diskExposure(String path) => ((onDisk(path)?['document'] as Map?)?['develop'] as Map?)?['exposure'] as double?;
 
-    testWidgets('写不进去的隔 2、5、15、30、60、60 秒再试；写上了就停，下次从头数；原因相同只提示一次', (tester) async {
+    testWidgets('tries again after 2, 5, 15, 30, 60 and 60 s; stops when written and counts from the start next time; shows the same reason only once', (tester) async {
       final [path] = await import(tester, ['a.jpg']);
       block(path);
       edit(path, 0.6);
       await tester.pump(const Duration(milliseconds: 500));
-      await until(tester, () => sync().debugRetryScheduled, '第一次失败');
+      await until(tester, () => sync().debugRetryScheduled, 'first failure');
 
       for (final seconds in [2, 5, 15, 30, 60, 60]) {
         await tester.pump(Duration(milliseconds: seconds * 1000 - 1));
-        expect(sync().debugRetryScheduled, isTrue, reason: '还不到 $seconds 秒');
+        expect(sync().debugRetryScheduled, isTrue, reason: 'before $seconds s');
         await tester.pump(const Duration(milliseconds: 1));
-        expect(sync().debugRetryScheduled, isFalse, reason: '$seconds 秒到了，正在写');
-        await until(tester, () => sync().debugRetryScheduled, '又失败一次');
+        expect(sync().debugRetryScheduled, isFalse, reason: '$seconds s passed, writing');
+        await until(tester, () => sync().debugRetryScheduled, 'fails again');
       }
       expect(notices.map((n) => n.rawPath), [path]);
 
       unblock(path);
       await tester.pump(const Duration(seconds: 60));
-      await until(tester, () => diskExposure(path) == 0.6, '自己写上');
+      await until(tester, () => diskExposure(path) == 0.6, 'written on its own');
       await settled(tester);
       expect(sync().debugRetryScheduled, isFalse);
 
@@ -299,17 +299,17 @@ void main() {
       block(path);
       edit(path, 0.7);
       await tester.pump(const Duration(milliseconds: 500));
-      await until(tester, () => sync().debugRetryScheduled, '又写不进去');
+      await until(tester, () => sync().debugRetryScheduled, 'cannot be written again');
       await tester.pump(const Duration(seconds: 2));
-      expect(sync().debugRetryScheduled, isFalse, reason: '从 2 秒开始');
-      await until(tester, () => sync().debugRetryScheduled, '又失败一次');
+      expect(sync().debugRetryScheduled, isFalse, reason: 'starts at 2 s');
+      await until(tester, () => sync().debugRetryScheduled, 'fails again');
 
       await tester.runAsync(() => c.read(sidecarEnabledProvider.notifier).set(false));
-      expect(sync().debugRetryScheduled, isFalse, reason: '关掉自动保存就不试了');
+      expect(sync().debugRetryScheduled, isFalse, reason: 'no more attempts once auto-save is off');
       c.dispose();
     });
 
-    testWidgets('还有没写完的时候不数下一次；读不出尺寸的也会再试', (tester) async {
+    testWidgets('the next attempt is not counted down while something is still being written; a photo with an unreadable size is tried again too', (tester) async {
       final [a, b] = await import(tester, ['a.jpg', 'b.jpg']);
       final probe = Completer<SourceInfo?>();
       SourceProbe.debugOverride = (path) => path == b ? probe.future : Future.value(_grid);
@@ -317,54 +317,54 @@ void main() {
       shots().updateRating(b, 4);
       edit(a, 0.6);
       await tester.pump(const Duration(milliseconds: 500));
-      await until(tester, () => notices.isNotEmpty, 'a 失败');
+      await until(tester, () => notices.isNotEmpty, 'a fails');
       await step(tester);
       expect(sync().debugRetryScheduled, isFalse);
 
       probe.complete(null);
-      await until(tester, () => sync().debugRetryScheduled, 'b 也有了结果');
+      await until(tester, () => sync().debugRetryScheduled, 'b has a result too');
       expect(notices.map((n) => n.rawPath), [a, b]);
       SourceProbe.debugOverride = (_) async => _grid;
       await tester.pump(const Duration(seconds: 2));
-      await until(tester, () => onDisk(b)?['rating'] == 4, 'b 写上');
+      await until(tester, () => onDisk(b)?['rating'] == 4, 'b is written');
       expect(onDisk(a), isNull);
       c.dispose();
     });
 
-    testWidgets('文件夹连不上：存过编辑的也是写失败，连上了自己写上', (tester) async {
+    testWidgets('folder unreachable: a failed write for a photo saved before, which is written on its own once the folder is back', (tester) async {
       final [path] = await import(tester, [p.join('card', 'a.jpg')]);
       edit(path, 0.6);
       await tester.pump(const Duration(milliseconds: 500));
-      await until(tester, () => diskExposure(path) == 0.6, '先存过一次');
+      await until(tester, () => diskExposure(path) == 0.6, 'saved once before');
       await step(tester);
 
       final away = Directory(p.dirname(path)).renameSync(p.join(dir.path, 'away'));
       edit(path, 0.7);
       await tester.pump(const Duration(milliseconds: 500));
-      await until(tester, () => notices.isNotEmpty, '有了结果');
+      await until(tester, () => notices.isNotEmpty, 'has a result');
       expect(notices.single, isA<SidecarWriteFailedNotice>());
-      await until(tester, () => sync().debugRetryScheduled, '在数下一次');
+      await until(tester, () => sync().debugRetryScheduled, 'counting down to the next attempt');
       expect(sync().statusOf(path), isA<SidecarLoaded>());
       expect(await tester.runAsync(() => sync().flushAll()), isFalse);
 
       away.renameSync(p.dirname(path));
       await tester.pump(const Duration(seconds: 60));
-      await until(tester, () => diskExposure(path) == 0.7, '自己写上');
+      await until(tester, () => diskExposure(path) == 0.7, 'written on its own');
       c.dispose();
     });
 
-    testWidgets('正在重新读取的：到点的再试、进后台都不把内存里旧的那份写出去', (tester) async {
+    testWidgets('a photo that is being read again: neither the next attempt nor going to the background writes the old content in memory', (tester) async {
       final [path] = await import(tester, ['a.jpg']);
       edit(path, 0.6);
       await tester.pump(const Duration(milliseconds: 500));
-      await until(tester, () => diskExposure(path) == 0.6, '先存过一次');
+      await until(tester, () => diskExposure(path) == 0.6, 'saved once before');
       final sidecar = File(SidecarService.sidecarPath(path));
       final bytes = sidecar.readAsBytesSync();
       sidecar.deleteSync();
       block(path);
       edit(path, 0.7);
       await tester.pump(const Duration(milliseconds: 500));
-      await until(tester, () => sync().debugRetryScheduled, '写失败');
+      await until(tester, () => sync().debugRetryScheduled, 'write failed');
       unblock(path);
       sidecar.writeAsBytesSync(bytes);
 
@@ -377,18 +377,18 @@ void main() {
       await tester.pump(const Duration(seconds: 2));
       bool? flushed;
       unawaited(sync().flushAll().then((v) => flushed = v));
-      await until(tester, () => flushed != null, '进后台的那一次');
+      await until(tester, () => flushed != null, 'the flush when going to the background');
       expect(flushed, isTrue);
       expect(sidecar.readAsBytesSync(), bytes);
       expect(reloaded, isFalse);
       probe.complete(_grid);
-      await until(tester, () => reloaded, '读完');
+      await until(tester, () => reloaded, 'read');
       expect(shots().shotByPath(path)!.document?.develop.exposure, 0.6);
       expect(sidecar.readAsBytesSync(), bytes);
       c.dispose();
     });
 
-    test('正在补读的：进后台时等它读完，磁盘上的不变', () async {
+    test('a missing sidecar is being read: going to the background waits for it, and the disk is unchanged', () async {
       final path = p.join(dir.path, 'a.jpg');
       File(path).writeAsBytesSync([0, 1, 2, 3]);
       final sidecar = File(SidecarService.sidecarPath(path))
@@ -410,7 +410,7 @@ void main() {
       c.dispose();
     });
 
-    test('名额占满时：空出一个，先写当前这张', () async {
+    test('all slots taken: the current photo gets the first free one', () async {
       final paths = [for (final name in ['0', '1', '2', '3', '4', 'other', 'current']) p.join(dir.path, '$name.jpg')];
       for (final path in paths) {
         File(path).writeAsBytesSync([0, 1, 2, 3]);
@@ -445,7 +445,7 @@ void main() {
       c.dispose();
     });
 
-    test('写的时候才发现对不上：这一次回 false，再叫一次回 true', () async {
+    test('a mismatch found only while writing: this call returns false, the next one true', () async {
       final path = p.join(dir.path, 'a.jpg');
       File(path).writeAsBytesSync([0, 1, 2, 3]);
       await shots().addFiles([path]);
@@ -461,19 +461,19 @@ void main() {
       c.dispose();
     });
 
-    testWidgets('再试的时候，还在防抖的不动', (tester) async {
+    testWidgets('a retry leaves photos that are still debouncing alone', (tester) async {
       final [a, b] = await import(tester, ['a.jpg', 'b.jpg']);
       block(a);
       edit(a, 0.6);
       await tester.pump(const Duration(milliseconds: 500));
-      await until(tester, () => sync().debugRetryScheduled, 'a 失败');
+      await until(tester, () => sync().debugRetryScheduled, 'a fails');
       await tester.pump(const Duration(milliseconds: 1800));
       edit(b, 0.4);
       await tester.pump(const Duration(milliseconds: 200));
-      await until(tester, () => sync().debugRetryScheduled, 'a 又失败一次');
+      await until(tester, () => sync().debugRetryScheduled, 'a fails again');
       expect(onDisk(b), isNull);
       await tester.pump(const Duration(milliseconds: 300));
-      await until(tester, () => diskExposure(b) == 0.4, 'b 照原来的时间写');
+      await until(tester, () => diskExposure(b) == 0.4, 'b is written at its original time');
       c.dispose();
     });
   });

@@ -152,11 +152,11 @@ void main() {
 
   /// Checks that a quantity measured at both zooms is the same on screen and close to [expected].
   void expectSame(String what, double at1, double at8, double expected, {double tol = 0.3}) {
-    expect(at1, closeTo(expected, tol), reason: '$what：缩放 1 倍时');
-    expect(at8, closeTo(at1, tol), reason: '$what：缩放 8 倍时在屏幕上应当与 1 倍相同（1 倍 $at1，8 倍 $at8）');
+    expect(at1, closeTo(expected, tol), reason: '$what: at zoom 1');
+    expect(at8, closeTo(at1, tol), reason: '$what: at zoom 8 it should be the same on screen as at zoom 1 (zoom 1: $at1, zoom 8: $at8)');
   }
 
-  testWidgets('① 修饰工具：取样十字、取样处的圈、光标圈在屏幕上的大小不随缩放变', (tester) async {
+  testWidgets('retouch tools: sample cross, source ring and cursor ring keep their size on screen at any zoom', (tester) async {
     await open(tester, const EditDocument(source: _grid));
     c.read(retouchToolProvider.notifier)
       ..setBrush(RetouchToolKind.clone, const RetouchBrush(radius: _brushRadius))
@@ -184,22 +184,22 @@ void main() {
     // Cursor ring: white 1.2 wide with a translucent black line of 0.6 on top, crossed horizontally
     // on its right side.
     double ring(_Shot s) => s.rowSum(_half, _half + r.toInt() - 8, _half + r.toInt() + 8);
-    expectSame('光标圈的线宽', ring(a.cursor), ring(b.cursor), 1.2);
+    expectSame('line width of the cursor ring', ring(a.cursor), ring(b.cursor), 1.2);
     // Source ring: white at 70% × 1.
-    expectSame('取样处的圈的线宽', ring(a.source), ring(b.source), 0.7);
+    expectSame('line width of the source ring', ring(a.source), ring(b.source), 0.7);
     // Sample cross: arm length 8, line width 1.5, measured vertically 4 px from the center.
-    expectSame('取样十字的线宽', a.source.colSum(_half + 4, _half - 10, _half + 10), b.source.colSum(_half + 4, _half - 10, _half + 10), 1.5);
-    expect(a.source.runRight(_half), inInclusiveRange(7, 9), reason: '取样十字的臂长：缩放 1 倍');
-    expect(b.source.runRight(_half), a.source.runRight(_half), reason: '取样十字的臂长：缩放 8 倍时在屏幕上应当与 1 倍相同');
+    expectSame('line width of the sample cross', a.source.colSum(_half + 4, _half - 10, _half + 10), b.source.colSum(_half + 4, _half - 10, _half + 10), 1.5);
+    expect(a.source.runRight(_half), inInclusiveRange(7, 9), reason: 'arm length of the sample cross at zoom 1');
+    expect(b.source.runRight(_half), a.source.runRight(_half), reason: 'arm length of the sample cross at zoom 8 should be the same on screen as at zoom 1');
     // The radius of a ring (brush size) is constant on screen: both rings are 30 px from the
     // center, and nothing is drawn at 20 px.
     for (final s in [a.cursor, b.cursor, a.source, b.source]) {
-      expect(s.rowSum(_half, _half + 12, _half + 20), closeTo(0, 0.05), reason: '圈的里面是空的');
-      expect(s.rowSum(_half, _half + r.toInt() - 3, _half + r.toInt() + 3), greaterThan(0.4), reason: '圈在半径 30 px 处');
+      expect(s.rowSum(_half, _half + 12, _half + 20), closeTo(0, 0.05), reason: 'empty inside the ring');
+      expect(s.rowSum(_half, _half + r.toInt() - 3, _half + r.toInt() + 3), greaterThan(0.4), reason: 'the ring is at radius 30 px');
     }
   });
 
-  testWidgets('② 局部调整：光标圈、点选十字、渐变手柄在屏幕上的大小不随缩放变', (tester) async {
+  testWidgets('local adjustments: cursor ring, crosshair and gradient handles keep their size on screen at any zoom', (tester) async {
     const localId = NodeId('l_marks');
     // Linear gradient from C (200, 200) to (600, 200) = display (100, 100) to (300, 100), plus a
     // brush component, so that the cursor is a brush ring.
@@ -249,28 +249,28 @@ void main() {
     final a = shots[1.0]!, b = shots[8.0]!;
     const r = _ringRadius;
     double ring(_Shot s) => s.rowSum(_half, _half + r.toInt() - 8, _half + r.toInt() + 8);
-    expectSame('光标圈的线宽', ring(a.ring), ring(b.ring), 1.2);
+    expectSame('line width of the cursor ring', ring(a.ring), ring(b.ring), 1.2);
     expect(a.ring.rowSum(_half, _half + 12, _half + 20), closeTo(0, 0.05));
-    expect(b.ring.rowSum(_half, _half + 12, _half + 20), closeTo(0, 0.05), reason: '③ 圈的半径在屏幕上不变');
+    expect(b.ring.rowSum(_half, _half + 12, _half + 20), closeTo(0, 0.05), reason: 'the ring radius is constant on screen');
     // Crosshair: arm length kCrosshairArm, white line of 1.2 on a black border of 2.5 (54%), so 1.2
     // + 1.3 × 0.54 ≈ 1.9. Measured vertically 7 px from the center.
     double arm(_Shot s) => s.colSum(_half + 7, _half - 10, _half + 10);
-    expectSame('点选十字的线宽', arm(a.cross), arm(b.cross), 1.9, tol: 0.4);
+    expectSame('line width of the crosshair', arm(a.cross), arm(b.cross), 1.9, tol: 0.4);
     expect(a.cross.runRight(_half), inInclusiveRange(kCrosshairArm.toInt() - 1, kCrosshairArm.toInt() + 2));
-    expect(b.cross.runRight(_half), a.cross.runRight(_half), reason: '点选十字的臂长：缩放 8 倍时在屏幕上应当与 1 倍相同');
+    expect(b.cross.runRight(_half), a.cross.runRight(_half), reason: 'arm length of the crosshair at zoom 8 should be the same on screen as at zoom 1');
     // Gradient handle: the dot has a radius of 7 when selected, measured upward to avoid the line.
     // The line is 2 wide, measured vertically at its middle.
     double dot(_Shot s) => s.colSum(_half, _half - 20, _half);
-    expectSame('渐变手柄圆点的半径', dot(a.handle), dot(b.handle), 7, tol: 0.6);
+    expectSame("radius of the gradient handle's dot", dot(a.handle), dot(b.handle), 7, tol: 0.6);
     double line(_Shot s) => s.colSum(_half, _half - 10, _half + 10);
-    expectSame('渐变连线的线宽', line(a.line), line(b.line), 2);
+    expectSame('width of the gradient line', line(a.line), line(b.line), 2);
   });
 
   // The smallest brush is 0.1% of the display width, one or two pixels on screen, and the pen or
   // finger hides its ring. The ring keeps its real size and gets four ticks outside to mark the
   // place. They do not touch the ring and keep their size at any zoom. From kBrushRingTickBelow on
   // there are none.
-  testWidgets('平滑时光标和笔尖之间的线、笔尖处的圆点在屏幕上的大小不随缩放变', (tester) async {
+  testWidgets('with smoothing, the line from cursor to tip and the dot at the tip keep their size on screen at any zoom', (tester) async {
     const localId = NodeId('l_leash');
     await open(
       tester,
@@ -317,13 +317,13 @@ void main() {
       final a = await shot(overlay, 1), b = await shot(overlay, 8);
       // White line 1.2 with 1.3 of black border visible (54%). The dot has a diameter of 4 and a
       // black rim up to 5.4.
-      expectSame('线宽', a.colSum(_half - 10, _half - 8, _half + 8), b.colSum(_half - 10, _half - 8, _half + 8), 1.9);
-      expectSame('圆点', a.colSum(_half - 20, _half - 8, _half + 8), b.colSum(_half - 20, _half - 8, _half + 8), 4.75, tol: 0.4);
+      expectSame('line width', a.colSum(_half - 10, _half - 8, _half + 8), b.colSum(_half - 10, _half - 8, _half + 8), 1.9);
+      expectSame('dot', a.colSum(_half - 20, _half - 8, _half + 8), b.colSum(_half - 20, _half - 8, _half + 8), 4.75, tol: 0.4);
     }
     await tester.pump(const Duration(seconds: 1));
   });
 
-  testWidgets('④ 局部画笔：很小的光标圈外面有四条短线，圈本身还是笔的实际大小', (tester) async {
+  testWidgets('local brush: a very small cursor ring has four ticks outside and still shows the real size of the brush', (tester) async {
     const localId = NodeId('l_small');
     await open(
       tester,
@@ -362,42 +362,42 @@ void main() {
     for (final (radius, r) in [(0.005, 2.0), (0.0025, 1.0)]) {
       final a = await shot(radius, 1), b = await shot(radius, 8);
       final from = (r + gap).round(), to = (r + gap + len).round();
-      for (final (name, s) in [('1 倍', a), ('8 倍', b)]) {
-        final why = '半径 $r px，缩放 $name';
+      for (final (name, s) in [('zoom 1', a), ('zoom 8', b)]) {
+        final why = 'radius $r px, $name';
         // All four ticks are there, measured to the right, left, bottom and top: a white line on a
         // black border of 54%, with an opacity of about 0.8 on the line.
-        expect(s.rowSum(_half, _half + from, _half + to), closeTo(len * 0.82, 0.8), reason: '$why：右边的短线');
-        expect(s.rowSum(_half, _half - to, _half - from), closeTo(len * 0.82, 0.8), reason: '$why：左边的短线');
-        expect(s.colSum(_half, _half + from, _half + to), closeTo(len * 0.82, 0.8), reason: '$why：下边的短线');
-        expect(s.colSum(_half, _half - to, _half - from), closeTo(len * 0.82, 0.8), reason: '$why：上边的短线');
+        expect(s.rowSum(_half, _half + from, _half + to), closeTo(len * 0.82, 0.8), reason: '$why: right tick');
+        expect(s.rowSum(_half, _half - to, _half - from), closeTo(len * 0.82, 0.8), reason: '$why: left tick');
+        expect(s.colSum(_half, _half + from, _half + to), closeTo(len * 0.82, 0.8), reason: '$why: bottom tick');
+        expect(s.colSum(_half, _half - to, _half - from), closeTo(len * 0.82, 0.8), reason: '$why: top tick');
         // Nothing outside the ticks, and a gap between ticks and ring, so that the ticks are not
         // taken for the brush size.
-        expect(s.rowSum(_half, _half + to + 1, _half + to + 12), closeTo(0, 0.05), reason: '$why：短线外面');
-        expect(s.rowSum(_half, _half + from - 2, _half + from - 1), closeTo(0, 0.05), reason: '$why：短线和圈之间');
+        expect(s.rowSum(_half, _half + to + 1, _half + to + 12), closeTo(0, 0.05), reason: '$why: outside the ticks');
+        expect(s.rowSum(_half, _half + from - 2, _half + from - 1), closeTo(0, 0.05), reason: '$why: between ticks and ring');
         // The ring still has its real size: crossed horizontally, the line of 1.2 shows only near
         // radius r.
-        expect(s.rowSum(_half, _half, _half + from - 2), greaterThan(0.5), reason: '$why：圈');
+        expect(s.rowSum(_half, _half, _half + from - 2), greaterThan(0.5), reason: '$why: ring');
       }
       // Line width of the ticks, measured vertically at r + gap + 2 px from the center (white 1.2 +
       // black border 1.3 × 0.54 ≈ 1.9): the same at both zooms.
       double width(_Shot s) => s.colSum(_half + from + 2, _half - 10, _half + 10);
-      expectSame('短线的线宽（半径 $r px）', width(a), width(b), 1.9, tol: 0.4);
+      expectSame('line width of the ticks (radius $r px)', width(a), width(b), 1.9, tol: 0.4);
     }
 
     // A ring of 5 px on screen (at least kBrushRingTickBelow) has no ticks.
     expect(kBrushRingTickBelow, 4);
     for (final zoom in [1.0, 8.0]) {
       final s = await shot(0.0125, zoom);
-      expect(s.rowSum(_half, _half + 3, _half + 7), greaterThan(0.5), reason: '缩放 $zoom：圈在 5 px 处');
-      expect(s.rowSum(_half, _half + 7, _half + 20), closeTo(0, 0.05), reason: '缩放 $zoom：圈外面没有短线');
-      expect(s.colSum(_half, _half + 7, _half + 20), closeTo(0, 0.05), reason: '缩放 $zoom：圈外面没有短线');
+      expect(s.rowSum(_half, _half + 3, _half + 7), greaterThan(0.5), reason: 'zoom $zoom: the ring is at 5 px');
+      expect(s.rowSum(_half, _half + 7, _half + 20), closeTo(0, 0.05), reason: 'zoom $zoom: no ticks outside the ring');
+      expect(s.colSum(_half, _half + 7, _half + 20), closeTo(0, 0.05), reason: 'zoom $zoom: no ticks outside the ring');
     }
     // The brush still points at this item. 100 ms after a zoom change the preview area prepares its
     // live session again, which does nothing without an image. Let that timer run out.
     await tester.pump(const Duration(milliseconds: 150));
   });
 
-  testWidgets('⑤ 局部画笔选着擦除：圈的正中有减号，圈放不下时在圈外右下；屏幕上的大小不随缩放变', (tester) async {
+  testWidgets('local brush set to erase: a minus sign in the middle of the ring, or outside at the lower right when it does not fit, with the same size on screen at any zoom', (tester) async {
     const localId = NodeId('l_minus');
     await open(
       tester,
@@ -438,12 +438,12 @@ void main() {
     final shots = [for (final zoom in [1.0, 8.0]) await shot(_brushRadius, zoom, erase: true)];
     double long(_Shot s, int dx, int dy) => s.rowSum(_half + dy, _half + dx - 10, _half + dx + 10);
     double thick(_Shot s, int dx, int dy) => s.colSum(_half + dx + 2, _half + dy - 8, _half + dy + 8);
-    expectSame('减号的长', long(shots[0], 0, 0), long(shots[1], 0, 0), 2 * arm * 0.82, tol: 0.9);
-    expectSame('减号的粗', thick(shots[0], 0, 0), thick(shots[1], 0, 0), 1.9, tol: 0.4);
-    expect(shots[0].colSum(_half + arm.toInt() + 2, _half - 10, _half + 10), closeTo(0, 0.05), reason: '只有这么长');
+    expectSame('length of the minus sign', long(shots[0], 0, 0), long(shots[1], 0, 0), 2 * arm * 0.82, tol: 0.9);
+    expectSame('thickness of the minus sign', thick(shots[0], 0, 0), thick(shots[1], 0, 0), 1.9, tol: 0.4);
+    expect(shots[0].colSum(_half + arm.toInt() + 2, _half - 10, _half + 10), closeTo(0, 0.05), reason: 'no longer than that');
     for (final zoom in [1.0, 8.0]) {
       final s = await shot(_brushRadius, zoom, erase: false);
-      expect(long(s, 0, 0), closeTo(0, 0.05), reason: '不是擦除：没有减号');
+      expect(long(s, 0, 0), closeTo(0, 0.05), reason: 'not erasing: no minus sign');
     }
 
     // Ring radius of 2 and 5 px: the minus sign is not in the middle but at the lower right,
@@ -453,9 +453,9 @@ void main() {
       final small = [for (final zoom in [1.0, 8.0]) await shot(r / 400, zoom, erase: true)];
       final plain = await shot(r / 400, 1, erase: false);
       for (final s in small) {
-        expect(thick(s, at, at), closeTo(1.9, 0.5), reason: '半径 $r px：右下');
+        expect(thick(s, at, at), closeTo(1.9, 0.5), reason: 'radius $r px: lower right');
         expect(s.colSum(_half, _half - 1, _half + 1), closeTo(plain.colSum(_half, _half - 1, _half + 1), 0.1));
-        expect(s.rowSum(_half, _half, _half + 12), closeTo(plain.rowSum(_half, _half, _half + 12), 0.4), reason: '右边没有变');
+        expect(s.rowSum(_half, _half, _half + 12), closeTo(plain.rowSum(_half, _half, _half + 12), 0.4), reason: 'the right side is unchanged');
       }
       expect(thick(plain, at, at), closeTo(0, 0.05));
     }

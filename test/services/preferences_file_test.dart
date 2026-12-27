@@ -30,8 +30,8 @@ void main() {
   Map<String, Object> asPlugin() =>
       file.existsSync() ? Map<String, Object>.from((jsonDecode(file.readAsStringSync()) as Map).cast<String, Object>()) : {};
 
-  test('读得出：另存一份，设置变了才换', () async {
-    expect(await PreferencesFile.repairIn(dir.path), isNull, reason: '第一次打开，还没有文件');
+  test('readable: a copy is saved, and replaced only when the settings change', () async {
+    expect(await PreferencesFile.repairIn(dir.path), isNull, reason: 'first start, no file yet');
     expect(names(), isEmpty);
 
     file.writeAsStringSync(good);
@@ -51,13 +51,13 @@ void main() {
   });
 
   for (final (name, bytes) in [
-    ('写到一半', utf8.encode(good.substring(0, 40))),
-    ('全是 0', List.filled(good.length, 0)),
-    ('空的', const <int>[]),
-    ('不是一个对象', utf8.encode('["flutter.n"]')),
-    ('不是 UTF-8', [0x7B, 0x22, 0xFF, 0xFE, 0x22, 0x3A, 0x31, 0x7D]),
+    ('half written', utf8.encode(good.substring(0, 40))),
+    ('all zeros', List.filled(good.length, 0)),
+    ('empty', const <int>[]),
+    ('not an object', utf8.encode('["flutter.n"]')),
+    ('not UTF-8', [0x7B, 0x22, 0xFF, 0xFE, 0x22, 0x3A, 0x31, 0x7D]),
   ]) {
-    test('$name：换上备份，坏的那份原样留着', () async {
+    test('$name: the backup is used, and the damaged file is kept as it was', () async {
       backup.writeAsStringSync(good);
       file.writeAsBytesSync(bytes);
       final r = await PreferencesFile.repairIn(dir.path);
@@ -68,7 +68,7 @@ void main() {
       expect(names(), hasLength(3));
     });
 
-    test('$name、没有备份：从头来，坏的那份原样留着', () async {
+    test('$name, without a backup: starts afresh, and the damaged file is kept as it was', () async {
       file.writeAsBytesSync(bytes);
       final r = await PreferencesFile.repairIn(dir.path);
       expect(r!.restored, isFalse);
@@ -77,14 +77,14 @@ void main() {
     });
   }
 
-  test('备份也坏了：从头来', () async {
+  test('the backup is damaged too: starts afresh', () async {
     backup.writeAsStringSync('{"flutter');
     file.writeAsStringSync('');
     expect((await PreferencesFile.repairIn(dir.path))!.restored, isFalse);
     expect(asPlugin(), isEmpty);
   });
 
-  test('坏的只留最近一份', () async {
+  test('only the latest damaged file is kept', () async {
     final old = File('${file.path}.corrupt-20200101-000000')..writeAsStringSync('old');
     backup.writeAsStringSync(good);
     file.writeAsStringSync('new');
@@ -93,7 +93,7 @@ void main() {
     expect(File(r!.damagedPath).readAsStringSync(), 'new');
   });
 
-  test('只坏了一项：丢掉那一项，别的照读', () async {
+  test('only one entry is damaged: it is dropped, and the others are read', () async {
     file.writeAsStringSync(
       '{"flutter.locale":5,"flutter.a":null,"flutter.b":{"x":1},"flutter.c":[1],"flutter.d":["x"],"flutter.n":2.5,'
       '"flutter.on":true,"flutter.s":"文字"}',

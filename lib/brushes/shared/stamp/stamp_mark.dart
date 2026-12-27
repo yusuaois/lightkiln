@@ -33,7 +33,7 @@ abstract class StampMark {
   static DateTime parseCreatedAt(Map<String, dynamic> json) {
     final raw = json['createdAt'];
     if (raw == null) return missingCreatedAt;
-    if (raw is! String) throw FormatException('createdAt 不是字符串：$raw');
+    if (raw is! String) throw FormatException('createdAt is not a string: $raw');
     return DateTime.parse(raw).toLocal();
   }
 
@@ -51,6 +51,6 @@ abstract class StampMark {
     for (final v in values) {
       if (v.name == raw) return v;
     }
-    throw FormatException('未知的 $field：$raw');
+    throw FormatException('unknown $field: $raw');
   }
 }

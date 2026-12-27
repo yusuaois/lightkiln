@@ -123,14 +123,14 @@ void main() {
       stroke: (local: _a, component: _brush, id: _s2, radius: 80),
       picking: _a,
     ));
-    expect(h.c.read(selectedComponentIdProvider), _brush, reason: '选中的组件跟着是它的组件');
+    expect(h.c.read(selectedComponentIdProvider), _brush, reason: 'the selected component becomes the one with the stroke');
     return h;
   }
 
   void expectClosed(DevelopHarness h) => expect(sel(h), const StrokeSelection());
 
-  group('大小滑块的刻度', () {
-    test('两端是 25 和 400，中点是 100，四分之三处是 200；出界的收在两端', () {
+  group('scale of the size slider', () {
+    test('the ends are 25 and 400, the middle is 100, and three quarters is 200; values outside are clamped to the ends', () {
       expect(strokeSizeFromSlider(0), 25);
       expect(strokeSizeFromSlider(0.25), 50);
       expect(strokeSizeFromSlider(0.5), 100);
@@ -143,15 +143,15 @@ void main() {
       expect(strokeSizeToSlider(1000), 1);
     });
 
-    test('每个整百分数换成位置再换回来都是自己', () {
+    test('every whole percentage converted to a position and back is itself', () {
       for (var p = kStrokeSizeMin; p <= kStrokeSizeMax; p++) {
         expect(strokeSizeFromSlider(strokeSizeToSlider(p)), p);
       }
     });
   });
 
-  group('只取消选中', () {
-    testWidgets('那一笔被删掉、被清除：「选择笔画」还开着（还有别的笔画）', (tester) async {
+  group('only deselects', () {
+    testWidgets('stroke deleted or cleared: stroke picking stays on while there are other strokes', (tester) async {
       final h = await picked(tester);
       LocalAdjustmentActions.reading(h.c.read).deleteStroke(_a, _brush, _s2);
       await h.settle();
@@ -160,7 +160,7 @@ void main() {
       expect(said('点击照片中的笔画以选中，再次点击切换到下层笔画'), findsOneWidget);
     });
 
-    testWidgets('撤销掉画下它的那一步：取消选中；重做回来也不会又选中', (tester) async {
+    testWidgets('undo of the step that painted it: deselects; a redo does not select it again', (tester) async {
       final h = await open(tester);
       await paint(h);
       final added = brush(h).strokes.last.id;
@@ -175,7 +175,7 @@ void main() {
       await h.finish();
     });
 
-    testWidgets('改了它再撤销：那一笔还在，仍选中', (tester) async {
+    testWidgets('changed and then undone: the stroke is still there and still selected', (tester) async {
       final h = await picked(tester);
       final actions = LocalAdjustmentActions.reading(h.c.read);
       actions.editStroke(_a, _brush, _s2, (s) => s.copyWith(radius: 160));
@@ -188,14 +188,14 @@ void main() {
       expect(sel(h).picking, _a);
     });
 
-    testWidgets('选中的组件换成另一个画笔组件', (tester) async {
+    testWidgets('another brush component selected', (tester) async {
       final h = await picked(tester, locals: [_twoBrushes()]);
       h.c.read(selectedComponentIdProvider.notifier).set(_brush2);
       await h.settle();
       expect(sel(h), const StrokeSelection(picking: _a));
     });
 
-    testWidgets('它的组件被关掉：别的组件里还有能选的，「选择笔画」还开着', (tester) async {
+    testWidgets('its component is switched off: stroke picking stays on while another component has strokes to pick', (tester) async {
       final h = await picked(tester, locals: [_twoBrushes()]);
       h.c
           .read(documentProvider.notifier)
@@ -204,7 +204,7 @@ void main() {
       expect(sel(h), const StrokeSelection(picking: _a));
     });
 
-    testWidgets('从另一个组件里选一笔：选中的组件跟着换，新的一笔留着', (tester) async {
+    testWidgets('picking a stroke from another component: the selected component follows, and the new stroke stays selected', (tester) async {
       final h = await picked(tester, locals: [_twoBrushes()]);
       n(h).select(_brush2, _s3);
       await h.settle();
@@ -214,8 +214,8 @@ void main() {
     });
   });
 
-  group('两样都关', () {
-    testWidgets('点「完成」：画笔自己的设置回来', (tester) async {
+  group('both end', () {
+    testWidgets('done button: the settings of the brush come back', (tester) async {
       final h = await picked(tester);
       expect(find.byType(BrushStrokeSettings, skipOffstage: false), findsNothing);
       await tap(h, chip('完成'));
@@ -224,7 +224,7 @@ void main() {
       expect(lit(tester, '选择笔画'), isFalse);
     });
 
-    testWidgets('换照片；新的一张里有同样 id 的局部调整和笔画也不选中', (tester) async {
+    testWidgets('photo changed: a local adjustment and stroke with the same ids in the new photo are not selected', (tester) async {
       final h = await picked(tester);
       h.c.read(selectShotProvider)(h.c.read(shotsNotifierProvider.notifier).shotByPath(h.b)!);
       h.c.read(documentProvider.notifier).applyLoaded(EditDocument(source: h.source, locals: [_local()]));
@@ -234,7 +234,7 @@ void main() {
       expectClosed(h);
     });
 
-    testWidgets('换选中的局部调整，再换回来', (tester) async {
+    testWidgets('another local adjustment selected, and back again', (tester) async {
       final h = await picked(tester);
       h.c.read(selectedLocalIdProvider.notifier).set(_b);
       h.c.read(selectedLocalIdProvider.notifier).set(_a);
@@ -243,7 +243,7 @@ void main() {
       expect(lit(tester, '选择笔画'), isFalse);
     });
 
-    testWidgets('只开着「选择笔画」、没有选中的组件：换局部调整、换照片一样关', (tester) async {
+    testWidgets('only stroke picking on, without a selected component: also ends when the local adjustment or the photo changes', (tester) async {
       final h = await open(tester);
       n(h).togglePicking();
       expect(sel(h), const StrokeSelection(picking: _a));
@@ -261,14 +261,14 @@ void main() {
       expectClosed(h);
     });
 
-    testWidgets('局部调整被删掉', (tester) async {
+    testWidgets('local adjustment deleted', (tester) async {
       final h = await picked(tester);
       h.c.read(documentProvider.notifier).apply((d) => d.copyWith(locals: [_local(_b)]));
       await h.settle();
       expectClosed(h);
     });
 
-    testWidgets('文档成了只读', (tester) async {
+    testWidgets('document becomes read-only', (tester) async {
       final h = await picked(tester);
       h.c
           .read(documentProvider.notifier)
@@ -278,7 +278,7 @@ void main() {
       expectClosed(h);
     });
 
-    testWidgets('离开这一页，再回来', (tester) async {
+    testWidgets('page left, and back again', (tester) async {
       final h = await picked(tester);
       h.c.read(developToolProvider.notifier).set(DevelopTool.light);
       await h.settle();
@@ -290,7 +290,7 @@ void main() {
       expect(lit(tester, '选择笔画'), isFalse);
     });
 
-    testWidgets('减淡页换到局部调整页：选中的一项还在，也关', (tester) async {
+    testWidgets('dodge page to the local adjustments page: ends too, although the item is still selected', (tester) async {
       final h = await open(
         tester,
         tool: DevelopTool.dodgeBurn,
@@ -315,11 +315,11 @@ void main() {
       expectClosed(h);
     });
 
-    testWidgets('进裁剪、左右对比；退出来也不会又开着', (tester) async {
+    testWidgets('crop or side-by-side comparison entered; not on again after leaving', (tester) async {
       final h = await open(tester);
       final toggles = <String, void Function()>{
-        '裁剪': () => h.c.read(cropEditModeProvider.notifier).set(!h.c.read(cropEditModeProvider)),
-        '左右对比': h.c.read(compareViewModeProvider.notifier).toggleSplit,
+        'crop': () => h.c.read(cropEditModeProvider.notifier).set(!h.c.read(cropEditModeProvider)),
+        'side-by-side comparison': h.c.read(compareViewModeProvider.notifier).toggleSplit,
       };
       for (final MapEntry(key: what, value: toggle) in toggles.entries) {
         n(h).togglePicking();
@@ -339,13 +339,13 @@ void main() {
       }
     });
 
-    testWidgets('画笔换到智能选区、主体', (tester) async {
+    testWidgets('brush changed to smart selection or subject', (tester) async {
       for (final mode in [BrushMode.wand, BrushMode.subject]) {
         final h = await picked(tester);
         h.c.read(brushSettingsProvider.notifier).setMode(mode);
         await h.settle();
         expectClosed(h);
-        expect(chip('选择笔画'), findsNothing, reason: '这两种模式里没有这一行');
+        expect(chip('选择笔画'), findsNothing, reason: 'these two modes do not have this row');
         h.c.read(brushSettingsProvider.notifier).setMode(BrushMode.paint);
         await h.settle();
         expectClosed(h);
@@ -353,7 +353,7 @@ void main() {
       }
     });
 
-    testWidgets('选中的组件不是画笔了', (tester) async {
+    testWidgets('the selected component is no longer a brush', (tester) async {
       final h = await picked(tester);
       h.c.read(selectedComponentIdProvider.notifier).set(_lum);
       await h.settle();
@@ -363,7 +363,7 @@ void main() {
       expectClosed(h);
     });
 
-    testWidgets('开着「选择笔画」删掉最后剩下的一笔：开关自己关了，画笔的设置回来，两个按钮都点不动', (tester) async {
+    testWidgets('last remaining stroke deleted with stroke picking on: it switches itself off, the brush settings come back, and both buttons are disabled', (tester) async {
       final h = await open(
         tester,
         locals: [
@@ -384,7 +384,7 @@ void main() {
       expect(st(h).history.last.labelKeys, ['localStrokeDelete']);
     });
 
-    testWidgets('开着「选择笔画」把唯一有笔画的组件关掉', (tester) async {
+    testWidgets('the only component with strokes switched off while stroke picking is on', (tester) async {
       final h = await picked(tester);
       h.c
           .read(documentProvider.notifier)
@@ -393,7 +393,7 @@ void main() {
       expectClosed(h);
     });
 
-    testWidgets('减淡页上换成加深：这一笔要新建一项了', (tester) async {
+    testWidgets('dodge page changed to burn: the next stroke would create a new item', (tester) async {
       final h = await open(
         tester,
         tool: DevelopTool.dodgeBurn,
@@ -421,8 +421,8 @@ void main() {
     });
   });
 
-  group('只能开一个', () {
-    testWidgets('顶栏的取色器开了：「选择笔画」关掉，选中的一笔留着；再开「选择笔画」，取色器关掉', (tester) async {
+  group('only one can be on', () {
+    testWidgets('color picker in the top bar switched on: stroke picking ends and the selected stroke stays; switching picking on again closes the color picker', (tester) async {
       final h = await picked(tester);
       h.c.read(colorPickerModeProvider.notifier).set(true);
       await h.settle();
@@ -434,7 +434,7 @@ void main() {
       expect(h.c.read(colorPickerModeProvider), isFalse);
     });
 
-    testWidgets('开了在照片上取样：两样都关（选中的组件已经不是画笔）', (tester) async {
+    testWidgets('sampling on the photo switched on: both end (the selected component is no longer a brush)', (tester) async {
       final h = await picked(tester);
       h.c.read(selectedComponentIdProvider.notifier).set(_lum);
       h.c.read(componentSampleProvider.notifier).toggle(_a, _lum);
@@ -444,8 +444,8 @@ void main() {
     });
   });
 
-  group('面板', () {
-    testWidgets('没有笔画时两个按钮都在、点不动；画两笔，「上一笔」是第二笔，再点是第一笔，再点回到第二笔', (tester) async {
+  group('panel', () {
+    testWidgets('both buttons are there but disabled without strokes; after two strokes, the button for the previous stroke takes the second, then the first, then the second again', (tester) async {
       final h = await open(
         tester,
         locals: [
@@ -465,7 +465,7 @@ void main() {
       expect(usable(tester, '选择笔画'), isTrue);
       await tap(h, chip('上一笔'));
       expect(sel(h).stroke?.id, second);
-      expect(sel(h).picking, isNull, reason: '「上一笔」不打开「选择笔画」');
+      expect(sel(h).picking, isNull, reason: 'the button for the previous stroke does not switch stroke picking on');
       expect(lit(tester, '选择笔画'), isFalse);
       await tap(h, chip('上一笔'));
       expect(sel(h).stroke?.id, first);
@@ -474,7 +474,7 @@ void main() {
       await h.finish();
     });
 
-    testWidgets('选中时是这一笔的设置，画笔自己的不在；选中时的半径记下了', (tester) async {
+    testWidgets('with a selection the settings are those of the stroke and not of the brush; the radius at the selection is remembered', (tester) async {
       final h = await open(tester);
       expect(find.byType(BrushStrokeSettings, skipOffstage: false), findsOneWidget);
       expect(row('大小'), findsOneWidget);
@@ -486,11 +486,11 @@ void main() {
       expect(tester.widget<MiniSlider>(row('大小')).value, 0.5);
       expect(shown(tester, '硬度'), '50');
       expect(shown(tester, '流量'), '80');
-      expect(chip('选择笔画'), findsOneWidget, reason: '第一行一直在');
+      expect(chip('选择笔画'), findsOneWidget, reason: 'the first row is always there');
       expect(chip('上一笔'), findsOneWidget);
     });
 
-    testWidgets('窗口矮：在照片上选中一笔，面板滚到它的设置；本来就看得见时不动', (tester) async {
+    testWidgets('low window: picking a stroke on the photo scrolls the panel to its settings, unless they are already in view', (tester) async {
       final h = await open(tester, size: const Size(1400, 560));
       Rect panel() => tester.getRect(find.byType(LocalPanel));
       ScrollPosition scroll() => tester
@@ -511,7 +511,7 @@ void main() {
       await h.finish();
     });
 
-    testWidgets('擦除的一笔字不同', (tester) async {
+    testWidgets('an erasing stroke has a different text', (tester) async {
       final h = await open(
         tester,
         locals: [
@@ -527,7 +527,7 @@ void main() {
       expect(said('已选笔画（擦除）'), findsNothing);
     });
 
-    testWidgets('开着「选择笔画」、还没选中：只有一句说明；再点一下关掉', (tester) async {
+    testWidgets('stroke picking on without a selection: only one line of explanation; tapping again switches it off', (tester) async {
       final h = await open(tester);
       await tap(h, chip('选择笔画'));
       expect(sel(h), const StrokeSelection(picking: _a));
@@ -539,7 +539,7 @@ void main() {
       expect(find.byType(BrushStrokeSettings, skipOffstage: false), findsOneWidget);
     });
 
-    testWidgets('选中的组件关着、落笔要新建组件：没有上一笔', (tester) async {
+    testWidgets('selected component is switched off, so a stroke would create a new one: no previous stroke', (tester) async {
       final h = await open(
         tester,
         locals: [
@@ -549,7 +549,7 @@ void main() {
           ]),
         ],
       );
-      expect(usable(tester, '上一笔'), isFalse, reason: '落笔落进最后一个画笔组件，它还没有笔画');
+      expect(usable(tester, '上一笔'), isFalse, reason: 'a stroke goes into the last brush component, which has no strokes yet');
       expect(usable(tester, '选择笔画'), isTrue);
       h.c.read(selectedComponentIdProvider.notifier).set(_brush);
       await h.settle();
@@ -566,8 +566,8 @@ void main() {
       expectClosed(h);
     });
 
-    for (final (tool, name) in [(DevelopTool.dodgeBurn, '减淡 / 加深'), (DevelopTool.sponge, '海绵')]) {
-      testWidgets('$name页：没有选中项时没有上一笔；画一笔（新建一项）之后有，选中的是它', (tester) async {
+    for (final (tool, name) in [(DevelopTool.dodgeBurn, 'dodge / burn'), (DevelopTool.sponge, 'sponge')]) {
+      testWidgets('$name page: no previous stroke without a selected item; after a stroke, which creates an item, there is one and it is selected', (tester) async {
         final h = await open(tester, tool: tool, locals: const [], selected: null);
         expect(usable(tester, '上一笔'), isFalse);
         expect(usable(tester, '选择笔画'), isFalse);
@@ -585,7 +585,7 @@ void main() {
       });
     }
 
-    testWidgets('恢复历史画面页：选中项的快照能用才有上一笔', (tester) async {
+    testWidgets('history restore page: has a previous stroke only when the snapshot of the selected item can be used', (tester) async {
       LocalAdjustment item(NodeId id, NodeId snapshot) => LocalAdjustment(
         id: id,
         presetId: BrushToolPreset.historyRestoreId,
@@ -613,12 +613,12 @@ void main() {
       h.c.read(selectedLocalIdProvider.notifier).set(_b);
       await h.settle();
       expectClosed(h);
-      expect(usable(tester, '上一笔'), isFalse, reason: '快照没了：这一笔要新建一项');
+      expect(usable(tester, '上一笔'), isFalse, reason: 'snapshot gone: the next stroke would create a new item');
       expect(usable(tester, '选择笔画'), isFalse);
     });
 
     for (final lang in ['zh-CN', 'en-US']) {
-      testWidgets('手机竖屏的宽度（320）：两行按钮都放得下，字没有被截掉（$lang）', (tester) async {
+      testWidgets('width of a phone in portrait (320): both rows of buttons fit and no text is cut off ($lang)', (tester) async {
         loadTranslations(lang);
         final h = await open(
           tester,
@@ -647,7 +647,7 @@ void main() {
       });
     }
 
-    testWidgets('别处的 PillChip 外面没有多一层；点不动的那种变淡、不响应', (tester) async {
+    testWidgets('a PillChip elsewhere has no additional layer around it; a disabled one is faded and does not react', (tester) async {
       var taps = 0;
       Future<void> pump(VoidCallback? onTap) => tester.pumpWidget(
         MaterialApp(
@@ -663,13 +663,13 @@ void main() {
       expect(taps, 1);
       await pump(null);
       expect(tester.widget<Opacity>(find.descendant(of: find.byType(PillChip), matching: find.byType(Opacity))).opacity, 0.4);
-      expect(tester.getSize(find.byType(PillChip)), size, reason: '位置还占着');
+      expect(tester.getSize(find.byType(PillChip)), size, reason: 'still takes its place');
       await tester.tap(find.byType(PillChip));
       expect(taps, 1);
     });
   });
 
-  group('三条滑块', () {
+  group('the three sliders', () {
     /// The position of the value [v] (0–1) on the slider track.
     Offset at(Rect r, double v) => Offset(r.left + 16 + v * (r.width - 32), r.center.dy);
 
@@ -681,7 +681,7 @@ void main() {
       return (h, tester.getRect(sliderOf(label)));
     }
 
-    testWidgets('大小拖到头：正好 400 %，半径是选中时的 4 倍；一条历史，拖动中不加；撤销回到 100 %', (tester) async {
+    testWidgets('size dragged to the end: exactly 400%, four times the radius at the selection; one history step and none during the drag; an undo returns to 100%', (tester) async {
       final (h, r) = await opened(tester, '大小');
       final before = st(h).history.length;
       final g = await tester.startGesture(at(r, 0.5), kind: PointerDeviceKind.mouse);
@@ -690,8 +690,8 @@ void main() {
         await g.moveBy(Offset(0.7 * (r.width - 32) / 8, 0));
         await tester.pump(const Duration(milliseconds: 16));
       }
-      expect(stroke(h, _s2).radius, 320, reason: '拖动中文档跟着变');
-      expect(st(h).history, hasLength(before), reason: '拖动中不加历史');
+      expect(stroke(h, _s2).radius, 320, reason: 'the document follows during the drag');
+      expect(st(h).history, hasLength(before), reason: 'no history during the drag');
       await g.up();
       await g.removePointer();
       await h.settle();
@@ -699,8 +699,8 @@ void main() {
       expect(shown(tester, '大小'), '400%');
       expect(st(h).history, hasLength(before + 1));
       expect(st(h).history.last.labelKeys, ['localStrokeEdit']);
-      expect(sel(h).stroke?.radius, 80, reason: '比例还是相对选中时的');
-      expect(stroke(h, _s1).radius, 80, reason: '别的笔画不变');
+      expect(sel(h).stroke?.radius, 80, reason: 'the ratio is still relative to the size at the selection');
+      expect(stroke(h, _s1).radius, 80, reason: 'other strokes unchanged');
       h.c.read(documentProvider.notifier).undo();
       await h.settle();
       expect(stroke(h, _s2).radius, 80);
@@ -708,7 +708,7 @@ void main() {
       expect(sel(h).stroke?.id, _s2);
     });
 
-    testWidgets('大小：四分之三处正好是 200 %，半径正好两倍；中间的取整到 1 %，显示的就是存的', (tester) async {
+    testWidgets('size: exactly 200% at three quarters, with exactly twice the radius; values between are rounded to 1%, and what is shown is what is stored', (tester) async {
       final (h, _) = await opened(tester, '大小');
       final before = st(h).history.length;
       final s = tester.widget<Slider>(sliderOf('大小'));
@@ -727,7 +727,7 @@ void main() {
       expect(tester.widget<MiniSlider>(row('大小')).value, strokeSizeToSlider(pct));
     });
 
-    testWidgets('硬度、流量：写进去的是 0.01 的整数倍，各一条历史', (tester) async {
+    testWidgets('hardness and flow: written as multiples of 0.01, with one history step each', (tester) async {
       for (final (label, read) in <(String, double Function(Stroke))>[('硬度', (s) => s.hardness), ('流量', (s) => s.opacity)]) {
         final (h, r) = await opened(tester, label);
         final before = st(h).history.length;
@@ -751,7 +751,7 @@ void main() {
       }
     });
 
-    testWidgets('原来的数出了滑块的范围：只在显示时收住，不拖就不写回', (tester) async {
+    testWidgets('original value outside the slider range: clamped only for display and not written back without a drag', (tester) async {
       final h = await open(
         tester,
         locals: [
@@ -777,7 +777,7 @@ void main() {
       expect(stroke(h, _s1).hardness, 1.5);
     });
 
-    testWidgets('拖到一半面板被卸载：照样进历史，一条', (tester) async {
+    testWidgets('panel unmounted during a drag: still goes into the history as one step', (tester) async {
       final (h, r) = await opened(tester, '大小');
       final before = st(h).history.length;
       final g = await tester.startGesture(at(r, 0.5), kind: PointerDeviceKind.mouse);
@@ -801,7 +801,7 @@ void main() {
       expect(stroke(h, _s2).radius, 80);
     });
 
-    testWidgets('拖到一半换了选中的一笔：旧的那一笔提交一条；手还拖着，新选中的不跟着变', (tester) async {
+    testWidgets('another stroke selected during a drag: the old one commits one step; the finger still drags, but the new one does not change', (tester) async {
       final (h, r) = await opened(tester, '大小');
       final before = st(h).history.length;
       final g = await tester.startGesture(at(r, 0.5), kind: PointerDeviceKind.mouse);
@@ -830,7 +830,7 @@ void main() {
       expect(st(h).history, hasLength(before + 1));
     });
 
-    testWidgets('选中着一笔拖它的硬度：面板别处不重建', (tester) async {
+    testWidgets('dragging the hardness of the selected stroke: nothing else in the panel is rebuilt', (tester) async {
       final (h, r) = await opened(tester, '硬度');
       final counts = <Type, int>{};
       debugOnRebuildDirtyWidget = (e, _) => counts.update(e.widget.runtimeType, (n) => n + 1, ifAbsent: () => 1);

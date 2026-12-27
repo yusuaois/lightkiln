@@ -34,8 +34,8 @@ RetouchStroke _clone(String id) => RetouchStroke(
 );
 
 void main() {
-  group('局部调整', () {
-    test('updateLocal 只换那一项，其余共享；找不到时原样返回', () {
+  group('local adjustments', () {
+    test('updateLocal replaces only that item and shares the rest, and returns the same document when it is not found', () {
       final a = _local('l_a'), b = _local('l_b');
       final doc = EditDocument(source: _src, locals: [a, b]);
       final next = doc.updateLocal(const NodeId('l_b'), (l) => l.copyWith(amount: 0.5));
@@ -44,13 +44,13 @@ void main() {
       expect(identical(doc.updateLocal(const NodeId('l_x'), (l) => l), doc), isTrue);
     });
 
-    test('withParam：中性值从稀疏表里去掉', () {
+    test('withParam drops neutral values from the sparse map', () {
       final l = _local('l_a').withParam('exposure', 1.5);
       expect(l.paramValues!.values, {'exposure': 1.5});
       expect(l.withParam('exposure', 0).paramValues!.isNeutral, isTrue);
     });
 
-    test('组件：增删改、头部修改', () {
+    test('components: add, remove, change, and edits of the header', () {
       const g = LinearGradientComponent(
         id: NodeId('c_g'),
         start: Vec2(0, 0),
@@ -64,8 +64,8 @@ void main() {
     });
   });
 
-  group('修饰层', () {
-    test('追加到最后一层；没有层时新建一层', () {
+  group('retouch layers', () {
+    test('a stroke is added to the last layer, or to a new one when there is none', () {
       var doc = const EditDocument(source: _src);
       doc = doc.appendRetouchStroke(_clone('s_1'), newLayerId: const NodeId('r_1'));
       expect(doc.retouch.layers.single.id, const NodeId('r_1'));
@@ -74,7 +74,7 @@ void main() {
       expect(doc.retouchStrokes.length, 2);
     });
 
-    test('替换、按条件删除', () {
+    test('replace, and remove by condition', () {
       var doc = const EditDocument(source: _src)
           .appendRetouchStroke(_clone('s_1'))
           .appendRetouchStroke(_clone('s_2'));
@@ -94,8 +94,8 @@ void main() {
     });
   });
 
-  group('v1 全局参数互通', () {
-    test('v1Global → withV1Global 往返不变；局部调整、修饰层不动', () {
+  group('v1 global parameters', () {
+    test('v1Global → withV1Global round trip leaves local adjustments and retouch layers alone', () {
       final doc = EditDocument(
         source: _src,
         develop: const DevelopParams(exposure: 0.7, lutNameA: 'x', lutIntensityA: 0.4),
@@ -120,13 +120,13 @@ void main() {
       expect(identical(changed.retouch, doc.retouch), isTrue);
     });
 
-    test('AdjustmentParams.toDevelop 只取全局字段', () {
+    test('AdjustmentParams.toDevelop takes only the global fields', () {
       const p = AdjustmentParams(exposure: 1, lutIntensity: 0.3, sharpenAmount: 20);
       final d = p.toDevelop();
       expect((d.exposure, d.lutIntensityA, d.sharpenAmount), (1.0, 0.3, 20.0));
     });
 
-    test('v1 局部调整（输出归一化）按当前几何换到 C，id 重新生成', () {
+    test('a v1 local adjustment (normalized output) is converted to C with the current geometry and gets a new id', () {
       // Rotated by 90°: the output is 400×600, and a vertical gradient on the output is horizontal
       // in C.
       const doc = EditDocument(

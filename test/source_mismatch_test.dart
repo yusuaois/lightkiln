@@ -50,7 +50,7 @@ void main() {
     });
   });
 
-  test('只读打开：编辑、改星级都不写；按比例重映射后备份 .v2.bak、写入换算后的文档、恢复可编辑', () async {
+  test('opens read-only: neither edits nor the rating are written; remapping backs up to .v2.bak, writes the scaled document and makes it editable', () async {
     final photo = p.join(dir.path, 'a.jpg');
     File(photo).writeAsBytesSync([0, 1, 2, 3]);
     const recordedCenter = Vec2(301, 200);
@@ -104,7 +104,7 @@ void main() {
     expect(
       File(SidecarEnvelope.backupPath(sidecar.path, kSidecarV2Version)).readAsBytesSync(),
       original,
-      reason: '先把原文件备份成 .v2.bak',
+      reason: 'backs up the original as .v2.bak first',
     );
     final onDisk = jsonDecode(sidecar.readAsStringSync()) as Map;
     expect((onDisk['source'] as Map)['w'], 600);

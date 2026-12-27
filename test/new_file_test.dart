@@ -25,38 +25,38 @@ void main() {
     for (final e in dir.listSync().whereType<File>()) p.basename(e.path): e.readAsStringSync(),
   };
 
-  test('没有同名的：就用这个名字', () async {
+  test('a free name is used as is', () async {
     final f = await create('a', 'new');
     expect(p.basename(f.path), 'a.jpg');
     expect(contents(), {'a.jpg': 'new'});
   });
 
-  test('同名的在：往下排，原来的不变', () async {
+  test('a name in use moves on to the next number and leaves the existing file alone', () async {
     File(p.join(dir.path, 'a.jpg')).writeAsStringSync('old');
     File(p.join(dir.path, 'a_1.jpg')).writeAsStringSync('old 1');
     expect(p.basename((await create('a', 'new')).path), 'a_2.jpg');
     expect(contents(), {'a.jpg': 'old', 'a_1.jpg': 'old 1', 'a_2.jpg': 'new'});
   });
 
-  test('只差大小写的也算同名', () async {
+  test('names that differ only in case count as equal', () async {
     File(p.join(dir.path, 'A.JPG')).writeAsStringSync('old');
     expect(p.basename((await create('a', 'new')).path), 'a_1.jpg');
     expect(contents(), {'A.JPG': 'old', 'a_1.jpg': 'new'});
-  }, skip: Platform.isWindows ? false : '只有不分大小写的文件系统才会撞上');
+  }, skip: Platform.isWindows ? false : 'these clash only on a case-insensitive file system');
 
-  test('同名的是一个文件夹：往下排', () async {
+  test('a folder with that name: moves on to the next number', () async {
     final folder = Directory(p.join(dir.path, 'a.jpg'))..createSync();
     await expectLater(File(folder.path).create(exclusive: true), throwsA(isA<FileSystemException>()));
     expect(p.basename((await create('a', 'new')).path), 'a_1.jpg');
     expect(folder.existsSync(), isTrue);
   });
 
-  test('额外的条件说占了：往下排', () async {
+  test('the extra condition says the name is taken: moves on to the next number', () async {
     final f = await create('a', 'new', isTaken: (path) async => p.basename(path) == 'a.jpg');
     expect(p.basename(f.path), 'a_1.jpg');
   });
 
-  test('20 个同时写同一个名字：20 个文件，内容各是各的', () async {
+  test('20 simultaneous writes of one name give 20 files, each with its own content', () async {
     final files = await Future.wait([for (var i = 0; i < 20; i++) create('a', '$i')]);
     expect({for (final f in files) f.path}, hasLength(20));
     for (var i = 0; i < 20; i++) {
@@ -64,7 +64,7 @@ void main() {
     }
   });
 
-  test('写到一半抛错：不留文件，错误原样出来，已有的不变', () async {
+  test('an error in the middle of a write leaves no file, is passed on, and existing files stay', () async {
     File(p.join(dir.path, 'a.jpg')).writeAsStringSync('old');
     await expectLater(
       NewFile.create(
@@ -81,7 +81,7 @@ void main() {
     expect(contents(), {'a.jpg': 'old'});
   });
 
-  test('文件夹不存在：错误原样出来，不会一直换名字', () async {
+  test('a missing folder: the error is passed on, without trying name after name', () async {
     await expectLater(
       create('a', 'new', into: p.join(dir.path, 'missing')),
       throwsA(isA<PathNotFoundException>()),

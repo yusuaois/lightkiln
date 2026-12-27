@@ -34,22 +34,22 @@ const int _w = 6024, _h = 4016;
 /// Extreme cases: strong barrel (a fold inside the picture), strong perspective (the far end is
 /// minified many times), strong perspective with straightening.
 const _extreme = <String, (LensCorrectionParams, PerspectiveParams, CropParams)>{
-  '强桶形 k1=-0.2': (
+  'strong barrel k1=-0.2': (
     LensCorrectionParams(distortionEnabled: true, distortionK1: -0.2),
     PerspectiveParams(),
     CropParams(),
   ),
-  '强枕形 k1=+0.2 + 拉直': (
+  'strong pincushion k1=+0.2, straightened': (
     LensCorrectionParams(distortionEnabled: true, distortionK1: 0.2),
     PerspectiveParams(),
     CropParams(straighten: 12),
   ),
-  '强透视': (
+  'strong perspective': (
     LensCorrectionParams(),
     PerspectiveParams(topLeftX: 0.35, topRightX: -0.35),
     CropParams(),
   ),
-  '强透视 + 桶形 + 90° + 拉直': (
+  'strong perspective, barrel, 90°, straightened': (
     LensCorrectionParams(distortionEnabled: true, distortionK1: -0.12),
     PerspectiveParams(topLeftX: 0.3, topRightX: -0.3, bottomLeftY: -0.1),
     CropParams(orientation: 1, straighten: -9),
@@ -139,8 +139,8 @@ void main() {
               final i1 = math.min(i0 + 1, level.width - 1), j1 = math.min(j0 + 1, level.height - 1);
               final ok = i0 >= region.left && i1 < region.right && j0 >= region.top && j1 < region.bottom;
               if (!ok) {
-                fail('$what，LOD $k，$t（${image ? '图像' : '覆盖率'}）：位置 $q 读纹素 ($i0..$i1, $j0..$j1)，'
-                    '不在给出的区域 $region 里');
+                fail('$what, LOD $k, $t (${image ? 'image' : 'coverage'}): position $q reads texels ($i0..$i1, $j0..$j1),'
+                    ' outside the given region $region');
               }
             }
           }
@@ -149,37 +149,37 @@ void main() {
     }
   }
 
-  group('sampledTexels 包住 shader 会读的全部纹素', () {
+  group('sampledTexels contains every texel the shader reads', () {
     final crops = orientCropConfigs();
     for (final lens in lensConfigs.entries) {
       for (final persp in perspectiveConfigs.entries) {
-        test('${lens.key} × ${persp.key} × 64 种方向 / 裁剪，LOD 0 / 2', () {
+        test('${lens.key} × ${persp.key} × 64 orientations and crops, LOD 0 and 2', () {
           final st = _Stats();
           for (final crop in crops) {
             final chain = paramsOf(lens: lens.value, persp: persp.value, crop: crop).geometryChain(_w, _h);
             check('${lens.key} × ${persp.key} × ${descCrop(crop)}', chain, st, caRed: 1.0006, caBlue: 0.9995);
           }
           // ignore: avoid_print
-          print('${lens.key} × ${persp.key}：${st.tiles} 个 tile，${st.regions} 个区域（平均占层的 '
-              '${(100 * st.areaRatio / math.max(1, st.regions)).toStringAsFixed(2)}%），${st.whole} 个读整层，'
-              '${st.points} 个取样点');
-          expect(st.regions, greaterThan(st.whole), reason: '大多数 tile 应当有区域');
+          print('${lens.key} × ${persp.key}: ${st.tiles} tiles, ${st.regions} regions (on average '
+              ' ${(100 * st.areaRatio / math.max(1, st.regions)).toStringAsFixed(2)}% of the layer), ${st.whole} read the whole layer,'
+              ' ${st.points} samples');
+          expect(st.regions, greaterThan(st.whole), reason: 'most tiles should have a region');
         });
       }
     }
 
     for (final e in _extreme.entries) {
-      test('极端：${e.key}', () {
+      test('extreme: ${e.key}', () {
         final st = _Stats();
         final (lens, persp, crop) = e.value;
         final chain = paramsOf(lens: lens, persp: persp, crop: crop).geometryChain(_w, _h);
         check(e.key, chain, st, caRed: 1.002, caBlue: 0.998, stride: 13);
         // ignore: avoid_print
-        print('${e.key}：${st.tiles} 个 tile，${st.regions} 个区域，${st.whole} 个读整层');
+        print('${e.key}: ${st.tiles} tiles, ${st.regions} regions, ${st.whole} read the whole layer');
       });
     }
 
-    test('只有方向 / 裁剪（不插值）：区域就是 tile 的原像，不多出一圈以上', () {
+    test('orientation and crop only (no interpolation): the region is the preimage of the tile with at most one extra pixel around it', () {
       final chain = paramsOf(crop: const CropParams(orientation: 1, flipH: true)).geometryChain(_w, _h);
       final g = chain.warpGeometry(outputLod: 0);
       final level = RasterFrame.covering(_w.toDouble(), _h.toDouble(), _w, _h);
@@ -191,7 +191,7 @@ void main() {
     });
   });
 
-  group('canonicalBoundsOf / outputBoundsOf 包住真实映射（§3.5.8 的遗留）', () {
+  group('canonicalBoundsOf and outputBoundsOf contain the real mapping', () {
     final crops = orientCropConfigs();
     for (final lens in lensConfigs.entries) {
       for (final persp in perspectiveConfigs.entries) {
@@ -208,11 +208,11 @@ void main() {
                 for (var i = 0; i <= 40; i++) {
                   final c = chain.toCanonical(Vec2(r.left + r.width * i / 40, r.top + r.height * j / 40));
                   if (c == null) continue;
-                  expect(b, isNotNull, reason: '$what $t：有原像的点，外包却是 null');
+                  expect(b, isNotNull, reason: '$what $t: a point has a preimage but the bounds are null');
                   expect(
                     b!.inflate(1e-6).contains(c.toOffset()),
                     isTrue,
-                    reason: '$what $t：$c 不在 canonicalBoundsOf = $b 里',
+                    reason: '$what $t: $c is outside canonicalBoundsOf = $b',
                   );
                 }
               }
@@ -226,11 +226,11 @@ void main() {
                 for (var i = 0; i <= 40; i++) {
                   final o = chain.toOutput(Vec2(r.left + r.width * i / 40, r.top + r.height * j / 40));
                   if (o == null) continue;
-                  expect(b, isNotNull, reason: '$what $t：能映射的点，外包却是 null');
+                  expect(b, isNotNull, reason: '$what $t: a point can be mapped but the bounds are null');
                   expect(
                     b!.inflate(1e-6).contains(o.toOffset()),
                     isTrue,
-                    reason: '$what $t：$o 不在 outputBoundsOf = $b 里',
+                    reason: '$what $t: $o is outside outputBoundsOf = $b',
                   );
                 }
               }

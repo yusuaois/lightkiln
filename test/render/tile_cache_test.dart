@@ -51,7 +51,7 @@ void main() {
     return c;
   }
 
-  test('get 给的是 clone：缓存淘汰、清空之后手里的图还能用', () async {
+  test('get returns a clone: the image stays usable after eviction or clearing', () async {
     final c = cache();
     expect(c.put(CacheKind.finalTile, 1, _tile(7)), isTrue);
     final a = c.get(CacheKind.finalTile, 1)!;
@@ -64,7 +64,7 @@ void main() {
     expect(c.missesOf(CacheKind.finalTile), 1);
   });
 
-  test('同一类里键相同才命中；不同的类互不相干', () {
+  test('only an equal key of the same kind hits; kinds are independent', () {
     final c = cache();
     c.put(CacheKind.finalTile, 1, _tile());
     expect(c.contains(CacheKind.finalTile, 1), isTrue);
@@ -76,7 +76,7 @@ void main() {
     expect(c.bytes, _kb);
   });
 
-  test('超过预算：先淘汰最久没用的；刚用过的留着', () {
+  test('over budget, the least recently used entry goes first and recently used ones stay', () {
     final c = cache(budget: 4 * _kb);
     for (var i = 0; i < 4; i++) {
       c.put(CacheKind.finalTile, i, _tile());
@@ -85,11 +85,11 @@ void main() {
     c.put(CacheKind.finalTile, 4, _tile());
     expect(c.bytes, 4 * _kb);
     expect(c.contains(CacheKind.finalTile, 0), isTrue);
-    expect(c.contains(CacheKind.finalTile, 1), isFalse, reason: '最久没用的是 1');
+    expect(c.contains(CacheKind.finalTile, 1), isFalse, reason: '1 is the least recently used');
     expect(c.evictions, 1);
   });
 
-  test('淘汰的先后：拖动中的结果 → 不在画的组件的覆盖率 → 预加载 → 其余；与新旧无关', () {
+  test('eviction order: results of a drag → coverage of components not being painted → prefetched → the rest, whatever their age', () {
     final c = cache(budget: 4 * _kb);
     c.put(CacheKind.finalTile, 1, _tile()); // oldest, but normal
     c.put(CacheKind.finalTile, 2, _tile(), priority: CachePriority.prefetch);
@@ -120,11 +120,11 @@ void main() {
     for (var i = 3; i <= 5; i++) {
       d.put(CacheKind.finalTile, i, _tile());
     }
-    expect(d.contains(CacheKind.finalTile, 1), isTrue, reason: '升级成 normal 了，虽然最旧');
+    expect(d.contains(CacheKind.finalTile, 1), isTrue, reason: 'promoted to normal, although it is the oldest');
     expect(d.contains(CacheKind.finalTile, 2), isFalse);
   });
 
-  test('拖动途中的条目有自己的一份（预算的 1/8）：之内不互相淘汰、让出地方的是别的条目（覆盖率除外）；超过后轮换最久没用的', () {
+  test('transient entries have a share of 1/8 of the budget: within it they do not evict each other and other entries give way, except coverage; beyond it the least recently used one rotates out', () {
     // Budget 32 KB: the transient share is 4 KB, or 4 entries.
     final c = cache(budget: 32 * _kb);
     for (var i = 0; i < 28; i++) {
@@ -135,7 +135,7 @@ void main() {
     expect(c.prioritiesOf(CacheKind.coverage), contains(CachePriority.bulk));
     c.put(CacheKind.sourceLevel, 5, _tile());
     c.put(CacheKind.sourceLevel, 6, _tile());
-    expect(c.bytes, 32 * _kb, reason: '满了');
+    expect(c.bytes, 32 * _kb, reason: 'full');
 
     // One step stores 4 entries (warp result, masks …). All of them stay; the oldest normal entries
     // give way, not coverage and not each other.
@@ -143,7 +143,7 @@ void main() {
       c.put(CacheKind.mask, 10 + i, _tile(), priority: CachePriority.transient);
     }
     expect([for (var i = 0; i < 4; i++) c.contains(CacheKind.mask, 10 + i)], everyElement(isTrue));
-    expect(c.contains(CacheKind.coverage, 3) && c.contains(CacheKind.coverage, 4), isTrue, reason: '不为它们淘汰覆盖率');
+    expect(c.contains(CacheKind.coverage, 3) && c.contains(CacheKind.coverage, 4), isTrue, reason: 'coverage is not evicted for them');
     expect([for (var i = 0; i < 4; i++) c.contains(CacheKind.finalTile, 100 + i)], everyElement(isFalse));
     expect(c.contains(CacheKind.finalTile, 104), isTrue);
 
@@ -153,14 +153,14 @@ void main() {
     c.get(CacheKind.mask, 11, keep: CachePriority.transient)!.dispose();
     c.put(CacheKind.finalTile, 20, _tile(), priority: CachePriority.transient);
     c.put(CacheKind.finalTile, 21, _tile(), priority: CachePriority.transient);
-    expect(c.contains(CacheKind.mask, 10) && c.contains(CacheKind.mask, 11), isTrue, reason: '每一步都用的留着');
-    expect(c.contains(CacheKind.mask, 12) || c.contains(CacheKind.mask, 13), isFalse, reason: '没再用的先走');
-    expect(c.contains(CacheKind.finalTile, 104), isTrue, reason: '超过那一份之后不再淘汰别的条目');
-    expect(c.prioritiesOf(CacheKind.mask), everyElement(CachePriority.transient), reason: '拖动途中的取用不提级');
+    expect(c.contains(CacheKind.mask, 10) && c.contains(CacheKind.mask, 11), isTrue, reason: 'entries used in every step stay');
+    expect(c.contains(CacheKind.mask, 12) || c.contains(CacheKind.mask, 13), isFalse, reason: 'entries no longer used go first');
+    expect(c.contains(CacheKind.finalTile, 104), isTrue, reason: 'beyond the share no other entry is evicted');
+    expect(c.prioritiesOf(CacheKind.mask), everyElement(CachePriority.transient), reason: 'a transient get does not promote');
     expect(c.bytes, 32 * _kb);
   });
 
-  test('拖动途中 / 草稿存下的条目：正式的渲染取用时连同来源提成普通条目；拖动途中的取用不提', () {
+  test('entries stored by a drag or draft: a final render that fetches one promotes it and its sources to normal, a transient get does not', () {
     final c = cache(budget: 16 * _kb);
     // What one draft render stores, all transient: retouched whole layer → warp result → final
     // result.
@@ -194,7 +194,7 @@ void main() {
     expect(c.prioritiesOf(CacheKind.coverage), [CachePriority.bulk]);
   });
 
-  test('预加载的 tile（阶段 6 子步骤 h）：没显示过的先于看过的淘汰；显示（get / touch 带 keep）之后连同来源变成普通条目', () {
+  test('prefetched tiles: those never shown are evicted before those seen, and showing one (get / touch with keep) makes it and its sources normal', () {
     final c = cache(budget: 8 * _kb);
     // Tiles the user has seen: older, but normal.
     c.put(CacheKind.finalTile, 1, _tile());
@@ -214,8 +214,8 @@ void main() {
     // screen (touch).
     c.get(CacheKind.finalTile, 10, keep: CachePriority.normal)!.dispose();
     c.touch(CacheKind.finalTile, 11, keep: CachePriority.normal);
-    expect(c.prioritiesOf(CacheKind.finalTile).where((p) => p == CachePriority.prefetch).length, 1, reason: '只剩 12 没显示过');
-    expect(c.prioritiesOf(CacheKind.warped).where((p) => p == CachePriority.prefetch).length, 1, reason: '来源跟着提级');
+    expect(c.prioritiesOf(CacheKind.finalTile).where((p) => p == CachePriority.prefetch).length, 1, reason: 'only 12 has not been shown');
+    expect(c.prioritiesOf(CacheKind.warped).where((p) => p == CachePriority.prefetch).length, 1, reason: 'sources are promoted too');
     // Storing new entries first evicts 12, which was never shown, and its source. The seen 1 and 2
     // and the shown 10 and 11 stay.
     c.put(CacheKind.mask, 20, _tile());
@@ -229,7 +229,7 @@ void main() {
     expect(c.contains(CacheKind.warped, 11), isTrue);
   });
 
-  test('预加载只占自己那一份（阶段 6 子步骤 h）：超过之后不为它淘汰看过的内容，只用空地方或者换掉别的预加载条目', () {
+  test('prefetch stays within its share: beyond it, it evicts nothing that was seen and only uses free space or replaces prefetched entries', () {
     final c = cache(budget: 16 * _kb);
     // The share is 1/8 of the budget, or 2 tiles. Fill the cache with seen tiles first.
     for (var k = 0; k < 16; k++) {
@@ -243,9 +243,9 @@ void main() {
     expect(c.contains(CacheKind.finalTile, 1), isFalse);
     // The share is full: only other prefetched entries can be replaced, seen ones stay.
     expect(c.put(CacheKind.finalTile, 102, _tile(), priority: CachePriority.prefetch), isTrue);
-    expect(c.contains(CacheKind.finalTile, 100), isFalse, reason: '换掉了最早的预加载条目');
+    expect(c.contains(CacheKind.finalTile, 100), isFalse, reason: 'replaced the oldest prefetched entry');
     for (var k = 2; k < 16; k++) {
-      expect(c.contains(CacheKind.finalTile, k), isTrue, reason: '看过的 tile $k 不该被预加载挤走');
+      expect(c.contains(CacheKind.finalTile, k), isTrue, reason: 'the seen tile $k must not be pushed out by prefetching');
     }
     // All prefetched entries have been shown and are normal now, so the share is free again.
     c.get(CacheKind.finalTile, 101, keep: CachePriority.normal)!.dispose();
@@ -255,7 +255,7 @@ void main() {
     // A prefetched entry larger than the share is refused when there is no free space. This does
     // not count as a refusal by the memory floor.
     final refused = c.refusedByMemory;
-    expect(c.put(CacheKind.sourceLevel, 200, _image(32, 16), priority: CachePriority.prefetch), isTrue, reason: '正好是份额');
+    expect(c.put(CacheKind.sourceLevel, 200, _image(32, 16), priority: CachePriority.prefetch), isTrue, reason: 'exactly the share');
     expect(c.put(CacheKind.sourceLevel, 201, _image(32, 32), priority: CachePriority.prefetch), isFalse);
     expect(c.refusedPrefetch, 1);
     expect(c.refusedByMemory, refused);
@@ -268,7 +268,7 @@ void main() {
     cov.put(CacheKind.finalTile, 400, _tile());
     cov.put(CacheKind.finalTile, 401, _tile());
     expect(cov.put(CacheKind.finalTile, 500, _tile(), priority: CachePriority.prefetch), isTrue);
-    expect(cov.countOf(CacheKind.coverage), 6, reason: '让出地方的是看过的 tile，不是覆盖率');
+    expect(cov.countOf(CacheKind.coverage), 6, reason: 'seen tiles give way, not coverage');
     expect(cov.contains(CacheKind.finalTile, 400), isFalse);
     // Only coverage and prefetched entries are left. The share (1 tile) is full, so the prefetched
     // entry is replaced.
@@ -286,7 +286,7 @@ void main() {
     expect(roomy.length, 20);
   });
 
-  test('预加载的条目被取用之后按平常的条目淘汰；没人取用的仍然先淘汰', () {
+  test('a prefetched entry that was fetched is evicted like a normal one, one that nobody fetched still goes first', () {
     final c = cache(budget: 4 * _kb);
     c.put(CacheKind.sourceLevel, 1, _tile(), priority: CachePriority.prefetch);
     c.put(CacheKind.sourceLevel, 2, _tile(), priority: CachePriority.prefetch);
@@ -300,11 +300,11 @@ void main() {
     for (var i = 10; i < 13; i++) {
       c.put(CacheKind.warped, i, _tile());
     }
-    expect(c.contains(CacheKind.sourceLevel, 2), isFalse, reason: '没人取用的预加载条目先走');
-    expect(c.contains(CacheKind.sourceLevel, 1), isTrue, reason: '取用过的按 normal：比它新的 warp 结果还在时它不先走');
+    expect(c.contains(CacheKind.sourceLevel, 2), isFalse, reason: 'prefetched entries nobody fetched go first');
+    expect(c.contains(CacheKind.sourceLevel, 1), isTrue, reason: 'a fetched one counts as normal: it does not go while newer warp results are left');
   });
 
-  test('来源：命中一个条目，它是从哪些条目算出来的也算刚用过（递归）', () {
+  test('sources: hitting an entry also refreshes the entries it was computed from, recursively', () {
     final c = cache(budget: 6 * _kb);
     c.put(CacheKind.coverage, 1, _tile()); // source of the mask
     c.put(CacheKind.mask, 2, _tile()); // source of the final tile
@@ -347,10 +347,10 @@ void main() {
     expect([for (final k in [3, 4]) d.contains(CacheKind.warped, k)], [false, false]);
     expect(d.contains(CacheKind.coverage, 1), isTrue);
     expect(d.contains(CacheKind.finalTile, 2), isTrue);
-    expect(d.hitsOf(CacheKind.finalTile), 0, reason: 'touch 不算命中');
+    expect(d.hitsOf(CacheKind.finalTile), 0, reason: 'touch is not a hit');
   });
 
-  test('覆盖率：正在画的组件（笔画数刚变过的）的块最后淘汰，别的组件的最先淘汰', () {
+  test('coverage: blocks of the component being painted (whose stroke count just changed) are evicted last, those of other components first', () {
     // With 16 KB, the versions of one rectangle and the blocks of the painted component may each
     // take 4 KB (1/4).
     final c = cache(budget: 16 * _kb);
@@ -384,8 +384,8 @@ void main() {
     for (var i = 60; i < 63; i++) {
       c.put(CacheKind.finalTile, i, _tile());
     }
-    expect(c.contains(CacheKind.coverage, 5), isTrue, reason: 'b 现在是正在画的');
-    expect([1, 3, 4].any((k) => c.contains(CacheKind.coverage, k)), isFalse, reason: 'a 的先淘汰');
+    expect(c.contains(CacheKind.coverage, 5), isTrue, reason: 'b is being painted now');
+    expect([1, 3, 4].any((k) => c.contains(CacheKind.coverage, k)), isFalse, reason: 'those of a go first');
     // Limit: once the blocks of the painted component exceed 1/4 of the budget, the older ones
     // count as normal entries and tiles can replace them.
     final d = cache(budget: 16 * _kb);
@@ -397,10 +397,10 @@ void main() {
       d.put(CacheKind.finalTile, i, _tile());
     }
     final left = [for (var i = 0; i < 9; i++) if (d.contains(CacheKind.coverage, 100 + i)) 100 + i];
-    expect(left, [105, 106, 107, 108], reason: '最近的 4 块（4 KB）留着');
+    expect(left, [105, 106, 107, 108], reason: 'the 4 latest blocks (4 KB) stay');
   });
 
-  test('备料是客人（第 10 项 a）：按普通条目存，但不为它淘汰画笔覆盖率；取用时不改别的条目的优先级', () {
+  test('prewarmed intermediates are guests: stored as normal entries without evicting brush coverage, and fetching does not change the priority of other entries', () {
     final c = cache(budget: 16 * _kb);
     const frame = 7, a = 1, b = 2;
     const whole = TileRect(0, 0, 16, 16);
@@ -417,7 +417,7 @@ void main() {
     // A guest get marks entries as recently used and keeps their priority.
     c.get(CacheKind.sourceLevel, 50, guest: true)!.dispose();
     c.get(CacheKind.warped, 60, keep: CachePriority.normal, guest: true)!.dispose();
-    expect(c.priorityOf(CacheKind.sourceLevel, 50), CachePriority.prefetch, reason: '还是「没有人看过」');
+    expect(c.priorityOf(CacheKind.sourceLevel, 50), CachePriority.prefetch, reason: 'still never seen');
     expect(c.priorityOf(CacheKind.warped, 60), CachePriority.transient);
     // A guest that stores the same key again does not promote the prefetched entry.
     c.put(CacheKind.sourceLevel, 50, _tile(), guest: true);
@@ -436,9 +436,9 @@ void main() {
     }
     expect(c.contains(CacheKind.coverage, 1), isTrue);
     expect(c.contains(CacheKind.coverage, 2), isTrue);
-    expect(c.contains(CacheKind.warped, 60), isFalse, reason: '拖动途中的条目先走');
-    expect(c.contains(CacheKind.sourceLevel, 50), isFalse, reason: '然后是预加载的');
-    expect(c.contains(CacheKind.finalTile, 10), isFalse, reason: '再是最久没用的普通条目');
+    expect(c.contains(CacheKind.warped, 60), isFalse, reason: 'transient entries go first');
+    expect(c.contains(CacheKind.sourceLevel, 50), isFalse, reason: 'then prefetched ones');
+    expect(c.contains(CacheKind.finalTile, 10), isFalse, reason: 'then the least recently used normal ones');
     // For comparison: an ordinary render first evicts the coverage of components not being painted.
     expect(c.put(CacheKind.warped, 200, _tile()), isTrue);
     expect(c.contains(CacheKind.coverage, 1), isFalse);
@@ -459,7 +459,7 @@ void main() {
     expect(f.priorityOf(CacheKind.sourceLevel, 1), CachePriority.normal);
   });
 
-  test('选中的局部调整有几个画笔组件（第 10 项 c）：一起记成正在画的，都钉住', () {
+  test('the brush components of the selected local adjustment are marked as being painted together, and all are pinned', () {
     final c = cache(budget: 16 * _kb);
     const frame = 7, a = 1, b = 2, x = 3;
     const whole = TileRect(0, 0, 16, 16);
@@ -470,7 +470,7 @@ void main() {
     // Select a local adjustment with the brush components a and b.
     c.markPainting([a, b]);
     expect(c.priorityOf(CacheKind.coverage, 1), CachePriority.pinned);
-    expect(c.priorityOf(CacheKind.coverage, 2), CachePriority.pinned, reason: '原来只有最后记的那一个钉得住');
+    expect(c.priorityOf(CacheKind.coverage, 2), CachePriority.pinned, reason: 'the first component must be pinned too, not only the last one marked');
     expect(c.priorityOf(CacheKind.coverage, 3), CachePriority.bulk);
     // Keep storing into the full cache: the blocks of x go first, those of a and b stay.
     for (var i = 10; i < 60; i++) {
@@ -499,10 +499,10 @@ void main() {
     d.markPainting([a, b]);
     d.markPainting([b, a]);
     final pinned = [for (var i = 0; i < 6; i++) if (d.priorityOf(CacheKind.coverage, i) == CachePriority.pinned) i];
-    expect(pinned, [2, 3, 4, 5], reason: '最近的 4 块（4 KB = 预算的 1/4）');
+    expect(pinned, [2, 3, 4, 5], reason: 'the 4 latest blocks (4 KB = 1/4 of the budget)');
   });
 
-  test('画笔工具指着的组件（7b 第四段，办法 1）：包住视口范围的那一块的最新一版不算进 1/4 的线；只是相交的、旧版本、范围外照旧', () {
+  test('component the brush tool points at: the newest version of the block that contains the viewport range is not counted against the 1/4 limit; blocks that only intersect it, old versions and blocks elsewhere are', () {
     final c = cache(budget: 16 * _kb);
     const frame = 7, a = 1, b = 2;
     final s = [for (var i = 0; i < 5; i++) _stroke('s$i')];
@@ -544,7 +544,7 @@ void main() {
       c.put(CacheKind.finalTile, i, _tile());
     }
     expect(c.contains(CacheKind.coverage, 8), isTrue);
-    expect(c.contains(CacheKind.coverage, 50), isFalse, reason: '不在画的组件的块最先走');
+    expect(c.contains(CacheKind.coverage, 50), isFalse, reason: 'blocks of components not being painted go first');
     // The block of the new range is ready: it is held and the old one is released.
     c.putCoverage(9, frame, a, moved, s.sublist(0, 3), _tile(), total: 3);
     expect(c.debugHeldCoverage, {9});
@@ -562,7 +562,7 @@ void main() {
     expect(c.debugHeldCoverage, isEmpty);
   });
 
-  test('留着的覆盖率有上限：一个槽、一个组件一块。放大后小步平移、一处一块，与现在的范围相交的旧块不留着', () {
+  test('held coverage is bounded to one block per slot and component: after small pans while zoomed in, with one block per position, old blocks that intersect the current range are not held', () {
     final c = cache(budget: 16 * _kb);
     const frame = 7, a = 1;
     final s = [for (var i = 0; i < 4; i++) _stroke('s$i')];
@@ -572,19 +572,19 @@ void main() {
     for (var i = 0; i < 12; i++) {
       final view = TileRect(8 * i, 0, 8 * i + 16, 16);
       c.holdCoverage(#v, frameKey: frame, rect: view, lineages: [a]);
-      expect(c.debugHeldCoverage.length, lessThanOrEqualTo(1), reason: '第 $i 处，新的一块备出来之前');
+      expect(c.debugHeldCoverage.length, lessThanOrEqualTo(1), reason: 'position $i, before the new block is ready');
       c.putCoverage(i, frame, a, view, s.sublist(0, 2), _tile(), total: 2);
-      expect(c.debugHeldCoverage, {i}, reason: '第 $i 处');
+      expect(c.debugHeldCoverage, {i}, reason: 'position $i');
       expect(c.heldCoverageBytes, _kb);
     }
     final pinnedBytes = [
       for (var k = 0; k < 12; k++)
         if (c.priorityOf(CacheKind.coverage, k) == CachePriority.pinned) k,
     ].length * _kb;
-    expect(pinnedBytes, lessThanOrEqualTo(16 * _kb ~/ 4 + _kb), reason: 'pinned 的覆盖率一共 $pinnedBytes 字节（预算 ${16 * _kb}）');
+    expect(pinnedBytes, lessThanOrEqualTo(16 * _kb ~/ 4 + _kb), reason: 'pinned coverage totals $pinnedBytes bytes (budget ${16 * _kb})');
   });
 
-  test('撤掉 hold 时，已经不是「正在画的组件」的块不再是 pinned', () {
+  test('releasing a hold unpins the blocks of a component that is no longer being painted', () {
     final c = cache(budget: 16 * _kb);
     const frame = 7, a = 1, b = 2;
     final s = [for (var i = 0; i < 4; i++) _stroke('s$i')];
@@ -608,12 +608,12 @@ void main() {
     expect(
       c.priorityOf(CacheKind.coverage, 10),
       CachePriority.bulk,
-      reason: '撤掉 hold 之后这一块不归任何规则管：按不在画的组件的块算',
+      reason: 'after the release no rule covers this block, so it counts as coverage of a component not being painted',
     );
     expect(c.priorityOf(CacheKind.coverage, 21), CachePriority.pinned);
   });
 
-  test('覆盖率：同一个矩形的版本加起来不超过预算的 1/4，最新的一个总是留着', () {
+  test('coverage: versions of one rectangle stay within 1/4 of the budget, and the newest always stays', () {
     // A block is 1 KB. Budget 16 KB: 1/4 is 4 KB, so the count decides (2 latest + 2 anchors).
     // Budget 8 KB: 2 KB hold only the 2 latest. Budget 4 KB: exactly one block fits, the newest.
     const frame = 7, a = 1;
@@ -629,7 +629,7 @@ void main() {
       mid.putCoverage(n, frame, a, whole, s.sublist(0, n), _tile(), total: n);
     }
     expect(mid.coverageRegions(frame, a).map((e) => e.key).toSet(), {35, 34});
-    expect(TileCache.coverageVersionShare, 4, reason: '192 MB 的预算下是 48 MB（2026-11-20 的决定）');
+    expect(TileCache.coverageVersionShare, 4, reason: '48 MB with a budget of 192 MB');
     final small = cache(budget: 4 * _kb);
     for (final n in [16, 32, 33, 34, 35]) {
       small.putCoverage(n, frame, a, whole, s.sublist(0, n), _tile(), total: n);
@@ -637,7 +637,7 @@ void main() {
     expect(small.coverageRegions(frame, a).map((e) => e.key), [35]);
   });
 
-  test('同一级里：视口外的中间结果从最远的起先走；最终 tile 和没有位置的条目一起按最久没用', () {
+  test('within a class: intermediates outside the viewport go first, farthest first; final tiles and entries without a position go by least recent use', () {
     final c = cache(budget: 4 * _kb);
     c.setFocus(const ui.Rect.fromLTWH(1000, 1000, 1000, 1000));
     ui.Rect at(double x) => ui.Rect.fromLTWH(x, 1000, 512, 512);
@@ -646,18 +646,18 @@ void main() {
     c.put(CacheKind.warped, 3, _tile(), at: at(2600)); // intermediate just outside the viewport, newer than the two above
     c.put(CacheKind.finalTile, 4, _tile(), at: at(1200)); // inside the viewport
     c.put(CacheKind.finalTile, 5, _tile(), at: at(1500));
-    expect(c.contains(CacheKind.warped, 3), isFalse, reason: '视口外的中间结果先走，尽管它不是最旧的');
+    expect(c.contains(CacheKind.warped, 3), isFalse, reason: 'the intermediate outside the viewport goes first although it is not the oldest');
     c.put(CacheKind.finalTile, 6, _tile(), at: at(1600));
-    expect(c.contains(CacheKind.patch, 1), isFalse, reason: '然后按最久没用：很久没用的、没有位置的条目排在视口外的最终 tile 前面');
+    expect(c.contains(CacheKind.patch, 1), isFalse, reason: 'then by least recent use: an old entry without a position goes before a final tile outside the viewport');
     expect(c.contains(CacheKind.finalTile, 2), isTrue);
     c.put(CacheKind.finalTile, 7, _tile(), at: at(1700));
-    expect(c.contains(CacheKind.finalTile, 2), isFalse, reason: '再是视口外的最终 tile（它比视口里的旧）');
+    expect(c.contains(CacheKind.finalTile, 2), isFalse, reason: 'then the final tile outside the viewport, which is older than the one inside');
     // A tile the user went back to was used recently and does not go first because it is far away.
     c.setFocus(const ui.Rect.fromLTWH(9000, 1000, 1000, 1000));
     c.touch(CacheKind.finalTile, 4);
     c.put(CacheKind.finalTile, 8, _tile(), at: at(9100));
     expect(c.contains(CacheKind.finalTile, 4), isTrue);
-    expect(c.contains(CacheKind.finalTile, 5), isFalse, reason: '最久没用的是 5');
+    expect(c.contains(CacheKind.finalTile, 5), isFalse, reason: '5 is the least recently used');
     // Equally old (refreshed by the same use): the farther one goes first.
     final d = cache(budget: 4 * _kb);
     d.setFocus(const ui.Rect.fromLTWH(1000, 1000, 1000, 1000));
@@ -668,12 +668,12 @@ void main() {
     d.touch(CacheKind.finalTile, 3); // gives all three the same time of last use
     d.put(CacheKind.patch, 4, _tile());
     d.put(CacheKind.patch, 5, _tile());
-    expect(d.contains(CacheKind.finalTile, 2), isFalse, reason: '同样久：最远的先走');
+    expect(d.contains(CacheKind.finalTile, 2), isFalse, reason: 'equally old: the farthest goes first');
     expect(d.contains(CacheKind.finalTile, 1), isTrue);
     expect(d.contains(CacheKind.finalTile, 3), isTrue);
   });
 
-  test('视口外：中间结果（warp 的结果、蒙版）先于最终 tile 淘汰，哪怕最终 tile 更远；视口里的不受影响', () {
+  test('outside the viewport, intermediates (warp results, masks) go before final tiles, even when the final tile is farther; entries inside are not affected', () {
     final c = cache(budget: 6 * _kb);
     c.setFocus(const ui.Rect.fromLTWH(1000, 1000, 1000, 1000));
     ui.Rect at(double x) => ui.Rect.fromLTWH(x, 1000, 512, 512);
@@ -701,19 +701,19 @@ void main() {
       [3, 2],
       [3, 2, 1],
       [3, 2, 1, 4],
-    ], reason: '视口外的中间结果从远到近，然后才是视口外的最终 tile 从远到近');
+    ], reason: 'intermediates outside the viewport from far to near, then final tiles outside it from far to near');
     expect(c.contains(CacheKind.warped, 5), isTrue);
     expect(c.contains(CacheKind.finalTile, 6), isTrue);
   });
 
-  test('太大的条目不存（超过预算的四分之一）', () {
+  test('an entry larger than a quarter of the budget is not stored', () {
     final c = cache(budget: 8 * _kb);
     expect(c.put(CacheKind.finalTile, 1, _image(32, 32)), isFalse); // 4 KB > 2 KB
     expect(c.put(CacheKind.finalTile, 2, _image(16, 32)), isTrue); // 2 KB
     expect(c.length, 1);
   });
 
-  test('Android 的内存硬下限：低于 2 GB 不再变大，低于 1.5 GB 清空', () {
+  test('memory floor on Android: below 2 GB the cache stops growing, below 1.5 GB it is cleared', () {
     int? avail = 6000 << 20;
     final c = cache(
       budget: 64 * _kb,
@@ -731,7 +731,7 @@ void main() {
     avail = 1900 << 20;
     c.debugForgetMemoryReading();
     expect(c.put(CacheKind.finalTile, 100, _tile()), isTrue);
-    expect(c.bytes, 20 * _kb, reason: '没有变大');
+    expect(c.bytes, 20 * _kb, reason: 'did not grow');
     expect(c.contains(CacheKind.finalTile, 0), isFalse);
     // A new entry of low priority does not evict older entries of higher priority.
     expect(c.put(CacheKind.finalTile, 101, _tile(), priority: CachePriority.prefetch), isFalse);
@@ -755,7 +755,7 @@ void main() {
     expect(c.put(CacheKind.finalTile, 114, _tile()), isTrue);
   });
 
-  test('可用内存在「不再变大」这一档、缓存是空的（刚切图）：仍然可以长到预算的 1/4（第 12 项）', () {
+  test('an empty cache (right after switching images) may still grow to 1/4 of the budget while available memory is in the no-growth range', () {
     // The limit in this range must not be the current size: the cache is cleared at every image
     // switch, so an empty one would refuse every put until memory is back above 2 GB.
     int? avail = 1800 << 20;
@@ -768,7 +768,7 @@ void main() {
     expect(c.length, 0);
     // Floor: 1/4 of the budget (16 KB = 16 images).
     for (var i = 0; i < 16; i++) {
-      expect(c.put(CacheKind.finalTile, i, _tile()), isTrue, reason: '第 ${i + 1} 张（底线之内）');
+      expect(c.put(CacheKind.finalTile, i, _tile()), isTrue, reason: 'image ${i + 1} (within the floor)');
     }
     expect(c.bytes, 16 * _kb);
     expect(c.refusedByMemory, 0);
@@ -809,7 +809,7 @@ void main() {
     expect(c.bytes, 16 * _kb);
   });
 
-  test('画笔工具指着时留着的检查点（holdEntries）：最后淘汰，之后放进来的也算；换一组、撤掉之后回到普通条目', () {
+  test('checkpoints held while the brush tool points at a component (holdEntries): evicted last, also when stored later; normal entries again after switching the set or releasing the hold', () {
     // Budget of 16 tiles, 1 KB each.
     final c = TileCache(budgetBytes: 16 * _kb, availableMemory: () => null);
     const slot = #view, other = #mask;
@@ -832,9 +832,9 @@ void main() {
     }
     expect(c.bytes, lessThanOrEqualTo(16 * _kb));
     for (final k in const [(CacheKind.warped, 0), (CacheKind.warped, 1), (CacheKind.mask, 9)]) {
-      expect(c.contains(k.$1, k.$2), isTrue, reason: '$k 应当留着');
+      expect(c.contains(k.$1, k.$2), isTrue, reason: '$k should be held');
     }
-    expect(c.contains(CacheKind.warped, 2), isFalse, reason: '没有留着的照常淘汰');
+    expect(c.contains(CacheKind.warped, 2), isFalse, reason: 'entries that are not held are evicted as usual');
     // Another slot also holds 1. When the first slot switches to another set, 1 stays held and 0
     // becomes normal.
     c.holdEntries(other, const [(CacheKind.warped, 1)]);
@@ -862,32 +862,32 @@ void main() {
     c.clear();
   });
 
-  test('Android 的预算按设备分档：标称 8 GB 及以上 384 MB，其余（和读不到时）192 MB；12 GB 及以上又是大屏的 768 MB', () {
+  test('Android budget by device: 384 MB from a nominal 8 GB, 192 MB below or when unknown, 768 MB from 12 GB with a large screen', () {
     const gb = 1 << 30;
     expect(TileCache.androidBudgetFor(null), 192 << 20);
-    expect(TileCache.androidBudgetFor((5.6 * gb).round()), 192 << 20, reason: '标称 6 GB');
-    expect(TileCache.androidBudgetFor((7.3 * gb).round()), 384 << 20, reason: '标称 8 GB（MemTotal 比标称的少）');
-    expect(TileCache.androidBudgetFor(11554244 * 1024), 384 << 20, reason: '2304FPN6DC：标称 12 GB，不知道屏幕');
+    expect(TileCache.androidBudgetFor((5.6 * gb).round()), 192 << 20, reason: 'nominal 6 GB');
+    expect(TileCache.androidBudgetFor((7.3 * gb).round()), 384 << 20, reason: 'nominal 8 GB (MemTotal is less than nominal)');
+    expect(TileCache.androidBudgetFor(11554244 * 1024), 384 << 20, reason: 'nominal 12 GB, screen unknown');
     // MemTotal from /proc/meminfo and the screen size of a phone and a tablet.
     const phone = 11554244 * 1024, tablet = 11791384 * 1024;
     expect(
       TileCache.androidBudgetFor(phone, screenPixels: 1116 * 2480),
       384 << 20,
-      reason: '手机 2304FPN6DC：12 GB，屏幕 2.8 MP——留在 384 MB',
+      reason: 'phone: 12 GB, 2.8 MP screen, stays at 384 MB',
     );
     expect(
       TileCache.androidBudgetFor(tablet, screenPixels: 1800 * 2880),
       768 << 20,
-      reason: '平板 23046RP50C：12 GB，屏幕 5.2 MP',
+      reason: 'tablet: 12 GB, 5.2 MP screen',
     );
     // Both conditions are required.
-    expect(TileCache.androidBudgetFor((7.3 * gb).round(), screenPixels: 1800 * 2880), 384 << 20, reason: '8 GB 的大屏');
-    expect(TileCache.androidBudgetFor((9.4 * gb).round(), screenPixels: 1800 * 2880), 384 << 20, reason: '标称 10 GB 的大屏');
-    expect(TileCache.androidBudgetFor((5.6 * gb).round(), screenPixels: 1800 * 2880), 192 << 20, reason: '6 GB 的大屏');
-    expect(TileCache.androidBudgetFor(tablet), 384 << 20, reason: '屏幕不知道：按小屏');
+    expect(TileCache.androidBudgetFor((7.3 * gb).round(), screenPixels: 1800 * 2880), 384 << 20, reason: 'large screen with 8 GB');
+    expect(TileCache.androidBudgetFor((9.4 * gb).round(), screenPixels: 1800 * 2880), 384 << 20, reason: 'large screen with nominal 10 GB');
+    expect(TileCache.androidBudgetFor((5.6 * gb).round(), screenPixels: 1800 * 2880), 192 << 20, reason: 'large screen with 6 GB');
+    expect(TileCache.androidBudgetFor(tablet), 384 << 20, reason: 'unknown screen counts as small');
     expect(TileCache.androidBudgetFor(tablet, screenPixels: 3999999), 384 << 20);
     expect(TileCache.androidBudgetFor(tablet, screenPixels: 4000000), 768 << 20);
-    expect(TileCache.androidBudgetFor((10.9 * gb).round(), screenPixels: 4000000), 768 << 20, reason: '12 GB 里读数偏低的');
+    expect(TileCache.androidBudgetFor((10.9 * gb).round(), screenPixels: 4000000), 768 << 20, reason: '12 GB with a low reading');
     // With 768 MB a whole-image coverage of 114 MB fits: a single entry and all versions together
     // may each take a quarter.
     expect((768 << 20) * TileCache.maxEntryFraction, greaterThan(114 << 20));
@@ -896,7 +896,7 @@ void main() {
     expect((192 << 20) ~/ TileCache.coverageVersionShare, 48 << 20);
   });
 
-  test('默认的预算和下限：Android 192 MB、别的平台 768 MB；内存下限只在真的 Android 上', () {
+  test('default budget and floor: 192 MB on Android, 768 MB elsewhere, and a memory floor only on real Android', () {
     debugDefaultTargetPlatformOverride = TargetPlatform.android;
     expect(TileCache.defaultBudgetBytes, 192 << 20);
     debugDefaultTargetPlatformOverride = TargetPlatform.windows;
@@ -907,9 +907,9 @@ void main() {
     final c = TileCache();
     expect(c.stopBelowBytes, isNull);
     expect(c.clearBelowBytes, isNull);
-  }, skip: Platform.isAndroid ? '真机上默认的下限是开着的（设备套件）' : false);
+  }, skip: Platform.isAndroid ? 'a device has the default floor on (device suite)' : false);
 
-  test('覆盖率区域：同一个组件被新的一块包住的小块去掉；同一个矩形留最近 2 个版本 + 2 个锚点；别的组件的不动', () {
+  test('coverage regions: a new block replaces the smaller blocks of the same component it contains; a rectangle keeps its 2 latest versions + 2 anchors; other components are untouched', () {
     final c = cache(budget: 1 << 20);
     const frame = 42, a = 1, b = 2;
     const big = TileRect(0, 0, 100, 100), small = TileRect(10, 10, 50, 50), other = TileRect(200, 0, 300, 100);
@@ -921,9 +921,9 @@ void main() {
     c.putCoverage(101, frame, b, small, strokesB.sublist(0, 3), _tile(), total: 3); // another component
     c.putCoverage(102, frame, b, big, strokesB.sublist(0, 7), _tile(), total: 7);
     c.putCoverage(4, frame, a, big, strokes.sublist(0, 3), _tile(), total: 3);
-    expect(c.coverageRegions(frame, a).map((e) => e.key).toSet(), {2, 4}, reason: '被包住的 1 去掉了');
+    expect(c.coverageRegions(frame, a).map((e) => e.key).toSet(), {2, 4}, reason: 'the contained block 1 is gone');
     expect(c.coverageRegions(frame + 1, a).map((e) => e.key), [3]);
-    expect(c.coverageRegions(frame, b).map((e) => e.key), [102], reason: '各管各的：101 是被 102 包住去掉的');
+    expect(c.coverageRegions(frame, b).map((e) => e.key), [102], reason: 'components are independent: 101 is gone because 102 contains it');
 
     // Versions of one rectangle: 4 (3 strokes), 5 (4 strokes), 6 (5 strokes). Only the 2 latest
     // stay.
@@ -944,7 +944,7 @@ void main() {
     expect(c.countOf(CacheKind.coverage), 0);
   });
 
-  test('源图的区域：最近用过的留到预算的 1/8，其余的最先淘汰；最近的一块总是留着；整层的条目、降噪的区域不受影响', () {
+  test('source regions: recently used ones stay up to 1/8 of the budget, the others are evicted first, the latest always stays; whole-layer entries and denoised regions are not affected', () {
     // A block is 1 KB. With a budget of 16 KB, 1/8 is 2 KB.
     final c = cache(budget: 16 * _kb);
     TileRect at(int i) => TileRect(100 * i, 0, 100 * i + 16, 16);
@@ -986,7 +986,7 @@ void main() {
     expect(small.prioritiesOf(CacheKind.sourceLevel), [CachePriority.bulk, CachePriority.normal]);
   });
 
-  test('源图的区域：快照子图放的一律 bulk、不占 1/8，当前文档取用之后才算；包住当前文档旧块的新块算当前文档的', () {
+  test('source regions stored by a snapshot sub-graph are bulk and outside the 1/8 share until the current document reads them; a new block that contains blocks of the current document belongs to it', () {
     // A block is 1 KB. With a budget of 16 KB, 1/8 is 2 KB.
     final c = cache(budget: 16 * _kb);
     TileRect at(int i) => TileRect(100 * i, 0, 100 * i + 16, 16);
@@ -1023,7 +1023,7 @@ void main() {
     expect(c.contains(CacheKind.sourceLevel, 101), isFalse);
     expect(c.contains(CacheKind.sourceLevel, 102), isFalse);
     expect(entry(104).forSnapshot, isFalse);
-    expect(c.prioritiesOf(CacheKind.sourceLevel), [n, b, n], reason: '100、103、104');
+    expect(c.prioritiesOf(CacheKind.sourceLevel), [n, b, n], reason: '100, 103, 104');
     // The snapshot sub-graph stores the same key again: it still belongs to the current document.
     c.putRegion(CacheKind.sourceLevel, 104, 7, both, _tile(), forSnapshot: true);
     expect(entry(104).forSnapshot, isFalse);
@@ -1031,7 +1031,7 @@ void main() {
     c.putRegion(CacheKind.sourceLevel, 105, 7, const TileRect(300, 0, 400, 16), _tile(), forSnapshot: true);
     expect(c.contains(CacheKind.sourceLevel, 103), isFalse);
     expect(entry(105).forSnapshot, isTrue);
-    expect(c.prioritiesOf(CacheKind.sourceLevel), [n, n, b], reason: '100、104、105');
+    expect(c.prioritiesOf(CacheKind.sourceLevel), [n, n, b], reason: '100, 104, 105');
     // Other kinds stored by region are not marked.
     c.putRegion(CacheKind.denoised, 300, 9, at(0), _tile(), forSnapshot: true);
     expect(c.prioritiesOf(CacheKind.denoised), [n]);
@@ -1045,16 +1045,16 @@ void main() {
     expect(c.contains(CacheKind.sourceLevel, 104), isTrue);
   });
 
-  test('按区域存的层：包住要的区域的那一块；被包住的旧块去掉；别的层不相干', () async {
+  test('layers stored by region: finds the block that contains the wanted region, drops old blocks that a new one contains, and keeps layers apart', () async {
     final c = cache(budget: 1 << 20);
     const layer = 7;
     c.putRegion(CacheKind.denoised, 1, layer, const TileRect(0, 0, 256, 256), _tile(1));
     c.putRegion(CacheKind.denoised, 2, layer, const TileRect(256, 0, 512, 256), _tile(2));
     expect(c.findRegion(CacheKind.denoised, layer, const TileRect(300, 10, 400, 200))!.rect, const TileRect(256, 0, 512, 256));
-    expect(c.findRegion(CacheKind.denoised, layer, const TileRect(200, 10, 300, 200)), isNull, reason: '跨两块：没有一块包住它');
+    expect(c.findRegion(CacheKind.denoised, layer, const TileRect(200, 10, 300, 200)), isNull, reason: 'spans two blocks: neither contains it');
     expect(c.findRegion(CacheKind.denoised, layer + 1, const TileRect(10, 10, 20, 20)), isNull);
     c.putRegion(CacheKind.denoised, 3, layer, const TileRect(0, 0, 512, 256), _tile(3));
-    expect(c.countOf(CacheKind.denoised), 1, reason: '两块小的被大的包住，去掉');
+    expect(c.countOf(CacheKind.denoised), 1, reason: 'the large block contains the two small ones, which are dropped');
     final hit = c.findRegion(CacheKind.denoised, layer, const TileRect(200, 10, 300, 200))!;
     expect(await _red(hit.image), 3);
     hit.image.dispose();

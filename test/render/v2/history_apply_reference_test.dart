@@ -275,15 +275,15 @@ void main() {
           final d = (g - v * 255).abs();
           values++;
           if (d > farthest) farthest = d;
-          if (d > bound) first ??= '($i, $j) 通道 $ch：输出 $g，参照 ${(v * 255).toStringAsFixed(3)}（c = ${c.toStringAsFixed(5)}）';
-          if (c == 0 && g != input[at + ch]) first ??= '($i, $j) 通道 $ch：蒙版为 0，输出 $g ≠ 输入 ${input[at + ch]}';
-          if (c == 1 && g != snapshot[at + ch]) first ??= '($i, $j) 通道 $ch：蒙版为 1，输出 $g ≠ 快照 ${snapshot[at + ch]}';
+          if (d > bound) first ??= '($i, $j) channel $ch: output $g, reference ${(v * 255).toStringAsFixed(3)} (c = ${c.toStringAsFixed(5)})';
+          if (c == 0 && g != input[at + ch]) first ??= '($i, $j) channel $ch: mask 0, output $g ≠ input ${input[at + ch]}';
+          if (c == 1 && g != snapshot[at + ch]) first ??= '($i, $j) channel $ch: mask 1, output $g ≠ snapshot ${snapshot[at + ch]}';
           for (var a = 0; a < alts.length; a++) {
             final va = inV * (1 - altC[a]) + snapV * altC[a];
             if ((va - v).abs() * 255 > 2) altApart[a] = true;
           }
         }
-        if (got[at + 3] != 255) first ??= '($i, $j)：alpha ${got[at + 3]}';
+        if (got[at + 3] != 255) first ??= '($i, $j): alpha ${got[at + 3]}';
         for (var a = 0; a < alts.length; a++) {
           if (altApart[a]) apart[a]++;
         }
@@ -300,7 +300,7 @@ void main() {
     };
     // ignore: avoid_print
     print('HISTREF|${jsonEncode(stats)}');
-    expect(first, isNull, reason: '$name（抖动${dither ? '开' : '关'}）：$first');
+    expect(first, isNull, reason: '$name (dither ${dither ? 'on' : 'off'}): $first');
     return stats;
   }
 
@@ -309,12 +309,12 @@ void main() {
   final brushOnly = _Setup([_Comp.texture(_coverage(101))]);
   for (final invert in [false, true]) {
     for (final dither in [false, true]) {
-      test('画笔覆盖率${invert ? '（反相）' : ''}：0 / 255 处恰好是输入 / 快照，其间是 mix（抖动${dither ? '开' : '关'}）', () async {
+      test('brush coverage${invert ? ' (inverted)' : ''}: exactly input / snapshot at 0 / 255, mix in between (dither ${dither ? 'on' : 'off'})', () async {
         final s = _Setup(brushOnly.comps, invert: invert);
         final stats = await check('brush${invert ? 'Inverted' : ''}', s, dither: dither);
         final pixels = _w * _h;
-        expect(stats['maskZero'] as int, greaterThan(pixels ~/ 8), reason: '要有蒙版为 0 的像素');
-        expect(stats['maskOne'] as int, greaterThan(pixels ~/ 8), reason: '要有蒙版为 1 的像素');
+        expect(stats['maskZero'] as int, greaterThan(pixels ~/ 8), reason: 'some pixels must have mask 0');
+        expect(stats['maskOne'] as int, greaterThan(pixels ~/ 8), reason: 'some pixels must have mask 1');
       });
     }
   }
@@ -331,20 +331,20 @@ void main() {
   ];
   for (final (amount, invert) in const [(1.0, false), (0.6, false), (1.0, true), (0.7, true)]) {
     for (final dither in [false, true]) {
-      test('六个组件：数量 $amount${invert ? '，反相' : ''}（抖动${dither ? '开' : '关'}）', () async {
+      test('six components: amount $amount${invert ? ', inverted' : ''} (dither ${dither ? 'on' : 'off'})', () async {
         final s = _Setup(mixed, amount: amount, invert: invert);
         final stats = await check('mixed', s, dither: dither, alts: [1, mixed.length - 1]);
         final apart = stats['altApart'] as List<int>;
         final pixels = _w * _h;
-        expect(apart[0], greaterThan(pixels ~/ 4), reason: '只折叠第一个组件的参照应当与真参照差得开');
-        expect(apart[1], greaterThan(pixels ~/ 4), reason: '少折叠最后一个组件的参照应当与真参照差得开');
+        expect(apart[0], greaterThan(pixels ~/ 4), reason: 'folding only the first component should be clearly different');
+        expect(apart[1], greaterThan(pixels ~/ 4), reason: 'leaving out the last component should be clearly different');
       });
     }
   }
 
   // The three presets of the luminance range, as the only component.
   for (final preset in const [0.0, 1.0, 2.0]) {
-    test('明亮度范围：预设 ${preset.toInt()}', () async {
+    test('luminance range: preset ${preset.toInt()}', () async {
       final s = _Setup([_Comp.analytic(MaskOp.add, 1, MaskFoldItem.kRange, (preset, 0, 0, 0))]);
       await check('range$preset', s, dither: false);
     });
@@ -365,16 +365,16 @@ void main() {
   }
 
   for (final metric in ColorMetric.values) {
-    test('颜色范围：${metric.name}', () async {
+    test('color range: ${metric.name}', () async {
       final stats = await check('color${metric.name}', _Setup([_Comp.color(colorRange(metric))]), dither: false);
       final pixels = _w * _h;
-      expect(stats['maskOne'] as int, greaterThan(pixels ~/ 100), reason: '要有选满的像素');
-      expect(stats['maskZero'] as int, greaterThan(pixels ~/ 8), reason: '要有没选上的像素');
-      expect(pixels - (stats['maskOne'] as int) - (stats['maskZero'] as int), greaterThan(pixels ~/ 20), reason: '要有过渡的像素');
+      expect(stats['maskOne'] as int, greaterThan(pixels ~/ 100), reason: 'some pixels must be fully selected');
+      expect(stats['maskZero'] as int, greaterThan(pixels ~/ 8), reason: 'some pixels must not be selected');
+      expect(pixels - (stats['maskOne'] as int) - (stats['maskZero'] as int), greaterThan(pixels ~/ 20), reason: 'some pixels must be in the transition');
     });
   }
   for (final dither in [false, true]) {
-    test('颜色范围和别的组件叠在一起：数量 0.7，反相（抖动${dither ? '开' : '关'}）', () async {
+    test('color range folded with other components: amount 0.7, inverted (dither ${dither ? 'on' : 'off'})', () async {
       final comps = [
         _Comp.texture(_coverage(301), opacity: 0.9),
         _Comp.color(colorRange(ColorMetric.ycc, op: MaskOp.intersect, opacity: 0.8)),
@@ -382,15 +382,15 @@ void main() {
       ];
       final stats = await check('colorMixed', _Setup(comps, amount: 0.7, invert: true), dither: dither, alts: [1, 2]);
       final apart = stats['altApart'] as List<int>;
-      expect(apart[0], greaterThan(_w * _h ~/ 4), reason: '只折叠第一个组件的参照应当与真参照差得开');
-      expect(apart[1], greaterThan(_w * _h ~/ 8), reason: '少折叠最后一个组件的参照应当与真参照差得开');
+      expect(apart[0], greaterThan(_w * _h ~/ 4), reason: 'folding only the first component should be clearly different');
+      expect(apart[1], greaterThan(_w * _h ~/ 8), reason: 'leaving out the last component should be clearly different');
     });
   }
 
   // LOD 1 and a rectangle away from the origin (a tile): position for analytic masks = pixel
   // center·2 + origin·2.
   for (final dither in [false, true]) {
-    test('LOD 1、矩形原点 (64, 32)：渐变按 L0 位置求值（抖动${dither ? '开' : '关'}）', () async {
+    test('LOD 1, rectangle at (64, 32): gradients are evaluated at L0 positions (dither ${dither ? 'on' : 'off'})', () async {
       final s = _Setup(
         [
           const _Comp.analytic(MaskOp.add, 1, MaskFoldItem.kLinear, (140, 70, 250, 140)),

@@ -35,7 +35,7 @@ Uint8List packPoints(StrokePoints p) {
 
 StrokePoints unpackPoints(Uint8List bytes, int n) {
   if (bytes.length != n * _pointBytes) {
-    throw FormatException('pts 长度 ${bytes.length} ≠ $n × $_pointBytes');
+    throw FormatException('pts has ${bytes.length} bytes, expected $n × $_pointBytes');
   }
   final d = ByteData.sublistView(bytes);
   final xy = Float32List(2 * n);
@@ -51,7 +51,7 @@ StrokePoints unpackPoints(Uint8List bytes, int n) {
   try {
     return StrokePoints(xy: xy, pressure: p, dt: dt);
   } on ArgumentError catch (e) {
-    throw FormatException('pts：${e.message}');
+    throw FormatException('pts: ${e.message}');
   }
 }
 
@@ -147,7 +147,7 @@ final class DocumentEncoder implements ComponentEncodeContext {
       l.unparsed != null ? (FpKind.unknown, l.unparsed!.value) : (FpKind.retouchLayer, _layer(l)),
     final UnknownSnapshot s => (FpKind.unknown, s.raw.value),
     final HistorySnapshot s => (FpKind.snapshot, _snapshot(s)),
-    _ => throw ArgumentError('不是文档对象：${node.runtimeType}'),
+    _ => throw ArgumentError('not a document object: ${node.runtimeType}'),
   };
 
   Map<String, Object?> document(EditDocument d) => withExtras({
@@ -304,7 +304,7 @@ final class DocumentEncoder implements ComponentEncodeContext {
 
   Map<String, Object?> _retouchStroke(RetouchStroke rs) {
     final tool = retouchToolById(rs.toolId);
-    if (tool == null) throw ArgumentError('没有登记的修饰工具：${rs.toolId}');
+    if (tool == null) throw ArgumentError('retouch tool is not registered: ${rs.toolId}');
     final s = rs.stroke;
     final x = s.extras;
     return withExtras({
@@ -484,7 +484,7 @@ final class DocumentDecoder implements ComponentDecodeContext {
     final c = r.child('curves');
     ToneCurve curve(String k) {
       final pts = c.list(k);
-      if (pts.length < 2) throw FormatException('curves.$k 至少两个点');
+      if (pts.length < 2) throw FormatException('curves.$k needs at least two points');
       return ToneCurve([
         for (var i = 0; i < pts.length; i++)
           () {
@@ -557,7 +557,7 @@ final class DocumentDecoder implements ComponentDecodeContext {
     final center = l.doubles('center', length: 2);
     final vk = l.doubles('vignettingK', length: 3);
     final scale = l.dblOr('scale', 1);
-    if (scale <= 0) throw FormatException('lens.scale 应为正数：$scale');
+    if (scale <= 0) throw FormatException('lens.scale should be positive: $scale');
     final lens = LensCorrectionParams(
       enabled: l.boolean('caEnabled'),
       caRed: l.dbl('caRed'),
@@ -578,14 +578,14 @@ final class DocumentDecoder implements ComponentDecodeContext {
     );
     final p = r.child('perspective');
     final corners = p.list('corners');
-    if (corners.length != 4) throw const FormatException('perspective.corners 应有 4 项');
+    if (corners.length != 4) throw const FormatException('perspective.corners should have 4 items');
     final cs = [
       for (var i = 0; i < 4; i++) JsonReader.vec2Of(corners[i], 'perspective.corners[$i]'),
     ];
     final o = r.child('orient');
     final quarterTurns = o.integer('quarterTurns');
     if (quarterTurns < 0 || quarterTurns > 3) {
-      throw FormatException('orient.quarterTurns 应为 0..3：$quarterTurns');
+      throw FormatException('orient.quarterTurns should be 0..3: $quarterTurns');
     }
     final c = r.child('crop');
     return DocumentGeometry(
@@ -671,7 +671,7 @@ final class DocumentDecoder implements ComponentDecodeContext {
       final (id, fp) = _ref(json, path);
       final hit = _retouchStrokes[id];
       if (hit == null || hit.$2 != fp) {
-        throw UnresolvedStrokeRef('$path：修饰笔画 $id（fp $fp）没有对应的内联笔画');
+        throw UnresolvedStrokeRef('$path: no stroke written in full for retouch stroke $id (fp $fp)');
       }
       return hit.$1;
     }
@@ -679,9 +679,9 @@ final class DocumentDecoder implements ComponentDecodeContext {
     final toolId = r.str('tool');
     final toolV = r.integer('toolV');
     final tool = retouchToolById(toolId);
-    if (tool == null) throw FormatException('未知的修饰工具：$toolId');
+    if (tool == null) throw FormatException('unknown retouch tool: $toolId');
     if (toolV > tool.version || toolV < 1) {
-      throw FormatException('修饰工具 $toolId 的版本 $toolV 比本版本认识的（${tool.version}）新');
+      throw FormatException('retouch tool $toolId has version $toolV, newer than the supported ${tool.version}');
     }
     final body = _strokeFields(r);
     final data = tool.decodeData(r.child('data'));
@@ -703,7 +703,7 @@ final class DocumentDecoder implements ComponentDecodeContext {
       final (id, fp) = _ref(json, path);
       final hit = _maskStrokes[id];
       if (hit == null || hit.$2 != fp) {
-        throw UnresolvedStrokeRef('$path：笔画 $id（fp $fp）没有对应的内联笔画');
+        throw UnresolvedStrokeRef('$path: no stroke written in full for stroke $id (fp $fp)');
       }
       return hit.$1;
     }
@@ -727,7 +727,7 @@ final class DocumentDecoder implements ComponentDecodeContext {
     final id = _id(r, NodeId.stroke);
     final mode = r.enumOf('mode', StrokeMode.values);
     final radius = r.dbl('radius');
-    if (radius < 0) throw FormatException('radius 为负：$radius');
+    if (radius < 0) throw FormatException('radius is negative: $radius');
     final hardness = r.dbl('hardness');
     final flow = r.dbl('flow');
     final opacity = r.dbl('opacity');
@@ -742,16 +742,16 @@ final class DocumentDecoder implements ComponentDecodeContext {
     );
     final pts = r.child('pts');
     final f = pts.str('f');
-    if (f != kPointsFormat) throw FormatException('不认识的点格式：$f');
+    if (f != kPointsFormat) throw FormatException('unknown point format: $f');
     final z = pts.str('z');
-    if (z != 'deflate') throw FormatException('不认识的压缩：$z');
+    if (z != 'deflate') throw FormatException('unknown compression: $z');
     final n = pts.integer('n');
-    if (n < 0) throw FormatException('点数为负：$n');
+    if (n < 0) throw FormatException('point count is negative: $n');
     final List<int> inflated;
     try {
       inflated = _deflate.decode(base64.decode(pts.str('b64')));
     } catch (e) {
-      throw FormatException('pts 解压失败：$e');
+      throw FormatException('cannot decompress pts: $e');
     }
     final points = unpackPoints(Uint8List.fromList(inflated), n);
     return (extras) => Stroke(
@@ -819,9 +819,9 @@ final class DocumentDecoder implements ComponentDecodeContext {
       final type = r.str('type');
       final v = r.integer('v');
       final t = effectTypeById(type);
-      if (t == null) throw FormatException('未知的局部效果：$type');
+      if (t == null) throw FormatException('unknown local effect: $type');
       if (v > t.schemaVersion || v < 1) {
-        throw FormatException('局部效果 $type 的版本 $v 比本版本认识的（${t.schemaVersion}）新');
+        throw FormatException('local effect $type has version $v, newer than the supported ${t.schemaVersion}');
       }
       return t.decode(r);
     } catch (e) {
@@ -837,9 +837,9 @@ final class DocumentDecoder implements ComponentDecodeContext {
       final type = r.str('type');
       final v = r.integer('v');
       final t = componentTypeById(type);
-      if (t == null) throw FormatException('未知的组件类型：$type');
+      if (t == null) throw FormatException('unknown component type: $type');
       if (v > t.schemaVersion || v < 1) {
-        throw FormatException('组件 $type 的版本 $v 比本版本认识的（${t.schemaVersion}）新');
+        throw FormatException('component $type has version $v, newer than the supported ${t.schemaVersion}');
       }
       final h = ComponentHeader(
         id,
@@ -851,7 +851,7 @@ final class DocumentDecoder implements ComponentDecodeContext {
     } on UnresolvedStrokeRef {
       rethrow;
     } on MissingAssetException catch (e) {
-      unknowns.add('$path: 资产 ${e.assetId} 缺失');
+      unknowns.add('$path: asset ${e.assetId} is missing');
       return UnknownComponent(
         RawJson(json, reason: UnknownComponent.missingAssetReason),
       );
@@ -871,14 +871,14 @@ final class DocumentDecoder implements ComponentDecodeContext {
   // ---- Snapshots ----
 
   Map<NodeId, Snapshot> _snapshots(Object? raw) {
-    if (raw is! Map) throw FormatException('snapshots 应为对象：${raw.runtimeType}');
+    if (raw is! Map) throw FormatException('snapshots should be an object: ${raw.runtimeType}');
     final out = <NodeId, Snapshot>{};
     for (final e in raw.entries) {
       final key = NodeId(e.key as String);
       final path = 'snapshots.${e.key}';
       try {
         if (!key.isValid || key.prefix != NodeId.snapshot) {
-          throw FormatException('快照 id 无效：${e.key}');
+          throw FormatException('invalid snapshot id: ${e.key}');
         }
         out[key] = _snapshot(e.value, path);
       } catch (err) {
@@ -917,7 +917,7 @@ final class DocumentDecoder implements ComponentDecodeContext {
   NodeId _id(JsonReader r, String prefix) {
     final id = NodeId(r.str('id'));
     if (!id.isValid || id.prefix != prefix) {
-      throw FormatException('id 无效（应以 ${prefix}_ 开头）：${id.value}');
+      throw FormatException('invalid id (should start with ${prefix}_): ${id.value}');
     }
     return id;
   }

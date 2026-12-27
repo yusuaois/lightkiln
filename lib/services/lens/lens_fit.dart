@@ -157,7 +157,7 @@ double lensfunSourceRadius(FocalCalibration cal, double r, double corner) {
       final [k1, k2] = cal.k;
       return r * (1 + x * x * (k1 + x * x * k2));
     case FocalModel.tcaLinear || FocalModel.tcaPoly3:
-      throw ArgumentError.value(cal.model, 'cal.model', '不是畸变');
+      throw ArgumentError.value(cal.model, 'cal.model', 'not a distortion');
   }
 }
 

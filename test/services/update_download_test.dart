@@ -99,7 +99,7 @@ void main() {
     dir.parent.deleteSync(recursive: true);
   });
 
-  test('下载、核对；已经下好的不再下', () async {
+  test('downloads and verifies; a finished download is not repeated', () async {
     final seen = <int>[];
     final file = await download(asset(), onProgress: seen.add);
     expect(file!.readAsBytesSync(), bytes);
@@ -110,7 +110,7 @@ void main() {
     expect(files(), ['e4pix_v3.0.1_Windows_Setup.exe']);
   });
 
-  test('断了的接着下', () async {
+  test('an interrupted download continues', () async {
     answer = half;
     await expectLater(download(asset()), failsWith(UpdateProblem.download));
     final got = File(p.join(dir.path, files().single)).lengthSync();
@@ -124,7 +124,7 @@ void main() {
     expect(files(), ['e4pix_v3.0.1_Windows_Setup.exe']);
   });
 
-  test('服务器不会接着给：从头来', () async {
+  test('the server cannot continue: starts again', () async {
     answer = half;
     await expectLater(download(asset()), failsWith(UpdateProblem.download));
     for (final status in [HttpStatus.ok, HttpStatus.requestedRangeNotSatisfiable]) {
@@ -142,7 +142,7 @@ void main() {
     }
   });
 
-  test('大小、校验和对不上：不留下', () async {
+  test('size or checksum does not match: nothing is kept', () async {
     for (final wrong in [asset(digest: '0' * 64), asset(size: bytes.length - 1), asset(size: bytes.length + 1)]) {
       await expectLater(download(wrong), failsWith(UpdateProblem.mismatch));
       expect(files(), isEmpty);
@@ -157,7 +157,7 @@ void main() {
     expect(files(), isEmpty);
   });
 
-  test('取消：停下，下到一半的删掉', () async {
+  test('cancel: stops and deletes the partial download', () async {
     final gate = Completer<void>();
     answer = (request) async {
       request.response.contentLength = bytes.length;
@@ -178,7 +178,7 @@ void main() {
     gate.complete();
   });
 
-  test('下到一半的被别的程序占着、删不掉：对不上的照样说对不上，取消的照样停下', () async {
+  test('a partial download that another program has open cannot be deleted: a mismatch is still reported, and a cancel still stops', () async {
     Future<T> held<T>(Future<T> Function() body) => IOOverrides.runWithIOOverrides(body, _HeldParts());
 
     await expectLater(held(() => download(asset(digest: '0' * 64))), failsWith(UpdateProblem.mismatch));
@@ -211,7 +211,7 @@ void main() {
     expect(files(), ['e4pix_v3.0.1_Windows_Setup.exe']);
   });
 
-  test('服务器出错、连不上', () async {
+  test('server error, no connection', () async {
     answer = (request) async {
       request.response.statusCode = HttpStatus.forbidden;
       await request.response.close();
@@ -222,7 +222,7 @@ void main() {
     await expectLater(download(gone), failsWith(UpdateProblem.download));
   });
 
-  test('下好以后被改过、发布里没有校验和：不算', () async {
+  test('changed after the download, or a release without checksum: does not count', () async {
     final file = (await download(asset()))!;
     expect(await UpdateDownloader.isIntact(file, asset()), isTrue);
     file.writeAsBytesSync([...bytes.sublist(1), 0]);
@@ -231,7 +231,7 @@ void main() {
     expect(await UpdateDownloader.isIntact(file, plain), isFalse);
   });
 
-  test('只留这一个版本的', () async {
+  test('keeps only the files of this version', () async {
     await download(asset());
     File(p.join(dir.path, 'e4pix_v3.0.0_Windows_Setup.exe')).writeAsBytesSync([1]);
     File(p.join(dir.path, 'e4pix_v3.0.0_Windows_Setup.exe.01234567.part')).writeAsBytesSync([1]);

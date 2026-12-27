@@ -60,7 +60,7 @@ Future<Uint8List> _bytes(ui.Image image) async {
 /// Compares two RGBA buffers of the same size: number of differing pixels, largest difference,
 /// first position.
 String? _diff(Uint8List a, Uint8List b, int width) {
-  if (a.length != b.length) return '长度不同：${a.length} / ${b.length}';
+  if (a.length != b.length) return 'lengths differ: ${a.length} / ${b.length}';
   var n = 0, max = 0;
   String? first;
   for (var i = 0; i < a.length; i += 4) {
@@ -71,9 +71,9 @@ String? _diff(Uint8List a, Uint8List b, int width) {
     if (m == 0) continue;
     n++;
     max = math.max(max, m);
-    first ??= '(${(i ~/ 4) % width}, ${(i ~/ 4) ~/ width})：${a.sublist(i, i + 4)} / ${b.sublist(i, i + 4)}';
+    first ??= '(${(i ~/ 4) % width}, ${(i ~/ 4) ~/ width}): ${a.sublist(i, i + 4)} / ${b.sublist(i, i + 4)}';
   }
-  return n == 0 ? null : '$n 个像素不同，最大差 $max 级；第一处 $first';
+  return n == 0 ? null : '$n pixels differ, by at most $max levels; first at $first';
 }
 
 /// Images created and not yet disposed while this listens. Every `ui.Image` handle counts, clones
@@ -96,7 +96,7 @@ class _LiveImages {
   int get count => _live.length;
 
   /// Sizes of the live handles. The one a pacer marker reads back is 1×1.
-  String describe() => [for (final i in _live) '${i.width}×${i.height}'].join('、');
+  String describe() => [for (final i in _live) '${i.width}×${i.height}'].join(', ');
 
   /// Waits up to [ms] milliseconds until no handle is alive.
   ///
@@ -170,22 +170,22 @@ void main() {
     }
   }
 
-  group('① 逐块 ≡ 整图（逐位）', () {
+  group('blocks match the whole image bit for bit', () {
     for (final name in docs.keys) {
-      test('$name：LOD 0 / 1', () async {
+      test('$name: LOD 0 / 1', () async {
         final doc = docs[name]!;
         for (final lod in [0, 1]) {
           Exporter.debugBlockEdge = lod == 0 ? 200 : 120;
           final (wb, ww, wh) = await whole(doc, DocPurpose.export, debugLod: lod);
           final (bb, bw, bh) = await blocks(doc, debugLod: lod);
           expect((bw, bh), (ww, wh));
-          expect(Exporter.debugLastBlocks, greaterThan(3), reason: '没有分成多块');
+          expect(Exporter.debugLastBlocks, greaterThan(3), reason: 'the layer was not split into several blocks');
           expect(_diff(wb, bb, ww), isNull, reason: '$name LOD $lod');
         }
       }, timeout: const Timeout(Duration(minutes: 2)));
     }
 
-    test('块怎么分结果都相同（边长 130 / 333 / 整层一块）', () async {
+    test('the result does not depend on the split (edge 130 / 333 / one block for the whole layer)', () async {
       for (final name in ['everything', 'hard+denoise', 'sharpen']) {
         final doc = docs[name]!;
         Uint8List? ref;
@@ -193,13 +193,13 @@ void main() {
           Exporter.debugBlockEdge = edge;
           final (b, w, _) = await blocks(doc);
           ref ??= b;
-          expect(_diff(ref, b, w), isNull, reason: '$name 边长 $edge');
+          expect(_diff(ref, b, w), isNull, reason: '$name, edge $edge');
         }
         expect(Exporter.debugLastBlocks, 1);
       }
     }, timeout: const Timeout(Duration(minutes: 3)));
 
-    test('TileLayer.blocks：盖满整层、互不重叠、不超过边长、大小最多差 1', () {
+    test('TileLayer.blocks covers the layer without overlap, respects the edge limit, and sizes differ by at most 1', () {
       for (final (w, h, edge) in [(6024, 4016, 2048), (8256, 5504, 2048), (9504, 6336, 2048), (768, 512, 200), (5, 3, 2048), (2048, 2049, 2048)]) {
         final layer = TileLayer(TileSpace.output, 0, TileRect(0, 0, w, h));
         final bs = layer.blocks(edge);
@@ -222,8 +222,8 @@ void main() {
     });
   });
 
-  group('② 导出 ≡ 预览（同一 LOD，逐位）', () {
-    test('对整图预览（render，viewport）', () async {
+  group('export matches the preview at the same LOD bit for bit', () {
+    test('matches the whole-image preview (render, viewport)', () async {
       for (final name in docs.keys) {
         final doc = docs[name]!;
         for (final lod in [1, 2]) {
@@ -236,7 +236,7 @@ void main() {
       }
     }, timeout: const Timeout(Duration(minutes: 3)));
 
-    test('对超清预览的 tile（renderTiles）', () async {
+    test('matches the hi-res tiles (renderTiles)', () async {
       TileLayer.debugTileEdge = 160;
       TileLayer.debugSingleTileMaxEdge = 256;
       addTearDown(() {
@@ -273,8 +273,8 @@ void main() {
     }, timeout: const Timeout(Duration(minutes: 3)));
   });
 
-  group('③ 分批不重复计算', () {
-    test('修饰层：补丁、膜各算一次（与一批画完相同）；批与批之间从缓存取', () async {
+  group('batches do not repeat work', () {
+    test('retouch layers: patches and membranes are computed once, as in a single batch, and later batches take them from the cache', () async {
       final doc = docs['hard']!;
       final layer = DocRenderExecutor.outputLayer(doc, DocPurpose.export, 0);
       final req = DocRenderRequest(document: doc, purpose: DocPurpose.export, source: source);
@@ -296,7 +296,7 @@ void main() {
       expect(many.debugPatchesComputed, 2 * one.debugPatchesComputed);
     });
 
-    test('画笔覆盖率：每个画笔组件每批最多光栅化一次，不经过跨次缓存', () async {
+    test('brush coverage: rasterized at most once per brush component and batch, without the cache that outlives a request', () async {
       final doc = docs['locals']!; // 1 brush component, 3 strokes
       final layer = DocRenderExecutor.outputLayer(doc, DocPurpose.export, 0);
       final req = DocRenderRequest(document: doc, purpose: DocPurpose.export, source: source);
@@ -309,7 +309,7 @@ void main() {
       final perBlockDraws = StrokeRasterizer.debugTotalDraws - d0;
       expect(perBlock, inInclusiveRange(1, n));
       expect(perBlockDraws, lessThanOrEqualTo(3 * n));
-      expect(ex.cache, isNull, reason: '导出的执行器没有跨次缓存：覆盖率不留');
+      expect(ex.cache, isNull, reason: 'the export executor has no cache that outlives a request, so it keeps no coverage');
 
       // Put the blocks of a row into one batch: the row shares one coverage region.
       final rows = <int, List<TileRect>>{};
@@ -321,7 +321,7 @@ void main() {
       expect(StrokeRasterizer.debugTotalRasterizations - r0, inInclusiveRange(1, rows.length));
     });
 
-    test('裁得很小、只有一块：只上传裁出来的那一片', () async {
+    test('a tiny crop with a single block uploads only the cropped region', () async {
       final pixels = SourcePixels.copyOf(await _bytes(image), _w, _h);
       Future<Uint8List> export(int edge) async {
         Exporter.debugBlockEdge = edge;
@@ -349,8 +349,8 @@ void main() {
     });
   });
 
-  group('④ 取消、失败时释放所有中间资源', () {
-    test('渲染到一半取消：ExportCancelledException，缓冲和图都已释放', () async {
+  group('cancellation and failure release all intermediate resources', () {
+    test('cancelling halfway through rendering throws ExportCancelledException and releases the buffer and images', () async {
       final doc = docs['everything']!;
       // Run once to the end first, so that what a process creates only once (placeholder images and
       // the like) does not count below.
@@ -371,15 +371,15 @@ void main() {
       );
       expect(done, 3);
       expect(ExportPixels.debugLiveCount, buffers);
-      expect(live.created, greaterThan(20), reason: '图的创建回调没有在计数');
+      expect(live.created, greaterThan(20), reason: 'the image creation callback does not count');
       final early = live.count == 0 ? null : live.describe();
       await live.settle();
       // ignore: avoid_print
-      if (early != null) print('取消的那一刻还有没回来的读回：$early');
-      expect(live.count, 0, reason: '取消之后还有没释放的图');
+      if (early != null) print('readbacks still pending at the moment of cancellation: $early');
+      expect(live.count, 0, reason: 'images still alive after the cancellation');
     });
 
-    test('某一块失败：异常原样抛出（strict），缓冲和图都已释放', () async {
+    test('when a block fails, the exception is rethrown as is (strict) and the buffer and images are released', () async {
       for (final name in ['everything', 'hard+denoise']) {
         final doc = docs[name]!;
         (await Exporter.renderPixels(shaders: shaders, document: doc, source: source)).pixels.dispose();
@@ -401,7 +401,7 @@ void main() {
           );
           expect(ExportPixels.debugLiveCount, buffers, reason: name);
           await live.settle();
-          expect(live.count, 0, reason: '$name：失败之后还有没释放的图');
+          expect(live.count, 0, reason: '$name: images still alive after the failure');
         } finally {
           live.stop();
           GpuLimits.debugMaxTextureSize = null;
@@ -409,7 +409,7 @@ void main() {
       }
     }, timeout: const Timeout(Duration(minutes: 3)));
 
-    test('成功的导出也不留下图（除了交给调用方的缓冲）', () async {
+    test('a successful export leaves no image either, only the buffer handed to the caller', () async {
       final doc = docs['hard+denoise']!;
       (await Exporter.renderPixels(shaders: shaders, document: doc, source: source)).pixels.dispose();
       final buffers = ExportPixels.debugLiveCount;
@@ -425,8 +425,8 @@ void main() {
     });
   });
 
-  group('⑤ 输出超过最大纹理边长', () {
-    test('整图渲染失败，逐块导出成功，结果与不设上限时相同', () async {
+  group('output larger than the maximum texture size', () {
+    test('the whole-image render fails, and exporting by blocks gives the same result as without the limit', () async {
       for (final name in ['everything', 'locals', 'sharpen', 'denoise', 'retouch']) {
         final doc = docs[name]!;
         Exporter.debugBlockEdge = 4096;
@@ -445,7 +445,7 @@ void main() {
       }
     }, timeout: const Timeout(Duration(minutes: 3)));
 
-    test('探测到的上限决定块的边长（不超过上限的一半，也不超过 kExportBlockEdge）', () async {
+    test('the probed limit decides the block edge (at most half the limit and at most kExportBlockEdge)', () async {
       final doc = docs['neutral']!;
       Exporter.debugBlockEdge = null;
       GpuLimits.debugMaxTextureSize = 600;
@@ -457,7 +457,7 @@ void main() {
     });
   });
 
-  group('⑥ Exporter.exportDocument', () {
+  group('Exporter.exportDocument', () {
     late Directory tmp;
     late String input;
     const iw = 600, ih = 400;
@@ -519,7 +519,7 @@ void main() {
       onManifest: onManifest,
     );
 
-    test('PNG：解码出来与整图渲染逐位相同；清单写明按块、带编码阶段；进度不回退', () async {
+    test('PNG: the decoded file matches the whole-image render bit for bit, the manifest lists blocks and the encoding stage, and progress never goes back', () async {
       Exporter.debugBlockEdge = 150;
       final (ref, rw, rh) = await reference();
       DocManifest? manifest;
@@ -540,7 +540,7 @@ void main() {
       expect(progress.last, 1.0);
     });
 
-    test('JPEG：与原来的编码方式（整幅 RGBA 交给 image 包）逐字节相同', () async {
+    test('JPEG: matches the reference encoding (the whole RGBA image passed to package:image) byte for byte', () async {
       Exporter.debugBlockEdge = 150;
       final (ref, rw, rh) = await reference();
       final f = await export('jpg_out', ExportFormat.jpeg);
@@ -551,7 +551,7 @@ void main() {
       expect(f.readAsBytesSync(), legacy);
     });
 
-    test('渲染中取消：不写文件，缓冲已释放；之后再导出照常', () async {
+    test('cancelling while rendering writes no file and releases the buffer, and a later export works', () async {
       Exporter.debugBlockEdge = 150;
       final buffers = ExportPixels.debugLiveCount;
       var cancel = false;
@@ -573,7 +573,7 @@ void main() {
       expect(ExportPixels.debugLiveCount, buffers);
     });
 
-    test('某一块失败：整个导出失败，不写出拼了一半的图', () async {
+    test('when a block fails the whole export fails and no partial image is written', () async {
       Exporter.debugBlockEdge = 150;
       final buffers = ExportPixels.debugLiveCount;
       await expectLater(
@@ -591,7 +591,7 @@ void main() {
       expect(ExportPixels.debugLiveCount, buffers);
     });
 
-    test('输出超过最大纹理边长也能导出（PNG / JPEG）', () async {
+    test('an output larger than the maximum texture size can be exported (PNG / JPEG)', () async {
       Exporter.debugBlockEdge = 4096;
       final (ref, rw, rh) = await reference();
       Exporter.debugBlockEdge = null;
@@ -623,7 +623,7 @@ void main() {
     });
   });
 
-  test('渲染之后没有残留的 pass 计数异常：逐块的 pass 数 = 块数 × 每块的 pass 数', () async {
+  test('pass counts add up: passes of the export = number of blocks × passes per block', () async {
     // sharpen: warp + blur + sharpen = 3 passes per block. The develop pass does not run because
     // its parameters are neutral (DocDevelopNode.isNeutral), and storing the block is not a pass.
     final doc = docs['sharpen']!;

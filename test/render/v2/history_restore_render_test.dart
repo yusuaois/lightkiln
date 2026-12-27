@@ -223,8 +223,8 @@ void main() {
     return n;
   }
 
-  group('① 恢复的地方 ≡ 快照的画面', () {
-    test('蒙版恒为 1：整幅 ≡ 快照的子文档截到局部调整之后（它前面还有别的局部调整也一样）', () async {
+  group('restored areas match the snapshot picture', () {
+    test('mask of 1 everywhere: the whole image matches the sub-document of the snapshot cut after its local adjustments, also with other local adjustments before it', () async {
       for (final locals in [
         [_restore(_a, [_everywhere('c_all')])],
         [_own('l_own'), _restore(_a, [_everywhere('c_all')])],
@@ -239,7 +239,7 @@ void main() {
       }
     }, timeout: const Timeout(Duration(minutes: 10)));
 
-    test('硬边画笔的内部 ≡ 快照的画面；后面还有局部调整（这个 pass 带抖动）时也一样', () async {
+    test('the inside of a hard brush matches the snapshot picture, also when another local adjustment follows and this pass dithers', () async {
       const p0 = Vec2(380, 250);
       final restore = _restore(_a, [_brush('c_h', const [p0, Vec2(440, 260)], radius: 60, hardness: 1)]);
       for (final locals in [
@@ -256,11 +256,11 @@ void main() {
             if (got.$1[i] != want.$1[i] || got.$1[i + 1] != want.$1[i + 1] || got.$1[i + 2] != want.$1[i + 2]) differing++;
           }
         }
-        expect(differing, 0, reason: '$checked 个像素里');
+        expect(differing, 0, reason: 'out of $checked pixels');
       }
     }, timeout: const Timeout(Duration(minutes: 10)));
 
-    test('当前文档带锐化：≡ 快照的子文档加当前的锐化的最终结果（快照自己的锐化不恢复）', () async {
+    test("current document with sharpen: matches the final result of the sub-document with the current sharpen (the snapshot's own sharpen is not restored)", () async {
       final doc = _doc(locals: [_restore(_a, [_everywhere('c_all')])], sharpen: 60);
       final sub = doc.snapshotDocumentWithLocals(_a)!;
       final ref = sub.copyWith(
@@ -277,20 +277,20 @@ void main() {
     }, timeout: const Timeout(Duration(minutes: 10)));
   });
 
-  group('② 几何', () {
+  group('geometry', () {
     const geometries = <String, DocumentGeometry>{
-      '裁剪 + 旋转 + 拉直': DocumentGeometry(
+      'crop + rotation + straighten': DocumentGeometry(
         orient: OrientGeometry(quarterTurns: 1, straighten: 3),
         crop: CropBox(x: 0.1037, y: 0.0731, width: 0.8, height: 0.82),
       ),
-      '翻转': DocumentGeometry(orient: OrientGeometry(flipH: true, straighten: -2)),
-      '透视': DocumentGeometry(perspective: PerspectiveParams(topLeftX: 0.06, topRightX: -0.06)),
-      '镜头': DocumentGeometry(
+      'flip': DocumentGeometry(orient: OrientGeometry(flipH: true, straighten: -2)),
+      'perspective': DocumentGeometry(perspective: PerspectiveParams(topLeftX: 0.06, topRightX: -0.06)),
+      'lens': DocumentGeometry(
         lens: LensCorrectionParams(distortionEnabled: true, distortionK1: -0.08, enabled: true),
       ),
     };
     for (final g in geometries.entries) {
-      test('${g.key}：整幅 ≡ 快照的画面，tile ≡ 整层', () async {
+      test('${g.key}: the whole image matches the snapshot picture, tiles match the whole layer', () async {
         for (final lod in [0, 1]) {
           final doc = _doc(locals: [_own('l_own'), _restore(_a, [_everywhere('c_all')])], geometry: g.value);
           final got = await whole(doc, lod: lod), want = await snapshotOf(doc, _a, lod: lod);
@@ -317,7 +317,7 @@ void main() {
   for (final (name, mask, geometry) in [
     ('', _brush('c_r', const [Vec2(60, 60), Vec2(110, 90)], radius: 30), DocumentGeometry.identity),
     (
-      '（径向渐变，镜头校正 + 拉直）',
+      ' (radial gradient, lens correction + straighten)',
       const RadialGradientComponent(id: NodeId('c_g'), center: Vec2(120, 110), rx: 70, ry: 40),
       const DocumentGeometry(
         lens: LensCorrectionParams(distortionEnabled: true, distortionK1: -0.12, enabled: true),
@@ -325,7 +325,7 @@ void main() {
       ),
     ),
   ]) {
-    test('③ 蒙版处处为 0 的 tile$name：子图的节点一个都不跑，键里没有 snap:', () async {
+    test('tiles whose mask is 0 everywhere$name: no node of the subgraph runs and the key has no snap:', () async {
       final doc = _doc(locals: [_restore(_a, [mask])], geometry: geometry);
       final layer = DocRenderExecutor.outputLayer(doc, DocPurpose.viewport, 0);
       final ex = DocRenderExecutor(shaders, cache: TileCache());
@@ -341,9 +341,9 @@ void main() {
       final t = await tiles(doc, executor: ex, ids: far);
       expect(tileDiff(w, layer, t), 0);
       expect(ex.debugRunsOf(DocNodeKind.historyApply), 0);
-      expect(ex.debugRunsOf(DocNodeKind.geometryWarp), far.length, reason: '每个 tile 只有当前文档的 warp');
+      expect(ex.debugRunsOf(DocNodeKind.geometryWarp), far.length, reason: 'each tile has only the warp of the current document');
       expect(ex.debugRunsOf(DocNodeKind.develop), far.length);
-      expect(ex.debugRunsOf(DocNodeKind.localApply), 0, reason: '快照里的局部调整没有跑');
+      expect(ex.debugRunsOf(DocNodeKind.localApply), 0, reason: 'the local adjustment of the snapshot did not run');
       expect(ex.debugRunsOf(DocNodeKind.coverageWarp), 0);
       expect(ex.cache!.sizesOf(CacheKind.snapshot), isEmpty);
 
@@ -356,7 +356,7 @@ void main() {
     }, timeout: const Timeout(Duration(minutes: 10)));
   }
 
-  group('⑤ 不能用的引用不进图', () {
+  group('unusable references stay out of the graph', () {
     Future<void> sameAsWithout(EditDocument withBad, EditDocument without) async {
       final a = await whole(withBad), b = await whole(without);
       expect(diff(a.$1, b.$1), 0);
@@ -365,7 +365,7 @@ void main() {
       expect(tileDiff(b, DocRenderExecutor.outputLayer(without, DocPurpose.viewport, 0), t), 0);
     }
 
-    test('快照不存在、读不懂：像素与去掉这个局部调整时逐位相同', () async {
+    test('missing or unreadable snapshot: bit-identical to removing the local adjustment', () async {
       final bad = _restore(const NodeId('h_none'), [_everywhere('c_all')]);
       await sameAsWithout(_doc(locals: [_own('l_own'), bad]), _doc(locals: [_own('l_own')]));
       final unreadable = <NodeId, Snapshot>{_a: UnknownSnapshot(RawJson(const {'future': 1}))};
@@ -375,7 +375,7 @@ void main() {
       );
     }, timeout: const Timeout(Duration(minutes: 10)));
 
-    test('嵌套的引用不早于所在的快照（自己、更晚的）：在快照的子图里不进图', () async {
+    test('a nested reference not older than its snapshot (itself or a later one) stays out of the subgraph', () async {
       const late = NodeId('h_late');
       final lateSnap = HistorySnapshot(
         label: 'late',
@@ -394,7 +394,7 @@ void main() {
     }, timeout: const Timeout(Duration(minutes: 10)));
   });
 
-  group('嵌套', () {
+  group('nested', () {
     /// Snapshot A has a history restore of the earlier snapshot E. In the current document two
     /// local adjustments refer to A and one refers to E directly.
     EditDocument nestedDoc({double sharpen = 0}) {
@@ -415,7 +415,7 @@ void main() {
       );
     }
 
-    test('快照里的恢复历史画面引用更早的快照：生效；整幅 ≡ 快照的画面；tile ≡ 整层', () async {
+    test('a history restore of an earlier snapshot inside a snapshot works: the whole image matches the snapshot picture, tiles match the whole layer', () async {
       final all = _doc(
         locals: [_restore(_a, [_everywhere('c_all')])],
         snapshots: nestedDoc().snapshots,
@@ -434,7 +434,7 @@ void main() {
       }
     }, timeout: const Timeout(Duration(minutes: 10)));
 
-    test('同一次渲染里一个快照只建一个子执行状态（两个局部调整引用同一个、嵌套的引用同一个更早的）', () async {
+    test('a render creates one child execution per snapshot (two local adjustments with the same reference, nested reference to the same earlier one)', () async {
       final doc = nestedDoc();
       final ex = DocRenderExecutor(shaders);
       (await ex.render(request(doc, DocPurpose.viewport))).dispose();
@@ -444,7 +444,7 @@ void main() {
     }, timeout: const Timeout(Duration(minutes: 10)));
   });
 
-  test('整图渲染只在蒙版不为 0 的外包上算快照的画面：与不裁时逐位相同，存下的区域比整层小', () async {
+  test('a whole-image render computes the snapshot picture only on the bounds of the nonzero mask: bit-identical to not cutting, and the stored region is smaller than the layer', () async {
     final doc = _doc(
       locals: [
         _own('l_own'),
@@ -463,22 +463,22 @@ void main() {
     final regions = ex.cache!.sizesOf(CacheKind.snapshot);
     expect(regions, hasLength(2));
     final areas = [for (final r in regions) _pixels(r)]..sort();
-    expect(areas.last, _w * _h, reason: '蒙版恒为 1 的那一个要整层');
+    expect(areas.last, _w * _h, reason: 'the one with a mask of 1 needs the whole layer');
     expect(areas.first, lessThan(_w * _h ~/ 4));
     // Second render: the snapshot picture comes from the cache and the subgraph does not run again.
     final before = Map.of(ex.debugNodeRuns);
     final brighter = doc.copyWith(develop: doc.develop.copyWith(exposure: 0.1));
     final again = await whole(brighter, executor: ex);
     expect(ex.debugRunsOf(DocNodeKind.historyApply) - (before[DocNodeKind.historyApply] ?? 0), 2);
-    expect(ex.debugRunsOf(DocNodeKind.geometryWarp), before[DocNodeKind.geometryWarp], reason: '当前的 warp 和子图的都命中');
-    expect(ex.debugRunsOf(DocNodeKind.develop) - (before[DocNodeKind.develop] ?? 0), 1, reason: '只有当前文档的调色');
+    expect(ex.debugRunsOf(DocNodeKind.geometryWarp), before[DocNodeKind.geometryWarp], reason: 'the current warp and that of the subgraph are hits');
+    expect(ex.debugRunsOf(DocNodeKind.develop) - (before[DocNodeKind.develop] ?? 0), 1, reason: 'only develop of the current document');
     DocRenderExecutor.debugHistoryCropCell = 1 << 20;
-    expect(diff(again.$1, (await whole(brighter)).$1), 0, reason: '≡ 不带缓存、不裁的渲染');
+    expect(diff(again.$1, (await whole(brighter)).$1), 0, reason: 'matches the render without cache and without cutting');
   }, timeout: const Timeout(Duration(minutes: 10)));
 
   for (final (name, mask) in [
     (
-      '径向',
+      'radial',
       const RadialGradientComponent(
         id: NodeId('c_g'),
         center: Vec2(640, 420),
@@ -488,9 +488,9 @@ void main() {
         feather: 0.05,
       ),
     ),
-    ('线性', const LinearGradientComponent(id: NodeId('c_g'), start: Vec2(640, 150), end: Vec2(655, 125))),
+    ('linear', const LinearGradientComponent(id: NodeId('c_g'), start: Vec2(640, 150), end: Vec2(655, 125))),
   ]) {
-    test('镜头校正 + $name渐变的蒙版：按小格子裁外包 ≡ 不裁，整层、按 tile', () async {
+    test('lens correction with a mask of a $name gradient: cutting the bounds by small cells matches not cutting, for the whole layer and for tiles', () async {
       final doc = _doc(
         locals: [_own('l_own'), _restore(_a, [mask])],
         geometry: const DocumentGeometry(
@@ -510,10 +510,10 @@ void main() {
       final (w0, t0, area0, tileArea0) = await run(1 << 20);
       final (w1, t1, area1, tileArea1) = await run(32);
       expect(area0, all);
-      expect(area1, lessThan(all ~/ 2), reason: '整层：存下的只是外包');
-      expect(tileArea1, lessThan(tileArea0), reason: '按 tile：存下的只是各个 tile 上的外包');
+      expect(area1, lessThan(all ~/ 2), reason: 'whole layer: only the bounds are stored');
+      expect(tileArea1, lessThan(tileArea0), reason: 'tiles: only the bounds in each tile are stored');
       expect(tileArea1, greaterThan(0));
-      expect(diff(w1.$1, w0.$1), 0, reason: '整层');
+      expect(diff(w1.$1, w0.$1), 0, reason: 'whole layer');
       expect(t1.keys.toSet(), t0.keys.toSet());
       for (final id in t0.keys) {
         expect(diff(t1[id]!, t0[id]!), 0, reason: '${layer.rectOf(id)}');
@@ -525,7 +525,7 @@ void main() {
     }, timeout: const Timeout(Duration(minutes: 10)));
   }
 
-  test('按格子算快照的画面（Skia 上的做法）：拆 ≡ 不拆，逐位（整图、导出的块；几何非恒等、快照的降噪与当前不同、两层嵌套）', () async {
+  test('snapshot picture in cells, as on Skia: splitting matches not splitting bit for bit (whole image, export blocks; non-identity geometry, snapshot with other denoise, two levels of nesting)', () async {
     // flutter_test on the host uses Skia (GpuPacer.enabled is false) and splits by default; devices
     // (Impeller) do not. Force both.
     expect(DocRenderExecutor.debugSplitSnapshot, isNull);
@@ -534,7 +534,7 @@ void main() {
       final doc = historyRestoreDocs(_w, _h)[name]!;
       final byDefault = DocRenderExecutor(shaders);
       final w0 = await whole(doc, executor: byDefault);
-      expect(byDefault.debugSnapshotSplits > 0, !GpuPacer.enabled, reason: '$name：默认按后端');
+      expect(byDefault.debugSnapshotSplits > 0, !GpuPacer.enabled, reason: '$name: the default follows the backend');
       Future<((Uint8List, int, int), List<Uint8List>)> run(bool split) async {
         DocRenderExecutor.debugSplitSnapshot = split;
         try {
@@ -552,7 +552,7 @@ void main() {
             [for (final b in blocks) [b]],
             (rect, img) async => got[rect] = await _bytes(img),
           );
-          expect(ex.debugSnapshotSplits > 0, split, reason: '$name：拆 $split');
+          expect(ex.debugSnapshotSplits > 0, split, reason: '$name: split $split');
           return (w, [for (final b in blocks) got[b]!]);
         } finally {
           DocRenderExecutor.debugSplitSnapshot = null;
@@ -561,15 +561,15 @@ void main() {
 
       final (wa, ba) = await run(false);
       final (wb, bb) = await run(true);
-      expect(diff(wa.$1, wb.$1), 0, reason: '$name：整图');
-      expect(diff(w0.$1, wa.$1), 0, reason: '$name：默认的');
+      expect(diff(wa.$1, wb.$1), 0, reason: '$name: whole image');
+      expect(diff(w0.$1, wa.$1), 0, reason: '$name: default');
       for (var i = 0; i < ba.length; i++) {
-        expect(diff(ba[i], bb[i]), 0, reason: '$name：导出的第 $i 块');
+        expect(diff(ba[i], bb[i]), 0, reason: '$name: export block $i');
       }
     }
   }, timeout: const Timeout(Duration(minutes: 10)));
 
-  test('导出的块：蒙版处处为 0 的块子图一个节点都不跑；别的块 ≡ 视口的整层（块边穿过格子线，拆、不拆）', () async {
+  test('export blocks: no node of the subgraph runs in blocks whose mask is 0 everywhere; others match the whole layer of the viewport (block edges across cell lines, split or not)', () async {
     final doc = _doc(
       locals: [_restore(_a, [_brush('c_r', const [Vec2(380, 160), Vec2(700, 360)], radius: 60)])],
       sharpen: 30,
@@ -623,11 +623,11 @@ void main() {
       DocRenderExecutor.debugSplitSnapshot = split;
       final ex = await export(doc, blocks);
       expect(ex.debugSnapshotRects, greaterThan(0));
-      expect(ex.debugSnapshotSplits > 0, split, reason: '拆 $split');
+      expect(ex.debugSnapshotSplits > 0, split, reason: 'split $split');
     }
   }, timeout: const Timeout(Duration(minutes: 10)));
 
-  test('历史缩略图：带恢复历史画面的历史条目画得出来（后台一档、transient、渲染缓存），≡ 冷渲染', () async {
+  test('history thumbnails: an entry with a history restore is drawn (background class, transient, render cache) and matches the cold render', () async {
     final c = ProviderContainer(
       overrides: [
         imageNotifierProvider.overrideWith(
@@ -662,7 +662,7 @@ void main() {
     }
     final sw = Stopwatch()..start();
     while (c.read(thumbnailRendererProvider).thumbs.length < docs.length) {
-      if (sw.elapsed > const Duration(minutes: 2)) fail('缩略图没有画出来：${c.read(thumbnailRendererProvider).rendering}');
+      if (sw.elapsed > const Duration(minutes: 2)) fail('thumbnail not drawn: ${c.read(thumbnailRendererProvider).rendering}');
       await Future<void>.delayed(const Duration(milliseconds: 20));
     }
     final tiers = c.read(renderCacheProvider).prioritiesOf(CacheKind.snapshot);
@@ -680,14 +680,14 @@ void main() {
       );
       try {
         expect((got.width, got.height), (cold.image.width, cold.image.height), reason: e.key);
-        expect(diff(await _bytes(got), await _bytes(cold.image)), 0, reason: '${e.key}：缩略图 ≡ 冷渲染');
+        expect(diff(await _bytes(got), await _bytes(cold.image)), 0, reason: '${e.key}: thumbnail matches the cold render');
       } finally {
         cold.dispose();
       }
     }
   }, timeout: const Timeout(Duration(minutes: 10)));
 
-  group('执行器的其余入口', () {
+  group('other entry points of the executor', () {
     final doc = _doc(
       locals: [
         _own('l_own'),
@@ -701,13 +701,13 @@ void main() {
       sharpen: 30,
     );
 
-    test('蒙版显示（它自己的、排在它后面的局部调整的）、调色之后的图、清单、键', () async {
+    test('mask view (its own and that of a later local adjustment), image after develop, manifest, keys', () async {
       final layer = DocRenderExecutor.outputLayer(doc, DocPurpose.maskView, 0);
       for (final local in [_restoreId, const NodeId('l_after')]) {
         final ex = DocRenderExecutor(shaders, cache: TileCache());
         final w = await whole(doc, purpose: DocPurpose.maskView, mask: local, executor: ex);
         expect((w.$2, w.$3), (layer.bounds.width, layer.bounds.height));
-        expect(ex.debugRunsOf(DocNodeKind.historyApply), 0, reason: '蒙版显示只跑被显示的那个局部调整的蒙版');
+        expect(ex.debugRunsOf(DocNodeKind.historyApply), 0, reason: 'the mask view runs only the mask of the shown local adjustment');
         expect(ex.debugSnapshotRuns, 0);
         expect(ex.debugKeys(request(doc, DocPurpose.maskView, mask: local)), isNotEmpty);
       }
@@ -722,7 +722,7 @@ void main() {
       }
     }, timeout: const Timeout(Duration(minutes: 10)));
 
-    test('预加载、备料、备源图、备覆盖率：都走得通，之后按 tile 渲染 ≡ 整层', () async {
+    test('prefetch and preparing intermediates, source and coverage all work, and tiles rendered later match the whole layer', () async {
       final layer = DocRenderExecutor.outputLayer(doc, DocPurpose.viewport, 0);
       final ids = layer.tiles.toList();
       final req = request(doc, DocPurpose.viewport);
@@ -744,7 +744,7 @@ void main() {
       expect(tileDiff(w, layer, t), 0);
     }, timeout: const Timeout(Duration(minutes: 10)));
 
-    test('导出的路（按区域分批）：能完成，清单与视口的相同，像素 ≡ 视口的整层', () async {
+    test('export path (batches by region): completes, with the same manifest as the viewport and pixels that match its whole layer', () async {
       final ex = DocRenderExecutor(shaders);
       final view = await ex.render(request(doc, DocPurpose.viewport));
       final wb = await _bytes(view.image);
@@ -775,7 +775,7 @@ void main() {
 
     // A RAW taken from the decode cache has no pixels in memory. It is decoded at once only when
     // the answer is yes, otherwise when idle.
-    group('要不要马上有全尺寸的像素', () {
+    group('whether full-size pixels are needed at once', () {
       const plain = DevelopParams(exposure: -0.3, saturation: 20);
       const noisy = DevelopParams(exposure: 0.4, denoiseLuma: 30);
       HistorySnapshot snap(int day, DevelopParams develop, {RetouchStack? retouch, List<LocalAdjustment>? locals}) =>
@@ -818,25 +818,25 @@ void main() {
         );
       }
 
-      test('当前文档带降噪：要；哪里都不带：不要', () {
+      test('yes when the current document has denoise, no when nothing has it', () {
         expect(wants(at(noisy, const {})), isTrue);
         expect(wants(at(plain, {_a: snap(5, plain)}, locals: restore(_a), retouch: painted('p', _a))), isFalse);
       });
 
-      test('恢复历史画面引用的快照带降噪：要；关掉、快照缺失、没有引用它：不要', () {
+      test('yes when a snapshot referenced by a history restore has denoise; no when it is off, the snapshot is missing or nothing refers to it', () {
         expect(wants(at(plain, {_a: snap(5, noisy)}, locals: restore(_a))), isTrue);
         expect(wants(at(plain, {_a: snap(5, noisy)}, locals: restore(_a, enabled: false))), isFalse);
         expect(wants(at(plain, {_a: snap(5, noisy)}, locals: restore(_e))), isFalse);
         expect(wants(at(plain, {_a: snap(5, noisy)})), isFalse);
       });
 
-      test('历史记录画笔引用的快照带降噪：要；快照缺失、没有源的：不要', () {
+      test('yes when a snapshot referenced by a history brush has denoise; no when the snapshot is missing or there is no source', () {
         expect(wants(at(plain, {_a: snap(5, noisy)}, retouch: painted('p', _a))), isTrue);
         expect(wants(at(plain, {_a: snap(5, noisy)}, retouch: painted('p', _e))), isFalse);
         expect(wants(at(plain, {_a: snap(5, noisy)}, retouch: painted('p', null))), isFalse);
       });
 
-      test('带降噪的快照嵌套在另一个快照里：要；不早于外层的那一个不进图，不要', () {
+      test('yes when a snapshot with denoise is nested in another one; no when it is not older than the outer one and stays out of the graph', () {
         final viaLocal = snap(5, plain, locals: restore(_e));
         final viaStroke = snap(5, plain, retouch: painted('n', _e));
         for (final outer in [viaLocal, viaStroke]) {

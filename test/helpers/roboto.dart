@@ -16,7 +16,7 @@ Future<bool> loadRoboto(WidgetTester tester) async {
   };
   final weights = [for (final weight in ['regular', 'medium', 'bold']) fonts['roboto-$weight.ttf']];
   if (weights.contains(null)) {
-    markTestSkipped('没有 Roboto 的字体文件');
+    markTestSkipped('Roboto font files not found');
     return false;
   }
   await tester.runAsync(() {

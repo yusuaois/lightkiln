@@ -70,18 +70,18 @@ void main() {
     final before = DocRenderExecutor.debugKeyerMemoHits;
     final got = ex.debugKeys(r, tiles: tiles);
     final hit = DocRenderExecutor.debugKeyerMemoHits > before;
-    expect(got, fresh(r, tiles: tiles), reason: '$what：与现建的键不同');
+    expect(got, fresh(r, tiles: tiles), reason: '$what: differs from the new keys');
     return hit;
   }
 
-  test('① 同样的请求再来：取到已有的，键与现建的相同；换一批 tile 也是同一个', () {
+  test('the same request again takes the existing keyer, with the same keys as a new one; other tiles use it too', () {
     final d = doc.copyWith(revision: doc.revision + 1);
-    expect(taken(req(d), '第一次'), isFalse);
-    expect(taken(req(d), '第二次'), isTrue);
+    expect(taken(req(d), 'first'), isFalse);
+    expect(taken(req(d), 'second time'), isTrue);
     final tiles = DocRenderExecutor.outputLayer(d, DocPurpose.viewport, 0).tiles.toList();
     expect(tiles.length, greaterThan(4));
-    expect(taken(req(d), '前两个 tile', tiles: tiles.take(2)), isTrue);
-    expect(taken(req(d), '后面的 tile', tiles: tiles.skip(2)), isTrue);
+    expect(taken(req(d), 'first two tiles', tiles: tiles.take(2)), isTrue);
+    expect(taken(req(d), 'the other tiles', tiles: tiles.skip(2)), isTrue);
     // Without the memo nothing is taken.
     DocRenderExecutor.debugDocMemo = false;
     final before = DocRenderExecutor.debugKeyerMemoHits;
@@ -90,18 +90,18 @@ void main() {
     expect(DocRenderExecutor.debugKeyerMemoHits, before);
   });
 
-  test('② 文档、层、底图、截断点变了：不取旧的，键与现建的相同；变回来又取到', () {
+  test('a changed document, layer, base or cut does not take an old keyer and has the same keys as a new one; changing back takes it again', () {
     final d = doc.copyWith(revision: doc.revision + 2);
     final base = req(d);
-    expect(taken(base, '原来的'), isFalse);
+    expect(taken(base, 'original'), isFalse);
     final keys0 = ex.debugKeys(base);
 
     // Document: develop, a brush stroke, a retouch stroke.
     final brush = d.locals.firstWhere((l) => l.components.any((c) => c is BrushComponent));
     final comp = brush.components.whereType<BrushComponent>().first;
     final edited = <String, EditDocument>{
-      '调色': d.copyWith(develop: d.develop.copyWith(exposure: d.develop.exposure + 0.3)),
-      '画笔少一笔': d.copyWith(
+      'develop': d.copyWith(develop: d.develop.copyWith(exposure: d.develop.exposure + 0.3)),
+      'one brush stroke less': d.copyWith(
         locals: [
           for (final l in d.locals)
             l.id != brush.id
@@ -114,7 +114,7 @@ void main() {
                   ),
         ],
       ),
-      '修饰少一笔': d.copyWith(
+      'one retouch stroke less': d.copyWith(
         retouch: RetouchStack(
           layers: [for (final l in d.retouch.layers) l.copyWith(strokes: l.strokes.sublist(0, l.strokes.length - 1))],
           extras: d.retouch.extras,
@@ -122,36 +122,36 @@ void main() {
       ),
     };
     for (final e in edited.entries) {
-      expect(taken(req(e.value), '文档变了（${e.key}）'), isFalse, reason: e.key);
-      expect(ex.debugKeys(req(e.value)), isNot(keys0), reason: '${e.key}：键没有变');
+      expect(taken(req(e.value), 'document changed (${e.key})'), isFalse, reason: e.key);
+      expect(ex.debugKeys(req(e.value)), isNot(keys0), reason: '${e.key}: the keys did not change');
     }
     // Output layer, which also changes the canonical frame.
     expect(taken(req(d, lod: 1), 'LOD 1'), isFalse);
     expect(taken(req(d, lod: 2), 'LOD 2'), isFalse);
     // Base: another source, and a transient request, which denoises differently when the canonical
     // layer is coarser than full size.
-    expect(taken(req(d, source: other), '换源图'), isFalse);
+    expect(taken(req(d, source: other), 'another source'), isFalse);
     expect(taken(req(d, lod: 3), 'LOD 3'), isFalse);
-    expect(taken(req(d, lod: 3, transient: true), '拖动途中'), isFalse);
+    expect(taken(req(d, lod: 3, transient: true), 'transient'), isFalse);
     expect(ex.debugKeys(req(d, lod: 3, transient: true)), isNot(ex.debugKeys(req(d, lod: 3))));
     // Cut: the mask view, with the same frame and base and therefore the same plan.
     final plans = DocRenderExecutor.debugPlanMemoHits;
-    expect(taken(req(d, mask: brush.id), '蒙版显示'), isFalse);
-    expect(DocRenderExecutor.debugPlanMemoHits, greaterThan(plans), reason: '同一份文档、frame、底图的计划应当取到已有的');
+    expect(taken(req(d, mask: brush.id), 'mask view'), isFalse);
+    expect(DocRenderExecutor.debugPlanMemoHits, greaterThan(plans), reason: 'the plan for the same document, frame and base should be the existing one');
     // Debug switch: dither off.
     final dither = debugDisableDither;
     debugDisableDither = !dither;
     try {
-      expect(taken(base, '抖动的开关变了'), isFalse);
+      expect(taken(base, 'the dither switch changed'), isFalse);
     } finally {
       debugDisableDither = dither;
     }
     // Change back: the original keyer is still there and the keys are the same.
-    expect(taken(base, '变回来'), isTrue);
+    expect(taken(base, 'changed back'), isTrue);
     expect(ex.debugKeys(base), keys0);
   });
 
-  test('④ 修饰层的计划跟着修饰层对象：只改调色的文档取到已有的；修饰层、快照表换了不取', () {
+  test('the retouch plan follows the retouch stack object: a document with only develop changed takes the existing one, a new retouch stack or snapshot map does not', () {
     final d = doc.copyWith(revision: doc.revision + 50);
     /// Whether computing the keys of [x] for the first time took an existing plan. The keys must
     /// match new ones.
@@ -159,31 +159,31 @@ void main() {
       final before = DocRenderExecutor.debugPlanMemoHits;
       final got = ex.debugKeys(req(x));
       final hit = DocRenderExecutor.debugPlanMemoHits > before;
-      expect(got, fresh(req(x)), reason: '$what：与现建的键不同');
+      expect(got, fresh(req(x)), reason: '$what: differs from the new keys');
       return hit;
     }
 
-    planTaken(d, '原来的');
-    expect(planTaken(d.copyWith(develop: d.develop.copyWith(exposure: d.develop.exposure - 0.2)), '只改调色'), isTrue);
+    planTaken(d, 'original');
+    expect(planTaken(d.copyWith(develop: d.develop.copyWith(exposure: d.develop.exposure - 0.2)), 'only develop changed'), isTrue);
     final fewer = d.copyWith(
       retouch: RetouchStack(
         layers: [for (final l in d.retouch.layers) l.copyWith(strokes: l.strokes.sublist(0, l.strokes.length - 1))],
         extras: d.retouch.extras,
       ),
     );
-    expect(planTaken(fewer, '修饰少一笔'), isFalse);
+    expect(planTaken(fewer, 'one retouch stroke less'), isFalse);
     expect(d.snapshots, isNotEmpty);
-    expect(planTaken(d.copyWith(snapshots: {...d.snapshots}), '快照表换了一个对象'), isFalse);
+    expect(planTaken(d.copyWith(snapshots: {...d.snapshots}), 'another snapshot map object'), isFalse);
   });
 
-  test('③ 只留最近用过的几份文档的', () {
+  test('only the few most recently used documents are kept', () {
     final first = doc.copyWith(revision: doc.revision + 100);
-    expect(taken(req(first), '第一份'), isFalse);
-    expect(taken(req(first), '第一份再来'), isTrue);
+    expect(taken(req(first), 'first document'), isFalse);
+    expect(taken(req(first), 'first document again'), isTrue);
     for (var i = 1; i <= 12; i++) {
-      taken(req(doc.copyWith(revision: doc.revision + 100 + i)), '第 ${i + 1} 份');
+      taken(req(doc.copyWith(revision: doc.revision + 100 + i)), 'document ${i + 1}');
     }
-    expect(taken(req(first), '隔了十几份文档之后'), isFalse);
-    expect(taken(req(first), '又来'), isTrue);
+    expect(taken(req(first), 'after a dozen other documents'), isFalse);
+    expect(taken(req(first), 'once more'), isTrue);
   });
 }

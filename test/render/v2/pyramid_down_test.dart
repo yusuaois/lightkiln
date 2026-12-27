@@ -87,7 +87,7 @@ void main() {
     return px;
   }
 
-  test('① 黑白相间：编码值上平均是 128（默认），线性光里是 50% 的光（约 188）', () async {
+  test('alternating black and white: 128 as the mean of encoded values (default), 50% light (about 188) in linear light', () async {
     const w = 16, h = 8;
     final px = Uint8List(w * h * 4);
     for (var y = 0; y < h; y++) {
@@ -97,7 +97,7 @@ void main() {
       }
     }
     final src = await _image(px, w, h);
-    expect(kPyramidLinearLight, isFalse, reason: '显示的缩放改成线性光之前，层级在编码值上平均（§3.5.27）');
+    expect(kPyramidLinearLight, isFalse, reason: 'levels average encoded values, as the display does when it scales');
     final enc = await pyramidDown(shaders, src);
     expect((enc.width, enc.height), (8, 4));
     final e = await _pixels(enc);
@@ -107,7 +107,7 @@ void main() {
       expect(e[i + 3], 255);
     }
     final explicit = await pyramidDown(shaders, src, linear: false);
-    expect(await _pixels(explicit), e, reason: '默认 ≡ linear: false');
+    expect(await _pixels(explicit), e, reason: 'the default matches linear: false');
     final lin = await pyramidDown(shaders, src, linear: true);
     final o = await _pixels(lin);
     for (var i = 0; i < o.length; i += 4) {
@@ -125,7 +125,7 @@ void main() {
     }
   });
 
-  test('② 与 Dart 的参考最多差 1 级；纯色不变', () async {
+  test('at most 1 level from the Dart reference; solid colors do not change', () async {
     const w = 64, h = 48;
     final px = noise(w, h, 3);
     final src = await _image(px, w, h);
@@ -151,7 +151,7 @@ void main() {
         final d = await pyramidDown(shaders, s, linear: linear);
         final dp = await _pixels(d);
         for (var i = 0; i < dp.length; i += 4) {
-          expect(dp.sublist(i, i + 4), [v, 255 - v, (v * 7) % 256, 255], reason: 'v = $v，linear = $linear');
+          expect(dp.sublist(i, i + 4), [v, 255 - v, (v * 7) % 256, 255], reason: 'v = $v, linear = $linear');
         }
         d.dispose();
       }
@@ -159,7 +159,7 @@ void main() {
     }
   });
 
-  test('③ 奇数宽 / 高：ceil(W / 2) × ceil(H / 2)，边上只平均层内的纹素', () async {
+  test('odd width / height: ceil(W / 2) × ceil(H / 2), and edges average only texels inside the layer', () async {
     const w = 37, h = 23;
     final px = noise(w, h, 5);
     final src = await _image(px, w, h);
@@ -168,18 +168,18 @@ void main() {
       expect((out.width, out.height), (19, 12));
       final o = await _pixels(out), ref = _reference(px, w, h, linear: linear);
       for (var i = 0; i < o.length; i++) {
-        expect((o[i] - ref[i]).abs(), lessThanOrEqualTo(1), reason: '第 $i 个字节，linear = $linear');
+        expect((o[i] - ref[i]).abs(), lessThanOrEqualTo(1), reason: 'byte $i, linear = $linear');
       }
       // The last row and column have a single texel, which must stay as it is: neither counted
       // twice nor averaged with anything outside.
       final corner = (11 * 19 + 18) * 4, s = ((h - 1) * w + (w - 1)) * 4;
-      expect(o.sublist(corner, corner + 3), px.sublist(s, s + 3), reason: '角上只有一个纹素，linear = $linear');
+      expect(o.sublist(corner, corner + 3), px.sublist(s, s + 3), reason: 'the corner has a single texel, linear = $linear');
       out.dispose();
     }
     src.dispose();
   });
 
-  test('④ 画一块区域 ≡ 整层在那里的像素；输入只给一块也一样（逐位）', () async {
+  test('drawing a region matches those pixels of the whole layer, also with only a block of the input (bit for bit)', () async {
     const w = 101, h = 77;
     final px = noise(w, h, 9);
     final src = await _image(px, w, h);
@@ -200,7 +200,7 @@ void main() {
         for (var y = 0; y < out.height; y++) {
           for (var x = 0; x < out.width; x++) {
             final a = ((out.top + y) * ow + out.left + x) * 4, b = (y * out.width + x) * 4;
-            expect(rp.sublist(b, b + 4), wp.sublist(a, a + 4), reason: '$out ($x, $y)，输入 $inRect，linear = $linear');
+            expect(rp.sublist(b, b + 4), wp.sublist(a, a + 4), reason: '$out ($x, $y), input $inRect, linear = $linear');
           }
         }
         part.dispose();

@@ -137,7 +137,7 @@ final class SpotHealTool extends RetouchTool {
     return switch (state) {
       'pending' => SpotHealData.pending,
       'resolved' => SpotHealData(offset: r.vec2('offset')),
-      _ => throw FormatException('autoSource 是未知的值：$state'),
+      _ => throw FormatException('autoSource has an unknown value: $state'),
     };
   }
 
@@ -165,7 +165,7 @@ final class HistoryTool extends RetouchTool {
     if (s == null) return const HistoryToolData();
     final id = NodeId(s);
     if (!id.isValid || id.prefix != NodeId.snapshot) {
-      throw FormatException('snapshot id 无效：$s');
+      throw FormatException('invalid snapshot id: $s');
     }
     return HistoryToolData(snapshotId: id);
   }

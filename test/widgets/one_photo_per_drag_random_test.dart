@@ -51,7 +51,7 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   for (var group = 0; group < _groups; group++) {
-    test('随机地走：第 ${group + 1} 组种子', () async {
+    test('random walk, seed group ${group + 1}', () async {
       for (var seed = _base + group; seed < _base + _seeds; seed += _groups) {
         await _Walk(seed).run();
       }
@@ -160,7 +160,7 @@ class _Walk {
       await shots.addFiles(fresh);
       _switched(fresh.first);
       await pumpEventQueue(times: 3);
-      _check('导入 ${fresh.map(p.basename)}');
+      _check('import ${fresh.map(p.basename)}');
       for (var i = 0; i < _steps; i++) {
         final what = await _step();
         await pumpEventQueue(times: 5);
@@ -170,7 +170,7 @@ class _Walk {
         _release();
       }
       await pumpEventQueue(times: 5);
-      _check('放手');
+      _check('let go');
       await sidecar.settle();
       await _checkDisk();
     } finally {
@@ -312,19 +312,19 @@ class _Walk {
         // A photo without a document cannot be changed before it is decoded.
         _switched(path);
         c.read(selectShotProvider)(shots.shotByPath(path)!);
-        return '选 ${p.basename(path)}';
+        return 'select ${p.basename(path)}';
       case < 19:
         if (active == null) return '—';
         c.read(_decoding.notifier).finish(active!);
         _opened();
-        return '解码完';
+        return 'decoded';
       case < 27 when !held:
         c.read(isUserDraggingSliderProvider.notifier).set(true);
         drag = _Drag(active, curve: false)..panel = photo?.now;
-        return '按下滑块';
+        return 'slider down';
       case < 33 when !held:
         _press();
-        return '按下曲线${drag!.tx == null ? '，不能改' : ''}';
+        return 'press a curve${drag!.tx == null ? ', cannot change' : ''}';
       case < 31 when drag?.curve ?? older.isNotEmpty:
         // Another finger presses another curve, so the drag of the previous one ends here.
         if (drag case final d?) {
@@ -333,7 +333,7 @@ class _Walk {
           older.add(d);
         }
         _press();
-        return '再按下一条曲线';
+        return 'press another curve';
       case < 58 when held:
         final d = older.isNotEmpty && (drag == null || chance(40)) ? pick(older) : drag!;
         // Half of the time it writes all parameters from the press plus this one, as a panel does,
@@ -342,19 +342,19 @@ class _Walk {
         final next = _bump(base ?? d.value ?? photo?.now ?? DevelopParams.neutral);
         if (d.curve) {
           final there = d.tx != null && docs.previewIn(d.tx!, (doc) => doc.copyWith(develop: next));
-          if (there != d.alive) _fail('previewIn 回 $there，应当是 ${d.alive}');
+          if (there != d.alive) _fail('previewIn returned $there, should be ${d.alive}');
         } else {
           docs.edit((doc) => doc.copyWith(develop: next));
         }
         if (d.alive && photo?.now != null) d.value = next;
-        return '拖一下${d.alive ? '' : '（不作数了）'}';
+        return 'drag${d.alive ? '' : ' (no longer counts)'}';
       case < 68 when held:
-        return '松手${_release() ? '' : '（不作数了）'}';
+        return 'release${_release() ? '' : ' (no longer counts)'}';
       case < 74:
         _commit();
         _jumped(photo, photo == null ? 0 : photo.index - 1);
         docs.undo();
-        return '撤销';
+        return 'undo';
       case < 78:
         _commit();
         _jumped(photo, photo == null ? 0 : photo.index + 1);
@@ -367,16 +367,16 @@ class _Walk {
         _commit();
         _jumped(photo, i);
         docs.jumpTo(i);
-        return '点第 $i 条历史';
+        return 'click history step $i';
       case < 86 when !held:
         final next = photo?.now == null ? null : _bump(photo!.now!);
         docs.apply((doc) => doc.copyWith(develop: next));
         if (next != null) _record(photo!, next);
-        return '点一下';
+        return 'one click';
       case < 89:
         cropping = !cropping && photo?.now != null;
         c.read(cropEditModeProvider.notifier).set(cropping);
-        return '裁剪 $cropping';
+        return 'crop $cropping';
       case < 92:
         return _reload(pick(paths));
       case < 94:
@@ -439,7 +439,7 @@ class _Walk {
     } else {
       photo.history = null;
     }
-    return '重新读取 ${p.basename(path)}${v == null ? '（没有了）' : ''}';
+    return 'reload ${p.basename(path)}${v == null ? ' (gone)' : ''}';
   }
 
   Future<String> _sync() async {
@@ -458,7 +458,7 @@ class _Walk {
           ? photo.history!.take(photo.index + 1)
           : [old];
       final next = shots.shotByPath(path)!.document?.develop ?? DevelopParams.neutral;
-      if (next.exposure != source.exposure) _fail('同步没有换上 ${p.basename(path)}');
+      if (next.exposure != source.exposure) _fail('the sync did not replace ${p.basename(path)}');
       if (old == next) continue;
       photo
         ..history = [...before, next]
@@ -467,7 +467,7 @@ class _Walk {
         ..attached = true;
       synced.add(path);
     }
-    return '批量同步 ${targets.map(p.basename)}';
+    return 'batch sync ${targets.map(p.basename)}';
   }
 
   /// Photos from a batch sync. They keep their history even when keeping the edit history is off.
@@ -491,50 +491,50 @@ class _Walk {
     for (var i = 0; i < 200 && !paths.contains(path); i++) {
       await Future<void>.delayed(const Duration(milliseconds: 1));
     }
-    if (!paths.contains(path)) _fail('${p.basename(path)} 没有进列表');
+    if (!paths.contains(path)) _fail('${p.basename(path)} did not get into the list');
     final replacesActive = replaces.contains(active);
     if (replacesActive) _commit();
     if (waiting != null && replaces.contains(waiting)) waiting = null;
     _arrived(path, replacesActive: replacesActive);
     replaces.forEach(model.remove);
-    return '新照片 ${p.basename(path)}${replaces.isEmpty ? '' : '（顶掉 ${replaces.map(p.basename)}）'}';
+    return "new photo ${p.basename(path)}${replaces.isEmpty ? '' : ' (replaces ${replaces.map(p.basename)})'}";
   }
 
   // ---- Checks ----
 
-  Never _fail(String what) => fail('种子 $seed：$what\n  ${log.join('\n  ')}');
+  Never _fail(String what) => fail('seed $seed: $what\n  ${log.join('\n  ')}');
 
   String _show(DevelopParams? d) => d == null ? 'null' : '(${d.exposure}, ${d.contrast}, ${d.saturation})';
 
   void _check(String what) {
-    log.add('$what；当前 ${active == null ? null : p.basename(active!)}');
+    log.add('$what; current ${active == null ? null : p.basename(active!)}');
     if (paths.toSet().difference(model.keys.toSet()).isNotEmpty || model.length != paths.length) {
-      _fail('列表里是 ${paths.map(p.basename)}，应当是 ${model.keys.map(p.basename)}');
+      _fail('the list has ${paths.map(p.basename)}, should be ${model.keys.map(p.basename)}');
     }
     final shown = c.read(activeShotPathProvider);
-    if (shown != active) _fail('当前是 $shown，应当是 $active');
-    if (c.read(cropEditModeProvider) != cropping) _fail('裁剪开着：${!cropping}，应当是 $cropping');
+    if (shown != active) _fail('current is $shown, should be $active');
+    if (c.read(cropEditModeProvider) != cropping) _fail('crop is on: ${!cropping}, should be $cropping');
     for (final path in paths) {
       final saved = shots.shotByPath(path)!.document?.develop;
       final want = model[path]!.saved;
       if ((saved ?? DevelopParams.neutral) != (want ?? DevelopParams.neutral)) {
-        _fail('${p.basename(path)} 是 ${_show(saved)}，应当是 ${_show(want)}');
+        _fail('${p.basename(path)} is ${_show(saved)}, should be ${_show(want)}');
       }
     }
     final state = c.read(documentProvider);
     final photo = current;
-    if (state.path != active) _fail('文档是 ${state.path} 的');
+    if (state.path != active) _fail('the document belongs to ${state.path}');
     final d = drag;
     final want = d != null && d.alive && d.value != null ? d.value : photo?.now;
-    if (state.doc?.develop != want) _fail('画面上是 ${_show(state.doc?.develop)}，应当是 ${_show(want)}');
+    if (state.doc?.develop != want) _fail('the picture shows ${_show(state.doc?.develop)}, should be ${_show(want)}');
     final history = [for (final e in state.history) e.doc.develop], wanted = photo?.history ?? const [];
     if (history.length != wanted.length || state.index != (photo?.history == null ? 0 : photo!.index)) {
-      _fail('历史 ${history.length} 条、在第 ${state.index} 条，应当是 ${wanted.length} 条、第 ${photo?.index} 条');
+      _fail('history has ${history.length} steps at ${state.index}, should be ${wanted.length} steps at ${photo?.index}');
     }
     for (var i = 0; i < history.length; i++) {
-      if (history[i] != wanted[i]) _fail('第 $i 条历史是 ${_show(history[i])}，应当是 ${_show(wanted[i])}');
+      if (history[i] != wanted[i]) _fail('history step $i is ${_show(history[i])}, should be ${_show(wanted[i])}');
     }
-    if (scheduler.interacting != held) _fail('interacting 是 ${!held}');
+    if (scheduler.interacting != held) _fail('interacting is ${!held}');
   }
 
   Future<void> _checkDisk() async {
@@ -542,10 +542,10 @@ class _Walk {
       final onDisk = switch (await SidecarV2Io.read(path, source: _source)) {
         SidecarV2Absent() => DevelopParams.neutral,
         SidecarV2Loaded(:final file) => file.document.develop,
-        SidecarV2Failed(:final failure) => _fail('${p.basename(path)} 读不出：$failure'),
+        SidecarV2Failed(:final failure) => _fail('${p.basename(path)} cannot be read: $failure'),
       };
       final want = model[path]!.saved ?? DevelopParams.neutral;
-      if (onDisk != want) _fail('${p.basename(path)} 磁盘上是 ${_show(onDisk)}，应当是 ${_show(want)}');
+      if (onDisk != want) _fail('${p.basename(path)} on disk is ${_show(onDisk)}, should be ${_show(want)}');
     }
   }
 }

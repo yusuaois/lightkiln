@@ -63,8 +63,8 @@ HistorySnapshot _snap(
 const _a = NodeId('h_a'), _b = NodeId('h_b'), _u = NodeId('h_u'), _gone = NodeId('h_gone');
 
 void main() {
-  group('闭包', () {
-    test('两层嵌套：历史记录画笔引用的快照里，恢复历史画面又引用更早的；按找到的先后排', () {
+  group('closure', () {
+    test('two levels: a snapshot used by a history brush contains a history restore of an older one; listed in the order found', () {
       final b = _snap(1, exposure: 0.1);
       final a = _snap(2, locals: [_h2('l_a', 'h_b')]);
       final doc = EditDocument(source: _src, snapshots: {_b: b, _a: a, const NodeId('h_other'): _snap(3)});
@@ -74,7 +74,7 @@ void main() {
       expect(identical(c[_b], b), isTrue);
     });
 
-    test('引用缺失的跳过；读不懂的原样带上、不往下找', () {
+    test('missing references are skipped, and an unknown entry is kept without looking further', () {
       final unknown = UnknownSnapshot(RawJson(const {'label': 'x', 'mystery': 1}));
       final doc = EditDocument(source: _src, snapshots: {_u: unknown});
       final c = doc.snapshotClosure(_snap(10, retouch: [_h1('s_1', 'h_gone')], locals: [_h2('l_1', 'h_u')]));
@@ -82,7 +82,7 @@ void main() {
       expect(identical(c[_u], unknown), isTrue);
     });
 
-    test('手造的环（互相引用、引用自己）不死循环，每个快照只带一次', () {
+    test('a cycle (mutual or self references) does not loop forever, and each snapshot is included once', () {
       final a = _snap(1, retouch: [_h1('s_a', 'h_b'), _h1('s_a2', 'h_a')]);
       final b = _snap(2, locals: [_h2('l_b', 'h_a')]);
       final doc = EditDocument(source: _src, snapshots: {_a: a, _b: b});
@@ -91,7 +91,7 @@ void main() {
       expect(doc.snapshotClosure(a).keys, [_b, _a]);
     });
 
-    test('只有别的工具、参数效果：闭包是空的', () {
+    test('empty when only other tools and parameter effects are used', () {
       final doc = EditDocument(source: _src, snapshots: {_a: _snap(1)});
       final clone = RetouchStroke(stroke: _s('s_c', 10), toolId: 'clone', toolVersion: 1, data: const OffsetToolData(Vec2(5, 0)));
       final params = localOf('l_p', [BrushComponent(id: const NodeId('c_p'), strokes: [_s('s_p', 20)])], {'exposure': 1});
@@ -99,7 +99,7 @@ void main() {
     });
   });
 
-  group('带局部调整的快照子文档', () {
+  group('sub-document of a snapshot with local adjustments', () {
     const geometry = DocumentGeometry(orient: OrientGeometry(quarterTurns: 1, straighten: 3));
     const snapId = NodeId('h_snap'), earlyId = NodeId('h_early'), lateId = NodeId('h_late');
     final early = _snap(1, exposure: 0.2);
@@ -113,7 +113,7 @@ void main() {
       snapshots: {earlyId: early, snapId: snap, lateId: late, _u: UnknownSnapshot(RawJson(const {'label': 'u'}))},
     );
 
-    test('内容：快照的 develop、修饰层、局部调整，这份文档的源图和几何，只带比它早的、读得懂的快照', () {
+    test('develop, retouch layers and local adjustments of the snapshot, source and geometry of the document, only known snapshots older than it', () {
       final d = doc();
       final sub = d.snapshotDocumentWithLocals(snapId)!;
       expect(identical(sub.source, d.source), isTrue);
@@ -132,7 +132,7 @@ void main() {
       expect(d.snapshotDocumentWithLocals(_u), isNull);
     });
 
-    test('记忆：同一组对象再取是同一个对象；换了几何、快照表是新的', () {
+    test('the same objects return the same sub-document, and a changed geometry or snapshot map returns a new one', () {
       final d = doc();
       final a = d.snapshotDocumentWithLocals(snapId)!;
       expect(identical(d.snapshotDocumentWithLocals(snapId), a), isTrue);
@@ -146,7 +146,7 @@ void main() {
       expect(identical(b, a), isFalse);
       expect(identical(b.geometry, cropped.geometry), isTrue);
       expect(identical(cropped.snapshotDocumentWithLocals(snapId), b), isTrue);
-      expect(identical(d.snapshotDocumentWithLocals(snapId), a), isTrue, reason: '原来那一组还记着');
+      expect(identical(d.snapshotDocumentWithLocals(snapId), a), isTrue, reason: 'the earlier one is still remembered');
       // A new snapshot map, in which an older snapshot was rewritten by a spot heal write-back,
       // gives a new sub-document with the new version.
       final early2 = early.withRetouch(_layer('r_new', [_h1('s_9', 'h_x')]));
@@ -157,7 +157,7 @@ void main() {
     });
   });
 
-  test('带闭包的文档 sidecar 往返：闭包里的快照与源快照共用的笔画写成引用，读回来内容相同、引用都能用', () {
+  test('sidecar round trip of a document with a closure: strokes shared with the source snapshot are written as references, read back equal, and all references work', () {
     // The document of that history entry: a history brush stroke (source h_x) and a local
     // adjustment. h_x has the same adjustment with the same stroke.
     final shared = localOf('l_shared', [

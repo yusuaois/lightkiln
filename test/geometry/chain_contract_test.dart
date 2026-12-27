@@ -54,21 +54,21 @@ List<CropParams> orientCropConfigs() => [
 /// 5 lenses: none, barrel, pincushion, mustache (poly5), and scaled barrel with an off-center
 /// optical axis.
 const lensConfigs = <String, LensCorrectionParams>{
-  '无镜头': LensCorrectionParams(),
-  '桶形 k1=-0.08': LensCorrectionParams(
+  'no lens': LensCorrectionParams(),
+  'barrel k1=-0.08': LensCorrectionParams(
     distortionEnabled: true,
     distortionK1: -0.08,
   ),
-  '枕形 k1=+0.05': LensCorrectionParams(
+  'pincushion k1=+0.05': LensCorrectionParams(
     distortionEnabled: true,
     distortionK1: 0.05,
   ),
-  '胡子形 k1=-0.10 k2=+0.12': LensCorrectionParams(
+  'mustache k1=-0.10 k2=+0.12': LensCorrectionParams(
     distortionEnabled: true,
     distortionK1: -0.10,
     distortionK2: 0.12,
   ),
-  '桶形 光心偏 缩放 0.93': LensCorrectionParams(
+  'barrel off-center scale 0.93': LensCorrectionParams(
     distortionEnabled: true,
     distortionK1: -0.08,
     opticalCenterX: 0.47,
@@ -79,8 +79,8 @@ const lensConfigs = <String, LensCorrectionParams>{
 
 /// 2 perspectives: none, and a keystone narrower at the top.
 const perspectiveConfigs = <String, PerspectiveParams>{
-  '无透视': PerspectiveParams(),
-  '梯形': PerspectiveParams(topLeftX: 0.1, topRightX: -0.1),
+  'no perspective': PerspectiveParams(),
+  'keystone': PerspectiveParams(topLeftX: 0.1, topRightX: -0.1),
 };
 
 String descCrop(CropParams c) =>
@@ -98,7 +98,7 @@ AdjustmentParams paramsOf({
 void main() {
   GeometryChain chainOf(AdjustmentParams p) => p.geometryChain(kW, kH);
 
-  group('往返：每一段 fwd ∘ inv、inv ∘ fwd ≤ 1e-6 px（640 种配置）', () {
+  group('round trip: fwd ∘ inv and inv ∘ fwd of every stage within 1e-6 px (640 configurations)', () {
     // Points in each space, covering the image and a margin around it.
     List<Vec2> samples(ui.Size s) => [
       for (var i = 0; i <= 12; i++)
@@ -108,7 +108,7 @@ void main() {
 
     for (final lens in lensConfigs.entries) {
       for (final persp in perspectiveConfigs.entries) {
-        test('${lens.key} × ${persp.key} × 64 种方向 / 裁剪', () {
+        test('${lens.key} × ${persp.key} × 64 orientations and crops', () {
           final bad = <String>[];
           var checked = 0;
           for (final crop in orientCropConfigs()) {
@@ -128,7 +128,7 @@ void main() {
                 final back = st.inv(q);
                 checked++;
                 if (back == null || back.distanceTo(p) > 1e-6) {
-                  bad.add('${descCrop(crop)} 段 $si：$p → $q → $back');
+                  bad.add('${descCrop(crop)} stage $si: $p → $q → $back');
                 }
               }
               for (final q in samples(chain.sizeOf(to))) {
@@ -137,7 +137,7 @@ void main() {
                 final again = st.fwd(p);
                 checked++;
                 if (again == null || again.distanceTo(q) > 1e-6) {
-                  bad.add('${descCrop(crop)} 段 $si 逆：$q → $p → $again');
+                  bad.add('${descCrop(crop)} stage $si inverse: $q → $p → $again');
                 }
               }
             }
@@ -148,7 +148,7 @@ void main() {
               final again = chain.toOutput(c);
               checked++;
               if (again == null || again.distanceTo(o) > 1e-6) {
-                bad.add('${descCrop(crop)} 链：$o → $c → $again');
+                bad.add('${descCrop(crop)} chain: $o → $c → $again');
               }
             }
           }
@@ -159,7 +159,7 @@ void main() {
     }
   });
 
-  test('雅可比与数值差分一致', () {
+  test('the Jacobian matches numeric differences', () {
     final bad = <String>[];
     final rnd = math.Random(7);
     for (final lens in lensConfigs.values) {
@@ -182,7 +182,7 @@ void main() {
               (j.b - oy.x).abs(),
               (j.d - oy.y).abs(),
             ].reduce(math.max);
-            if (err > 1e-5) bad.add('${descCrop(crop)} $p：$j vs ($ox, $oy)');
+            if (err > 1e-5) bad.add('${descCrop(crop)} $p: $j vs ($ox, $oy)');
           }
         }
       }
@@ -190,8 +190,8 @@ void main() {
     expect(bad, isEmpty, reason: bad.take(5).join('\n'));
   });
 
-  group('透视段', () {
-    test('输出四角精确映射到输入四边形（非仿射四角，h6 / h7 ≠ 0）', () {
+  group('perspective stage', () {
+    test('the output corners map exactly to the input quadrilateral (non-affine corners, h6 and h7 ≠ 0)', () {
       const quads = [
         [Vec2(0.1, 0), Vec2(0.9, 0), Vec2(1, 1), Vec2(0, 1)],
         [Vec2(0.05, 0.02), Vec2(0.97, 0.06), Vec2(0.92, 1.0), Vec2(0.0, 0.95)],
@@ -206,13 +206,13 @@ void main() {
         for (var i = 0; i < 4; i++) {
           final got = chain.perspective.inv(corners[i])!;
           final want = Vec2(quad[i].x * kW, quad[i].y * kH);
-          expect(got.distanceTo(want), lessThan(1e-9), reason: '$quad 角 $i：$got vs $want');
+          expect(got.distanceTo(want), lessThan(1e-9), reason: '$quad corner $i: $got vs $want');
         }
       }
     });
 
-    test('shader 矩阵与 Dart 逆变换同源', () {
-      final chain = chainOf(paramsOf(persp: perspectiveConfigs['梯形']!));
+    test('the shader matrix comes from the same inverse as in Dart', () {
+      final chain = chainOf(paramsOf(persp: perspectiveConfigs['keystone']!));
       final m = chain.perspectiveShaderMatrix();
       // GLSL is column-major: src = M · (u, v, 1).
       const uv = Vec2(0.3, 0.7);
@@ -225,8 +225,8 @@ void main() {
     });
   });
 
-  group('镜头逆：胡子形不发散，超出单调区返回 null', () {
-    test('rOut ∈ [0, f(rMono)] 时收敛到 f(ρ) = rOut', () {
+  group('lens inverse: no divergence on mustache distortion, null beyond the monotonic range', () {
+    test('converges to f(ρ) = rOut for rOut ∈ [0, f(rMono)]', () {
       for (final k in [
         (-0.10, 0.12, 0.0),
         (-0.30, 0.0, 0.0),
@@ -245,7 +245,7 @@ void main() {
       }
     });
 
-    test('强桶形：折叠区外的输出点 toCanonical 返回 null，区内往返', () {
+    test('strong barrel: toCanonical returns null for output points beyond the fold, and points inside round trip', () {
       final chain = chainOf(
         paramsOf(
           lens: const LensCorrectionParams(
@@ -255,7 +255,7 @@ void main() {
         ),
       );
       final poly = chain.lens.poly;
-      expect(poly.rMono, lessThan(1.5 * 1.0), reason: '应在定义域内出现折叠');
+      expect(poly.rMono, lessThan(1.5 * 1.0), reason: 'a fold should occur within the domain');
       // Move outward along the diagonal.
       final o = chain.lens.center;
       final dir = const Vec2(kW / 2, kH / 2) * (1 / const Vec2(kW / 2, kH / 2).length);
@@ -265,7 +265,7 @@ void main() {
         final q = o + dir * (rOut * chain.lens.radius);
         final c = chain.toCanonical(q);
         if (rOut > poly.fAtMono) {
-          expect(c, isNull, reason: 'rOut=$rOut 超出 f(rMono)=${poly.fAtMono}');
+          expect(c, isNull, reason: 'rOut=$rOut is beyond f(rMono)=${poly.fAtMono}');
           sawNull = true;
         } else {
           expect(c, isNotNull);
@@ -276,11 +276,11 @@ void main() {
     });
   });
 
-  group('畸变的缩放', () {
+  group('scale of a distortion', () {
     LensStage stageOf(LensGeometry g) =>
         GeometryChain.of(const SourceInfo(kW, kH), GeometryParams(lens: g)).lens;
 
-    test('就是把没有缩放时的结果绕光心再缩放一次', () {
+    test('is the unscaled result scaled once more around the optical center', () {
       const plain = LensGeometry(k1: -0.08, k2: 0.03, centerX: 0.47, centerY: 0.53);
       final a = stageOf(plain);
       for (final s in [0.7, 0.93, 1.2]) {
@@ -290,13 +290,13 @@ void main() {
         expect(b.isIdentity, isFalse);
         for (final p in [const Vec2(3, 5), const Vec2(100, 90), const Vec2(239, 1), a.center]) {
           final want = a.center + (a.fwd(p)! - a.center) * s;
-          expect(b.fwd(p)!.distanceTo(want), lessThan(1e-10), reason: '缩放 $s 点 $p');
-          expect(b.inv(want)!.distanceTo(p), lessThan(1e-8), reason: '缩放 $s 点 $p');
+          expect(b.fwd(p)!.distanceTo(want), lessThan(1e-10), reason: 'scale $s point $p');
+          expect(b.inv(want)!.distanceTo(p), lessThan(1e-8), reason: 'scale $s point $p');
         }
       }
     });
 
-    test('只有缩放：没有定义域的限制，来回一致，雅可比就是倍数', () {
+    test('scale alone: no domain limit, exact round trip, and the Jacobian is the factor', () {
       final chain = GeometryChain.of(
         const SourceInfo(kW, kH),
         const GeometryParams(lens: LensGeometry(centerX: 0.4, scale: 1.15)),
@@ -315,7 +315,7 @@ void main() {
       }
     });
 
-    test('缩小的时候画面的角来自更远的地方：仍在定义域里，有原像', () {
+    test('when shrinking, the corners come from farther out but stay in the domain and have a preimage', () {
       // 1 / 0.8 = 1.25 half diagonals. Without a wider domain it would end at f(1.5) = 1.23.
       final chain = GeometryChain.of(
         const SourceInfo(kW, kH),
@@ -330,23 +330,23 @@ void main() {
     });
   });
 
-  group('读规范空间的哪一层', () {
+  group('canonical level to read', () {
     GeometryChain chainOf(LensGeometry g) => GeometryChain.of(const SourceInfo(kW, kH), GeometryParams(lens: g));
 
-    test('放大不到四分之一层不加细，再大就细到够用', () {
+    test('an enlargement of less than a quarter level reads no finer level, a larger one reads as fine as needed', () {
       // With k1 alone the corners are enlarged most, by √((1 + 3k1)(1 + k1)).
       for (final (k1, finer) in [(0.0, 0), (0.05, 0), (0.09, 0), (0.1, 1), (0.5, 1), (0.8, 2)]) {
         final chain = chainOf(LensGeometry(k1: k1));
         for (final k in [3, 4]) {
-          expect(chain.canonicalLodFor(k), k - finer, reason: 'k1 = $k1，输出第 $k 层');
+          expect(chain.canonicalLodFor(k), k - finer, reason: 'k1 = $k1, output level $k');
           // Interpolated reads go one level finer still, with 2×2 samples per output pixel.
           expect(chain.warpSourceLodFor(k), chain.resamples ? k - finer - 1 : k, reason: 'k1 = $k1');
         }
-        expect(chain.canonicalLodFor(0), 0, reason: '最细到第 0 层');
+        expect(chain.canonicalLodFor(0), 0, reason: 'never finer than level 0');
       }
     });
 
-    test('缩小时够用就读粗的；镜头校正常见的倍数不加细', () {
+    test('when shrinking, a coarser level is read if it is fine enough; the enlargement of common lens corrections adds no finer level', () {
       for (final (g, finer) in [
         (const LensGeometry(scale: 1.18), 0),
         (const LensGeometry(scale: 1.2), 1),
@@ -356,21 +356,21 @@ void main() {
         // Wide-angle barrel distortion, scaled so that no border shows.
         (const LensGeometry(k1: -0.05, k2: 0.012, scale: 1.04), 0),
       ]) {
-        expect(chainOf(g).canonicalLodFor(3), 3 - finer, reason: 'k1 = ${g.k1}，缩放 ${g.scale}');
+        expect(chainOf(g).canonicalLodFor(3), 3 - finer, reason: 'k1 = ${g.k1}, scale ${g.scale}');
       }
     });
   });
 
   // The crop is moved to whole pixels: without straightening, pixel centers map to pixel centers
   // and nothing is interpolated.
-  group('裁剪段：平移取整到整像素', () {
-    test('宽高大得离谱：输出不比裁剪前大', () {
+  group('crop stage: moved to whole pixels', () {
+    test('an absurdly large width and height gives an output no larger than before the crop', () {
       for (final v in const [1.5, 1e9, 1e300]) {
         expect(CropStage(CropBox(width: v, height: v), 600, 400).outputSize, const Size2i(600, 400), reason: '$v');
       }
     });
 
-    test('平移是整数，左 / 上边缘 ≤ 0.5 px，右 / 下边缘 ≤ 1 px，尺寸规则不变', () {
+    test('the offset is whole, the left and top edges move by at most 0.5 px, the right and bottom ones by at most 1 px, and the size rule holds', () {
       for (final (wo, ho) in [(240, 160), (160, 240), (6024, 4016), (4016, 6024)]) {
         for (final bx in [0.0, 0.1, 0.1013, 0.2468, 0.4999, 0.73]) {
           for (final bw in [1 - bx, 0.25, 0.2517]) {

@@ -96,7 +96,7 @@ List<PointerEvent> _randomEvents(math.Random rng) {
 }
 
 void main() {
-  group('滤波', () {
+  group('filter', () {
     // Time in milliseconds, pointer, pressure.
     const events = [
       (0, Offset(100, 100), 0.2),
@@ -136,8 +136,8 @@ void main() {
       (130.0179, 119.5830, 0.5835),
     ];
 
-    for (final (name, strength, zoom, want) in [('0.5、缩放 1', 0.5, 1.0, half), ('1、缩放 2', 1.0, 2.0, full)]) {
-      test('参照表：强度 $name', () {
+    for (final (name, strength, zoom, want) in [('0.5, zoom 1', 0.5, 1.0, half), ('1, zoom 2', 1.0, 2.0, full)]) {
+      test('reference table: strength $name', () {
         final f = StrokeSmoother(strength: strength, zoom: zoom);
         final s = _sampler(strength, zoom: zoom);
         expect(f.maxLag, 15);
@@ -145,9 +145,9 @@ void main() {
           final (ms, at, q) = events[i];
           final (x, y, p) = want[i];
           i == 0 ? f.start(at, Duration(milliseconds: ms), q) : f.follow(at, Duration(milliseconds: ms), q);
-          expect(f.tip.dx, closeTo(x, 0.001), reason: '第 $i 个 x');
-          expect(f.tip.dy, closeTo(y, 0.001), reason: '第 $i 个 y');
-          expect(f.tipPressure, closeTo(p, 0.001), reason: '第 $i 个压力');
+          expect(f.tip.dx, closeTo(x, 0.001), reason: 'x of point $i');
+          expect(f.tip.dy, closeTo(y, 0.001), reason: 'y of point $i');
+          expect(f.tipPressure, closeTo(p, 0.001), reason: 'pressure of point $i');
           expect(s.add(_event(i == 0, at, ms, pressure: q)), isTrue);
           expect(s.last.x, closeTo(x, 0.001));
           expect(s.last.y, closeTo(y, 0.001));
@@ -156,15 +156,15 @@ void main() {
       });
     }
 
-    test('强度 0 没有滤波', () {
+    test('strength 0 has no filter', () {
       expect(StrokeSmoother.of(0, 1), isNull);
       expect(StrokeSmoother.of(0.01, 1), isNotNull);
     });
   });
 
-  group('不平滑：每个点就是事件自己的', () {
+  group('no smoothing: every point is that of the event', () {
     for (final windows in [false, true]) {
-      test('随机的事件，逐字节 ≡ 按规则另写的一遍${windows ? '（Windows 的落点）' : ''}', () {
+      test('random events are byte-identical to the independent version${windows ? ' (Windows pen down)' : ''}', () {
         debugDefaultTargetPlatformOverride = windows ? TargetPlatform.windows : TargetPlatform.android;
         addTearDown(() => debugDefaultTargetPlatformOverride = null);
         for (var seed = 0; seed < 200; seed++) {
@@ -173,14 +173,14 @@ void main() {
           events.forEach(s.add);
           s.finish(events.last.timeStamp + const Duration(milliseconds: 5));
           final want = _plain(events, _gap, windows: windows);
-          expect(s.points.xy, want.xy, reason: '种子 $seed');
-          expect(s.points.pressure, want.pressure, reason: '种子 $seed');
-          expect(s.points.dt, want.dt, reason: '种子 $seed');
+          expect(s.points.xy, want.xy, reason: 'seed $seed');
+          expect(s.points.pressure, want.pressure, reason: 'seed $seed');
+          expect(s.points.dt, want.dt, reason: 'seed $seed');
         }
       });
     }
 
-    test('finish 只补留着的落点', () {
+    test('finish adds only a down point that was held back', () {
       debugDefaultTargetPlatformOverride = TargetPlatform.windows;
       addTearDown(() => debugDefaultTargetPlatformOverride = null);
       final s = _sampler(0)..add(_event(true, const Offset(3, 4), 10));
@@ -195,8 +195,8 @@ void main() {
     });
   });
 
-  group('平滑', () {
-    test('交出去的点以后不变：每个事件之后的视图都是最终那一份的前缀；同样的事件，点一样', () {
+  group('smoothing', () {
+    test('points handed out never change: the view after every event is a prefix of the final one, and the same events give the same points', () {
       for (var seed = 0; seed < 120; seed++) {
         final rng = math.Random(seed);
         final events = _randomEvents(rng);
@@ -212,8 +212,8 @@ void main() {
         s.finish(up);
         keep();
         for (final (points, display, a, b) in views) {
-          expect(_bytes(points), a, reason: '种子 $seed：视图变了');
-          expect(_bytes(display), b, reason: '种子 $seed：视图变了');
+          expect(_bytes(points), a, reason: 'seed $seed: a view changed');
+          expect(_bytes(display), b, reason: 'seed $seed: a view changed');
           final n = points.length;
           expect(points.xy, s.points.xy.sublist(0, 2 * n));
           expect(points.pressure, s.points.pressure.sublist(0, n));
@@ -232,7 +232,7 @@ void main() {
         Offset(300 + 200 * math.cos(i * 0.12) + (i.isEven ? 0.7 : -0.7), 300 + 200 * math.sin(i * 0.12)),
     ];
 
-    test('都有原像时一个事件一个点；离当时的指针不超过上限', () {
+    test('with preimages everywhere, one point per event, never farther from the pointer than the maximum lag', () {
       for (final strength in [0.1, 0.5, 1.0]) {
         for (final zoom in [0.5, 1.0, 4.0]) {
           final s = _sampler(strength, zoom: zoom);
@@ -246,28 +246,28 @@ void main() {
       }
     });
 
-    test('屏幕上同一条轨迹，缩放 1 和 4 画出来一样', () {
+    test('the same track on screen gives the same stroke at zoom 1 and 4', () {
       final screen = arc(120);
       final one = _sampler(0.5), four = _sampler(0.5, zoom: 4);
       _path(screen).forEach(one.add);
       _path([for (final p in screen) p / 4]).forEach(four.add);
       expect(four.length, one.length);
       for (var i = 0; i < one.length; i++) {
-        expect((four.displayOffsets[i] * 4 - one.displayOffsets[i]).distance, lessThan(0.001), reason: '第 $i 个点');
+        expect((four.displayOffsets[i] * 4 - one.displayOffsets[i]).distance, lessThan(0.001), reason: 'point $i');
       }
       expect(four.points.pressure, one.points.pressure);
     });
 
-    test('时间戳全相同：笔尖正好落后上限那么远', () {
+    test('with equal timestamps the tip lags by exactly the maximum', () {
       final s = _sampler(0.5);
       final events = _path([for (var i = 0; i < 20; i++) Offset(100 + 7.0 * i, 100 + 3.0 * i)], stepMs: 0);
       for (final (i, e) in events.indexed) {
         s.add(e);
-        if (i > 1) expect((s.displayOffsets.last - e.position).distance, closeTo(15, 0.001), reason: '第 $i 个点');
+        if (i > 1) expect((s.displayOffsets.last - e.position).distance, closeTo(15, 0.001), reason: 'point $i');
       }
     });
 
-    test('时间倒退的事件按没有过时间算；它后面那个从到过的最晚时刻算起', () {
+    test('an event that goes back in time counts as no time passed, and the next one counts from the latest time so far', () {
       const at = [Offset(100, 100), Offset(103, 100), Offset(106, 101), Offset(108, 103), Offset(111, 104), Offset(113, 104)];
       List<Offset> tips(List<int> ms) {
         final f = StrokeSmoother(strength: 0.5, zoom: 1)..start(at[0], Duration(milliseconds: ms[0]), 1);
@@ -290,7 +290,7 @@ void main() {
       expect(s.toStrokePoints().dt, [0, 8, 8, 8, 0, 8]);
     });
 
-    test('点一下、位置不动：压力和不平滑时一样', () {
+    test('a tap or a pointer that stays put records the same pressure as without smoothing', () {
       final s = _sampler(1), plain = _sampler(0);
       for (final (i, q) in const [0.03, 0.1, 0.22, 0.35, 0.35, 0.3, 0.12, 0.0].indexed) {
         final e = _event(i == 0, const Offset(50, 60), i * 8, pressure: q);
@@ -302,7 +302,7 @@ void main() {
       expect(s.points.xy, plain.points.xy);
     });
 
-    test('手指、鼠标的压力全是 1', () {
+    test('the pressure of finger and mouse is always 1', () {
       for (final kind in [PointerDeviceKind.touch, PointerDeviceKind.mouse]) {
         final s = _sampler(0.7);
         _path(arc(60), kind: kind, pressure: 0.001).forEach(s.add);
@@ -312,7 +312,7 @@ void main() {
       }
     });
 
-    test('没有原像：第一个有原像的事件原样成为第一个点；中间出去一段，两份一起丢，回来接着走', () {
+    test('no preimage: the first event that has one becomes the first point as is; a stretch outside is dropped from both copies and the stroke goes on afterwards', () {
       // Comes in from an area without a preimage.
       final s = _sampler(0.5, toC: _gap);
       _path([const Offset(240, 10), const Offset(250, 10)]).forEach(s.add);
@@ -341,7 +341,7 @@ void main() {
       expect(through.displayOffsets.where((p) => p.dx > 188 && p.dx < 200), isNotEmpty);
     });
 
-    test('NaN 的事件不进滤波：后面的点和没有它时一样', () {
+    test('a NaN event does not enter the filter: later points are the same as without it', () {
       final events = _path(arc(20));
       final s = _sampler(0.5), clean = _sampler(0.5);
       for (final (i, e) in events.indexed) {
@@ -352,16 +352,16 @@ void main() {
       expect(_bytes(s.points), _bytes(clean.points));
     });
 
-    group('抬起', () {
+    group('release', () {
       const up = Duration(milliseconds: 100);
 
-      test('没动过的不加点', () {
+      test('no movement adds no point', () {
         final s = _sampler(1)..add(_event(true, const Offset(50, 60), 0));
         expect(s.finish(up), isFalse);
         expect(s.length, 1);
       });
 
-      test('动过的加一个：在最后一个事件的位置，压力是它的，时间算到抬起；再调、再来事件都不多出点', () {
+      test('movement adds one, at the position and pressure of the last event with the time of the release; calling again or later events add nothing', () {
         final s = _sampler(0.5)
           ..add(_event(true, const Offset(50, 60), 0, pressure: 0.2))
           ..add(_event(false, const Offset(58, 60), 8, pressure: 0.4))
@@ -379,7 +379,7 @@ void main() {
         expect(s.length, 4);
       });
 
-      test('最后一个事件没有原像时不加；是 NaN 时按上一个有效的', () {
+      test('nothing is added when the last event has no preimage; after a NaN event the last valid one counts', () {
         final out = _sampler(0.5, toC: _gap);
         _path([const Offset(190, 10), const Offset(196, 10), const Offset(204, 10)]).forEach(out.add);
         expect(out.length, 3);
@@ -393,14 +393,14 @@ void main() {
         expect(nan.length, 3);
       });
 
-      test('没有一个留下的点时什么都不加', () {
+      test('nothing is added when no point was kept', () {
         final s = _sampler(0.5, toC: _gap)..add(_event(true, const Offset(240, 10), 0));
         expect(s.finish(up), isFalse);
         expect(s.isEmpty, isTrue);
       });
     });
 
-    test('Windows 的落点：下一个事件到时补成第一个点，滤波从它开始；只有落点时是一个点、压力 1', () {
+    test('Windows pen down: added as the first point when the next event arrives, and the filter starts there; on its own it is one point with a pressure of 1', () {
       debugDefaultTargetPlatformOverride = TargetPlatform.windows;
       addTearDown(() => debugDefaultTargetPlatformOverride = null);
       final s = _sampler(0.5);

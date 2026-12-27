@@ -82,8 +82,8 @@ void main() {
   List<String> siblings() =>
       dir.listSync().map((e) => p.basename(e.path)).toList()..sort();
 
-  group('提供放弃的情况', () {
-    test('JSON 坏了：原文件和选区目录改名保留，内存里的修改立即保存，之后正常保存', () async {
+  group('cases where discard is offered', () {
+    test('damaged JSON: the original and the selection folder are kept under a new name, changes in memory are saved at once, and saving works from then on', () async {
       final b = photo('b.jpg', sidecar: _corrupt);
       final assets = Directory(
         '${sidecarOf(b).path.replaceAll('.json', '')}.assets',
@@ -98,7 +98,7 @@ void main() {
       expect(
         notices.whereType<SidecarReadFailedNotice>().single.canDiscard,
         isTrue,
-        reason: '提示里提供放弃',
+        reason: 'the notice offers discard',
       );
 
       shots().updateRating(b, 4); // After a failed read edits are possible but not saved.
@@ -119,7 +119,7 @@ void main() {
       expect(
         File(p.join(movedAssets.path, '$_assetId.mask')).readAsBytesSync(),
         [7, 8, 9],
-        reason: '选区栅格跟着原文件保留，不会在下一次保存时被清掉',
+        reason: 'the selection rasters stay with the original file and are not removed by the next save',
       );
       expect(
         notices.whereType<SidecarQuarantinedNotice>().map((n) => n.movedTo),
@@ -128,7 +128,7 @@ void main() {
 
       expect(status(b), isA<SidecarLoaded>());
       final saved = jsonDecode(sidecarOf(b).readAsStringSync()) as Map;
-      expect(saved['rating'], 4, reason: '放弃之前内存里的修改立即保存');
+      expect(saved['rating'], 4, reason: 'changes in memory made before the discard are saved at once');
 
       shots().updateFlag(b, ShotFlag.pick);
       await settle();
@@ -138,7 +138,7 @@ void main() {
       );
     });
 
-    test('已知字段结构不对（JSON 合法）同样可以放弃', () async {
+    test('known fields with a wrong structure (valid JSON) can be discarded too', () async {
       final content = jsonEncode({
         'version': kSidecarVersion,
         'params': {'exposure': 'abc'},
@@ -149,12 +149,12 @@ void main() {
 
       await sync().discardCorrupt(b);
       await settle();
-      expect(status(b), isA<SidecarAbsent>(), reason: '内存里是默认值，没有要写的');
+      expect(status(b), isA<SidecarAbsent>(), reason: 'memory has only defaults, so there is nothing to write');
       expect(sidecarOf(b).existsSync(), isFalse);
       expect(siblings().where((n) => n.contains('.corrupt-')), hasLength(1));
     });
 
-    test('读失败之后文件变了（例如已经修好）：不动它，记为对不上', () async {
+    test('the file changed after the failed read, for example because it was repaired: it is left alone and recorded as a mismatch', () async {
       final b = photo('b.jpg', sidecar: _corrupt);
       await shots().addFiles([b]);
       final fixed = jsonEncode({
@@ -171,13 +171,13 @@ void main() {
     });
   });
 
-  group('不提供放弃的情况（原文件可能是好的）', () {
-    test('暂时读不出', () async {
+  group('cases where discard is not offered, since the original may be fine', () {
+    test('temporarily unreadable', () async {
       final b = photo('b.jpg', sidecar: jsonEncode({'version': 1}));
       final original = sidecarOf(b).readAsBytesSync();
       final unlock = await lockForRead(sidecarOf(b).path);
       if (unlock == null) {
-        markTestSkipped('无法在本平台 / 当前用户下让文件暂时读不出');
+        markTestSkipped('cannot make a file temporarily unreadable on this platform or as this user');
         return;
       }
       try {
@@ -200,7 +200,7 @@ void main() {
       expect(siblings().where((n) => n.contains('.corrupt-')), isEmpty);
     });
 
-    test('更新版本写出的', () async {
+    test('written by a newer version', () async {
       final b = photo('b.jpg', sidecar: jsonEncode({'version': 99}));
       await shots().addFiles([b]);
       expect((status(b) as SidecarLoadFailed).canDiscard, isFalse);
@@ -208,7 +208,7 @@ void main() {
       expect(siblings().where((n) => n.contains('.corrupt-')), isEmpty);
     });
 
-    test('对不上', () async {
+    test('mismatch', () async {
       final b = photo('b.jpg');
       await shots().addFiles([b]);
       final appeared = jsonEncode({'version': kSidecarVersion, 'rating': 2});
@@ -224,7 +224,7 @@ void main() {
     });
   });
 
-  group('星级旁的 ⚠ 菜单（真实控件）', () {
+  group('⚠ menu next to the rating (real widget)', () {
     final bar = find.byType(RatingFlagBar);
 
     Future<String> open(WidgetTester tester, {required String sidecar}) async {
@@ -256,7 +256,7 @@ void main() {
       expect(done(), isTrue);
     }
 
-    testWidgets('损坏：菜单里有放弃；取消不动，确认后改名并恢复保存', (tester) async {
+    testWidgets('damaged: the menu has discard; cancel changes nothing, confirming renames the file and saving works again', (tester) async {
       final b = await open(tester, sidecar: _corrupt);
       shots().updateRating(b, 3);
       await tester.pump();
@@ -278,7 +278,7 @@ void main() {
       await chooseDiscard();
       await tester.tap(find.text(tr('cancel')));
       await tester.pumpAndSettle();
-      expect(sidecarOf(b).readAsStringSync(), _corrupt, reason: '取消不动文件');
+      expect(sidecarOf(b).readAsStringSync(), _corrupt, reason: 'cancel does not touch the file');
       expect(status(b), isA<SidecarLoadFailed>());
 
       await chooseDiscard();
@@ -291,11 +291,11 @@ void main() {
       expect(
         find.descendant(of: bar, matching: find.byIcon(Icons.sync_problem)),
         findsNothing,
-        reason: '恢复正常保存，不再标出未保存',
+        reason: 'saving works again and nothing is marked as unsaved',
       );
     });
 
-    testWidgets('更新版本写出的：⚠ 是直接重新读取的按钮，没有放弃', (tester) async {
+    testWidgets('written by a newer version: ⚠ is a button that reads the file again, without discard', (tester) async {
       await open(tester, sidecar: jsonEncode({'version': 99}));
       final mark = find.descendant(
         of: bar,

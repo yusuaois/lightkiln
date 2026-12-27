@@ -297,7 +297,7 @@ void main() {
   final wanted = _suite.isEmpty ? _groups.keys.toSet() : _suite.split(',').map((s) => s.trim()).toSet();
   final unknown = wanted.difference(_groups.keys.toSet());
   if (unknown.isNotEmpty) {
-    throw ArgumentError('SUITE 里有不认识的组：${unknown.join(', ')}（可选：${_groups.keys.join(', ')}）');
+    throw ArgumentError('unknown groups in SUITE: ${unknown.join(', ')} (available: ${_groups.keys.join(', ')})');
   }
   for (final e in _groups.entries) {
     if (wanted.contains(e.key)) group(e.key, e.value);

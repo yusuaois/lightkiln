@@ -30,14 +30,14 @@ const linear = LinearGradientComponent(id: NodeId('c_l'), start: Vec2(0, 0), end
 const lum = LuminanceRangeComponent(id: NodeId('c_r'), curve: LumPresetCurve(LumPreset.midtones));
 
 void main() {
-  test('用户起的名字原样显示', () {
+  test('a name given by the user is shown as it is', () {
     final ls = [local('a', name: '天空', preset: BrushToolPreset.dodgeId)];
     expect(localDisplayName(ls, 0), const DisplayName.literal('天空'));
-    final layers = [const RetouchLayer(id: NodeId('r'), name: '去痘')];
-    expect(retouchLayerDisplayName(layers, 0), const DisplayName.literal('去痘'));
+    final layers = [const RetouchLayer(id: NodeId('r'), name: 'blemishes')];
+    expect(retouchLayerDisplayName(layers, 0), const DisplayName.literal('blemishes'));
   });
 
-  test('迁移来的减淡 / 加深 / 海绵按 presetId 显示，序号按同一种默认名计数', () {
+  test('migrated dodge, burn and sponge items are named by presetId and numbered per default name', () {
     final ls = [
       local('d1', preset: BrushToolPreset.dodgeId, comps: [brush, lum]),
       local('b1', preset: BrushToolPreset.burnId, comps: [brush, lum]),
@@ -59,7 +59,7 @@ void main() {
     );
   });
 
-  test('恢复历史画面：按效果类型用快照的名字、不带序号；给不出名字（缺失、读不懂）时用工具的名字；不占画笔的序号', () {
+  test('history restore: named by the effect type with the name of the snapshot and no number; the name of the tool when there is none (missing or unreadable); it does not use up a brush number', () {
     const a = HistoryRestoreEffect(NodeId('h_a')), gone = HistoryRestoreEffect(NodeId('h_gone'));
     final ls = [
       local('1', comps: [brush], effect: a),
@@ -81,7 +81,7 @@ void main() {
     );
   });
 
-  test('历史时刻的名字：标签逐个翻译；没有标签的是打开时的版本', () {
+  test('name of a point in history: every label is translated; without labels it is the version at opening', () {
     String tr(String k) => '[$k]';
     expect(historyStateName(const [], tr), '[historyInitial]');
     expect(historyStateName(const ['exposure', 'contrast'], tr), '[exposure], [contrast]');
@@ -91,7 +91,7 @@ void main() {
     expect(snapshotName(snap('exposure,contrast'), tr), '[exposure], [contrast]');
   });
 
-  test('有名字的项照样计数：改别的项的名字不改变序号', () {
+  test('items with a name count too, so naming one item does not renumber others', () {
     final ls = [
       local('a', name: '天空', comps: [brush]),
       local('b', comps: [brush]),
@@ -99,7 +99,7 @@ void main() {
     expect(localDisplayName(ls, 1), const DisplayName.key('localBrushName', ['2']));
   });
 
-  test('没有预设时按第一个认识的组件类型；读不懂的预设同样处理；都不认识时用通用名', () {
+  test('without a preset the first known component type is used, also when the preset is unreadable; the general name when none is known', () {
     expect(localDefaultNameKey(local('a', comps: [lum, linear])), 'localLinearName');
     expect(
       localDefaultNameKey(
@@ -115,29 +115,29 @@ void main() {
     expect(localDefaultNameKey(local('e')), kLocalMaskNameKey);
   });
 
-  test('修饰层：名字为空时按层序号', () {
+  test('a retouch layer with an empty name is numbered by its layer', () {
     final layers = [
       const RetouchLayer(id: NodeId('r0')),
-      const RetouchLayer(id: NodeId('r1'), name: '皮肤'),
+      const RetouchLayer(id: NodeId('r1'), name: 'skin'),
       const RetouchLayer(id: NodeId('r2')),
     ];
     expect(
       [for (var i = 0; i < layers.length; i++) retouchLayerDisplayName(layers, i)],
       const [
         DisplayName.key(kRetouchLayerNameKey, ['1']),
-        DisplayName.literal('皮肤'),
+        DisplayName.literal('skin'),
         DisplayName.key(kRetouchLayerNameKey, ['3']),
       ],
     );
   });
 
-  test('resolve 交给调用方的翻译函数', () {
+  test('resolve calls the translation function of the caller', () {
     String tr(String key, List<String> args) => '$key(${args.join(',')})';
     expect(const DisplayName.key('localPresetDodgeName', ['2']).resolve(tr), 'localPresetDodgeName(2)');
     expect(const DisplayName.literal('天空').resolve(tr), '天空');
   });
 
-  test('所有默认名翻译键在 en-US / zh-CN 里都有，且只有一个参数位', () {
+  test('all translation keys of default names are in en-US and zh-CN, with exactly one placeholder', () {
     final keys = {
       for (final p in brushToolPresets) p.defaultNameKey,
       'localLinearName',
@@ -150,8 +150,8 @@ void main() {
       final m = jsonDecode(File('assets/translations/$lang.json').readAsStringSync()) as Map<String, dynamic>;
       for (final k in keys) {
         final v = m[k];
-        expect(v, isA<String>(), reason: '$lang 缺 $k');
-        expect('{}'.allMatches(v as String).length, 1, reason: '$lang 的 $k = "$v"');
+        expect(v, isA<String>(), reason: '$lang lacks $k');
+        expect('{}'.allMatches(v as String).length, 1, reason: '$lang, $k: "$v"');
       }
     }
   });

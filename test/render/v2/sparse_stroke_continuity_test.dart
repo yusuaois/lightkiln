@@ -29,7 +29,7 @@ void main() {
     shaders = await loadShaderRegistry();
   });
 
-  test('① 最终结果：点很稀的仿制笔画是连续的', () async {
+  test('final result: a clone stroke with sparse points is continuous', () async {
     final image = await photoLikeSource(kW, kH);
     addTearDown(image.dispose);
     final src = sourceOf(kW, kH);
@@ -68,6 +68,6 @@ void main() {
         if (d > worst) worst = d;
       }
     }
-    expect(worst, lessThanOrEqualTo(2), reason: '笔画中线上每一点都应当是源的内容');
+    expect(worst, lessThanOrEqualTo(2), reason: 'every point on the center line should show the source');
   });
 }

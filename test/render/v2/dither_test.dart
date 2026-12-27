@@ -116,28 +116,28 @@ void main() {
     }
   }
 
-  test('① 没有改动的像素不变：不调色、只裁剪 / 旋转 90° 的文档逐位不变；只动红色的调色不碰灰的像素', () async {
+  test('unchanged pixels stay: documents that only crop or rotate by 90° are bit-identical, and develop on red does not touch gray pixels', () async {
     const w = 384, h = 256;
     final image = await photoLikeSource(w, h, sensorNoise: 3);
     addTearDown(image.dispose);
     final source = CanonicalSource(image, sourceOf(w, h));
     final neutral = sampleDocs(w, h)['neutral']!;
     final docs = {
-      '不调色': neutral,
-      '旋转 90° + 整数裁剪': neutral.copyWith(
+      'no develop': neutral,
+      'rotate 90° + integer crop': neutral.copyWith(
         geometry: const DocumentGeometry(
           orient: OrientGeometry(quarterTurns: 1),
           crop: CropBox(x: 0.125, y: 0.25, width: 0.5, height: 0.5),
         ),
       ),
-      '翻转': neutral.copyWith(geometry: const DocumentGeometry(orient: OrientGeometry(flipH: true))),
+      'flip': neutral.copyWith(geometry: const DocumentGeometry(orient: OrientGeometry(flipH: true))),
     };
     final src = await _bytes(image);
     for (final e in docs.entries) {
       final on = await whole(e.value, source);
       final off = await whole(e.value, source, dither: false);
       expect(on.$1, off.$1, reason: e.key);
-      if (e.key == '不调色') expect(on.$1, src, reason: '不调色的文档就是源图');
+      if (e.key == 'no develop') expect(on.$1, src, reason: 'a document without develop is the source');
     }
 
     // Develop is not neutral, so the pass runs, but it leaves gray pixels alone. They must come out
@@ -170,13 +170,13 @@ void main() {
       for (var x = 0; x < gw; x++) {
         final o = (y * gw + x) * 4;
         if (y < gh ~/ 2) {
-          expect(out.sublist(o, o + 4), gray.sublist(o, o + 4), reason: '灰 $x 被改动了');
+          expect(out.sublist(o, o + 4), gray.sublist(o, o + 4), reason: 'gray $x was changed');
         } else if (out[o] != gray[o]) {
           changedRed++;
         }
       }
     }
-    expect(changedRed, greaterThan(gw * gh ~/ 4), reason: '红色应当被 HSL 改动（否则上面的比较量不到东西）');
+    expect(changedRed, greaterThan(gw * gh ~/ 4), reason: 'HSL should change the reds, otherwise the comparison above measures nothing');
   });
 
   // An unedited document runs only the warp, because neutral develop is skipped. The warp dithers
@@ -191,18 +191,18 @@ void main() {
   //
   // The host's software rasterizer divides exactly, so only a device (dither group of the device
   // suite) can reveal this in the render tests; the host relies on the first test.
-  group('① 补：没有编辑过的文档在这些层宽上逐位等于源图（1:1 的 tile 和导出）', () {
-    test('比例由 Dart 算：层是源图的第 m 层时正好是 2^-m；a·rcp(b) 在这些宽度上不是', () {
+  group('an unedited document is bit-identical to the source at these layer widths (tiles at 1:1 and export)', () {
+    test('the scale is computed in Dart: exactly 2^-m for level m of the source, where a·rcp(b) is not at these widths', () {
       double f32(double v) => (Float32List(1)..[0] = v)[0];
       for (final w in const [6048, 4024, 7952]) {
         // Float32 model of the GPU: correctly rounded reciprocal, then multiplied.
-        expect(f32(w * f32(1 / w)), isNot(1.0), reason: '$w：这个宽度上 w·(1 / w) 不是 1');
+        expect(f32(w * f32(1 / w)), isNot(1.0), reason: '$w: w·(1 / w) is not 1 at this width');
         for (final (sw, sh) in [(w, 520), (520, w), (w + 1, 521), (w - 1, 519)]) {
           final info = sourceOf(sw, sh);
           for (var m = 0; m <= 4; m++) {
             final (sx, sy) = warpSourceScale(DocRenderExecutor.levelFrame(info, m));
-            expect(sx, 1 / (1 << m), reason: '$sw × $sh 的第 $m 层，x');
-            expect(sy, 1 / (1 << m), reason: '$sw × $sh 的第 $m 层，y');
+            expect(sx, 1 / (1 << m), reason: 'of $sw × $sh, level $m, x');
+            expect(sy, 1 / (1 << m), reason: 'of $sw × $sh, level $m, y');
           }
         }
       }
@@ -251,7 +251,7 @@ void main() {
         final tiles = <TileId, ui.Image>{};
         final ex = DocRenderExecutor(shaders);
         await ex.renderTiles(request(doc, source), layer.tiles, (id, img) => tiles[id] = img);
-        expect(ex.debugRunsOf(DocNodeKind.geometryWarp), tiles.length, reason: '每个 tile 跑一次 warp（它没有被当成恒等跳过）');
+        expect(ex.debugRunsOf(DocNodeKind.geometryWarp), tiles.length, reason: 'every tile runs the warp once and is not skipped as an identity');
         var bad = 0;
         (int, int, int, int)? first;
         for (final e in tiles.entries) {
@@ -268,7 +268,7 @@ void main() {
             }
           }
         }
-        expect(bad, 0, reason: '1:1 的 tile 有 $bad 个像素与源图不同；第一个：$first（x, y, 源图, 渲染）');
+        expect(bad, 0, reason: '$bad pixels of the 1:1 tiles differ from the source; first: $first (x, y, source, render)');
 
         // Export, block by block.
         final out = await Exporter.renderPixels(shaders: shaders, document: doc, source: source);
@@ -278,7 +278,7 @@ void main() {
           for (var i = 0; i < src.length; i += 4) {
             if (src[i] != px[i] || src[i + 1] != px[i + 1] || src[i + 2] != px[i + 2]) diff++;
           }
-          expect(diff, 0, reason: '导出有 $diff 个像素与源图不同');
+          expect(diff, 0, reason: '$diff pixels of the export differ from the source');
         } finally {
           out.pixels.dispose();
         }
@@ -286,7 +286,7 @@ void main() {
     }
   });
 
-  test('② 层级缩小：整数级不变，其余只取相邻两级、取上一级的比例 ≈ 小数部分；抖动之间不相关', () async {
+  test('downsampling: values on a level stay, others take one of the two adjacent levels, the upper one with a share close to the fraction; dither is uncorrelated', () async {
     const w = 512, h = 384;
     final rnd = math.Random(11);
     final px = Uint8List(w * h * 4);
@@ -316,7 +316,7 @@ void main() {
           }
           final lo = sum ~/ 4, frac = sum % 4;
           final q = out[(y * hw + x) * 4 + c];
-          expect(q == lo || (frac != 0 && q == lo + 1), isTrue, reason: '($x, $y) 通道 $c：平均 ${sum / 4}，得到 $q');
+          expect(q == lo || (frac != 0 && q == lo + 1), isTrue, reason: '($x, $y) channel $c: mean ${sum / 4}, got $q');
           total[frac]++;
           if (q == lo + 1) up[frac]++;
           decisions[c][y * hw + x] = (q - lo).toDouble();
@@ -324,13 +324,13 @@ void main() {
         }
       }
     }
-    expect(up[0], 0, reason: '正好在某一级上的值不动');
+    expect(up[0], 0, reason: 'values exactly on a level do not move');
     // Uniform dither of ±(0.5 − 1/64) level: the upper level has the probability (f − 1/64) / (1 −
     // 1/32).
     for (var f = 1; f < 4; f++) {
       final p = up[f] / total[f], want = (f / 4 - 1 / 64) / (1 - 1 / 32);
       expect(total[f], greaterThan(20000));
-      expect(p, closeTo(want, 0.012), reason: '小数部分 ${f / 4}：${up[f]} / ${total[f]}');
+      expect(p, closeTo(want, 0.012), reason: 'fraction ${f / 4}: ${up[f]} / ${total[f]}');
     }
     // Pixels with the fraction ½ round in the direction of the dither's sign. This must be
     // uncorrelated between neighboring pixels.
@@ -349,13 +349,13 @@ void main() {
 
     for (final (dx, dy) in const [(1, 0), (0, 1), (1, 1), (2, 0), (0, 2)]) {
       final r = _corr(pick(0, dx, dy, shifted: false), pick(0, dx, dy, shifted: true));
-      expect(r.abs(), lessThan(0.05), reason: '相邻像素 ($dx, $dy) 的相关系数 $r');
+      expect(r.abs(), lessThan(0.05), reason: 'correlation between neighboring pixels ($dx, $dy): $r');
     }
     // The three channels share one dither value: two channels with the same fraction round in the
     // same direction.
     final a = pick(0, 0, 0, shifted: false, c2: 1), b = pick(0, 0, 0, shifted: true, c2: 1);
     expect(a.length, greaterThan(2000));
-    expect(a, b, reason: '同一个像素里小数部分都是 ½ 的 R、G 应当取同一个方向');
+    expect(a, b, reason: 'R and G of one pixel, both with the fraction ½, should round in the same direction');
 
     // Without dither: round half up.
     debugDisableDither = true;
@@ -366,10 +366,10 @@ void main() {
     for (var i = 0; i < pb.length; i++) {
       maxDiff = math.max(maxDiff, (pb[i] - out[i]).abs());
     }
-    expect(maxDiff, 1, reason: '与四舍五入相比每个像素最多差 1 级');
+    expect(maxDiff, 1, reason: 'every pixel is within 1 level of plain rounding');
   });
 
-  test('③ 调色：平色块 + 曝光，每块只有相邻两级，均值 ≈ 真值，与关着抖动最多差 1 级；最后一个 pass 不抖动', () async {
+  test('develop: flat patches with exposure have only two adjacent levels, a mean close to the true value and are within 1 level of the undithered result; the last pass does not dither', () async {
     const cell = 64, nx = 6, ny = 4, w = cell * nx, h = cell * ny;
     final rnd = math.Random(5);
     final colors = [
@@ -397,16 +397,16 @@ void main() {
     for (final ev in [0.37, -0.8, 1.6]) {
       final last = sampleDocs(w, h)['neutral']!.copyWith(develop: DevelopParams(exposure: ev));
       expect((await whole(last, source)).$1, (await whole(last, source, dither: false)).$1,
-          reason: '曝光 $ev：调色是最后一个 pass 时不抖动');
+          reason: 'exposure $ev: develop does not dither when it is the last pass');
       final doc = last.copyWith(locals: [far]);
       final on = (await whole(doc, source)).$1;
       final off = (await whole(doc, source, dither: false)).$1;
-      expect(off, (await whole(last, source, dither: false)).$1, reason: '那个局部调整不改像素');
+      expect(off, (await whole(last, source, dither: false)).$1, reason: 'that local adjustment changes no pixel');
       var maxDiff = 0;
       for (var i = 0; i < on.length; i++) {
         maxDiff = math.max(maxDiff, (on[i] - off[i]).abs());
       }
-      expect(maxDiff, 1, reason: '曝光 $ev：与四舍五入相比每个像素最多差 1 级');
+      expect(maxDiff, 1, reason: 'exposure $ev: every pixel is within 1 level of plain rounding');
       var worst = 0.0;
       for (var b = 0; b < nx * ny; b++) {
         for (var c = 0; c < 3; c++) {
@@ -422,7 +422,7 @@ void main() {
               hi = math.max(hi, v);
             }
           }
-          expect(hi - lo, lessThanOrEqualTo(1), reason: '曝光 $ev 色块 $b 通道 $c：$lo..$hi');
+          expect(hi - lo, lessThanOrEqualTo(1), reason: 'exposure $ev patch $b channel $c: $lo..$hi');
           expect(lo, greaterThanOrEqualTo((t - 0.02).floor()));
           expect(hi, lessThanOrEqualTo((t + 0.02).ceil()));
           final mean = sum / (cell * cell);
@@ -431,11 +431,11 @@ void main() {
       }
       // Mean of 4096 pixels: sampling error ≤ 0.008 level, bias from the margin of the dither ≤
       // 0.016 level.
-      expect(worst, lessThan(0.06), reason: '曝光 $ev：色块均值与真值最大差 $worst 级');
+      expect(worst, lessThan(0.06), reason: 'exposure $ev: patch means differ from the true value by up to $worst levels');
     }
   });
 
-  group('④ 色带：平滑渐变 + 低噪声 → 降噪 → 曝光 +2 EV', () {
+  group('banding: smooth gradient + low noise → denoise → +2 EV', () {
     const w = 1024, h = 128;
 
     /// Sky-like gradient that changes by 12 levels over 1024 px (about 85 px per level), with
@@ -522,7 +522,7 @@ void main() {
       return (rms: math.sqrt(sq / n), step: step, run: best);
     }
 
-    test('关着抖动是台阶，开着贴着平滑的趋势', () async {
+    test('steps without dither, a smooth trend with it', () async {
       final image = await sky();
       addTearDown(image.dispose);
       final source = CanonicalSource(image, sourceOf(w, h));
@@ -538,10 +538,10 @@ void main() {
       final every = banding((await whole(doc, source)).$1);
       debugDitherLastPass = false;
       String f(({double rms, double step, int run}) s) =>
-          '残差 ${s.rms.toStringAsFixed(3)} 级、相邻块最大差 ${s.step.toStringAsFixed(2)} 级、最长等值段 ${s.run} px';
+          'residual ${s.rms.toStringAsFixed(3)} levels, largest step ${s.step.toStringAsFixed(2)} levels, longest run ${s.run} px';
       // ignore: avoid_print
-      print('色带：关着抖动 ${f(off)}；开着 ${f(on)}；每个 pass 都抖动 ${f(every)}');
-      expect(off.rms, greaterThan(0.3), reason: '关着抖动时应当有台阶（否则这个用例量不到东西）');
+      print('banding: without dither ${f(off)}; with dither ${f(on)}; every pass dithered ${f(every)}');
+      expect(off.rms, greaterThan(0.3), reason: 'there should be steps without dither, otherwise this measures nothing');
       expect(off.step, greaterThan(1.0));
       expect(off.run, greaterThan(24));
       // No steps left: neighboring block means differ by the slope (0.33 levels per block here)
@@ -555,7 +555,7 @@ void main() {
     });
   });
 
-  group('⑤ 逐位', () {
+  group('bit for bit', () {
     const w = 640, h = 448;
     late ui.Image image;
     late CanonicalSource source;
@@ -623,27 +623,27 @@ void main() {
       return n;
     }
 
-    test('tile ≡ 整图（两种 tile 尺寸）；两次渲染相同；抖动确实起了作用', () async {
+    test('tiles match the whole image (two tile sizes), two renders are equal, and dither has an effect', () async {
       final first = await whole(doc, source);
       final second = await whole(doc, source);
-      expect(second.$1, first.$1, reason: '同一文档两次渲染');
+      expect(second.$1, first.$1, reason: 'two renders of the same document');
       final off = await whole(doc, source, dither: false);
       var changed = 0;
       for (var i = 0; i < first.$1.length; i++) {
         if (first.$1[i] != off.$1[i]) changed++;
       }
-      expect(changed, greaterThan(first.$1.length ~/ 20), reason: '开着和关着应当不同（否则下面的比较量不到抖动）');
+      expect(changed, greaterThan(first.$1.length ~/ 20), reason: 'with and without dither should differ, otherwise the comparisons below do not cover it');
       for (final edge in [96, 160]) {
         TileLayer.debugTileEdge = edge;
         TileLayer.debugSingleTileMaxEdge = edge;
         final layer = DocRenderExecutor.outputLayer(doc, DocPurpose.viewport, 0);
         expect(layer.tiles.length, greaterThan(6));
         final t = await tiles(DocRenderExecutor(shaders), doc);
-        expect(differing(first, layer, t), 0, reason: 'tile 边长 $edge');
+        expect(differing(first, layer, t), 0, reason: 'tile edge $edge');
       }
     });
 
-    test('带缓存 ≡ 冷渲染：改曝光再改回来、从缓存接着画的 tile 与冷的逐位相同', () async {
+    test('cached matches cold: tiles drawn from the cache after changing the exposure and back are bit-identical to cold ones', () async {
       TileLayer.debugTileEdge = 128;
       TileLayer.debugSingleTileMaxEdge = 128;
       final cache = TileCache(budgetBytes: 256 << 20);
@@ -659,7 +659,7 @@ void main() {
       expect(differing(await whole(doc, source), layer, back), 0);
     });
 
-    test('导出的块 ≡ 视口同一层的 tile', () async {
+    test('blocks of the export match the tiles of the viewport on the same level', () async {
       TileLayer.debugTileEdge = 128;
       TileLayer.debugSingleTileMaxEdge = 128;
       final layer = DocRenderExecutor.outputLayer(doc, DocPurpose.viewport, 0);
@@ -684,7 +684,7 @@ void main() {
             final a = ((r.top + y) * view.$2 + r.left + x) * 4, b = (y * r.width + x) * 4;
             for (var c = 0; c < 4; c++) {
               if (view.$1[a + c] != block[b + c]) {
-                fail('块 $r 的 ($x, $y)：视口 ${view.$1.sublist(a, a + 4)}，导出 ${block.sublist(b, b + 4)}');
+                fail('block $r at ($x, $y): viewport ${view.$1.sublist(a, a + 4)}, export ${block.sublist(b, b + 4)}');
               }
             }
           }
@@ -693,7 +693,7 @@ void main() {
     });
   });
 
-  test('⑦ 恢复历史画面在局部调整的链里：有它调色就抖动；它后面还有局部调整时自己抖动，是最后一个时不抖动；盐按链里的下标', () async {
+  test('history restore in the chain of local adjustments: develop dithers before it, it dithers when another one follows and not when it is last, and the salt follows the index in the chain', () async {
     const w = 256, h = 192;
     final image = await photoLikeSource(w, h);
     addTearDown(image.dispose);
@@ -724,8 +724,8 @@ void main() {
 
     // Dithered output of develop: a parametric local adjustment that changes no pixel follows.
     final developed = (await whole(doc([far('l_f')]), source)).$1;
-    expect(developed, isNot((await whole(doc(const []), source)).$1), reason: '调色不是最后一个 pass 时抖动');
-    expect((await whole(doc([restore('l_h', zero('c_z'))]), source)).$1, developed, reason: '链里只有恢复历史画面时调色同样抖动');
+    expect(developed, isNot((await whole(doc(const []), source)).$1), reason: 'develop dithers when it is not the last pass');
+    expect((await whole(doc([restore('l_h', zero('c_z'))]), source)).$1, developed, reason: 'develop also dithers when the chain has only a history restore');
 
     final sub = doc(const []).snapshotDocumentWithLocals(snapId)!;
     final r = await DocRenderExecutor(shaders).render(request(sub, source, purpose: DocPurpose.historyRestoreSource));
@@ -744,12 +744,12 @@ void main() {
     }
 
     final last = (await whole(doc([restore('l_h', one('c_o'), amount: 0.3)]), source)).$1;
-    expect(worst(last), lessThanOrEqualTo(0.5 + 0.13), reason: '最后一个 pass 不抖动：就是四舍五入');
+    expect(worst(last), lessThanOrEqualTo(0.5 + 0.13), reason: 'the last pass does not dither: plain rounding');
     final mid = (await whole(doc([restore('l_h', one('c_o'), amount: 0.3), far('l_f')]), source)).$1;
-    expect(worst(mid), inExclusiveRange(0.5 + 0.13, 1.0), reason: '后面还有局部调整：带抖动');
+    expect(worst(mid), inExclusiveRange(0.5 + 0.13, 1.0), reason: 'another local adjustment follows: dithered');
     final second = (await whole(doc([far('l_f0'), restore('l_h', one('c_o'), amount: 0.3), far('l_f')]), source)).$1;
     expect(worst(second), inExclusiveRange(0.5 + 0.13, 1.0));
-    expect(second, isNot(mid), reason: '排第二个时用的是另一个盐');
+    expect(second, isNot(mid), reason: 'as the second in the chain it uses another salt');
 
     // The index of a parametric local adjustment after it counts it too: bit-identical to having a
     // parametric one in its place.
@@ -759,7 +759,7 @@ void main() {
     expect(afterRestore, afterParams);
   });
 
-  test('⑥ 开关进键：开着和关着的键不同', () async {
+  test('the switches are part of the keys: they differ with and without dither', () async {
     const w = 384, h = 256;
     final image = await photoLikeSource(w, h);
     addTearDown(image.dispose);

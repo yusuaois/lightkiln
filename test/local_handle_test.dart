@@ -150,17 +150,17 @@ void main() {
     (PointerDeviceKind.stylus, LocalMaskOverlay.kHandleHitPointer),
   ]) {
     for (final zoom in const [1.0, 8.0]) {
-      testWidgets('命中半径在屏幕上是 $r 逻辑像素（${kind.name}，缩放 $zoom 倍）', (tester) async {
+      testWidgets('the hit radius on screen is $r logical pixels (${kind.name}, zoom $zoom)', (tester) async {
         await open(tester, zoom);
-        expect(await hits(tester, r - 2, kind), isTrue, reason: '屏幕上离手柄 ${r - 2} px：应当点中');
-        expect(await hits(tester, r + 2, kind), isFalse, reason: '屏幕上离手柄 ${r + 2} px：不该点中');
+        expect(await hits(tester, r - 2, kind), isTrue, reason: '${r - 2} px from the handle on screen should hit');
+        expect(await hits(tester, r + 2, kind), isFalse, reason: '${r + 2} px from the handle on screen should not hit');
         await tester.pumpWidget(const SizedBox.shrink());
         await tester.pump(const Duration(milliseconds: 400));
       });
     }
   }
 
-  testWidgets('点在空白处（离手柄比命中半径远）：取消选中', (tester) async {
+  testWidgets('a tap on empty space, farther from the handle than the hit radius, deselects', (tester) async {
     await open(tester, 1.0);
     expect(c.read(selectedLocalIdProvider), _localId);
     final g = await tester.startGesture(
@@ -170,13 +170,13 @@ void main() {
     await tester.pump();
     await g.up();
     await tester.pump(const Duration(milliseconds: 400));
-    expect(c.read(selectedLocalIdProvider), isNull, reason: '点在空白处应当取消选中');
-    expect(docComponent().start, _start, reason: '手柄没有动');
+    expect(c.read(selectedLocalIdProvider), isNull, reason: 'a tap on empty space should deselect');
+    expect(docComponent().start, _start, reason: 'the handle has not moved');
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump(const Duration(milliseconds: 400));
   });
 
-  group('拖着手柄的时候这一项有了画笔：这一次照常拖完，之后才是画布', () {
+  group('the item gets a brush while its handle is being dragged: this drag finishes as usual, and only then does the picture become a canvas', () {
     const brush = BrushComponent(id: NodeId('c_brush'));
 
     /// Drags down by 30 from the start handle, runs [then], drags another 30 and releases.
@@ -203,7 +203,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 400));
     }
 
-    testWidgets('另一根手指加上的', (tester) async {
+    testWidgets('added by another finger', (tester) async {
       await open(tester, 1.0);
       await dragAcross(
         tester,
@@ -214,7 +214,7 @@ void main() {
       );
     });
 
-    testWidgets('原来就有，只是拖的时候才选中它', (tester) async {
+    testWidgets('already there, but selected only during the drag', (tester) async {
       await open(tester, 1.0);
       c.read(documentProvider.notifier).applyLoaded(
         c.read(documentProvider).doc!.updateLocal(_localId, (l) => l.addComponent(brush)),
@@ -227,7 +227,7 @@ void main() {
   });
 
   for (final zoom in const [1.0, 8.0]) {
-    testWidgets('拖动中手柄画在指针那里，不等节流后的文档（缩放 $zoom 倍）', (tester) async {
+    testWidgets('during a drag the handle is drawn at the pointer without waiting for the throttled document (zoom $zoom)', (tester) async {
       await open(tester, zoom);
       final o = viewOrigin(tester);
       var pos = o + _center;
@@ -251,16 +251,16 @@ void main() {
           (pos.dx - o.dx - (_center.dx - 100 * zoom)) / zoom,
           (pos.dy - o.dy - (_center.dy - 100 * zoom)) / zoom,
         );
-        expect(shown.start.x, closeTo(local.dx * 2, 1e-6), reason: '第 ${i + 1} 次移动：手柄不在指针那里');
-        expect(shown.start.y, closeTo(local.dy * 2, 1e-6), reason: '第 ${i + 1} 次移动：手柄不在指针那里');
+        expect(shown.start.x, closeTo(local.dx * 2, 1e-6), reason: 'move ${i + 1}: the handle is not at the pointer');
+        expect(shown.start.y, closeTo(local.dy * 2, 1e-6), reason: 'move ${i + 1}: the handle is not at the pointer');
         final throttled = c.read(debouncedDocumentProvider)!.localById(_localId)!.componentById(_compId)!;
         if (!identical(throttled, shown)) stale++;
       }
-      expect(stale, greaterThan(0), reason: '这个用例要量的是「节流后的文档还没到」的那几刻');
+      expect(stale, greaterThan(0), reason: 'this test is about the moments when the throttled document has not arrived');
       await g.up();
       await tester.pump(const Duration(milliseconds: 200));
       final fin = painter(tester).locals.single.componentById(_compId)! as LinearGradientComponent;
-      expect(fin.start, docComponent().start, reason: '松手后画的就是文档里的');
+      expect(fin.start, docComponent().start, reason: 'after the release the handle is where the document says');
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump(const Duration(milliseconds: 400));
     });

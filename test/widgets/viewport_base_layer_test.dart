@@ -42,7 +42,7 @@ void main() {
     child: MaterialApp(home: show ? const ViewportBaseLayer() : const SizedBox.shrink()),
   );
 
-  testWidgets('平常：挂一次、卸一次', (tester) async {
+  testWidgets('normally: attaches once and detaches once', (tester) async {
     await tester.pumpWidget(host(true));
     await tester.pump();
     expect((n.attached, n.detached), (1, 0));
@@ -51,7 +51,7 @@ void main() {
     expect((n.attached, n.detached), (1, 1));
   });
 
-  testWidgets('挂上的微任务还没执行就被卸载：不挂，也不卸', (tester) async {
+  testWidgets('unmounted before the attaching microtask runs: neither attaches nor detaches', (tester) async {
     // Two frames in a row without running microtasks between them: the first builds
     // ViewportBaseLayer, whose attach waits in a microtask, and the second removes it.
     final binding = tester.binding;
@@ -63,11 +63,11 @@ void main() {
     binding.handleDrawFrame();
     await tester.pump();
     await tester.pump();
-    expect(n.attached, 0, reason: '已经卸载了：不挂');
-    expect(n.detached, 0, reason: '没有挂过：不能卸（卸掉的会是别人挂的那一次）');
+    expect(n.attached, 0, reason: 'unmounted: does not attach');
+    expect(n.detached, 0, reason: 'never attached: must not detach (it would undo the attach of another one)');
   });
 
-  testWidgets('没有整图时留空、不放进度条；整图来了画它', (tester) async {
+  testWidgets('empty without a whole image, with no progress indicator; draws the whole image once there is one', (tester) async {
     await tester.pumpWidget(host(true));
     await tester.pump();
     expect(find.byWidgetPredicate((w) => w is ProgressIndicator), findsNothing);

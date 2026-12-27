@@ -11,20 +11,20 @@ import 'package:flutter_test/flutter_test.dart';
 import '../helpers/develop_harness.dart';
 
 void main() {
-  testWidgets('裁剪编辑：在照片外面的黑边上滚滚轮、双指捏合，还是适应窗口', (tester) async {
+  testWidgets('crop editing: scrolling the wheel or pinching on the black bars outside the photo keeps it at fit', (tester) async {
     // A portrait photo has black bars on the left and right.
     final h = await DevelopHarness.pump(tester, source: const SourceInfo(3000, 4500));
     h.c.read(cropEditModeProvider.notifier).set(true);
     await h.settle();
     final crop = tester.getRect(find.byType(CropOverlay));
     final at = Offset(crop.left - 40, crop.center.dy);
-    expect(h.rect.contains(at), isTrue, reason: '照片左边有黑边');
+    expect(h.rect.contains(at), isTrue, reason: 'black bar on the left of the photo');
 
     final mouse = TestPointer(7, PointerDeviceKind.mouse);
     await tester.sendEventToBinding(mouse.hover(at));
     await tester.sendEventToBinding(mouse.scroll(Offset(0, -200 * math.log(3))));
     await tester.pump();
-    expect(h.transform, Matrix4.identity(), reason: '滚轮');
+    expect(h.transform, Matrix4.identity(), reason: 'wheel');
 
     final f1 = await tester.startGesture(at, pointer: 11);
     final f2 = await tester.startGesture(at + const Offset(0, 60), pointer: 12);
@@ -36,7 +36,7 @@ void main() {
     await f1.up();
     await f2.up();
     await h.settle();
-    expect(h.transform, Matrix4.identity(), reason: '双指');
+    expect(h.transform, Matrix4.identity(), reason: 'two fingers');
     expect(h.c.read(zoomScaleProvider), 1.0);
   });
 }

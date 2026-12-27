@@ -43,7 +43,7 @@ List<(String, Uint8List)> _chunks(Uint8List png) {
     final n = bd.getUint32(pos);
     final type = String.fromCharCodes(png.sublist(pos + 4, pos + 8));
     final data = png.sublist(pos + 8, pos + 8 + n);
-    expect(bd.getUint32(pos + 8 + n), getCrc32(png.sublist(pos + 4, pos + 8 + n)), reason: '$type 的 CRC');
+    expect(bd.getUint32(pos + 8 + n), getCrc32(png.sublist(pos + 4, pos + 8 + n)), reason: 'CRC of $type');
     out.add((type, data));
     pos += 12 + n;
   }
@@ -64,7 +64,7 @@ Future<Uint8List> _engineDecode(Uint8List png, int w, int h) async {
 }
 
 void main() {
-  test('不透明：写成 RGB，引擎解码出来逐字节相同', () async {
+  test('opaque: written as RGB and decoded by the engine byte for byte', () async {
     for (final (w, h) in [(1, 1), (3, 2), (17, 5), (250, 70), (64, 129)]) {
       final px = _pixels(w, h, opaque: true);
       final png = encodePng(px, w, h);
@@ -72,7 +72,7 @@ void main() {
       expect(chunks.first.$1, 'IHDR');
       final ihdr = ByteData.sublistView(chunks.first.$2);
       expect([ihdr.getUint32(0), ihdr.getUint32(4)], [w, h]);
-      expect(chunks.first.$2.sublist(8), [8, 2, 0, 0, 0], reason: '8 位、RGB、非隔行');
+      expect(chunks.first.$2.sublist(8), [8, 2, 0, 0, 0], reason: '8 bits, RGB, not interlaced');
       expect(chunks[1].$1, 'sRGB');
       expect(chunks[1].$2, [0]);
       expect(chunks.last.$1, 'IEND');
@@ -83,7 +83,7 @@ void main() {
     }
   });
 
-  test('带透明度：写成 RGBA（非预乘），解码回预乘后每个通道最多差 1 级', () async {
+  test('with alpha: written as straight RGBA, off by at most 1 level per channel after decoding to premultiplied', () async {
     const w = 200, h = 40;
     final px = _pixels(w, h, opaque: false);
     final png = encodePng(px, w, h);
@@ -92,12 +92,12 @@ void main() {
     var maxDiff = 0;
     for (var i = 0; i < px.length; i++) {
       maxDiff = math.max(maxDiff, (px[i] - back[i]).abs());
-      if (i % 4 == 3) expect(back[i], px[i], reason: 'alpha 要原样');
+      if (i % 4 == 3) expect(back[i], px[i], reason: 'alpha must be unchanged');
     }
     expect(maxDiff, lessThanOrEqualTo(1));
   });
 
-  test('压不动的内容：输出超过一个 IDAT 块、各级别都能解', () async {
+  test('incompressible content: output larger than one IDAT chunk decodes at every level', () async {
     const w = 700, h = 600;
     final px = _pixels(w, h, opaque: true, noise: true);
     for (final level in [1, 4, 9]) {
@@ -105,11 +105,11 @@ void main() {
       if (level == 4) {
         expect(_chunks(png).where((c) => c.$1 == 'IDAT').length, greaterThan(1));
       }
-      expect(await _engineDecode(png, w, h), px, reason: '级别 $level');
+      expect(await _engineDecode(png, w, h), px, reason: 'level $level');
     }
   });
 
-  test('尺寸与像素数不符时报错', () {
+  test('throws when the size does not match the number of pixels', () {
     expect(() => encodePng(Uint8List(15), 2, 2), throwsArgumentError);
   });
 }

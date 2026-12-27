@@ -57,7 +57,7 @@ void main() {
   EditDocument Function(EditDocument) setExposure(double v) =>
       (d) => d.copyWith(develop: d.develop.copyWith(exposure: v));
 
-  test('没有 sidecar 的图解码后有一份原始文档，历史只有「打开时」一条', () async {
+  test('a photo without a sidecar gets an original document once decoded, and its history has only the opening entry', () async {
     await open('a.jpg');
     expect(st().doc, EditDocument.original(_grid));
     expect(st().history, hasLength(1));
@@ -65,13 +65,13 @@ void main() {
     expect(st().canUndo, isFalse);
   });
 
-  test('事务：预览参与文档但不进历史；提交生成一条；取消回到开始前', () async {
+  test('transaction: a preview changes the document but not the history, a commit adds one entry, a cancel restores the start', () async {
     await open('a.jpg');
     docs().begin();
     docs().preview(setExposure(0.3));
     docs().preview(setExposure(0.6));
     expect(exposure(), 0.6);
-    expect(st().history, hasLength(1), reason: '预览不进历史');
+    expect(st().history, hasLength(1), reason: 'a preview does not enter the history');
     expect(st().inTransaction, isTrue);
     docs().commit();
     expect(st().history, hasLength(2));
@@ -85,7 +85,7 @@ void main() {
     expect(st().history, hasLength(2));
   });
 
-  test('预览后又拖回原值：只结束事务，不生成历史', () async {
+  test('a preview dragged back to the original value ends the transaction without an entry', () async {
     await open('a.jpg');
     docs().begin();
     docs().preview(setExposure(1));
@@ -95,7 +95,7 @@ void main() {
     expect(st().doc!.revision, 0);
   });
 
-  test('快速连续的两次离散修改是两步撤销（没有防抖合并）', () async {
+  test('two quick separate edits are two undo steps, not merged', () async {
     await open('a.jpg');
     docs().apply(setExposure(0.1));
     docs().apply(setExposure(0.2));
@@ -111,7 +111,7 @@ void main() {
     expect(st().canRedo, isFalse);
   });
 
-  test('滑块：拖动中预览，松手时提交为一条', () async {
+  test('slider: previews while dragging, one entry on release', () async {
     await open('a.jpg');
     final drag = c.read(isUserDraggingSliderProvider.notifier);
     drag.set(true);
@@ -124,7 +124,7 @@ void main() {
     expect(exposure(), 0.3);
   });
 
-  test('跳到某条：后面的条目保留，直到新的编辑把它们截掉', () async {
+  test('a jump keeps the later entries until a new edit drops them', () async {
     await open('a.jpg');
     for (final v in [0.1, 0.2, 0.3]) {
       docs().apply(setExposure(v));
@@ -134,10 +134,10 @@ void main() {
     expect(st().history, hasLength(4));
     docs().apply(setExposure(0.9));
     expect(st().history.map((e) => e.doc.develop.exposure), [0, 0.1, 0.9]);
-    expect(st().doc!.revision, 2, reason: '跳回后再改：revision 接在那一条后面');
+    expect(st().doc!.revision, 2, reason: 'an edit after a jump back continues from the revision of that entry');
   });
 
-  test('历史最多 ${DocumentNotifier.maxHistory} 条，丢最早的', () async {
+  test('the history keeps at most ${DocumentNotifier.maxHistory} entries and drops the oldest', () async {
     await open('a.jpg');
     for (var i = 1; i <= DocumentNotifier.maxHistory + 5; i++) {
       docs().apply(setExposure(i / 1000));
@@ -148,8 +148,8 @@ void main() {
   });
 
   for (final preserve in [true, false]) {
-    test('提交写回这张图；切图再切回：文档在，历史${preserve ? '保留' : '只剩一条'}'
-        '（「保留编辑历史」${preserve ? '开' : '关'}）', () async {
+    test('a commit updates the photo; after switching away and back the document is there, and the history ${preserve ? 'is kept' : 'has one entry'}'
+        ' ("keep edit history" ${preserve ? 'on' : 'off'})', () async {
       await c.read(preserveHistoryProvider.notifier).set(preserve);
       final a = await open('a.jpg');
       docs().apply(setExposure(0.5));
@@ -165,18 +165,18 @@ void main() {
       expect(st().history, hasLength(preserve ? 2 : 1));
       if (preserve) {
         docs().undo();
-        expect(exposure(), 0, reason: '保留下来的历史可以接着撤销');
+        expect(exposure(), 0, reason: 'a kept history can be undone further');
       }
     });
   }
 
-  group('事务开着时撤销、重做', () {
+  group('undo and redo with an open transaction', () {
     setUp(() async {
       await open('a.jpg');
       docs().apply(setExposure(0.3));
     });
 
-    test('改过了：只退掉这一次，重做能回来', () {
+    test('after changes, undo reverts only this one and redo brings it back', () {
       docs()
         ..begin()
         ..preview(setExposure(0.5))
@@ -187,7 +187,7 @@ void main() {
       expect(exposure(), 0.5);
     });
 
-    test('没改过：照旧退一步', () {
+    test('without changes, undo goes back one step as usual', () {
       docs()
         ..begin()
         ..undo();
@@ -195,7 +195,7 @@ void main() {
       expect(st().history, hasLength(2));
     });
 
-    test('改过了再重做：后面的已经截掉，停在这一次上', () {
+    test('after changes, redo finds nothing because the later entries are gone, and stays on this one', () {
       docs()
         ..undo()
         ..begin()
@@ -206,7 +206,7 @@ void main() {
     });
   });
 
-  group('拖着滑块时文档换了：剩下的拖动不算', () {
+  group('the document is replaced during a slider drag: the rest of the drag is ignored', () {
     void drag(bool v) => c.read(isUserDraggingSliderProvider.notifier).set(v);
     void editEach(List<double> values) {
       for (final v in values) {
@@ -221,7 +221,7 @@ void main() {
       [0.1, 0.2, 0.3],
       <double>[],
     ]) {
-      test('换了照片（${before.isEmpty ? '第一下之前' : '拖到一半'}）：新照片不变，在它上面重新拖照常', () async {
+      test('another photo (${before.isEmpty ? 'before the first move' : 'in the middle of the drag'}): the new photo is unchanged and can then be dragged as usual', () async {
         await c.read(preserveHistoryProvider.notifier).set(true);
         final b = await open('b.jpg');
         docs().apply(setExposure(-1));
@@ -251,11 +251,11 @@ void main() {
     }
 
     for (final (name, change, left) in <(String, void Function(), double)>[
-      ('撤销', () => docs().undo(), 0.3),
-      ('点了历史里的一条', () => docs().jumpTo(0), 0),
-      ('重新读取', () => docs().applyLoaded(setExposure(2)(const EditDocument(source: _grid))), 2),
+      ('undo', () => docs().undo(), 0.3),
+      ('jump in the history', () => docs().jumpTo(0), 0),
+      ('reload', () => docs().applyLoaded(setExposure(2)(const EditDocument(source: _grid))), 2),
     ]) {
-      test('$name：停在那之后的样子，不多出历史', () async {
+      test('$name: the document stays as it was after that, with no extra history', () async {
         await open('a.jpg');
         docs().apply(setExposure(0.3));
         drag(true);
@@ -274,7 +274,7 @@ void main() {
       });
     }
 
-    test('重做、没有可重做的：文档没有换，剩下的照常写', () async {
+    test('a redo with nothing to redo does not replace the document, and the rest of the drag is written', () async {
       await open('a.jpg');
       drag(true);
       editEach([0.4, 0.5]);
@@ -285,7 +285,7 @@ void main() {
     });
   });
 
-  test('只读（sidecar 记录的网格与这张图不符）：编辑、撤销都被拒绝', () async {
+  test('read-only (the sidecar was recorded for another grid): edits and undo are refused', () async {
     await open('a.jpg');
     final path = st().path!;
     // The document of this photo was recorded for another grid, as after a LibRaw update that
@@ -299,13 +299,13 @@ void main() {
     docs().applyLoaded(c.read(shotsNotifierProvider.notifier).shotByPath(path)!.document);
     expect(st().readOnly, isTrue);
     docs().apply(setExposure(2));
-    expect(exposure(), 1, reason: '只读时不改');
+    expect(exposure(), 1, reason: 'a read-only document does not change');
     expect(st().canUndo, isFalse);
     // For display it is scaled to the decoded grid.
     expect(c.read(renderDocumentProvider)!.source.width, 600);
   });
 
-  test('重置：回到原图，读不懂的数据保留；可以撤销', () async {
+  test('reset goes back to the original, keeps unknown data and can be undone', () async {
     await open('a.jpg');
     final extras = JsonExtras(const {'future': 1});
     docs().applyLoaded(

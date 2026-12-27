@@ -44,7 +44,7 @@ class _Image extends ImageNotifier {
   @override
   Future<DecodedImageState?> build() async => first;
 
-  void fail() => state = AsyncError(StateError('打不开'), StackTrace.empty);
+  void fail() => state = AsyncError(StateError('cannot open'), StackTrace.empty);
 }
 
 class _Path extends ActiveFilePathNotifier {
@@ -65,7 +65,7 @@ void main() {
 
   const exif = 'ILCE-7M4 · ISO 200 · 1/500 · f/5.6 · 35mm';
 
-  group('开发页', () {
+  group('develop screen', () {
     /// The file names shown in the top bar and in the info bar.
     List<String> inside<T>(WidgetTester tester) => [
       for (final w in tester.widgetList<FileNameText>(
@@ -75,14 +75,14 @@ void main() {
     ];
 
     for (final (name, size, portrait) in const [
-      ('电脑', Size(1400, 900), false),
-      ('平板横着', Size(1152, 720), false),
-      ('平板竖着', Size(720, 1152), false),
-      ('手机横着', Size(902, 406), false),
-      ('手机竖着', Size(406, 902), true),
-      ('电脑窗口拉窄', Size(590, 900), true),
+      ('desktop', Size(1400, 900), false),
+      ('tablet, landscape', Size(1152, 720), false),
+      ('tablet, portrait', Size(720, 1152), false),
+      ('phone, landscape', Size(902, 406), false),
+      ('phone, portrait', Size(406, 902), true),
+      ('narrow desktop window', Size(590, 900), true),
     ]) {
-      testWidgets('$name：写一处，换照片跟着换', (tester) async {
+      testWidgets('$name: shown in one place and follows a change of the photo', (tester) async {
         final h = await DevelopHarness.pump(tester, size: size);
         for (final file in ['a.jpg', 'b.jpg']) {
           if (file == 'b.jpg') {
@@ -101,7 +101,7 @@ void main() {
       });
     }
 
-    testWidgets('顶栏：按钮都放得下、还剩得够才写，按钮一个都不动', (tester) async {
+    testWidgets('top bar: shown only when all buttons fit and enough room is left, and no button moves', (tester) async {
       if (!await loadRoboto(tester)) return;
       final h = await DevelopHarness.pump(tester);
       // Where each button is, and whether some went into the menu.
@@ -150,13 +150,13 @@ void main() {
         expect(named, plain, reason: '$width');
         final shown = find.byType(FileNameText).evaluate().isNotEmpty;
         final free = width - 16 - plain.last.right - 24;
-        expect(shown, !menu && free >= 96, reason: '$width，剩 $free');
+        expect(shown, !menu && free >= 96, reason: '$width, $free left');
         if (shown) {
           narrowest = width;
           expect(tester.getRect(find.byType(FileNameText)).left, greaterThanOrEqualTo(plain.last.right + 16));
         }
       }
-      expect(narrowest, inInclusiveRange(500, 720), reason: '平板竖着时写得下');
+      expect(narrowest, inInclusiveRange(500, 720), reason: 'fits on a tablet in portrait');
       await h.finish();
     });
   });
@@ -227,7 +227,7 @@ void main() {
   ]..sort((a, b) => a.$2.top != b.$2.top ? a.$2.top.compareTo(b.$2.top) : a.$2.left.compareTo(b.$2.left));
   List<String> texts(WidgetTester tester) => [for (final (text, _) in written(tester)) text];
 
-  group('手机竖着的信息栏', () {
+  group('info bar of a phone in portrait', () {
     Future<_Image> bar(
       WidgetTester tester, {
       double width = 382,
@@ -245,7 +245,7 @@ void main() {
       scale: scale,
     );
 
-    testWidgets('有拍摄信息、没有、还没开好、没有照片', (tester) async {
+    testWidgets('with shooting info, without it, not loaded yet, and without a photo', (tester) async {
       if (!await loadRoboto(tester)) return;
       await bar(tester);
       expect(texts(tester), [exif, '7008×4672', 'DSC04512.ARW']);
@@ -257,7 +257,7 @@ void main() {
       expect(texts(tester), ['未选择照片']);
     });
 
-    testWidgets('这一张打不开：上一张的拍摄信息和尺寸不留着', (tester) async {
+    testWidgets('photo that cannot be opened: the shooting info and size of the previous one do not stay', (tester) async {
       final image = await bar(tester);
       image.fail();
       await tester.pump();
@@ -265,7 +265,7 @@ void main() {
     });
 
     for (final (width, scale) in [(382.0, 1.0), (336.0, 1.0), (382.0, 1.3), (336.0, 2.0), (200.0, 1.0)]) {
-      testWidgets('$width 宽、系统字号 $scale 倍：星级、旗标原样，行高不变，名字放不下时留着扩展名', (tester) async {
+      testWidgets('$width wide, font scale $scale: rating and flags unchanged, same row height, and a name that does not fit keeps its extension', (tester) async {
         if (!await loadRoboto(tester)) return;
         await pump(tester, const Align(child: RatingFlagBar()), width: width - 32, scale: scale);
         final alone = tester.getSize(find.byType(RatingFlagBar));
@@ -279,7 +279,7 @@ void main() {
       });
     }
 
-    testWidgets('拍摄信息写不全时点一下显示整行；这一行不因此变高', (tester) async {
+    testWidgets('shooting info that does not fit: a tap shows the whole line, and the row does not get higher', (tester) async {
       if (!await loadRoboto(tester)) return;
       await bar(tester, width: 320, metadata: null);
       final height = tester.getSize(find.byType(ImageInfoBar)).height;
@@ -297,14 +297,14 @@ void main() {
       expect(find.text(exif), findsOneWidget);
     });
 
-    testWidgets('手机上相机的文件名写得全', (tester) async {
+    testWidgets('file names of cameras fit completely on a phone', (tester) async {
       if (!await loadRoboto(tester)) return;
       await bar(tester);
       expect(find.text('DSC04512.ARW'), findsOneWidget);
     });
   });
 
-  group('直方图旁边那一页', () {
+  group('page next to the histogram', () {
     Future<_Image> page(
       WidgetTester tester, {
       RawMetadata? metadata = _exif,
@@ -328,7 +328,7 @@ void main() {
 
     const size = '7008×4672 · 14-bit';
 
-    testWidgets('第一行是文件名，写一遍', (tester) async {
+    testWidgets('the first line is the file name, shown once', (tester) async {
       if (!await loadRoboto(tester)) return;
       final image = await page(tester);
       expect(texts(tester), ['DSC04512.ARW', exif, size]);
@@ -337,7 +337,7 @@ void main() {
       expect(texts(tester), ['DSC04512.ARW']);
     });
 
-    testWidgets('调试模式里多写解码花的时间', (tester) async {
+    testWidgets('debug mode also shows the decode time', (tester) async {
       if (!await loadRoboto(tester)) return;
       final log = DebugLogService.instance;
       log.enabled = true;
@@ -346,14 +346,14 @@ void main() {
       expect(texts(tester).last, '$size · decode 412ms · convert 63ms');
     });
 
-    testWidgets('没有拍摄信息', (tester) async {
+    testWidgets('no shooting info', (tester) async {
       if (!await loadRoboto(tester)) return;
       await page(tester, metadata: null);
       expect(texts(tester), ['DSC04512.ARW', size]);
     });
 
     for (final scale in [1.0, 1.3, 1.5]) {
-      testWidgets('还在载入高清、系统字号 $scale 倍：都放得下', (tester) async {
+      testWidgets('still loading full resolution, font scale $scale: everything fits', (tester) async {
         if (!await loadRoboto(tester)) return;
         await page(tester, preliminary: true, scale: scale);
         expect(texts(tester).toSet(), {'DSC04512.ARW', '正在加载高清画面…', exif, size});

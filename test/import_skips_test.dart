@@ -7,7 +7,7 @@ import 'package:e4pix/state/providers.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  test('每种导入模式下的原因', () {
+  test('reason for each import mode', () {
     const paths = ['/p/a.arw', '/p/a.jpg', '/p/A.png', '/p/b.jpg', '/p/c.heic', '/p/a.arw.e4pix.json', '/p/a.xmp'];
     expect(importSkips(paths, ImportMode.rawPriority), {ImportSkip.rawTwin: 2, ImportSkip.unsupported: 1});
     expect(importSkips(paths, ImportMode.rawOnly), {ImportSkip.notRaw: 3, ImportSkip.unsupported: 1});
@@ -18,7 +18,7 @@ void main() {
     });
   });
 
-  test('随便选什么：导入的加没导入的，正好是选的', () {
+  test('for any choice, imported plus skipped equals chosen', () {
     final rng = math.Random(7);
     const names = ['a', 'b', 'C', 'c'];
     const exts = ['.arw', '.ARW', '.jpg', '.JPEG', '.png', '.heic', '.mp4', '.xmp', '.arw.e4pix.json'];

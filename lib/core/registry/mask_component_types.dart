@@ -234,10 +234,10 @@ final class RasterComponentType extends MaskComponentType<RasterComponent> {
     final f = r.child('frame');
     final ext = f.doubles('extent', length: 4);
     final w = f.integer('w'), hh = f.integer('h');
-    if (w <= 0 || hh <= 0) throw FormatException('frame 尺寸无效：$w×$hh');
+    if (w <= 0 || hh <= 0) throw FormatException('invalid frame size: $w×$hh');
     final extent = Rect.fromLTRB(ext[0], ext[1], ext[2], ext[3]);
     if (!(extent.width > 0 && extent.height > 0)) {
-      throw FormatException('frame.extent 无效：$ext');
+      throw FormatException('invalid frame.extent: $ext');
     }
     final pv = r.childOrNull('provenance');
     final provenance = pv == null ? null : _decodeProvenance(pv);
@@ -272,7 +272,7 @@ final class RasterComponentType extends MaskComponentType<RasterComponent> {
 
   static (double, double, int) _seed(Object? v, String path) {
     if (v is! List || v.length != 3 || v[2] is! int) {
-      throw FormatException('$path 应为 [x, y, ±1]：$v');
+      throw FormatException('$path should be [x, y, ±1]: $v');
     }
     final p = JsonReader.vec2Of([v[0], v[1]], path);
     return (p.x, p.y, v[2] as int);
@@ -376,11 +376,11 @@ final class ColorRangeComponentType extends MaskComponentType<ColorRangeComponen
   ColorRangeComponent decode(ComponentHeader h, JsonReader r, ComponentDecodeContext ctx) {
     final list = r.list('samples');
     if (list.length > kColorRangeMaxSamples) {
-      throw FormatException('samples 最多 $kColorRangeMaxSamples 个：${list.length}');
+      throw FormatException('samples has more than $kColorRangeMaxSamples entries: ${list.length}');
     }
     final name = r.str('metric');
     final metric = ColorMetric.byName(name);
-    if (metric == null) throw FormatException('metric 是未知的值：$name');
+    if (metric == null) throw FormatException('metric has an unknown value: $name');
     return ColorRangeComponent(
       id: h.id,
       op: h.op,
@@ -426,5 +426,5 @@ MaskComponentType? componentTypeById(String typeId) {
 MaskComponentType componentTypeOf(MaskComponent c) =>
     maskComponentTypes.firstWhere(
       (t) => t.accepts(c),
-      orElse: () => throw ArgumentError('没有登记的组件类型：${c.runtimeType}'),
+      orElse: () => throw ArgumentError('component type is not registered: ${c.runtimeType}'),
     );

@@ -18,14 +18,14 @@ AlignmentResult _align(List<Uint8List> grays, int w, int h) =>
     ImageAlignmentService.align(images: [for (final gray in grays) grayRgba(gray)], width: w, height: h);
 
 void main() {
-  test('画面的帮手和算好的数一致', () {
+  test('the image helpers give the precomputed numbers', () {
     expect(lattice(3, 7, 1), closeTo(0.179110399, 1e-9));
     expect(lattice(-5, 12, 3), closeTo(0.180163272, 1e-9));
     expect(noise(10.3, 4.6, 2), closeTo(0.461092451, 1e-9));
   });
 
-  group('缩小', () {
-    test('整倍数：每个像素是它那一块的平均；两级共用减半的几步，和单独缩的一样', () {
+  group('smaller scale', () {
+    test('whole factor: every pixel is the mean of its block, and two levels that share halving steps match levels reduced separately', () {
       const w = 80, h = 60;
       final random = math.Random(5);
       final gray = Uint8List.fromList([for (var i = 0; i < w * h; i++) random.nextInt(256)]);
@@ -44,7 +44,7 @@ void main() {
       expect(GrayLevel.shrink(grayRgba(gray), w, h, const [20]).single.data, coarse.data);
     });
 
-    test('不是整倍数：换回原图，位置对得上', () {
+    test('other factors: positions still match when mapped back to the original', () {
       const w = 769, h = 515;
       const center = Offset(401.3, 220.8);
       final rgba = grayRgba(
@@ -67,7 +67,7 @@ void main() {
       }
     });
 
-    test('比要的还小：原尺寸', () {
+    test('smaller than requested: the original size', () {
       final gray = texture(64, 48);
       for (final level in GrayLevel.shrink(grayRgba(gray), 64, 48, const [2400, 600])) {
         expect((level.width, level.height), (64, 48));
@@ -77,14 +77,14 @@ void main() {
     });
   });
 
-  group('估计变换', () {
+  group('estimating the transform', () {
     final random = math.Random(1);
     final truth = inverse(cameraTurn(2400, 1600, 24, 0.8, -0.5, 0.8));
     List<Offset> somewhere(int n) => [
       for (var i = 0; i < n; i++) Offset(random.nextDouble() * 2399, random.nextDouble() * 1599),
     ];
 
-    test('四个点定的单应性，坐标到 2400 也准', () {
+    test('a homography from four points is accurate up to coordinates of 2400', () {
       for (var i = 0; i < 20; i++) {
         final src = [
           for (final (x, y) in [(0, 0), (1700, 0), (0, 1100), (1700, 1100)])
@@ -96,7 +96,7 @@ void main() {
       }
     });
 
-    test('有零点几个像素的误差、三成是配错的，照样估得准', () {
+    test('accurate despite errors of a fraction of a pixel and 30 % wrong matches', () {
       final src = somewhere(200);
       final dst = [
         for (final (i, p) in src.indexed)
@@ -110,7 +110,7 @@ void main() {
       expect(fit.inliers.length, inInclusiveRange(135, 145));
     });
 
-    test('定不出来的回 null，不抛错', () {
+    test('returns null without throwing when the points do not determine it', () {
       List<double>? fit(List<Offset> src, TransformType type) =>
           TransformEstimator.fit(src, [for (final p in src) TransformEstimator.apply(truth, p)], type);
       Offset online(double t) => Offset(100 + 900 * t, 200 + 700 * t);
@@ -129,25 +129,25 @@ void main() {
     });
   });
 
-  group('对齐', () {
+  group('alignment', () {
     /// Several movements, as reference → source.
     Map<String, List<double>> moves(int w, int h) => {
-      '不动': identity3,
-      '平移 12.4 / -7.3': translation(12.4, -7.3),
-      '24 mm 转 0.3 / -0.4 / 0.3 度': cameraTurn(w, h, 24, 0.3, -0.4, 0.3),
-      '24 mm 转 1 / 0.5 / 1.5 度': cameraTurn(w, h, 24, 1, 0.5, 1.5),
+      'still': identity3,
+      'shift 12.4 / -7.3': translation(12.4, -7.3),
+      '24 mm turned by 0.3 / -0.4 / 0.3 degrees': cameraTurn(w, h, 24, 0.3, -0.4, 0.3),
+      '24 mm turned by 1 / 0.5 / 1.5 degrees': cameraTurn(w, h, 24, 1, 0.5, 1.5),
     };
 
     for (final (w, h, only) in [(640, 480, 0), (480, 640, 2), (1200, 800, 2)]) {
       for (final MapEntry(:key, :value) in moves(w, h).entries.skip(only)) {
-        test('$w×$h，$key，亮 2.2 倍', () {
+        test('$w×$h, $key, 2.2 times brighter', () {
           final truth = inverse(value);
           final result = _align([texture(w, h), texture(w, h, toScene: truth, gain: 2.2)], w, h);
           expect(result.unaligned, 0);
           // The darker of the two is the reference.
           expect(result.transforms.first, identity3);
           expect(cornerError(result.transforms.last!, truth, w, h), lessThan(0.5));
-          if (key == '不动') {
+          if (key == 'still') {
             expect((result.width, result.height), (w, h));
           } else {
             expect(result.width, lessThan(w));
@@ -157,7 +157,7 @@ void main() {
       }
     }
 
-    test('画面的三成自己在动：照别的地方对', () {
+    test('30 % of the picture moves by itself: aligned by the rest', () {
       const w = 1200, h = 800;
       final truth = inverse(cameraTurn(w, h, 24, 0.3, -0.4, 0.3));
       final source = texture(w, h, toScene: truth, gain: 2.2);
@@ -169,7 +169,7 @@ void main() {
       expect(cornerError(result.transforms.last!, truth, w, h), lessThan(0.8));
     });
 
-    test('不相干的、全黑的：没有对上，图原样留着', () {
+    test('an unrelated or black photo does not match and stays as it is', () {
       const w = 640, h = 480;
       final base = texture(w, h);
       for (final other in [texture(w, h, toScene: translation(5000, 9000)), Uint8List(w * h)]) {
@@ -181,7 +181,7 @@ void main() {
       }
     });
 
-    test('三张里有一张不相干：另外两张照样对齐，这一张也裁到同一块', () {
+    test('one unrelated photo among three: the other two are still aligned, and all are cropped to the same area', () {
       const w = 640, h = 480;
       final truth = inverse(cameraTurn(w, h, 24, 0.3, -0.4, 0.3));
       final stranger = texture(w, h, toScene: translation(5000, 9000), gain: 2.2);
@@ -194,14 +194,14 @@ void main() {
       expect(result.images.last, ImageWarper.crop(grayRgba(stranger), w, region));
     });
 
-    test('一张图、没有图：原样', () {
+    test('one photo or none is returned as is', () {
       final image = grayRgba(texture(8, 6));
       expect(ImageAlignmentService.align(images: [image], width: 8, height: 6).images.single, same(image));
       expect(ImageAlignmentService.align(images: const [], width: 8, height: 6).images, isEmpty);
     });
   });
 
-  test('参考图是亮度排在中间的那一张，偶数张取中间偏暗的', () {
+  test('the reference is the photo of middle brightness, or the darker of the middle two', () {
     int pick(List<double> means) => ImageAlignmentService.pickReference(means);
     expect(pick([0.4, 0.2, 0.7]), 0);
     expect(pick([0.4, 0.2]), 1);
@@ -210,7 +210,7 @@ void main() {
     expect(pick([0.3]), 0);
   });
 
-  test('动了多少算动了，多少算对不上', () {
+  test('how much movement counts as moved, and how much as not matching', () {
     const w = 6000, h = 4000;
     AlignmentMotion judge(List<double> m) => ImageAlignmentService.judge(m, w, h);
     expect(judge(translation(0.2, 0.2)), AlignmentMotion.still);
@@ -223,12 +223,12 @@ void main() {
     expect(judge([1, 0, 0, 0, 1, 0, double.nan, 0, 1]), AlignmentMotion.excessive);
   });
 
-  group('每一张都有像素的那一块', () {
+  group('area covered by all photos', () {
     const w = 600, h = 400;
     for (final (name, matrix, region) in [
-      ('绕中心转 1 度', cameraTurn(w, h, 24, 0, 0, 1), (x: 4, y: 6, width: 592, height: 388)),
-      ('平移 12.4 / -7.3', translation(12.4, -7.3), (x: 13, y: 0, width: 587, height: 392)),
-      ('24 mm 转 0.5 / 0.3 / 1 度', inverse(cameraTurn(w, h, 24, 0.5, 0.3, 1)), (x: 0, y: 7, width: 590, height: 389)),
+      ('turned by 1 degree around the center', cameraTurn(w, h, 24, 0, 0, 1), (x: 4, y: 6, width: 592, height: 388)),
+      ('shift 12.4 / -7.3', translation(12.4, -7.3), (x: 13, y: 0, width: 587, height: 392)),
+      ('24 mm turned by 0.5 / 0.3 / 1 degrees', inverse(cameraTurn(w, h, 24, 0.5, 0.3, 1)), (x: 0, y: 7, width: 590, height: 389)),
     ]) {
       test(name, () {
         expect(ImageWarper.validRegion([matrix], w, h), region);
@@ -261,7 +261,7 @@ void main() {
       });
     }
 
-    test('几张取都有的；没有这样的一块回 null', () {
+    test('the area covered by all of several photos, or null when there is none', () {
       expect(ImageWarper.validRegion([translation(10, 0), translation(-20, 5)], w, h), (
         x: 10,
         y: 5,
@@ -272,7 +272,7 @@ void main() {
     });
   });
 
-  test('内点散开多少', () {
+  test('how widely the inliers spread', () {
     // A line, then a square.
     expect(ImageAlignmentService.spread([for (var i = 0; i < 9; i++) Offset(i * 3, i * 4)]), closeTo(0, 1e-6));
     expect(

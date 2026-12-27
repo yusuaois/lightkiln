@@ -300,7 +300,7 @@ void main() {
   }
 
   void expectSame(Map<TileRect, Uint8List> got, Map<TileRect, Uint8List> want, String where) {
-    expect(got.keys.toSet(), want.keys.toSet(), reason: '$where：目标不全');
+    expect(got.keys.toSet(), want.keys.toSet(), reason: '$where: targets are missing');
     for (final rect in want.keys) {
       final a = got[rect]!, b = want[rect]!;
       if (listEquals(a, b)) continue;
@@ -313,8 +313,8 @@ void main() {
         }
       }
       final px = first ~/ 4;
-      fail('$where：$rect 有 $n 个字节与冷渲染不同（最大差 $worst 级；第一处在 '
-          '(${rect.left + px % rect.width}, ${rect.top + px ~/ rect.width})）');
+      fail('$where: $rect differs from the cold render in $n bytes (largest difference $worst levels, first at'
+          ' (${rect.left + px % rect.width}, ${rect.top + px ~/ rect.width}))');
     }
   }
 
@@ -368,8 +368,8 @@ void main() {
     if (dropCoverage) cache.clear();
     final refPoints = ex.debugRefPoints;
     final session = await ex.beginLive(req(base, lod), apply: put, targets: liveTargets);
-    expect(session.affects, isTrue, reason: '$name：这一笔应当影响画面');
-    expect(session.rebases, expectRebase, reason: '$name：渲染图的结构${expectRebase ? '应当' : '不应当'}变');
+    expect(session.affects, isTrue, reason: '$name: the stroke should change the picture');
+    expect(session.rebases, expectRebase, reason: '$name: the structure of the graph ${expectRebase ? 'should' : 'should not'} change');
     final n = stroke.points.length;
     final r = math.Random(seed);
     var have = 0, frame = 0;
@@ -387,18 +387,18 @@ void main() {
           expectSame(
             await screen.pixels(),
             await cold(put(base, _prefix(stroke, have)), lod, rects),
-            '$name，第 $frame 帧（$have / $n 个点）',
+            '$name, frame $frame ($have / $n points)',
           );
         }
       }
       // No new points: another update changes nothing.
-      expect(await session.update(_prefix(stroke, n)), isNull, reason: '$name：没有新的点时不该有新的补丁');
+      expect(await session.update(_prefix(stroke, n)), isNull, reason: '$name: no new patch without new points');
       await afterFrames?.call(session);
       // The last frame before commit matches a cold render after it.
       final fin = _committed(stroke);
       final committed = put(base, fin);
       final want = await cold(committed, lod, rects);
-      expectSame(await screen.pixels(), want, '$name，最后一帧');
+      expectSame(await screen.pixels(), want, '$name, last frame');
 
       // Promotion.
       final canonStoredBefore = LiveSession.debugCanonStored;
@@ -408,7 +408,7 @@ void main() {
       expect(DocRenderExecutor.debugLiveSessions, 0);
       // Returned images: the committed pixels of targets whose key changed.
       for (final e in promo.finals.entries) {
-        expect(listEquals(await _pixels(e.value.image), want[e.key]), isTrue, reason: '$name：晋升的 ${e.key} ≠ 冷渲染');
+        expect(listEquals(await _pixels(e.value.image), want[e.key]), isTrue, reason: '$name: promoted ${e.key} ≠ cold render');
       }
       // With a cleared cache (dropCoverage), targets that the stroke does not touch and whose key
       // stays are not promoted and have to be rendered again, so compare only their pixels.
@@ -425,19 +425,19 @@ void main() {
           final rect = layer.rectOf(id);
           after[rect] = await _pixels(tiles[id]!.image);
           final f = promo.finals[rect];
-          if (f != null) expect(tiles[id]!.key, f.key, reason: '$name：晋升的键 ≠ 提交后的文档的键（$rect）');
+          if (f != null) expect(tiles[id]!.key, f.key, reason: '$name: promoted key ≠ key of the committed document ($rect)');
           tiles[id]!.image.dispose();
         }
       }
       if (!dropCoverage) {
-        expect(ex.debugNodeRuns, runsBefore, reason: '$name：晋升之后渲染提交后的文档，不该再执行任何节点');
-        expect(ex.debugStrokesDrawn, strokesBefore, reason: '$name：晋升之后不该再画笔画');
+        expect(ex.debugNodeRuns, runsBefore, reason: '$name: after promotion, rendering the committed document should run no node');
+        expect(ex.debugStrokesDrawn, strokesBefore, reason: '$name: no strokes should be drawn after promotion');
       }
-      expectSame(after, want, '$name，晋升之后带缓存渲染');
+      expectSame(after, want, '$name, rendered with the cache after promotion');
       // Color gate: at release and in later renders, the layer with the reference colors and the
       // reference color of each point come from the session.
-      expect(ex.debugRefLevelReads, levelReads, reason: '$name：松手之后不该再读回参照色取的那一层');
-      expect(ex.debugRefPoints - refPoints, lessThanOrEqualTo(n), reason: '$name：这一笔的每个点只该取一次参照色');
+      expect(ex.debugRefLevelReads, levelReads, reason: '$name: the layer with the reference colors should not be read back again after release');
+      expect(ex.debugRefPoints - refPoints, lessThanOrEqualTo(n), reason: '$name: each point of the stroke should take its reference color only once');
       promo.dispose();
 
       // Retouch stroke: the canonical side is stored too. With [canonPromoted] false (layer opacity
@@ -457,17 +457,17 @@ void main() {
             tiles[id]!.image.dispose();
           }
         }
-        expectSame(got, await cold(tweaked, lod, rects), '$name，晋升之后改调色');
+        expectSame(got, await cold(tweaked, lod, rects), '$name, develop changed after promotion');
       }
       if (retouch && canonPromoted) {
-        expect(LiveSession.debugCanonStored, canonStoredBefore + 1, reason: '$name：规范空间那一侧没有存回去');
+        expect(LiveSession.debugCanonStored, canonStoredBefore + 1, reason: '$name: the canonical side was not stored');
         // Session for the next stroke: all checkpoints, of the targets and in canonical space, come
         // from the cache without preparation.
         final again = await ex.beginLive(req(committed, lod), apply: put, targets: [
           for (final t in liveTargets) LiveTarget(t.rect),
         ]);
-        expect(again.debugCanonPinned, isTrue, reason: '$name：下一笔的规范空间检查点应当直接在缓存里');
-        expect(again.readyToStart, isTrue, reason: '$name：下一笔应当不用备');
+        expect(again.debugCanonPinned, isTrue, reason: '$name: canonical checkpoints for the next stroke should be in the cache');
+        expect(again.readyToStart, isTrue, reason: '$name: the next stroke should need no preparation');
         again.cancel();
         // A later develop change does not draw this or other retouch strokes again: with only the
         // base no retouch segment runs, with tiles no patch is computed.
@@ -487,10 +487,10 @@ void main() {
           }
         }
         int delta(DocNodeKind k) => (ex.debugNodeRuns[k] ?? 0) - (before[k] ?? 0);
-        expect(delta(DocNodeKind.retouchSegment), 0, reason: '$name：改调色不该重跑修饰段');
-        expect(ex.debugPatchesComputed, patches, reason: '$name：改调色不该重算修饰的补丁');
-        expect(ex.debugStrokesDrawn, drawn, reason: '$name：改调色不该重画笔画');
-        expectSame(got, await cold(tweaked, lod, rects), '$name，晋升之后改调色');
+        expect(delta(DocNodeKind.retouchSegment), 0, reason: '$name: a develop change should not run retouch segments again');
+        expect(ex.debugPatchesComputed, patches, reason: '$name: a develop change should not compute retouch patches again');
+        expect(ex.debugStrokesDrawn, drawn, reason: '$name: a develop change should not draw strokes again');
+        expectSame(got, await cold(tweaked, lod, rects), '$name, develop changed after promotion');
       }
 
       // Coverage is promoted too: after a change of the amount of the local adjustment, warp
@@ -506,10 +506,10 @@ void main() {
           tiles[id]!.image.dispose();
         }
         int delta(DocNodeKind k) => (ex.debugNodeRuns[k] ?? 0) - (before[k] ?? 0);
-        expect(delta(DocNodeKind.geometryWarp), 0, reason: '$name：改数量不该重新 warp');
-        expect(delta(DocNodeKind.coverageWarp), 0, reason: '$name：这个组件在输出空间的覆盖率应当已经晋升');
-        expect(ex.debugStrokesDrawn, drawn, reason: '$name：改数量不该重画笔画');
-        expectSame(got, await cold(tweaked, lod, rects), '$name，晋升之后改数量');
+        expect(delta(DocNodeKind.geometryWarp), 0, reason: '$name: a changed amount should not run warp again');
+        expect(delta(DocNodeKind.coverageWarp), 0, reason: '$name: the coverage of this component in output space should be promoted');
+        expect(ex.debugStrokesDrawn, drawn, reason: '$name: a changed amount should not draw strokes again');
+        expectSame(got, await cold(tweaked, lod, rects), '$name, amount changed after promotion');
       }
 
       // Undo right after commit: the picture of the document before the stroke is the original,
@@ -526,7 +526,7 @@ void main() {
           tiles[id]!.image.dispose();
         }
       }
-      expectSame(undone, await cold(base, lod, rects), '$name，提交后撤销');
+      expectSame(undone, await cold(base, lod, rects), '$name, undone after commit');
     } finally {
       session.cancel();
       screen.dispose();
@@ -573,10 +573,10 @@ void main() {
   EditDocument withLocals(String geometry) =>
       docs[geometry]!.copyWith(develop: docs['locals']!.develop, locals: docs['locals']!.locals);
 
-  group('①②③⑤ 一笔分帧画完：途中 ≡ 前缀的冷渲染，最后一帧 ≡ 提交后，晋升之后全部命中', () {
-    test('没有几何，L0，tile：画', () async {
+  group('a stroke painted frame by frame: frames match the cold render of the prefix, the last frame matches the commit, everything hits the cache after promotion', () {
+    test('no geometry, L0, tiles: paint', () async {
       final r = await scenario(
-        '没有几何 L0',
+        'no geometry L0',
         base: docs['locals']!,
         stroke: _walk(1, Vec2(cx - 120, cy - 30)),
         lod: 0,
@@ -589,18 +589,18 @@ void main() {
           // A frame patches on average less than 1/20 of the level: a small area around the tip
           // (radius 12, 32 points per block), not the tiles it touches.
           expect(s.debugPatchPixels / s.debugFrames, lessThan(kW * kH / 20));
-          expect(s.debugSettles, greaterThan(0), reason: '这一笔够长，中途应当定过底图');
+          expect(s.debugSettles, greaterThan(0), reason: 'the stroke is long enough to settle midway');
         },
       );
       expect(r.frames, greaterThan(20));
     }, timeout: const Timeout(Duration(minutes: 20)));
 
-    test('同一个局部调整里另一个组件带边缘感知（几何要重采样，L0 / L1）：画进不带的那个照常开会话', () async {
+    test('another component of the same local adjustment has edge refinement (resampling geometry, L0 / L1): painting in the one without it opens a session as usual', () async {
       DocGraphBuilder.debugEdgeRefine = true;
       addTearDown(() => DocGraphBuilder.debugEdgeRefine = false);
       for (final lod in [0, 1]) {
         await scenario(
-          '旁边的组件带边缘感知 L$lod',
+          'neighbor with edge refinement L$lod',
           base: docs['refine']!,
           stroke: _walk(21 + lod, Vec2(cx + 30, cy + 40), radius: 18),
           lod: lod,
@@ -609,10 +609,10 @@ void main() {
       }
     }, timeout: const Timeout(Duration(minutes: 20)));
 
-    test('画进带颜色门的组件（几何要重采样，L0 / L1）', () async {
+    test('painting in a component with a color gate (resampling geometry, L0 / L1)', () async {
       for (final lod in [0, 1]) {
         await scenario(
-          '画进带颜色门的组件 L$lod',
+          'component with a color gate L$lod',
           base: docs['refine']!,
           stroke: _walk(131 + lod, Vec2(cx - 60, cy - 40), radius: 18),
           lod: lod,
@@ -621,18 +621,18 @@ void main() {
       }
     }, timeout: const Timeout(Duration(minutes: 20)));
 
-    test('没有几何，L1，tile：擦、不透明度 0.6、软边', () async {
+    test('no geometry, L1, tiles: erase, opacity 0.6, soft edge', () async {
       await scenario(
-        '擦 L1',
+        'erase L1',
         base: docs['locals']!,
         stroke: _walk(2, Vec2(cx - 150, cy - 50), radius: 26, hardness: 0.15, opacity: 0.6, mode: StrokeMode.erase),
         lod: 1,
       );
     }, timeout: const Timeout(Duration(minutes: 20)));
 
-    test('没有几何，L2，只有基层（整层一张）：压力控制大小', () async {
+    test('no geometry, L2, base only (one image for the whole layer): pressure controls size', () async {
       await scenario(
-        '基层 L2',
+        'base L2',
         base: docs['locals']!,
         stroke: _walk(3, Vec2(cx - 100, cy), radius: 30, pressure: const PressureMapping(size: true, minSize: 0.2)),
         lod: 2,
@@ -640,18 +640,18 @@ void main() {
       );
     }, timeout: const Timeout(Duration(minutes: 20)));
 
-    test('旋转 90° + 拉直 3° + 裁剪，L0，tile：流量 0.5、压力控制流量', () async {
+    test('rotate 90° + straighten 3° + crop, L0, tiles: flow 0.5, pressure controls flow', () async {
       await scenario(
-        '拉直 L0',
+        'straighten L0',
         base: withLocals('crop'),
         stroke: _walk(4, Vec2(cx - 60, cy - 40), radius: 16, hardness: 0.4, flow: 0.5, pressure: const PressureMapping(flow: true)),
         lod: 0,
       );
     }, timeout: const Timeout(Duration(minutes: 20)));
 
-    test('透视，L0，tile：压力控制大小和流量', () async {
+    test('perspective, L0, tiles: pressure controls size and flow', () async {
       await scenario(
-        '透视 L0',
+        'perspective L0',
         base: withLocals('perspective'),
         stroke: _walk(
           5, Vec2(cx - 140, cy - 60), //
@@ -661,36 +661,36 @@ void main() {
       );
     }, timeout: const Timeout(Duration(minutes: 20)));
 
-    test('没有几何，L0，tile：笔的一笔（gamma 曲线、大小和流量的下限，压力 0.2 → 0.8 → 0.2）', () async {
+    test('no geometry, L0, tiles: pen stroke (gamma curve, minimum size and flow, pressure 0.2 → 0.8 → 0.2)', () async {
       await scenario(
-        '笔 L0',
+        'pen L0',
         base: docs['locals']!,
         stroke: _pressed(_walk(8, Vec2(cx - 120, cy - 30), radius: 16, hardness: 0.6)),
         lod: 0,
       );
     }, timeout: const Timeout(Duration(minutes: 20)));
 
-    test('没有几何，L1，tile：笔的一笔，小画笔（最轻处在这一层上是细线）', () async {
+    test('no geometry, L1, tiles: pen stroke with a small brush (a thin line at this level where it is lightest)', () async {
       await scenario(
-        '笔 细 L1',
+        'thin pen L1',
         base: docs['locals']!,
         stroke: _pressed(_walk(9, Vec2(cx - 80, cy + 20), radius: 3, hardness: 0.2), minSize: 0.05),
         lod: 1,
       );
     }, timeout: const Timeout(Duration(minutes: 20)));
 
-    test('镜头校正，L1，tile：硬边', () async {
+    test('lens correction, L1, tiles: hard edge', () async {
       await scenario(
-        '镜头 L1',
+        'lens L1',
         base: withLocals('lens'),
         stroke: _walk(6, Vec2(cx + 60, cy - 80), radius: 20, hardness: 1),
         lod: 1,
       );
     }, timeout: const Timeout(Duration(minutes: 20)));
 
-    test('全都有（修饰层、相减的画笔、相交的明亮度范围、锐化、镜头 + 透视 + 旋转 + 裁剪），L0，tile', () async {
+    test('everything (retouch layers, brush that subtracts, luminance range that intersects, sharpen, lens + perspective + rotation + crop), L0, tiles', () async {
       await scenario(
-        '全都有 L0',
+        'everything L0',
         base: rich(),
         stroke: _walk(7, Vec2(cx - 40, cy - 20), radius: 14, hardness: 0.5, opacity: 0.8),
         lod: 0,
@@ -698,9 +698,9 @@ void main() {
       );
     }, timeout: const Timeout(Duration(minutes: 30)));
 
-    test('全都有，L1，只有基层', () async {
+    test('everything, L1, base only', () async {
       await scenario(
-        '全都有 基层 L1',
+        'everything base L1',
         base: rich(),
         stroke: _walk(8, Vec2(cx + 20, cy + 10), radius: 24, hardness: 0.3),
         lod: 1,
@@ -709,10 +709,10 @@ void main() {
       );
     }, timeout: const Timeout(Duration(minutes: 30)));
 
-    test('锐化半径 3（halo 大）、硬边的一笔，L0，tile：补丁要带上锐化带出去的那一圈', () async {
+    test('sharpen radius 3 (large halo), hard stroke, L0, tiles: patches include the margin that sharpen adds', () async {
       final d = docs['locals']!;
       await scenario(
-        '锐化 L0',
+        'sharpen L0',
         base: d.copyWith(develop: d.develop.copyWith(sharpenAmount: 100, sharpenRadius: 3)),
         stroke: _walk(24, Vec2(cx - 60, cy - 10), radius: 10, hardness: 1),
         lod: 0,
@@ -723,9 +723,9 @@ void main() {
     // radius in a 6000 px wide photo at the largest zoom, a fraction of a pixel on coarse levels,
     // and less with pressure on size. The redrawn range, the bounds of the stroke and the coverage
     // region must still be right.
-    test('最小的画笔（半径 0.75 个 C 像素），L0，tile', () async {
+    test('smallest brush (radius 0.75 C pixels), L0, tiles', () async {
       final r = await scenario(
-        '最小的画笔 L0',
+        'smallest brush L0',
         base: docs['locals']!,
         stroke: _walk(31, Vec2(cx - 110, cy - 20), radius: 0.75, hardness: 0.7),
         lod: 0,
@@ -737,9 +737,9 @@ void main() {
       expect(r.frames, greaterThan(20));
     }, timeout: const Timeout(Duration(minutes: 20)));
 
-    test('最小的画笔，L2，只有基层（层上 0.19 个像素）', () async {
+    test('smallest brush, L2, base only (0.19 pixels on the level)', () async {
       await scenario(
-        '最小的画笔 基层 L2',
+        'smallest brush base L2',
         base: docs['locals']!,
         stroke: _walk(32, Vec2(cx - 80, cy + 30), radius: 0.75, hardness: 0.7),
         lod: 2,
@@ -747,9 +747,9 @@ void main() {
       );
     }, timeout: const Timeout(Duration(minutes: 20)));
 
-    test('比最小还小（半径 0.3 个 C 像素、压力控制大小到 0.2 倍、擦），透视，L1，tile', () async {
+    test('smaller than the smallest (radius 0.3 C pixels, pressure down to 0.2 of the size, erase), perspective, L1, tiles', () async {
       await scenario(
-        '很细的擦 透视 L1',
+        'very thin erase perspective L1',
         base: withLocals('perspective'),
         stroke: _walk(
           33, Vec2(cx - 130, cy - 50), //
@@ -759,10 +759,10 @@ void main() {
       );
     }, timeout: const Timeout(Duration(minutes: 20)));
 
-    test('每 2 块补丁就把底图定一次，结果不变', () async {
+    test('settling every 2 blocks does not change the result', () async {
       LiveSession.debugSettleAfter = 2;
       await scenario(
-        '每 2 块并一次',
+        'settle every 2 blocks',
         base: withLocals('crop'),
         stroke: _walk(9, Vec2(cx - 30, cy + 20), points: 60),
         lod: 1,
@@ -774,24 +774,24 @@ void main() {
     // frame composes the image from the underlay, cells and patches, and the whole image is
     // detached once at release. With cells of 96 and settling every 4 blocks, a stroke settles
     // several times and touches several cells.
-    for (final (name, lod, doc) in [('locals L0', 0, 'locals'), ('全都有 L1', 1, 'rich')]) {
-      test('只有基层、按格子定（$name）：一笔定了不止两次，松手时整张另存一次，结果不变', () async {
+    for (final (name, lod, doc) in [('locals L0', 0, 'locals'), ('everything L1', 1, 'rich')]) {
+      test('base only, settled by cells ($name): a stroke settles more than twice, the whole image is detached once at release, the result does not change', () async {
         LiveSession.debugSettleAfter = 4;
         LiveSession.debugCellEdge = 96;
         final r = await scenario(
-          '按格子定 $name',
+          'by cells $name',
           base: doc == 'rich' ? rich() : docs[doc]!,
           stroke: _walk(41 + lod, Vec2(cx - 140, cy - 20), points: 110, radius: 16),
           lod: lod,
           whole: true,
           checkEvery: 7,
           afterFrames: (s) async {
-            expect(s.debugSettles, greaterThanOrEqualTo(2), reason: '这一笔应当定过至少两次');
-            expect(s.debugCellSettles, greaterThan(1), reason: '应当是按格子定的');
-            expect(s.debugWholeDetaches, 0, reason: '松手之前不该整张另存');
+            expect(s.debugSettles, greaterThanOrEqualTo(2), reason: 'the stroke should settle at least twice');
+            expect(s.debugCellSettles, greaterThan(1), reason: 'should be settled by cells');
+            expect(s.debugWholeDetaches, 0, reason: 'the whole image should not be detached before release');
           },
         );
-        expect(r.session.debugWholeDetaches, 1, reason: '松手时整张另存一次');
+        expect(r.session.debugWholeDetaches, 1, reason: 'the whole image is detached once at release');
       }, timeout: const Timeout(Duration(minutes: 30)));
     }
 
@@ -803,24 +803,24 @@ void main() {
     // render.
     Future<void> blockSameAsFull(int frame, LiveSession s) async {
       final c = await s.debugCompareWithFull();
-      if (c != null) expect(c.differing, 0, reason: '第 $frame 帧：笔尖周围的那一块 ${c.valid} 与整幅的那一份不同');
+      if (c != null) expect(c.differing, 0, reason: 'frame $frame: the block around the tip ${c.valid} differs from the full coverage');
     }
 
     Future<void> leftBlocks(LiveSession s) async {
-      expect(s.debugTipBlocks, greaterThanOrEqualTo(2), reason: '这一笔应当走出过第一块、备过下一块');
+      expect(s.debugTipBlocks, greaterThanOrEqualTo(2), reason: 'the stroke should leave the first block and prepare another');
       expect(s.debugUsedCoverage.length, greaterThanOrEqualTo(2));
       // Once the session holds (and has cached) the prepared blocks and the canonical regions and
       // coverage used for the checkpoints, the execution that lives until the end of the session
       // keeps no copy of them, as those would not count toward the cache budget.
-      expect(s.debugRunLeftovers, 0, reason: '会话的执行状态里还留着备料用过的图');
+      expect(s.debugRunLeftovers, 0, reason: 'the execution of the session still holds images used during preparation');
     }
 
-    for (final (name, lod, whole) in [('tile L0', 0, false), ('基层 L1', 1, true), ('全都有 tile L1', 1, false)]) {
-      test('落笔前缓存里没有已提交的覆盖率（$name）：在笔尖周围备一块，走出去再备下一块，每块 ≡ 整幅的，每帧 ≡ 冷渲染', () async {
+    for (final (name, lod, whole) in [('tile L0', 0, false), ('base L1', 1, true), ('everything tiles L1', 1, false)]) {
+      test('no committed coverage in the cache before the stroke ($name): prepares a block around the tip and another when the stroke leaves it; each block matches the full coverage, each frame the cold render', () async {
         LiveSession.debugTipMargin = 8;
         await scenario(
-          '笔尖周围的块 $name',
-          base: whole || name.startsWith('全都有') ? rich() : docs['locals']!,
+          'blocks around the tip $name',
+          base: whole || name.startsWith('everything') ? rich() : docs['locals']!,
           stroke: _walk(51 + lod, Vec2(cx - 60, cy + 10), points: 70, radius: 18, step: 7),
           lod: lod,
           whole: whole,
@@ -832,7 +832,7 @@ void main() {
       }, timeout: const Timeout(Duration(minutes: 30)));
     }
 
-    test('晋升不等整幅：松手时只在用过的块上补画这一笔；下一笔落在附近时直接用存回去的块，不再备', () async {
+    test('promotion does not wait for the full coverage: at release only this stroke is added to the used blocks, and the next stroke nearby uses the stored blocks without preparation', () async {
       LiveSession.debugTipMargin = 8;
       final base = docs['locals']!;
       final cache = newCache();
@@ -858,9 +858,9 @@ void main() {
           }
           (await session.update(stroke))?.dispose();
           if (k == 1) {
-            expect(session.debugTipBlocks, greaterThan(0), reason: '第一笔：缓存里没有，应当在笔尖周围备过');
+            expect(session.debugTipBlocks, greaterThan(0), reason: 'first stroke: nothing cached, should prepare a block around the tip');
           } else {
-            expect(session.debugTipBlocks, 0, reason: '第二笔：上一笔存回去的块应当直接命中');
+            expect(session.debugTipBlocks, 0, reason: 'second stroke: the block stored by the last stroke should be a hit');
             expect(session.debugCoverageHits, greaterThan(0));
           }
           final regions = ex.debugCoverageRegionsDrawn, strokes = ex.debugStrokesDrawn;
@@ -870,7 +870,7 @@ void main() {
           final dr = ex.debugCoverageRegionsDrawn - regions, ds = ex.debugStrokesDrawn - strokes;
           // Each block adds only this stroke. Drawing the full coverage would draw all strokes of
           // the component in a block.
-          expect(ds, dr, reason: '第 $k 笔：存回去时每块只该补画这一笔');
+          expect(ds, dr, reason: 'stroke $k: each stored block should add only this stroke');
           expect(dr, lessThanOrEqualTo(session.debugUsedCoverage.length));
           promo.dispose();
           doc = _into()(doc, fin);
@@ -880,7 +880,7 @@ void main() {
           tiles = await tilesOf(ex, doc, 0, ids);
         }
         final got = {for (final id in ids) layer.rectOf(id): await _pixels(tiles[id]!.image)};
-        expectSame(got, await cold(doc, 0, got.keys), '两笔之后');
+        expectSame(got, await cold(doc, 0, got.keys), 'after two strokes');
       } finally {
         for (final t in tiles.values) {
           t.image.dispose();
@@ -889,9 +889,9 @@ void main() {
       }
     }, timeout: const Timeout(Duration(minutes: 20)));
 
-    test('笔画伸到目标之外（目标只是一部分 tile）：目标上的画面照样 ≡ 冷渲染', () async {
+    test('stroke leaves the targets (only some of the tiles): the picture on the targets still matches the cold render', () async {
       await scenario(
-        '伸出目标',
+        'leaves the targets',
         base: docs['locals']!,
         stroke: _walk(10, Vec2(cx - 20, cy - 10), points: 120, step: 9, radius: 18),
         lod: 0,
@@ -901,15 +901,15 @@ void main() {
     }, timeout: const Timeout(Duration(minutes: 20)));
   });
 
-  group('来回涂 1500 个点：接着折好的部分画，途中 ≡ 冷渲染，松手后命中、≡ 冷渲染', () {
+  group('scribbling 1500 points: continues on the folded part, frames match the cold render, hits the cache after release and matches the cold render', () {
     for (final (name, lod, whole, edge) in [
-      ('L0，tile', 0, false, null), ('L0，tile，折好的图格子 64', 0, false, 64.0), ('L2，只有基层', 2, true, null), //
+      ('L0, tiles', 0, false, null), ('L0, tiles, fold cells of 64', 0, false, 64.0), ('L2, base only', 2, true, null), //
     ]) {
       test(name, () async {
         StrokeFold.debugCellEdge = edge;
         var kept = 0;
         await scenario(
-          '来回涂 $name',
+          'scribble $name',
           base: docs['locals']!,
           stroke: _scrub(31),
           lod: lod,
@@ -917,15 +917,15 @@ void main() {
           checkEvery: 50,
           onFrame: (_, s) async => kept = math.max(kept, s.debugFoldImages),
         );
-        expect(kept, greaterThan(edge == null ? 0 : 1), reason: '$name：没有折过');
+        expect(kept, greaterThan(edge == null ? 0 : 1), reason: '$name: nothing was folded');
       }, timeout: const Timeout(Duration(minutes: 20)));
     }
 
     for (final (name, base, put, lod, whole) in [
-      ('仿制，L0，tile', docs['develop']!, _clone(const Vec2(90, -50)), 0, false),
-      ('仿制，L1，只有基层，折好的图格子 64', docs['develop']!, _clone(const Vec2(90, -50)), 1, true),
+      ('clone, L0, tiles', docs['develop']!, _clone(const Vec2(90, -50)), 0, false),
+      ('clone, L1, base only, fold cells of 64', docs['develop']!, _clone(const Vec2(90, -50)), 1, true),
       (
-        '历史画笔，L0，tile',
+        'history brush, L0, tiles',
         docs['retouch']!.copyWith(develop: docs['develop']!.develop),
         _history(const NodeId('h_before'), null),
         0,
@@ -936,7 +936,7 @@ void main() {
         StrokeFold.debugCellEdge = whole ? 64 : null;
         var kept = 0;
         await scenario(
-          '来回涂 $name',
+          'scribble $name',
           base: base,
           stroke: _scrub(35),
           apply: put,
@@ -946,16 +946,16 @@ void main() {
           retouch: true,
           onFrame: (_, s) async => kept = math.max(kept, s.debugFoldImages),
         );
-        expect(kept, greaterThan(whole ? 1 : 0), reason: '$name：没有折过');
+        expect(kept, greaterThan(whole ? 1 : 0), reason: '$name: nothing was folded');
       }, timeout: const Timeout(Duration(minutes: 20)));
     }
 
-    test('手头的已提交覆盖率是笔尖周围的一块，途中换了几块，L0，tile', () async {
+    test('the committed coverage at hand is a block around the tip that is replaced several times, L0, tiles', () async {
       LiveSession.debugTipMargin = 8;
       var kept = 0;
       var blocks = 0;
       await scenario(
-        '来回涂，换已提交的块',
+        'scribble, committed blocks replaced',
         base: docs['locals']!,
         stroke: _scrub(32, within: ui.Rect.fromLTWH(cx - 150, cy - 60, 300, 120)),
         lod: 0,
@@ -967,10 +967,10 @@ void main() {
         },
       );
       expect(kept, greaterThan(0));
-      expect(blocks, greaterThan(1), reason: '没有换过块');
+      expect(blocks, greaterThan(1), reason: 'no block was replaced');
     }, timeout: const Timeout(Duration(minutes: 20)));
 
-    test('途中换视口：另开的会话第一帧就补上已经画的 750 个点，结果仍 ≡ 冷渲染', () async {
+    test('viewport changes midway: the first frame of the new session has the 750 points drawn so far, and the result still matches the cold render', () async {
       final base = withLocals('crop');
       final cache = newCache();
       final ex = DocRenderExecutor(shaders, cache: cache);
@@ -994,7 +994,7 @@ void main() {
               expectSame(
                 await screen.pixels(),
                 await cold(_into()(base, _prefix(stroke, have)), lod, rects),
-                'L$lod，前 $have 个点',
+                'L$lod, first $have points',
               );
             }
             expect(session.debugFoldImages, greaterThan(0));
@@ -1015,39 +1015,39 @@ void main() {
 
   // Brush component with a color gate (Auto Mask). `scenario` also checks that nothing is read back
   // and no reference color is taken after release.
-  group('带颜色门的画笔组件：途中 ≡ 前缀的冷渲染，最后一帧 ≡ 提交后，晋升之后全部命中', () {
+  group('brush component with a color gate: frames match the cold render of the prefix, the last frame matches the commit, everything hits the cache after promotion', () {
     EditDocument retouched({bool denoise = false}) => docs['retouch']!.copyWith(
       develop: denoise ? docs['locals']!.develop.copyWith(denoiseLuma: 40, denoiseColor: 40) : docs['locals']!.develop,
       locals: docs['locals']!.locals,
     );
 
     for (final (name, base, lod, whole, stroke) in [
-      ('没有几何，L0，tile：画', docs['locals']!, 0, false, _walk(201, Vec2(cx - 120, cy - 30), radius: 24)),
+      ('no geometry, L0, tiles: paint', docs['locals']!, 0, false, _walk(201, Vec2(cx - 120, cy - 30), radius: 24)),
       (
-        '没有几何，L1，tile：擦、不透明度 0.6、软边',
+        'no geometry, L1, tiles: erase, opacity 0.6, soft edge',
         docs['locals']!,
         1,
         false,
         _walk(202, Vec2(cx - 150, cy - 50), radius: 30, hardness: 0.15, opacity: 0.6, mode: StrokeMode.erase),
       ),
       (
-        '旋转 + 拉直 + 裁剪，L1，只有基层：压力控制大小',
+        'rotation + straighten + crop, L1, base only: pressure controls size',
         withLocals('crop'),
         1,
         true,
         _walk(203, Vec2(cx - 60, cy + 20), radius: 28, pressure: const PressureMapping(size: true)),
       ),
       (
-        '相减的画笔和相交的明亮度范围、镜头 + 透视 + 旋转 + 裁剪，L0，tile：流量 0.3',
+        'brush that subtracts and luminance range that intersects, lens + perspective + rotation + crop, L0, tiles: flow 0.3',
         rich(),
         0,
         false,
         _walk(204, Vec2(cx - 40, cy - 30), radius: 26, flow: 0.3),
       ),
-      ('有修饰笔画，L0，tile：画到图的边上', retouched(), 0, false, _walk(205, const Vec2(40, 30), radius: 30, step: 8)),
-      ('有修饰笔画、带降噪，L1，tile', retouched(denoise: true), 1, false, _walk(206, Vec2(cx + 60, cy), radius: 24)),
+      ('with retouch strokes, L0, tiles: painted to the edge of the image', retouched(), 0, false, _walk(205, const Vec2(40, 30), radius: 30, step: 8)),
+      ('with retouch strokes and denoise, L1, tiles', retouched(denoise: true), 1, false, _walk(206, Vec2(cx + 60, cy), radius: 24)),
       (
-        '点一下，L0，tile',
+        'a tap, L0, tiles',
         docs['locals']!,
         0,
         false,
@@ -1059,12 +1059,12 @@ void main() {
       }, timeout: const Timeout(Duration(minutes: 20)));
     }
 
-    for (final (name, lod, edge) in [('L0，折好的图格子 64', 0, 64.0), ('L2', 2, null)]) {
-      test('来回涂 500 个点（$name）', () async {
+    for (final (name, lod, edge) in [('L0, fold cells of 64', 0, 64.0), ('L2', 2, null)]) {
+      test('scribbling 500 points ($name)', () async {
         StrokeFold.debugCellEdge = edge;
         var kept = 0;
         await scenario(
-          '来回涂 $name',
+          'scribble $name',
           base: withAutoMask(docs['locals']!),
           stroke: _prefix(_scrub(211, radius: 26), 500),
           lod: lod,
@@ -1072,14 +1072,14 @@ void main() {
           checkEvery: 30,
           onFrame: (_, s) async => kept = math.max(kept, s.debugFoldImages),
         );
-        expect(kept, greaterThan(edge == null ? 0 : 1), reason: '$name：没有折过');
+        expect(kept, greaterThan(edge == null ? 0 : 1), reason: '$name: nothing was folded');
       }, timeout: const Timeout(Duration(minutes: 20)));
     }
 
-    test('落笔前缓存里没有已提交的覆盖率：在笔尖周围备块、走出去再备，每块 ≡ 整幅的，L1，tile', () async {
+    test('no committed coverage in the cache before the stroke: prepares blocks around the tip and more when the stroke leaves them, each matches the full coverage, L1, tiles', () async {
       LiveSession.debugTipMargin = 8;
       await scenario(
-        '笔尖周围的块',
+        'blocks around the tip',
         base: withAutoMask(rich()),
         stroke: _walk(52, Vec2(cx - 60, cy + 10), points: 70, radius: 24, step: 7),
         lod: 1,
@@ -1087,21 +1087,21 @@ void main() {
         dropCoverage: true,
         onFrame: (frame, s) async {
           final c = await s.debugCompareWithFull();
-          if (c != null) expect(c.differing, 0, reason: '第 $frame 帧：${c.valid} 与整幅的不同');
+          if (c != null) expect(c.differing, 0, reason: 'frame $frame: ${c.valid} differs from the full coverage');
         },
         afterFrames: (s) async {
           expect(s.debugTipBlocks, greaterThanOrEqualTo(2));
-          expect(s.debugRunLeftovers, 0, reason: '会话的执行状态里还留着备料用过的图');
+          expect(s.debugRunLeftovers, 0, reason: 'the execution of the session still holds images used during preparation');
         },
       );
     }, timeout: const Timeout(Duration(minutes: 20)));
 
-    test('备好的导向图不够大时扩开（目标只有一个 tile，范围故意留得不够），L0', () async {
+    test('the prepared guide grows when it is too small (one tile as the target, range left too small on purpose), L0', () async {
       LiveSession.debugReadMargin = -60;
       StrokeFold.debugCellEdge = 64;
       var kept = 0;
       await scenario(
-        '导向图扩开',
+        'guide grows',
         base: withAutoMask(docs['locals']!),
         // First scribble inside the prepared range, then leave it.
         stroke: _walk(213, const Vec2(320, 256), points: 420, step: 7, radius: 16, within: const ui.Rect.fromLTRB(300, 225, 345, 385)),
@@ -1114,9 +1114,9 @@ void main() {
       expect(kept, greaterThan(1));
     }, timeout: const Timeout(Duration(minutes: 20)));
 
-    test('空的画笔组件第一次有笔画，L1，tile', () async {
+    test('first stroke in an empty brush component, L1, tiles', () async {
       await scenario(
-        '第一笔',
+        'first stroke',
         base: docs['develop']!.copyWith(
           locals: [
             localOf('l_brush', const [
@@ -1145,7 +1145,7 @@ void main() {
       }
     }
 
-    test('连着画三笔：参照色取的那一层只读回一次，松手时它已经被淘汰了也不再读；每个点只取一次参照色；松手之后不执行任何节点', () async {
+    test('three strokes in a row: the layer with the reference colors is read back once, not again when it is evicted before release; each point takes its color once; no node runs after release', () async {
       final base = withAutoMask(docs['locals']!);
       final cache = newCache();
       final ex = DocRenderExecutor(shaders, cache: cache);
@@ -1167,7 +1167,7 @@ void main() {
           );
           try {
             if (k == 0) await session.prepareAhead();
-            expect(session.readyToStart, isTrue, reason: '第 $k 笔');
+            expect(session.readyToStart, isTrue, reason: 'stroke $k');
             await feed(session, stroke, screen);
             if (k == 2) evictRefLevels(cache);
             final fin = _committed(stroke);
@@ -1177,8 +1177,8 @@ void main() {
             doc = _into()(doc, fin);
             final runs = Map.of(ex.debugNodeRuns);
             final res = await ex.render(req(doc, 1));
-            expect(ex.debugNodeRuns, runs, reason: '第 $k 笔');
-            expectSame({layer.bounds: await _pixels(res.image)}, await cold(doc, 1, [layer.bounds]), '第 $k 笔之后');
+            expect(ex.debugNodeRuns, runs, reason: 'stroke $k');
+            expectSame({layer.bounds: await _pixels(res.image)}, await cold(doc, 1, [layer.bounds]), 'after stroke $k');
             res.dispose();
           } finally {
             session.cancel();
@@ -1192,7 +1192,7 @@ void main() {
       }
     }, timeout: const Timeout(Duration(minutes: 10)));
 
-    test('缓存里另一组门的已提交覆盖率不拿来用：容差改过；修饰改了一笔在块外面的参照色', () async {
+    test('cached committed coverage of another gate is not used: other tolerance, or a retouch that changed a reference color outside the block', () async {
       final base = docs['develop']!.copyWith(
         locals: [
           localOf('l_brush', [
@@ -1206,8 +1206,8 @@ void main() {
       // The clone covers the start of that stroke, far from the tile being checked.
       final moved = _clone(const Vec2(250, 150))(base, strokeOf('s_c', [Vec2(60, cy), Vec2(80, cy)], radius: 30));
       for (final (name, from, to) in [
-        ('容差', withAutoMask(base, tolerance: 0.5), withAutoMask(base, tolerance: 0.08)),
-        ('参照色', withAutoMask(base, tolerance: 0.12), withAutoMask(moved, tolerance: 0.12)),
+        ('tolerance', withAutoMask(base, tolerance: 0.5), withAutoMask(base, tolerance: 0.08)),
+        ('reference color', withAutoMask(base, tolerance: 0.12), withAutoMask(moved, tolerance: 0.12)),
       ]) {
         final cache = newCache();
         final ex = DocRenderExecutor(shaders, cache: cache);
@@ -1236,7 +1236,7 @@ void main() {
       }
     }, timeout: const Timeout(Duration(minutes: 10)));
 
-    test('降噪按全尺寸的块算、导向图跨着几块：备过一次之后再开会话就是备好的，备的时候不重新降噪，L1', () async {
+    test('denoise in full-size blocks with a guide that spans several: once prepared, a new session is ready at once, and preparing does not denoise again, L1', () async {
       DocRenderExecutor.debugSourceBlock = 256;
       addTearDown(() => DocRenderExecutor.debugSourceBlock = null);
       final plain = withAutoMask(docs['locals']!);
@@ -1263,7 +1263,7 @@ void main() {
           expect(session.readyToStart, isTrue);
           final stroke = _walk(232, Vec2(cx - 60, cy), points: 30, radius: 26);
           await feed(session, stroke, screen);
-          expectSame(await screen.pixels(), await cold(_into()(base, stroke), 1, [layer.bounds]), '最后一帧');
+          expectSame(await screen.pixels(), await cold(_into()(base, stroke), 1, [layer.bounds]), 'last frame');
         } finally {
           session.cancel();
         }
@@ -1273,7 +1273,7 @@ void main() {
       }
     }, timeout: const Timeout(Duration(minutes: 10)));
 
-    test('放弃：缓存里的条目数不变，没有活着的图句柄', () async {
+    test('cancel: the cache keeps its number of entries and no image handles are alive', () async {
       final base = withAutoMask(withLocals('crop'));
       final cache = newCache();
       final ex = DocRenderExecutor(shaders, cache: cache);
@@ -1310,7 +1310,7 @@ void main() {
       }
     }, timeout: const Timeout(Duration(minutes: 20)));
 
-    test('参照色取的那一层被淘汰了：不算备好；备好之后第一帧就是真实结果', () async {
+    test('the session is not ready when the layer with the reference colors is evicted; once prepared, the first frame is a real result', () async {
       final base = withAutoMask(docs['locals']!);
       final cache = newCache();
       final ex = DocRenderExecutor(shaders, cache: cache);
@@ -1336,7 +1336,7 @@ void main() {
           expectSame(
             await screen.pixels(),
             await cold(_into()(base, _prefix(stroke, 5)), 1, [layer.bounds]),
-            '备好之后的第一帧',
+            'first frame after preparation',
           );
         } finally {
           session.cancel();
@@ -1350,22 +1350,22 @@ void main() {
 
   // Retouch strokes in a document with a brush component that has a color gate: as usual while they
   // do not write near its strokes; once they do, the session throws `LiveGateTouched`.
-  group('文档里有带颜色门的画笔组件时的修饰笔画', () {
+  group('retouch strokes in a document with a color-gated brush component', () {
     // All brush strokes of the sample are at x < 550.
     const free = ui.Rect.fromLTRB(590, 60, 735, 450);
     EditDocument gated({bool snapshot = false}) =>
         withAutoMask(docs['locals']!).copyWith(snapshots: snapshot ? docs['retouch']!.snapshots : null);
 
     for (final (name, put, lod, whole) in [
-      ('仿制，L0，tile', _clone(const Vec2(-160, 40)), 0, false),
-      ('仿制，L1，只有基层', _clone(const Vec2(-160, 40)), 1, true),
-      ('修复，L1，tile', _heal(const Vec2(-120, 30)), 1, false),
-      ('历史画笔，L0，tile', _history(const NodeId('h_before'), null), 0, false),
+      ('clone, L0, tiles', _clone(const Vec2(-160, 40)), 0, false),
+      ('clone, L1, base only', _clone(const Vec2(-160, 40)), 1, true),
+      ('heal, L1, tiles', _heal(const Vec2(-120, 30)), 1, false),
+      ('history brush, L0, tiles', _history(const NodeId('h_before'), null), 0, false),
     ]) {
-      test('碰不到带门的笔画：途中 ≡ 前缀的冷渲染，照常晋升，下一笔不用备（$name）', () async {
+      test('away from the gated strokes: frames match the cold render of the prefix, promotes as usual, the next stroke needs no preparation ($name)', () async {
         await scenario(
           name,
-          base: name.startsWith('历史') ? _clone(const Vec2(-200, 0))(gated(snapshot: true), strokeOf('s_c0', const [Vec2(660, 200), Vec2(680, 330)], radius: 25)) : gated(),
+          base: name.startsWith('history') ? _clone(const Vec2(-200, 0))(gated(snapshot: true), strokeOf('s_c0', const [Vec2(660, 200), Vec2(680, 330)], radius: 25)) : gated(),
           stroke: _walk(251, const Vec2(660, 220), points: 60, radius: 14, within: free),
           apply: put,
           lod: lod,
@@ -1389,7 +1389,7 @@ void main() {
       return (session: session, screen: screen, rects: screen.targets.keys.toList());
     }
 
-    test('画到一半碰到：碰到之前每帧 ≡ 冷渲染，碰到时抛 LiveGateTouched；没有东西进缓存', () async {
+    test('touching midway: every frame before matches the cold render, then throws LiveGateTouched; nothing enters the cache', () async {
       final base = gated();
       // From an empty area to the left into the gated stroke.
       final stroke = strokeOf('s_live', [for (var i = 0; i < 40; i++) Vec2(690 - 6.0 * i, 200)], radius: 12);
@@ -1405,7 +1405,7 @@ void main() {
               n += 4;
               v.screen.show(await v.session.update(_prefix(stroke, n)));
               shown = n;
-              expectSame(await v.screen.pixels(), await cold(put(base, _prefix(stroke, n)), 0, v.rects), '前 $n 个点');
+              expectSame(await v.screen.pixels(), await cold(put(base, _prefix(stroke, n)), 0, v.rects), 'first $n points');
             }
           }(), throwsA(isA<LiveGateTouched>()));
           expect(shown, inInclusiveRange(12, 28));
@@ -1420,7 +1420,7 @@ void main() {
       }
     }, timeout: const Timeout(Duration(minutes: 10)));
 
-    test('一落笔就碰到：盖住带门的笔画的一个点；写到图的边上，而带门的笔画在边外面', () async {
+    test('touching at once: covering a point of the gated stroke, or writing at the edge of the image with the gated stroke outside it', () async {
       final outside = docs['develop']!.copyWith(
         locals: [
           localOf('l_brush', [
@@ -1429,8 +1429,8 @@ void main() {
         ],
       );
       for (final (name, base, at) in [
-        ('一个点', gated(), Vec2(cx + 120, cy - 40)),
-        ('边外面', withAutoMask(outside), const Vec2(kW - 6, 150)),
+        ('a point', gated(), Vec2(cx + 120, cy - 40)),
+        ('outside the edge', withAutoMask(outside), const Vec2(kW - 6, 150)),
       ]) {
         final cache = newCache();
         final v = await open(DocRenderExecutor(shaders, cache: cache), base, _clone(const Vec2(-60, 90)));
@@ -1448,7 +1448,7 @@ void main() {
       }
     }, timeout: const Timeout(Duration(minutes: 10)));
 
-    test('逐帧的判断漏掉时：参照色变了，松手不晋升，缓存里没有错的图', () async {
+    test('when the check per frame misses it: the reference color changed, release does not promote, and no wrong image is in the cache', () async {
       LiveSession.debugGateReach = -100000;
       addTearDown(() => LiveSession.debugGateReach = null);
       final base = gated();
@@ -1470,7 +1470,7 @@ void main() {
         for (final t in tiles.values) {
           t.image.dispose();
         }
-        expectSame(got, await cold(after, 0, got.keys), '松手之后');
+        expectSame(got, await cold(after, 0, got.keys), 'after release');
       } finally {
         v.session.cancel();
         v.screen.dispose();
@@ -1479,32 +1479,32 @@ void main() {
     }, timeout: const Timeout(Duration(minutes: 10)));
   });
 
-  group('渲染图的结构因为这一笔而变', () {
+  group('the stroke changes the structure of the graph', () {
     /// A local adjustment with an effect but an empty brush component: the first stroke brings it
     /// into the graph, which also changes the dither of develop.
     EditDocument emptyBrush({Map<String, double> params = const {'exposure': 0.7}}) => docs['develop']!.copyWith(
       locals: [localOf('l_brush', const [BrushComponent(id: _comp)], params)],
     );
 
-    test('空的画笔组件第一次有笔画：第一帧整块重画各个目标，之后照常', () async {
+    test('first stroke in an empty brush component: the first frame draws every target as a whole, later frames as usual', () async {
       await scenario(
-        '第一笔',
+        'first stroke',
         base: emptyBrush(),
         stroke: _walk(11, Vec2(cx - 80, cy - 20)),
         lod: 1,
         expectRebase: true,
         afterFrames: (s) async {
-          expect(s.debugFullTargets, 6, reason: 'L1 的 6 个 tile 各整块画一次');
-          expect(s.debugPatches, greaterThan(10), reason: '第一帧之后是补丁');
+          expect(s.debugFullTargets, 6, reason: 'each of the 6 tiles at L1 is drawn once as a whole');
+          expect(s.debugPatches, greaterThan(10), reason: 'patches after the first frame');
         },
       );
     }, timeout: const Timeout(Duration(minutes: 20)));
 
-    test('这一笔新建一个画笔组件（局部调整原来只有渐变）', () async {
+    test('the stroke creates a brush component (the local adjustment had only a gradient)', () async {
       final base = docs['develop']!.copyWith(locals: [docs['locals']!.locals[1]]);
       const comp = NodeId('c_new');
       await scenario(
-        '新建组件',
+        'new component',
         base: base,
         stroke: _walk(12, Vec2(cx - 60, cy + 30)),
         lod: 1,
@@ -1516,7 +1516,7 @@ void main() {
       );
     }, timeout: const Timeout(Duration(minutes: 20)));
 
-    test('落笔之前备好底图：第一帧只画补丁，pass 数和画进已经有笔画的局部调整一样；每一帧 ≡ 冷渲染', () async {
+    test('underlay prepared before the stroke: the first frame draws only patches, with as many passes as in a local adjustment that already has strokes; every frame matches the cold render', () async {
       final passes = <int>[];
       for (final fresh in [true, false]) {
         // One without strokes, and one with a stroke and all checkpoints prepared.
@@ -1524,7 +1524,7 @@ void main() {
         final stroke = _walk(11, Vec2(cx - 80, cy - 20));
         var before = 0;
         await scenario(
-          '备好底图（$fresh）',
+          'underlay prepared ($fresh)',
           base: base,
           stroke: stroke,
           lod: 1,
@@ -1533,7 +1533,7 @@ void main() {
             await s.prepareAhead();
             expect(s.lacksUnderlays, fresh);
             if (!fresh) await s.prepare(stroke);
-            expect(s.readyToStart, isTrue, reason: '「备好」不看底图');
+            expect(s.readyToStart, isTrue, reason: 'being ready does not depend on the underlay');
             await s.prepareUnderlays();
             expect(s.lacksUnderlays, isFalse);
             expect(s.debugFullTargets, fresh ? 6 : 0);
@@ -1542,17 +1542,17 @@ void main() {
           onFrame: (frame, s) async {
             if (frame == 1) passes.add(debugPassCount - before);
           },
-          afterFrames: (s) async => expect(s.debugFullTargets, fresh ? 6 : 0, reason: '第一帧没有整块重画'),
+          afterFrames: (s) async => expect(s.debugFullTargets, fresh ? 6 : 0, reason: 'the first frame draws nothing as a whole'),
         );
       }
       expect(passes[0], passes[1]);
     }, timeout: const Timeout(Duration(minutes: 20)));
 
-    test('落笔之前备好底图：整层的一张目标，按格子定', () async {
+    test('underlay prepared before the stroke: one target for the whole layer, settled by cells', () async {
       LiveSession.debugSettleAfter = 4;
       LiveSession.debugCellEdge = 96;
       await scenario(
-        '整层',
+        'whole layer',
         base: emptyBrush(),
         stroke: _walk(11, Vec2(cx - 80, cy - 20)),
         lod: 1,
@@ -1569,9 +1569,9 @@ void main() {
       );
     }, timeout: const Timeout(Duration(minutes: 20)));
 
-    test('底图只备了一半就落笔：没备的在第一帧里画，每个目标只画一次', () async {
+    test('stroke starts with the underlay half prepared: the rest is drawn in the first frame, each target only once', () async {
       await scenario(
-        '一半',
+        'half',
         base: emptyBrush(),
         stroke: _walk(11, Vec2(cx - 80, cy - 20)),
         lod: 1,
@@ -1598,15 +1598,15 @@ void main() {
         await null;
       }
       expect(debugPassCount, greaterThan(before));
-      expect(s.debugFullTargets, 0, reason: '第一个目标还没有画完');
+      expect(s.debugFullTargets, 0, reason: 'the first target is not finished yet');
       return (done: done);
     }
 
-    test('正在画一个目标的底图时落笔：等它画完，别的不再在后台画', () async {
+    test('stroke starts while the underlay of a target is being drawn: waits for it, and the others are not drawn in the background', () async {
       addTearDown(() => LiveSession.debugBeforeRender = null);
       late Future<void> drawing;
       await scenario(
-        '画着时落笔',
+        'stroke while drawing',
         base: emptyBrush(),
         stroke: _walk(11, Vec2(cx - 80, cy - 20)),
         lod: 1,
@@ -1620,12 +1620,12 @@ void main() {
         },
         onFrame: (frame, s) async {
           if (frame == 1) await drawing;
-          expect(s.debugFullTargets, 6, reason: '每个目标正好一次');
+          expect(s.debugFullTargets, 6, reason: 'each target exactly once');
         },
       );
     }, timeout: const Timeout(Duration(minutes: 20)));
 
-    test('底图备到一半会话结束、备底图时出错：图都放掉，出错的由第一帧画', () async {
+    test('session ends or an error occurs while the underlay is prepared: all images are released, and after an error the first frame draws the rest', () async {
       final base = emptyBrush();
       final layer = DocRenderExecutor.outputLayer(base, DocPurpose.viewport, 1);
       final rects = [for (final id in layer.tiles) layer.rectOf(id)];
@@ -1646,28 +1646,28 @@ void main() {
           );
           expect(session.needsPrepare, isTrue);
           await session.prepareUnderlays();
-          expect(session.debugFullTargets, 0, reason: '检查点还没备齐：不画');
+          expect(session.debugFullTargets, 0, reason: 'checkpoints not ready yet: draws nothing');
           await session.prepareAhead();
           if (fails) {
-            DocRenderExecutor.debugStepDelay = () async => throw StateError('备底图出错');
+            DocRenderExecutor.debugStepDelay = () async => throw StateError('failed to prepare the underlay');
             await session.prepareUnderlays();
             DocRenderExecutor.debugStepDelay = null;
             expect(session.debugFullTargets, 0);
             screen.show(await session.update(stroke));
             expect(session.debugFullTargets, 6);
-            expectSame(await screen.pixels(), await cold(_into()(base, stroke), 1, rects), '出错之后的第一帧');
+            expectSame(await screen.pixels(), await cold(_into()(base, stroke), 1, rects), 'first frame after the error');
             session.cancel();
           } else {
             final drawing = (await midUnderlay(session)).done;
             session.cancel();
             await drawing;
-            expect(session.debugFullTargets, 1, reason: '在画的那一个画完就停');
+            expect(session.debugFullTargets, 1, reason: 'stops after the target being drawn');
           }
           expect(DocRenderExecutor.debugLiveSessions, 0);
           screen.dispose();
           cache.clear();
           await live.settle();
-          expect(live.count, 0, reason: '$fails：${live.describe()}');
+          expect(live.count, 0, reason: '$fails: ${live.describe()}');
         } finally {
           live.stop();
           cache.clear();
@@ -1675,7 +1675,7 @@ void main() {
       }
     }, timeout: const Timeout(Duration(minutes: 20)));
 
-    test('这一笔还没碰到画面：第一次更新照样交出换了底的各个目标，备没备底图一样', () async {
+    test('the stroke does not reach the picture yet: the first update still returns all targets with the new underlay, prepared or not', () async {
       final base = emptyBrush();
       final layer = DocRenderExecutor.outputLayer(base, DocPurpose.viewport, 1);
       final rects = [for (final id in layer.tiles) layer.rectOf(id)];
@@ -1693,8 +1693,8 @@ void main() {
           await session.prepareAhead();
           if (prepared) await session.prepareUnderlays();
           screen.show(await session.update(outside));
-          expectSame(await screen.pixels(), want, '画面外的一笔（备过：$prepared）');
-          expect(await session.update(outside), isNull, reason: '没有新的点');
+          expectSame(await screen.pixels(), want, 'stroke outside the picture (prepared: $prepared)');
+          expect(await session.update(outside), isNull, reason: 'no new points');
         } finally {
           session.cancel();
           screen.dispose();
@@ -1703,7 +1703,7 @@ void main() {
       }
     }, timeout: const Timeout(Duration(minutes: 20)));
 
-    test('效果是中性的局部调整：这一笔不影响画面，不出补丁，提交后的键不变', () async {
+    test('neutral local adjustment: the stroke does not change the picture, gives no patches and leaves the committed keys the same', () async {
       final base = emptyBrush(params: const {});
       final cache = newCache();
       final ex = DocRenderExecutor(shaders, cache: cache);
@@ -1723,7 +1723,7 @@ void main() {
         expect(promo.finals, isEmpty);
         final after = await tilesOf(ex, _into()(base, stroke), 1, layer.tiles);
         for (final id in layer.tiles) {
-          expect(after[id]!.key, tiles[id]!.key, reason: '中性的局部调整不在渲染图里：键不变');
+          expect(after[id]!.key, tiles[id]!.key, reason: 'a neutral local adjustment is not in the graph: same keys');
           after[id]!.image.dispose();
         }
       } finally {
@@ -1736,7 +1736,7 @@ void main() {
     });
   });
 
-  group('蒙版提示（maskView）的会话', () {
+  group('sessions for the mask hint (maskView)', () {
     Future<void> maskScenario(
       String name,
       EditDocument base,
@@ -1773,7 +1773,7 @@ void main() {
             expectSame(
               await screen.pixels(),
               await cold(_into()(base, _prefix(stroke, have)), lod, [layer], mask: _local),
-              '$name，第 $frame 帧',
+              '$name, frame $frame',
             );
           }
         }
@@ -1784,8 +1784,8 @@ void main() {
         final committed = _into()(base, fin);
         final before = Map.of(ex.debugNodeRuns);
         final res = await ex.render(req(committed, lod, mask: _local));
-        expect(ex.debugNodeRuns, before, reason: '$name：晋升之后蒙版提示直接命中');
-        expectSame({layer: await _pixels(res.image)}, await cold(committed, lod, [layer], mask: _local), '$name，晋升之后');
+        expect(ex.debugNodeRuns, before, reason: '$name: the mask hint is a cache hit after promotion');
+        expectSame({layer: await _pixels(res.image)}, await cold(committed, lod, [layer], mask: _local), '$name, after promotion');
         res.dispose();
         promo.dispose();
       } finally {
@@ -1795,22 +1795,22 @@ void main() {
       }
     }
 
-    test('带画笔的局部调整，L1：每帧 ≡ 冷渲染的蒙版，晋升之后命中', () async {
-      await maskScenario('蒙版 L1', withLocals('crop'), _walk(14, Vec2(cx - 70, cy - 10), radius: 20, hardness: 0.4), 1);
+    test('local adjustment with a brush, L1: every frame matches the cold render of the mask, hits the cache after promotion', () async {
+      await maskScenario('mask L1', withLocals('crop'), _walk(14, Vec2(cx - 70, cy - 10), radius: 20, hardness: 0.4), 1);
     }, timeout: const Timeout(Duration(minutes: 20)));
 
-    test('效果是中性的、画笔组件还是空的（新建之后先画蒙版）：蒙版提示照样逐帧出', () async {
+    test('neutral effect and an empty brush component (painting the mask first in a new one): the mask hint still updates every frame', () async {
       final base = docs['develop']!.copyWith(
         locals: [localOf('l_brush', const [BrushComponent(id: _comp)], const {})],
       );
-      await maskScenario('中性的蒙版 L2', base, _walk(15, Vec2(cx - 90, cy + 20), radius: 28), 2);
+      await maskScenario('neutral mask L2', base, _walk(15, Vec2(cx - 90, cy + 20), radius: 28), 2);
     }, timeout: const Timeout(Duration(minutes: 20)));
 
-    test('蒙版提示的整图按格子定（格子 96、每 4 块补丁定一次），L0', () async {
+    test('whole-image mask hint settled by cells (cells of 96, settling every 4 blocks), L0', () async {
       LiveSession.debugSettleAfter = 4;
       LiveSession.debugCellEdge = 96;
       await maskScenario(
-        '按格子定的蒙版 L0',
+        'mask settled by cells L0',
         withLocals('crop'),
         _walk(17, Vec2(cx - 120, cy - 10), points: 110, radius: 16),
         0,
@@ -1822,17 +1822,17 @@ void main() {
       );
     }, timeout: const Timeout(Duration(minutes: 20)));
 
-    test('落笔前缓存里没有已提交的覆盖率：蒙版提示的会话同样在笔尖周围备块、走出去再备，每块 ≡ 整幅的，L1', () async {
+    test('no committed coverage in the cache before the stroke: a mask hint session also prepares blocks around the tip and more when the stroke leaves them, each matches the full coverage, L1', () async {
       LiveSession.debugTipMargin = 8;
       await maskScenario(
-        '蒙版 笔尖周围的块 L1',
+        'mask blocks around the tip L1',
         withLocals('crop'),
         _walk(18, Vec2(cx - 70, cy - 10), points: 60, radius: 20, step: 7),
         1,
         dropCoverage: true,
         onFrame: (frame, s) async {
           final c = await s.debugCompareWithFull();
-          if (c != null) expect(c.differing, 0, reason: '第 $frame 帧：${c.valid} 与整幅的不同');
+          if (c != null) expect(c.differing, 0, reason: 'frame $frame: ${c.valid} differs from the full coverage');
         },
         afterCommit: (s) {
           expect(s.debugTipBlocks, greaterThanOrEqualTo(2));
@@ -1840,11 +1840,11 @@ void main() {
       );
     }, timeout: const Timeout(Duration(minutes: 20)));
 
-    test('来回涂 1500 个点，L1：接着折好的部分画，每帧 ≡ 冷渲染的蒙版，晋升之后命中', () async {
+    test('scribbling 1500 points, L1: continues on the folded part, every frame matches the cold render of the mask, hits the cache after promotion', () async {
       StrokeFold.debugCellEdge = 64;
       var kept = 0;
       await maskScenario(
-        '蒙版来回涂 L1',
+        'mask scribble L1',
         withLocals('crop'),
         _scrub(34),
         1,
@@ -1854,10 +1854,10 @@ void main() {
       expect(kept, greaterThan(1));
     }, timeout: const Timeout(Duration(minutes: 20)));
 
-    test('画笔组件带颜色门（自动蒙版）：笔尖周围备块、走出去再备，每帧 ≡ 冷渲染的蒙版，L1', () async {
+    test('brush component with a color gate (Auto Mask): prepares blocks around the tip and more when the stroke leaves them, every frame matches the cold render of the mask, L1', () async {
       LiveSession.debugTipMargin = 8;
       await maskScenario(
-        '带门的蒙版 L1',
+        'gated mask L1',
         withAutoMask(withLocals('crop')),
         _walk(241, Vec2(cx - 70, cy - 10), points: 60, radius: 26, step: 7),
         1,
@@ -1867,11 +1867,11 @@ void main() {
       );
     }, timeout: const Timeout(Duration(minutes: 20)));
 
-    test('带相减的画笔和相交的明亮度范围（蒙版读调色之后的图），L1', () async {
-      await maskScenario('明亮度范围的蒙版 L1', rich(), _walk(16, Vec2(cx - 30, cy - 30), radius: 18), 1);
+    test('brush that subtracts and luminance range that intersects (the mask reads the image after develop), L1', () async {
+      await maskScenario('luminance range mask L1', rich(), _walk(16, Vec2(cx - 30, cy - 30), radius: 18), 1);
     }, timeout: const Timeout(Duration(minutes: 20)));
 
-    test('带相减的画笔和相交的颜色范围（取的是画面正中的颜色），L1', () async {
+    test('brush that subtracts and color range that intersects (color from the center of the picture), L1', () async {
       final plain = rich().copyWith(locals: const []);
       final bounds = DocRenderExecutor.outputLayer(plain, DocPurpose.viewport, 1).bounds;
       final px = (await cold(plain, 1, [bounds]))[bounds]!;
@@ -1898,13 +1898,13 @@ void main() {
       for (var i = 0; i < only.length; i += 4) {
         only[i] == 0 ? zero++ : (only[i] == 255 ? one++ : mid++);
       }
-      expect([zero, mid, one], everyElement(greaterThan(100)), reason: '蒙版里 0 / 中间值 / 1 的像素数');
-      await maskScenario('颜色范围的蒙版 L1', d, _walk(16, Vec2(cx - 30, cy - 30), radius: 18), 1);
+      expect([zero, mid, one], everyElement(greaterThan(100)), reason: 'numbers of mask pixels that are 0 / in between / 1');
+      await maskScenario('color range mask L1', d, _walk(16, Vec2(cx - 30, cy - 30), radius: 18), 1);
     }, timeout: const Timeout(Duration(minutes: 20)));
   });
 
-  group('目标的各种情形', () {
-    test('目标没有图、图是别的文档的：会话自己整块画出来，画面 ≡ 冷渲染', () async {
+  group('kinds of targets', () {
+    test('targets without an image or with one of another document: the session draws them as a whole, and the picture matches the cold render', () async {
       final base = docs['locals']!;
       final other = base.copyWith(develop: base.develop.copyWith(exposure: -1));
       final cache = newCache();
@@ -1936,13 +1936,13 @@ void main() {
       try {
         final stroke = _walk(17, Vec2(cx - 100, cy - 40), points: 50);
         screen.show(await session.update(_prefix(stroke, 3)));
-        expect(session.debugFullTargets, 4, reason: '6 个目标里 4 个没有可用的底图');
+        expect(session.debugFullTargets, 4, reason: '4 of the 6 targets have no usable image');
         final rects = [for (final id in ids) layer.rectOf(id)];
         // Targets without an image now have one drawn by the session.
         expect((await screen.pixels()).keys.toSet(), rects.toSet());
-        expectSame(await screen.pixels(), await cold(_into()(base, _prefix(stroke, 3)), 1, rects), '第一帧');
+        expectSame(await screen.pixels(), await cold(_into()(base, _prefix(stroke, 3)), 1, rects), 'first frame');
         screen.show(await session.update(stroke));
-        expectSame(await screen.pixels(), await cold(_into()(base, stroke), 1, rects), '最后一帧');
+        expectSame(await screen.pixels(), await cold(_into()(base, stroke), 1, rects), 'last frame');
         final promo = await session.commit(_committed(stroke));
         await promo.coverageStored;
         // Targets that had no usable image are all promoted, since the session drew them. Those
@@ -1951,7 +1951,7 @@ void main() {
           for (var i = 0; i < ids.length; i++)
             if (i % 3 != 0) layer.rectOf(ids[i]),
         };
-        expect(promo.finals.keys.toSet().containsAll(fresh), isTrue, reason: '原来没有图的目标也要晋升：${promo.finals.keys}');
+        expect(promo.finals.keys.toSet().containsAll(fresh), isTrue, reason: 'targets without an image should be promoted too: ${promo.finals.keys}');
         promo.dispose();
       } finally {
         session.cancel();
@@ -1963,7 +1963,7 @@ void main() {
       }
     }, timeout: const Timeout(Duration(minutes: 20)));
 
-    test('从实时会话放进缓存的图都另存过（独立的图，不带着绘制记录）', () async {
+    test('images that a live session puts into the cache are detached (independent, without their draw record)', () async {
       // This matters only with toImageSync (Skia: host, Windows). On Impeller images are
       // independent anyway.
       if (ui.ImageFilter.isShaderFilterSupported) return;
@@ -2012,21 +2012,21 @@ void main() {
           expect(
             raw(img),
             isFalse,
-            reason: '缓存里 ${kind.name} 的一张图（${img.width}×${img.height}，目标是${whole ? '整层' : ' tile'}）没有另存：'
-                '它是 toImageSync 直接出来的',
+            reason: 'a ${kind.name} image in the cache (${img.width}×${img.height}, ${whole ? 'whole-layer target' : 'tile target'}) is not detached:'
+                ' it comes straight from toImageSync',
           );
           checked++;
         }
-        expect(checked, greaterThan(rects.length), reason: '目标的最终图、组件的覆盖率都应该在缓存里');
+        expect(checked, greaterThan(rects.length), reason: 'the final images of the targets and the coverage of the component should be in the cache');
         for (final f in promo.finals.values) {
-          expect(raw(f.image), isFalse, reason: '交给调用方的图没有另存');
+          expect(raw(f.image), isFalse, reason: 'an image handed to the caller is not detached');
         }
         promo.dispose();
         cache.clear();
       }
     }, timeout: const Timeout(Duration(minutes: 20)));
 
-    test('④ cancel：缓存里的条目数不变，没有活着的图句柄，落笔前的文档照常命中', () async {
+    test('cancel: the cache keeps its number of entries, no image handles are alive, and the document before the stroke still hits the cache', () async {
       final base = withLocals('crop');
       final cache = newCache();
       final ex = DocRenderExecutor(shaders, cache: cache);
@@ -2045,7 +2045,7 @@ void main() {
         final session = await ex.beginLive(req(base, 1), apply: _into(), targets: [
           for (final id in layer.tiles) LiveTarget(layer.rectOf(id), image: tiles[id]!.image, key: tiles[id]!.key),
         ]);
-        expect(cache.length, entries, reason: '检查点都在缓存里：开会话不往里放东西');
+        expect(cache.length, entries, reason: 'all checkpoints are cached: opening a session adds nothing');
         final overlays = <LiveOverlay>[];
         var have = 0;
         while (have < stroke.points.length) {
@@ -2055,16 +2055,16 @@ void main() {
         }
         expect(overlays, isNotEmpty);
         session.cancel();
-        expect(await session.update(stroke), isNull, reason: '放弃之后不再出东西');
+        expect(await session.update(stroke), isNull, reason: 'nothing comes out after the cancel');
         for (final o in overlays) {
           o.dispose();
         }
         expect(DocRenderExecutor.debugLiveSessions, 0);
-        expect(cache.length, entries, reason: '放弃之后缓存里的条目数与落笔前相同');
+        expect(cache.length, entries, reason: 'after a cancel the cache has as many entries as before the stroke');
         expect(cache.bytes, bytes);
         await live.settle();
         expect(live.created, greaterThan(30));
-        expect(live.count, 0, reason: '还有 ${live.count} 个图句柄没有释放\n${live.describe()}');
+        expect(live.count, 0, reason: '${live.count} image handles not disposed\n${live.describe()}');
       } finally {
         live.stop();
       }
@@ -2080,8 +2080,8 @@ void main() {
       cache.clear();
     }, timeout: const Timeout(Duration(minutes: 20)));
 
-    for (final (gated, note) in [(false, ''), (true, '（画笔组件带颜色门）')]) {
-      test('⑥ 涂抹中视口变了：放弃原来的会话，按新的层和目标另开一个接着出，结果仍 ≡ 冷渲染$note', () async {
+    for (final (gated, note) in [(false, ''), (true, ' (brush component with a color gate)')]) {
+      test('the viewport changes while painting: the session is cancelled and another one for the new level and targets continues, still matching the cold render$note', () async {
         final base = gated ? withAutoMask(withLocals('crop')) : withLocals('crop');
         final cache = newCache();
         final ex = DocRenderExecutor(shaders, cache: cache);
@@ -2104,14 +2104,14 @@ void main() {
           for (var have = 3; have <= 40; have += 3) {
             v.screen.show(await v.session.update(_prefix(stroke, have)));
           }
-          expectSame(await v.screen.pixels(), await cold(_into()(base, _prefix(stroke, 39)), 0, v.rects), '换视口之前');
+          expectSame(await v.screen.pixels(), await cold(_into()(base, _prefix(stroke, 39)), 0, v.rects), 'before the viewport change');
           // Zoom out to L1, with another level and other targets: the old session is cancelled, and
           // the first frame of the new one has everything painted so far.
           v.session.cancel();
           v.screen.dispose();
           v = await open(1, (_) => true);
           v.screen.show(await v.session.update(_prefix(stroke, 42)));
-          expectSame(await v.screen.pixels(), await cold(_into()(base, _prefix(stroke, 42)), 1, v.rects), '换到 L1 的第一帧');
+          expectSame(await v.screen.pixels(), await cold(_into()(base, _prefix(stroke, 42)), 1, v.rects), 'first frame at L1');
           for (var have = 45; have <= 70; have += 3) {
             v.screen.show(await v.session.update(_prefix(stroke, have)));
           }
@@ -2123,7 +2123,7 @@ void main() {
             v.screen.show(await v.session.update(_prefix(stroke, have)));
           }
           final fin = _committed(stroke);
-          expectSame(await v.screen.pixels(), await cold(_into()(base, fin), 1, v.rects), '最后一帧');
+          expectSame(await v.screen.pixels(), await cold(_into()(base, fin), 1, v.rects), 'last frame');
           final promo = await v.session.commit(fin);
           await promo.coverageStored;
           promo.dispose();
@@ -2135,7 +2135,7 @@ void main() {
       }, timeout: const Timeout(Duration(minutes: 20)));
     }
 
-    test('连着画第二笔：上一笔晋升之后，开下一个会话不用重新 warp、不用重画笔画', () async {
+    test('a second stroke in a row: after the first is promoted, the next session runs no warp and draws no strokes again', () async {
       final base = withLocals('crop');
       final cache = newCache();
       final ex = DocRenderExecutor(shaders, cache: cache);
@@ -2151,8 +2151,8 @@ void main() {
             for (final id in ids) LiveTarget(layer.rectOf(id), image: tiles[id]!.image, key: tiles[id]!.key),
           ]);
           if (k == 2) {
-            expect(ex.debugNodeRuns, runs, reason: '第二笔：检查点都在缓存里');
-            expect(ex.debugStrokesDrawn, drawn, reason: '第二笔：这个组件的覆盖率上一笔已经晋升');
+            expect(ex.debugNodeRuns, runs, reason: 'second stroke: all checkpoints are cached');
+            expect(ex.debugStrokesDrawn, drawn, reason: 'second stroke: the coverage of this component was promoted with the last stroke');
           }
           final stroke = _walk(20 + k, from, points: 40).copyWith(id: NodeId('s_live$k'));
           for (var have = 4; have <= 40; have += 4) {
@@ -2168,10 +2168,10 @@ void main() {
           }
           final before = Map.of(ex.debugNodeRuns);
           tiles = await tilesOf(ex, doc, 0, ids);
-          expect(ex.debugNodeRuns, before, reason: '第 $k 笔晋升之后全部命中');
+          expect(ex.debugNodeRuns, before, reason: 'everything hits the cache after stroke $k is promoted');
         }
         final got = {for (final id in ids) layer.rectOf(id): await _pixels(tiles[id]!.image)};
-        expectSame(got, await cold(doc, 0, got.keys), '两笔之后');
+        expectSame(got, await cold(doc, 0, got.keys), 'after two strokes');
       } finally {
         for (final t in tiles.values) {
           t.image.dispose();
@@ -2180,7 +2180,7 @@ void main() {
       }
     }, timeout: const Timeout(Duration(minutes: 20)));
 
-    test('没有缓存的执行器也能开会话（检查点现算、自己留着）', () async {
+    test('an executor without a cache can open a session (it computes the checkpoints and keeps them)', () async {
       final base = docs['locals']!;
       final ex = DocRenderExecutor(shaders);
       final layer = DocRenderExecutor.outputLayer(base, DocPurpose.viewport, 2);
@@ -2192,7 +2192,7 @@ void main() {
         for (var have = 5; have <= 30; have += 5) {
           screen.show(await session.update(_prefix(stroke, have)));
         }
-        expectSame(await screen.pixels(), await cold(_into()(base, stroke), 2, [layer.bounds]), '没有缓存');
+        expectSame(await screen.pixels(), await cold(_into()(base, stroke), 2, [layer.bounds]), 'without a cache');
         final promo = await session.commit(_committed(stroke));
         await promo.coverageStored;
         expect(promo.finals.keys, [layer.bounds]);
@@ -2211,13 +2211,13 @@ void main() {
   // renders without running any node. The canonical side is stored too, so the next session finds
   // its checkpoints in the cache. With only the base, the retouched whole layer is promoted as
   // well, and a later develop change runs no retouch segment.
-  group('修饰笔画：途中 ≡ 前缀的冷渲染，最后一帧 ≡ 提交后，晋升之后全部命中', () {
+  group('retouch strokes: frames match the cold render of the prefix, the last frame matches the commit, everything hits the cache after promotion', () {
     EditDocument sharpened(EditDocument d) =>
         d.copyWith(develop: d.develop.copyWith(sharpenAmount: 60, sharpenRadius: 1.2));
 
-    test('仿制，没有别的修饰（新建一层），没有几何，L0，tile', () async {
+    test('clone, no other retouch (new layer), no geometry, L0, tiles', () async {
       final r = await scenario(
-        '仿制 L0',
+        'clone L0',
         base: docs['develop']!,
         stroke: _walk(41, Vec2(cx - 120, cy - 30), radius: 14),
         apply: _clone(const Vec2(90, -50)),
@@ -2232,9 +2232,9 @@ void main() {
       expect(r.frames, greaterThan(20));
     }, timeout: const Timeout(Duration(minutes: 10)));
 
-    test('仿制，画在已有的修饰笔画上面、源也落在它们上面，L0，tile', () async {
+    test('clone on top of existing retouch strokes, with the source on them too, L0, tiles', () async {
       await scenario(
-        '仿制，已有修饰 L0',
+        'clone, existing retouch L0',
         base: docs['retouch']!,
         // The existing clone is at (cx − 120, cy + 10)–(cx − 60, cy + 30), the history brush at (cx
         // ± 30, cy − 120).
@@ -2245,10 +2245,10 @@ void main() {
       );
     }, timeout: const Timeout(Duration(minutes: 10)));
 
-    test('仿制，文档里有带颜色门的组件，离它的笔画远（几何要重采样），L0 / L1，tile', () async {
+    test('clone away from the strokes of a color-gated component in the document (resampling geometry), L0 / L1, tiles', () async {
       for (final lod in [0, 1]) {
         await scenario(
-          '仿制，有带颜色门的组件 L$lod',
+          'clone, with a color-gated component L$lod',
           base: docs['refine']!,
           // Stays inside the preimage of the crop frame: a unit that leaves the prepared region is
           // not detached as a patch at release.
@@ -2260,9 +2260,9 @@ void main() {
       }
     }, timeout: const Timeout(Duration(minutes: 20)));
 
-    test('仿制，源很远（另备一块），L1，tile', () async {
+    test('clone with a distant source (prepared as a separate region), L1, tiles', () async {
       await scenario(
-        '仿制，源很远 L1',
+        'clone, distant source L1',
         base: docs['retouch']!,
         stroke: _walk(43, const Vec2(100, 100), radius: 12, within: const ui.Rect.fromLTWH(40, 40, 160, 160)),
         apply: _clone(const Vec2(500, 300)),
@@ -2272,9 +2272,9 @@ void main() {
       );
     }, timeout: const Timeout(Duration(minutes: 10)));
 
-    test('仿制，L2，只有基层（整层一张）：整层的修饰结果也晋升', () async {
+    test('clone, L2, base only (one image for the whole layer): the retouched whole layer is promoted too', () async {
       await scenario(
-        '仿制 L2 基层',
+        'clone L2 base',
         base: docs['retouch']!,
         stroke: _walk(44, Vec2(cx - 100, cy + 40), radius: 18),
         apply: _clone(const Vec2(-120, -80)),
@@ -2284,9 +2284,9 @@ void main() {
       );
     }, timeout: const Timeout(Duration(minutes: 10)));
 
-    test('仿制，全都有（镜头 + 色差 + 透视 + 旋转 + 裁剪、局部调整、锐化），L0，tile', () async {
+    test('clone, everything (lens + chromatic aberration + perspective + rotation + crop, local adjustments, sharpen), L0, tiles', () async {
       await scenario(
-        '仿制，全都有 L0',
+        'clone, everything L0',
         base: sharpened(docs['everything']!),
         stroke: _walk(45, Vec2(cx - 60, cy - 20), radius: 14),
         apply: _clone(const Vec2(80, 60)),
@@ -2295,9 +2295,9 @@ void main() {
       );
     }, timeout: const Timeout(Duration(minutes: 20)));
 
-    test('仿制，全都有，L1，只有基层', () async {
+    test('clone, everything, L1, base only', () async {
       await scenario(
-        '仿制，全都有 L1 基层',
+        'clone, everything L1 base',
         base: sharpened(docs['everything']!),
         stroke: _walk(46, Vec2(cx + 40, cy + 30), radius: 20),
         apply: _clone(const Vec2(-90, 40)),
@@ -2307,12 +2307,12 @@ void main() {
       );
     }, timeout: const Timeout(Duration(minutes: 20)));
 
-    test('仿制，画到图的边上（取样位置钳边、旋转之后画面里有源图之外的地方），L0，tile', () async {
+    test('clone at the edge of the image (sample positions are clamped; the rotated picture shows areas outside the source), L0, tiles', () async {
       final d = docs['develop']!.copyWith(
         geometry: const DocumentGeometry(orient: OrientGeometry(straighten: 8)),
       );
       await scenario(
-        '仿制，图的边上',
+        'clone, edge of the image',
         base: d,
         stroke: _walk(47, Vec2(20, cy), radius: 16, within: const ui.Rect.fromLTWH(0, 40, 80, kH - 80.0)),
         apply: _clone(const Vec2(200, 10)),
@@ -2321,9 +2321,9 @@ void main() {
       );
     }, timeout: const Timeout(Duration(minutes: 10)));
 
-    test('仿制，带降噪，L1，tile', () async {
+    test('clone with denoise, L1, tiles', () async {
       await scenario(
-        '仿制，降噪 L1',
+        'clone, denoise L1',
         base: docs['denoise']!,
         stroke: _walk(48, Vec2(cx - 80, cy), radius: 14),
         apply: _clone(const Vec2(100, 30)),
@@ -2332,9 +2332,9 @@ void main() {
       );
     }, timeout: const Timeout(Duration(minutes: 10)));
 
-    test('历史画笔，快照已经在文档里，画在已有的仿制上面，L0，tile', () async {
+    test('history brush on top of an existing clone, snapshot already in the document, L0, tiles', () async {
       await scenario(
-        '历史画笔 L0',
+        'history brush L0',
         base: docs['retouch']!.copyWith(develop: docs['develop']!.develop),
         stroke: _walk(51, Vec2(cx - 130, cy + 15), radius: 16, hardness: 0.6),
         apply: _history(const NodeId('h_before'), null),
@@ -2343,10 +2343,10 @@ void main() {
       );
     }, timeout: const Timeout(Duration(minutes: 10)));
 
-    test('历史画笔，第一次用这个快照（这一笔把它写进文档），快照里有修饰笔画，L1，只有基层', () async {
+    test('history brush, first use of a snapshot with retouch strokes (the stroke adds it to the document), L1, base only', () async {
       final base = docs['retouch']!;
       final snap = HistorySnapshot(
-        label: '早先',
+        label: 'earlier',
         at: DateTime.utc(2026, 12, 1),
         fromRevision: 2,
         // The snapshot has only the clone stroke; the current document has three more.
@@ -2355,7 +2355,7 @@ void main() {
         ),
       );
       await scenario(
-        '历史画笔，新快照 L1 基层',
+        'history brush, new snapshot L1 base',
         base: base,
         stroke: _walk(52, Vec2(cx + 60, cy - 60), radius: 22, hardness: 0.6),
         apply: _history(const NodeId('h_new'), snap),
@@ -2366,14 +2366,14 @@ void main() {
     }, timeout: const Timeout(Duration(minutes: 10)));
   });
 
-  group('修饰笔画：层、段、松手那一刻的几种情形', () {
+  group('retouch strokes: layers, segments and release', () {
     EditDocument layerOpacity(EditDocument d, double opacity) => d.copyWith(
       retouch: RetouchStack(layers: [for (final l in d.retouch.layers) l.copyWith(opacity: opacity)]),
     );
 
-    test('层不透明度 0.6、这一层已有笔画（每帧多一个混合的 pass，层输入现拼），L0，tile', () async {
+    test('layer opacity 0.6 with existing strokes (one more blend pass per frame, layer input composed on the fly), L0, tiles', () async {
       await scenario(
-        '仿制，层不透明度 0.6 L0',
+        'clone, layer opacity 0.6 L0',
         base: layerOpacity(docs['retouch']!, 0.6),
         stroke: _walk(81, Vec2(cx - 140, cy + 20), radius: 16, step: 6, points: 60),
         apply: _clone(const Vec2(70, -110)),
@@ -2383,9 +2383,9 @@ void main() {
       );
     }, timeout: const Timeout(Duration(minutes: 10)));
 
-    test('层不透明度 0.6、历史画笔，L1，只有基层', () async {
+    test('layer opacity 0.6, history brush, L1, base only', () async {
       await scenario(
-        '历史画笔，层不透明度 0.6 L1 基层',
+        'history brush, layer opacity 0.6 L1 base',
         base: layerOpacity(docs['retouch']!, 0.6),
         stroke: _walk(82, Vec2(cx - 130, cy + 15), radius: 18, hardness: 0.6, points: 60),
         apply: _history(const NodeId('h_before'), null),
@@ -2396,13 +2396,13 @@ void main() {
       );
     }, timeout: const Timeout(Duration(minutes: 10)));
 
-    test('层不透明度 0.5、这一层还没有笔画（前面另有一层），L0，tile', () async {
+    test('layer opacity 0.5 without strokes yet, after another layer, L0, tiles', () async {
       final d = docs['retouch']!;
       final base = d.copyWith(
         retouch: RetouchStack(layers: [...d.retouch.layers, const RetouchLayer(id: NodeId('r_top'), opacity: 0.5)]),
       );
       await scenario(
-        '仿制，空的半透明层 L0',
+        'clone, empty translucent layer L0',
         base: base,
         stroke: _walk(83, Vec2(cx - 140, cy + 20), radius: 16, step: 6, points: 60),
         apply: _clone(const Vec2(60, -100)),
@@ -2412,7 +2412,7 @@ void main() {
       );
     }, timeout: const Timeout(Duration(minutes: 10)));
 
-    test('两层：画在后一层上（前一层的笔画在它下面、源也读到它们），L1，tile', () async {
+    test('two layers: painting on the later one (over the strokes of the earlier one, which the source reads too), L1, tiles', () async {
       final d = docs['retouch']!;
       final base = d.copyWith(
         retouch: RetouchStack(
@@ -2433,7 +2433,7 @@ void main() {
         ),
       );
       await scenario(
-        '仿制，两层 L1',
+        'clone, two layers L1',
         base: base,
         stroke: _walk(84, Vec2(cx - 60, cy + 30), radius: 14),
         apply: _clone(const Vec2(-80, -30)),
@@ -2442,7 +2442,7 @@ void main() {
       );
     }, timeout: const Timeout(Duration(minutes: 10)));
 
-    test('与上一段同段、像素矩形却碰到上一段的笔画（粗的层上）：段输入现拼，每帧 ≡ 冷渲染', () async {
+    test('same segment as the last stroke, but the pixel rectangles touch on a coarse level: the segment input is composed on the fly, every frame matches the cold render', () async {
       // The bounds of the existing clone A end at x = cx − 38 on the right (radius 22). The new
       // stroke reads from 14 C pixels further on. Dependency segments are decided in C with a
       // margin of 4 + 2 pixels each, so the two do not intersect and share a segment. At L2 the
@@ -2472,9 +2472,9 @@ void main() {
         final composes = ex.debugLiveComposes;
         for (final have in const [1, 4, 9, 16, 24]) {
           screen.show(await session.update(_prefix(stroke, have)));
-          expectSame(await screen.pixels(), await cold(put(base, _prefix(stroke, have)), 2, [layer.bounds]), '同段、像素相交，前 $have 个点');
+          expectSame(await screen.pixels(), await cold(put(base, _prefix(stroke, have)), 2, [layer.bounds]), 'same segment, intersecting pixels, first $have points');
         }
-        expect(ex.debugLiveComposes, greaterThan(composes), reason: '这个用例要走到「段输入现拼」的那条路');
+        expect(ex.debugLiveComposes, greaterThan(composes), reason: 'this test has to take the path that composes the segment input');
         final fin = _committed(stroke);
         final promo = await session.commit(fin);
         await promo.coverageStored;
@@ -2487,7 +2487,7 @@ void main() {
       }
     }, timeout: const Timeout(Duration(minutes: 10)));
 
-    test('最后一个修饰层关着：这一笔不影响画面，会话什么都不出，提交后的键不变', () async {
+    test('last retouch layer is off: the stroke does not change the picture, the session returns nothing, and the committed keys stay the same', () async {
       final d = docs['retouch']!;
       final base = d.copyWith(
         retouch: RetouchStack(layers: [...d.retouch.layers, const RetouchLayer(id: NodeId('r_off'), enabled: false)]),
@@ -2502,24 +2502,24 @@ void main() {
         for (final id in layer.tiles) LiveTarget(layer.rectOf(id), image: tiles[id]!.image, key: tiles[id]!.key),
       ]);
       expect(session.affects, isFalse);
-      expect(session.readyToStart, isTrue, reason: '没有要等的东西');
+      expect(session.readyToStart, isTrue, reason: 'nothing to wait for');
       expect(await session.update(_prefix(stroke, 12)), isNull);
       final fin = _committed(stroke);
       final promo = await session.commit(fin);
       expect(promo.finals, isEmpty);
       expect(promo.promoted, isTrue);
       final committed = put(base, fin);
-      expect((committed.retouch.layers.last.strokes.single as RetouchStroke).id, stroke.id, reason: '这一笔照常进了那一层');
+      expect((committed.retouch.layers.last.strokes.single as RetouchStroke).id, stroke.id, reason: 'the stroke is added to that layer as usual');
       final again = await tilesOf(ex, committed, 1, layer.tiles);
       for (final id in layer.tiles) {
-        expect(again[id]!.key, tiles[id]!.key, reason: '关着的层里加一笔，键不变');
+        expect(again[id]!.key, tiles[id]!.key, reason: 'a stroke in a layer that is off keeps the keys');
         again[id]!.image.dispose();
         tiles[id]!.image.dispose();
       }
       cache.clear();
     }, timeout: const Timeout(Duration(minutes: 10)));
 
-    test('cancel：缓存里的条目数不变，没有活着的图句柄；修复类的工具不开这种会话', () async {
+    test('cancel: the cache keeps its number of entries and no image handles are alive; healing tools do not open this kind of session', () async {
       final base = docs['retouch']!.copyWith(develop: docs['develop']!.develop);
       final cache = newCache();
       final ex = DocRenderExecutor(shaders, cache: cache);
@@ -2540,8 +2540,8 @@ void main() {
       final live = LiveImages();
       try {
         final session = await ex.beginLive(req(base, 1), apply: put, targets: targets());
-        expect(session.readyToStart, isTrue, reason: '检查点都在缓存里');
-        expect(cache.length, entries, reason: '开会话不往缓存里放东西');
+        expect(session.readyToStart, isTrue, reason: 'all checkpoints are cached');
+        expect(cache.length, entries, reason: 'opening a session adds nothing to the cache');
         final overlays = <LiveOverlay>[];
         var have = 0;
         while (have < stroke.points.length) {
@@ -2551,15 +2551,15 @@ void main() {
         }
         expect(overlays, isNotEmpty);
         session.cancel();
-        expect(await session.update(stroke), isNull, reason: '放弃之后不再出东西');
+        expect(await session.update(stroke), isNull, reason: 'nothing comes out after the cancel');
         for (final o in overlays) {
           o.dispose();
         }
         expect(DocRenderExecutor.debugLiveSessions, 0);
-        expect(cache.length, entries, reason: '放弃之后缓存里的条目数与落笔前相同');
+        expect(cache.length, entries, reason: 'after a cancel the cache has as many entries as before the stroke');
         expect(cache.bytes, bytes);
         await live.settle();
-        expect(live.count, 0, reason: '还有 ${live.count} 个图句柄没有释放\n${live.describe()}');
+        expect(live.count, 0, reason: '${live.count} image handles not disposed\n${live.describe()}');
       } finally {
         live.stop();
       }
@@ -2576,7 +2576,7 @@ void main() {
       cache.clear();
     }, timeout: const Timeout(Duration(minutes: 10)));
 
-    test('点一下就松手（没有 update 过）、会话还没有备好时松手：commit 里补一帧，晋升的 ≡ 提交后的冷渲染', () async {
+    test('release after a tap (no update) and before the session is ready: commit draws the missing frame, and the promoted images match the cold render after commit', () async {
       final base = docs['retouch']!.copyWith(develop: docs['develop']!.develop);
       for (final whole in [false, true]) {
         final cache = newCache();
@@ -2595,7 +2595,7 @@ void main() {
           else
             for (final id in layer.tiles) LiveTarget(layer.rectOf(id), image: tiles[id]!.image, key: tiles[id]!.key),
         ]);
-        expect(session.readyToStart, isFalse, reason: '规范空间的检查点不在缓存里');
+        expect(session.readyToStart, isFalse, reason: 'the canonical checkpoints are not in the cache');
         final tap = Stroke(id: const NodeId('s_tap'), radius: 14, hardness: 0.8, points: StrokePoints.fromVecs([Vec2(cx - 20, cy + 10)]));
         final promo = await session.commit(tap);
         await promo.coverageStored;
@@ -2603,7 +2603,7 @@ void main() {
         expect(promo.finals, isNotEmpty);
         final want = await cold(put(base, tap), lod, rects);
         for (final e in promo.finals.entries) {
-          expect(listEquals(await _pixels(e.value.image), want[e.key]), isTrue, reason: '点一下（whole=$whole）：晋升的 ${e.key} ≠ 冷渲染');
+          expect(listEquals(await _pixels(e.value.image), want[e.key]), isTrue, reason: 'tap (whole=$whole): promoted ${e.key} ≠ cold render');
         }
         promo.dispose();
         wholeRes?.dispose();
@@ -2614,7 +2614,7 @@ void main() {
       }
     }, timeout: const Timeout(Duration(minutes: 10)));
 
-    test('涂抹中视口变了：放弃原来的会话，按新的层和目标另开一个接着出，结果仍 ≡ 冷渲染', () async {
+    test('the viewport changes while painting: the session is cancelled and another one for the new level and targets continues, still matching the cold render', () async {
       final base = docs['retouch']!.copyWith(geometry: docs['crop']!.geometry, develop: docs['develop']!.develop);
       final cache = newCache();
       final ex = DocRenderExecutor(shaders, cache: cache);
@@ -2636,12 +2636,12 @@ void main() {
         for (var have = 3; have <= 40; have += 3) {
           v.screen.show(await v.session.update(_prefix(stroke, have)));
         }
-        expectSame(await v.screen.pixels(), await cold(put(base, _prefix(stroke, 39)), 0, v.rects), '换视口之前');
+        expectSame(await v.screen.pixels(), await cold(put(base, _prefix(stroke, 39)), 0, v.rects), 'before the viewport change');
         v.session.cancel();
         v.screen.dispose();
         v = await open(1, (_) => true);
         v.screen.show(await v.session.update(_prefix(stroke, 42)));
-        expectSame(await v.screen.pixels(), await cold(put(base, _prefix(stroke, 42)), 1, v.rects), '换到 L1 的第一帧');
+        expectSame(await v.screen.pixels(), await cold(put(base, _prefix(stroke, 42)), 1, v.rects), 'first frame at L1');
         for (var have = 45; have <= 70; have += 3) {
           v.screen.show(await v.session.update(_prefix(stroke, have)));
         }
@@ -2652,7 +2652,7 @@ void main() {
           v.screen.show(await v.session.update(_prefix(stroke, have)));
         }
         final fin = _committed(stroke);
-        expectSame(await v.screen.pixels(), await cold(put(base, fin), 1, v.rects), '最后一帧');
+        expectSame(await v.screen.pixels(), await cold(put(base, fin), 1, v.rects), 'last frame');
         final promo = await v.session.commit(fin);
         await promo.coverageStored;
         promo.dispose();
@@ -2663,7 +2663,7 @@ void main() {
       }
     }, timeout: const Timeout(Duration(minutes: 20)));
 
-    test('松手时请求的属性与开会话时对不上：不晋升，规范空间那一侧也不存，缓存里什么都没有多', () async {
+    test('request properties at release differ from those at the start: nothing is promoted, the canonical side is not stored, and the cache gains nothing', () async {
       addTearDown(() => debugDisableDither = false);
       final base = docs['retouch']!.copyWith(develop: docs['develop']!.develop, locals: docs['locals']!.locals);
       final cache = newCache();
@@ -2701,13 +2701,13 @@ void main() {
   // the one that catches up with the last point matches the committed document. After promotion the
   // committed document renders without running any node, and the patches and both membranes are
   // cached under the committed keys, so a later develop change does not compute them again.
-  group('修复：每次更新 ≡ 前缀的冷渲染，追上之后 ≡ 提交后，晋升之后全部命中', () {
+  group('heal: every update matches the cold render of the prefix, matches the commit once caught up, everything hits the cache after promotion', () {
     EditDocument sharpened(EditDocument d) =>
         d.copyWith(develop: d.develop.copyWith(sharpenAmount: 60, sharpenRadius: 1.2));
 
-    test('修复，没有别的修饰（新建一层），没有几何，L0，tile', () async {
+    test('heal, no other retouch (new layer), no geometry, L0, tiles', () async {
       final r = await scenario(
-        '修复 L0',
+        'heal L0',
         base: docs['develop']!,
         stroke: _walk(61, Vec2(cx - 120, cy - 30), radius: 14, points: 60),
         apply: _heal(const Vec2(90, -50)),
@@ -2717,15 +2717,15 @@ void main() {
           expect(s.lags, isTrue);
           expect(s.debugFullTargets, 0);
           expect(s.debugFallbacks, 0);
-          expect(s.debugHealUpdates, s.debugFrames, reason: '一次更新把整笔重算一次');
+          expect(s.debugHealUpdates, s.debugFrames, reason: 'one update computes the whole stroke once');
         },
       );
       expect(r.frames, greaterThan(12));
     }, timeout: const Timeout(Duration(minutes: 10)));
 
-    test('修复，画在已有的修饰笔画上面、源也落在它们上面（源在更早的仿制 / 修复的补丁下面），L0，tile', () async {
+    test('heal on top of existing retouch strokes, with the source under patches of earlier clone / heal strokes, L0, tiles', () async {
       await scenario(
-        '修复，已有修饰 L0',
+        'heal, existing retouch L0',
         base: docs['retouch']!,
         stroke: _walk(62, Vec2(cx - 140, cy + 20), radius: 16, step: 6, points: 50),
         apply: _heal(const Vec2(70, -110)),
@@ -2734,9 +2734,9 @@ void main() {
       );
     }, timeout: const Timeout(Duration(minutes: 10)));
 
-    test('修复，源很远（另备一块），L1，tile', () async {
+    test('heal with a distant source (prepared as a separate region), L1, tiles', () async {
       await scenario(
-        '修复，源很远 L1',
+        'heal, distant source L1',
         base: docs['retouch']!,
         stroke: _walk(63, const Vec2(100, 100), radius: 12, points: 50, within: const ui.Rect.fromLTWH(40, 40, 160, 160)),
         apply: _heal(const Vec2(500, 300)),
@@ -2746,9 +2746,9 @@ void main() {
       );
     }, timeout: const Timeout(Duration(minutes: 10)));
 
-    test('修复，L2，只有基层（整层一张）：整层的修饰结果也晋升', () async {
+    test('heal, L2, base only (one image for the whole layer): the retouched whole layer is promoted too', () async {
       await scenario(
-        '修复 L2 基层',
+        'heal L2 base',
         base: docs['retouch']!,
         stroke: _walk(64, Vec2(cx - 100, cy + 40), radius: 18, points: 50),
         apply: _heal(const Vec2(-120, -80)),
@@ -2758,9 +2758,9 @@ void main() {
       );
     }, timeout: const Timeout(Duration(minutes: 10)));
 
-    test('修复，全都有（镜头 + 色差 + 透视 + 旋转 + 裁剪、局部调整、锐化），L0，tile', () async {
+    test('heal, everything (lens + chromatic aberration + perspective + rotation + crop, local adjustments, sharpen), L0, tiles', () async {
       await scenario(
-        '修复，全都有 L0',
+        'heal, everything L0',
         base: sharpened(docs['everything']!),
         stroke: _walk(65, Vec2(cx - 60, cy - 20), radius: 14, points: 45),
         apply: _heal(const Vec2(80, 60)),
@@ -2769,9 +2769,9 @@ void main() {
       );
     }, timeout: const Timeout(Duration(minutes: 20)));
 
-    test('修复，全都有，L1，只有基层', () async {
+    test('heal, everything, L1, base only', () async {
       await scenario(
-        '修复，全都有 L1 基层',
+        'heal, everything L1 base',
         base: sharpened(docs['everything']!),
         stroke: _walk(66, Vec2(cx + 40, cy + 30), radius: 20, points: 45),
         apply: _heal(const Vec2(-90, 40)),
@@ -2781,11 +2781,11 @@ void main() {
       );
     }, timeout: const Timeout(Duration(minutes: 20)));
 
-    test('修复，沿对角线的长笔（覆盖率矩形每次更新都长大：新圈进来、覆盖率为 0 的像素也在重画的范围里），L0，tile', () async {
+    test('heal, long diagonal stroke (the coverage rectangle grows with every update, and new pixels with coverage 0 are in the redrawn range too), L0, tiles', () async {
       final pts = [for (var i = 0; i < 48; i++) Vec2(60 + i * 12.0, 50 + i * 8.0)];
       final stroke = Stroke(id: const NodeId('s_live'), radius: 10, hardness: 0.8, points: StrokePoints.fromVecs(pts));
       await scenario(
-        '修复，对角线 L0',
+        'heal, diagonal L0',
         base: docs['retouch']!.copyWith(develop: docs['develop']!.develop),
         stroke: stroke,
         apply: _heal(const Vec2(40, -70)),
@@ -2795,10 +2795,10 @@ void main() {
       );
     }, timeout: const Timeout(Duration(minutes: 10)));
 
-    test('修复，画到图的边上、带降噪，L1，tile', () async {
+    test('heal at the edge of the image with denoise, L1, tiles', () async {
       final d = docs['denoise']!.copyWith(geometry: const DocumentGeometry(orient: OrientGeometry(straighten: 8)));
       await scenario(
-        '修复，图的边上 + 降噪',
+        'heal, edge of the image + denoise',
         base: d,
         stroke: _walk(67, Vec2(20, cy), radius: 16, points: 40, within: const ui.Rect.fromLTWH(0, 40, 80, kH - 80.0)),
         apply: _heal(const Vec2(200, 10)),
@@ -2808,14 +2808,14 @@ void main() {
     }, timeout: const Timeout(Duration(minutes: 10)));
   });
 
-  group('修复：层、段、松手那一刻的几种情形', () {
+  group('heal: layers, segments and release', () {
     EditDocument layerOpacity(EditDocument d, double opacity) => d.copyWith(
       retouch: RetouchStack(layers: [for (final l in d.retouch.layers) l.copyWith(opacity: opacity)]),
     );
 
-    test('层不透明度 0.6、这一层已有笔画（补丁是混合之后的内容：不按单元的键存），L0，tile', () async {
+    test('layer opacity 0.6 with existing strokes (patches hold blended content and are not stored under the key of the unit), L0, tiles', () async {
       await scenario(
-        '修复，层不透明度 0.6 L0',
+        'heal, layer opacity 0.6 L0',
         base: layerOpacity(docs['retouch']!, 0.6),
         stroke: _walk(91, Vec2(cx - 140, cy + 20), radius: 16, step: 6, points: 40),
         apply: _heal(const Vec2(70, -110)),
@@ -2825,13 +2825,13 @@ void main() {
       );
     }, timeout: const Timeout(Duration(minutes: 10)));
 
-    test('层不透明度 0.5、这一层还没有笔画（前面另有一层），L1，只有基层', () async {
+    test('layer opacity 0.5 without strokes yet, after another layer, L1, base only', () async {
       final d = docs['retouch']!;
       final base = d.copyWith(
         retouch: RetouchStack(layers: [...d.retouch.layers, const RetouchLayer(id: NodeId('r_top'), opacity: 0.5)]),
       );
       await scenario(
-        '修复，空的半透明层 L1 基层',
+        'heal, empty translucent layer L1 base',
         base: base,
         stroke: _walk(92, Vec2(cx - 140, cy + 20), radius: 16, step: 6, points: 40),
         apply: _heal(const Vec2(60, -100)),
@@ -2842,7 +2842,7 @@ void main() {
       );
     }, timeout: const Timeout(Duration(minutes: 10)));
 
-    test('两层：画在后一层上（前一层的笔画在它下面、源也读到它们），L1，tile', () async {
+    test('two layers: painting on the later one (over the strokes of the earlier one, which the source reads too), L1, tiles', () async {
       final d = docs['retouch']!;
       final base = d.copyWith(
         retouch: RetouchStack(
@@ -2863,7 +2863,7 @@ void main() {
         ),
       );
       await scenario(
-        '修复，两层 L1',
+        'heal, two layers L1',
         base: base,
         stroke: _walk(93, Vec2(cx - 60, cy + 30), radius: 14, points: 45),
         apply: _heal(const Vec2(-80, -30)),
@@ -2872,7 +2872,7 @@ void main() {
       );
     }, timeout: const Timeout(Duration(minutes: 10)));
 
-    test('与上一段同段、像素矩形却碰到上一段的笔画（粗的层上）：段输入现拼，每次更新 ≡ 冷渲染，补丁和膜不按单元的键存', () async {
+    test('same segment as the last stroke, but the pixel rectangles touch on a coarse level: the segment input is composed on the fly, every update matches the cold render, and patches and membranes are not stored under the key of the unit', () async {
       // Same layout as for clone: an existing stroke A and a new stroke whose offset makes it read
       // close to the bounds of A. In C the two do not intersect and share a segment, while at L2
       // their pixel rectangles intersect. Heal reads the bounds of target and source, and the
@@ -2907,7 +2907,7 @@ void main() {
         final composes = ex.debugLiveComposes;
         for (final have in const [1, 4, 9, 16]) {
           screen.show(await session.update(_prefix(stroke, have)));
-          expectSame(await screen.pixels(), await cold(put(base, _prefix(stroke, have)), 2, [layer.bounds]), '修复，同段，前 $have 个点');
+          expectSame(await screen.pixels(), await cold(put(base, _prefix(stroke, have)), 2, [layer.bounds]), 'heal, same segment, first $have points');
         }
         final stored = LiveSession.debugCanonStored;
         final fin = _committed(stroke);
@@ -2916,7 +2916,7 @@ void main() {
         expect(listEquals(await _pixels(promo.finals[layer.bounds]!.image), (await cold(put(base, fin), 2, [layer.bounds]))[layer.bounds]), isTrue);
         promo.dispose();
         if (sameSegment && ex.debugLiveComposes > composes) {
-          expect(LiveSession.debugCanonStored, stored, reason: '现拼过段输入的那一次：补丁和膜不按单元的键存');
+          expect(LiveSession.debugCanonStored, stored, reason: 'when the segment input was composed, patches and membranes are not stored under the key of the unit');
         }
         // A later develop change matches the cold render, whether the canonical side is computed or
         // hit.
@@ -2931,7 +2931,7 @@ void main() {
       }
     }, timeout: const Timeout(Duration(minutes: 10)));
 
-    test('最后一个修饰层关着：这一笔不影响画面，会话什么都不出，提交后的键不变', () async {
+    test('last retouch layer is off: the stroke does not change the picture, the session returns nothing, and the committed keys stay the same', () async {
       final d = docs['retouch']!;
       final base = d.copyWith(
         retouch: RetouchStack(layers: [...d.retouch.layers, const RetouchLayer(id: NodeId('r_off'), enabled: false)]),
@@ -2946,7 +2946,7 @@ void main() {
         for (final id in layer.tiles) LiveTarget(layer.rectOf(id), image: tiles[id]!.image, key: tiles[id]!.key),
       ]);
       expect(session.affects, isFalse);
-      expect(session.lags, isFalse, reason: '不影响画面的会话没有要算的东西');
+      expect(session.lags, isFalse, reason: 'a session that does not change the picture has nothing to compute');
       expect(await session.update(_prefix(stroke, 12)), isNull);
       final promo = await session.commit(_committed(stroke));
       expect(promo.finals, isEmpty);
@@ -2957,7 +2957,7 @@ void main() {
       cache.clear();
     }, timeout: const Timeout(Duration(minutes: 10)));
 
-    test('cancel（一次更新还在途中也可以）：这一次交出 null，缓存里的条目数不变，没有活着的图句柄', () async {
+    test('cancel, also during an update: that update returns null, the cache keeps its number of entries and no image handles are alive', () async {
       final base = docs['retouch']!.copyWith(develop: docs['develop']!.develop);
       final cache = newCache();
       final ex = DocRenderExecutor(shaders, cache: cache);
@@ -2979,8 +2979,8 @@ void main() {
       final live = LiveImages();
       try {
         final session = await ex.beginLive(req(base, 1), apply: put, targets: targets(), retouchReach: 30);
-        expect(session.readyToStart, isTrue, reason: '检查点都在缓存里');
-        expect(cache.length, entries, reason: '开会话不往缓存里放东西');
+        expect(session.readyToStart, isTrue, reason: 'all checkpoints are cached');
+        expect(cache.length, entries, reason: 'opening a session adds nothing to the cache');
         final overlays = <LiveOverlay>[];
         for (final have in const [4, 12, 24]) {
           final o = await session.update(_prefix(stroke, have));
@@ -3000,17 +3000,17 @@ void main() {
         session.cancel();
         gate.complete();
         LiveSession.debugBeforeRender = null;
-        expect(await pending, isNull, reason: '途中被放弃的那一次不出东西，也不抛');
-        expect(await session.update(stroke), isNull, reason: '放弃之后不再出东西');
-        expect((await session.commit(_committed(stroke))).finals, isEmpty, reason: '放弃之后的 commit 没有可晋升的');
+        expect(await pending, isNull, reason: 'the update cancelled midway returns nothing and does not throw');
+        expect(await session.update(stroke), isNull, reason: 'nothing comes out after the cancel');
+        expect((await session.commit(_committed(stroke))).finals, isEmpty, reason: 'commit after a cancel has nothing to promote');
         for (final o in overlays) {
           o.dispose();
         }
         expect(DocRenderExecutor.debugLiveSessions, 0);
-        expect(cache.length, entries, reason: '放弃之后缓存里的条目数与落笔前相同');
+        expect(cache.length, entries, reason: 'after a cancel the cache has as many entries as before the stroke');
         expect(cache.bytes, bytes);
         await live.settle();
-        expect(live.count, 0, reason: '还有 ${live.count} 个图句柄没有释放\n${live.describe()}');
+        expect(live.count, 0, reason: '${live.count} image handles not disposed\n${live.describe()}');
       } finally {
         live.stop();
       }
@@ -3020,7 +3020,7 @@ void main() {
       cache.clear();
     }, timeout: const Timeout(Duration(minutes: 10)));
 
-    test('点一下就松手（没有 update 过）、会话还没有备好时松手、一次更新还在途中时松手：commit 里算最后一次，晋升的 ≡ 提交后的冷渲染', () async {
+    test('release after a tap (no update), before the session is ready, or during an update: commit computes the stroke once more, and the promoted images match the cold render after commit', () async {
       final base = docs['retouch']!.copyWith(develop: docs['develop']!.develop);
       for (final whole in [false, true]) {
         final cache = newCache();
@@ -3040,7 +3040,7 @@ void main() {
         cache.clear();
         final put = _heal(const Vec2(55, -35));
         var session = await ex.beginLive(req(base, lod), apply: put, targets: targets());
-        expect(session.readyToStart, isFalse, reason: '规范空间的检查点不在缓存里');
+        expect(session.readyToStart, isFalse, reason: 'the canonical checkpoints are not in the cache');
         final tap = Stroke(id: const NodeId('s_tap'), radius: 14, hardness: 0.8, points: StrokePoints.fromVecs([Vec2(cx - 20, cy + 10)]));
         var promo = await session.commit(tap);
         await promo.coverageStored;
@@ -3048,7 +3048,7 @@ void main() {
         expect(promo.finals, isNotEmpty);
         var want = await cold(put(base, tap), lod, rects);
         for (final e in promo.finals.entries) {
-          expect(listEquals(await _pixels(e.value.image), want[e.key]), isTrue, reason: '点一下（whole=$whole）：晋升的 ${e.key} ≠ 冷渲染');
+          expect(listEquals(await _pixels(e.value.image), want[e.key]), isTrue, reason: 'tap (whole=$whole): promoted ${e.key} ≠ cold render');
         }
         promo.dispose();
 
@@ -3067,7 +3067,7 @@ void main() {
         want = await cold(put(base, fin), lod, rects);
         expect(promo.finals, isNotEmpty);
         for (final e in promo.finals.entries) {
-          expect(listEquals(await _pixels(e.value.image), want[e.key]), isTrue, reason: '途中松手（whole=$whole）：晋升的 ${e.key} ≠ 冷渲染');
+          expect(listEquals(await _pixels(e.value.image), want[e.key]), isTrue, reason: 'release during an update (whole=$whole): promoted ${e.key} ≠ cold render');
         }
         promo.dispose();
         expect(DocRenderExecutor.debugLiveSessions, 0);
@@ -3079,7 +3079,7 @@ void main() {
       }
     }, timeout: const Timeout(Duration(minutes: 10)));
 
-    test('笔画走出备好的范围（落笔前估的外圈是 0、笔很大、画到目标的边上）：现扩，每次更新 ≡ 冷渲染，照常晋升', () async {
+    test('stroke leaves the prepared range (no margin estimated before the stroke, large brush, painted to the edge of the targets): the range grows, every update matches the cold render, promotes as usual', () async {
       final base = docs['retouch']!.copyWith(geometry: docs['crop']!.geometry, develop: docs['develop']!.develop);
       final cache = newCache();
       final ex = DocRenderExecutor(shaders, cache: cache);
@@ -3107,15 +3107,15 @@ void main() {
       try {
         for (final have in const [2, 8, 14, 20]) {
           screen.show(await session.update(_prefix(stroke, have)));
-          expectSame(await screen.pixels(), await cold(put(base, _prefix(stroke, have)), 0, rects), '修复，走出备好的范围，前 $have 个点');
+          expectSame(await screen.pixels(), await cold(put(base, _prefix(stroke, have)), 0, rects), 'heal, leaves the prepared range, first $have points');
         }
-        expect(session.debugHealExtends, greaterThan(0), reason: '这个用例要走到「现扩」的那条路');
+        expect(session.debugHealExtends, greaterThan(0), reason: 'this test has to take the path that grows the range');
         final fin = _committed(stroke);
         final promo = await session.commit(fin);
         await promo.coverageStored;
         final want = await cold(put(base, fin), 0, rects);
         for (final e in promo.finals.entries) {
-          expect(listEquals(await _pixels(e.value.image), want[e.key]), isTrue, reason: '晋升的 ${e.key} ≠ 冷渲染');
+          expect(listEquals(await _pixels(e.value.image), want[e.key]), isTrue, reason: 'promoted ${e.key} ≠ cold render');
         }
         promo.dispose();
       } finally {
@@ -3125,7 +3125,7 @@ void main() {
       }
     }, timeout: const Timeout(Duration(minutes: 10)));
 
-    test('涂抹中视口变了（另开会话接着出）、松手时请求的属性对不上（不晋升，规范空间那一侧也不存）', () async {
+    test('viewport changes while painting (another session continues); request properties differ at release (no promotion, canonical side not stored)', () async {
       final base = docs['retouch']!.copyWith(geometry: docs['crop']!.geometry, develop: docs['develop']!.develop);
       final cache = newCache();
       final ex = DocRenderExecutor(shaders, cache: cache);
@@ -3139,7 +3139,7 @@ void main() {
       ]);
       var screen = _Screen({for (final id in l0.tiles) l0.rectOf(id): t0[id]!.image});
       screen.show(await session.update(_prefix(stroke, 20)));
-      expectSame(await screen.pixels(), await cold(put(base, _prefix(stroke, 20)), 0, screen.targets.keys), '视口变之前');
+      expectSame(await screen.pixels(), await cold(put(base, _prefix(stroke, 20)), 0, screen.targets.keys), 'before the viewport change');
       session.cancel();
       screen.dispose();
       final l1 = DocRenderExecutor.outputLayer(base, DocPurpose.viewport, 1);
@@ -3149,7 +3149,7 @@ void main() {
       try {
         for (final have in const [20, 41, 60]) {
           screen.show(await session.update(_prefix(stroke, have)));
-          expectSame(await screen.pixels(), await cold(put(base, _prefix(stroke, have)), 1, [l1.bounds]), '视口变之后，前 $have 个点');
+          expectSame(await screen.pixels(), await cold(put(base, _prefix(stroke, have)), 1, [l1.bounds]), 'after the viewport change, first $have points');
         }
         final entries = cache.length, stored = LiveSession.debugCanonStored, unpromoted = LiveSession.debugUnpromoted;
         // A debug switch that affects pixels changes while the session is open, similar to
@@ -3171,7 +3171,7 @@ void main() {
     }, timeout: const Timeout(Duration(minutes: 10)));
   });
 
-  group('留下来的图栅格化失败（真的失败，debugFailDeferredPass）：会话的调用抛出来，什么都不进缓存', () {
+  group("rasterizing a kept image fails (a real failure, debugFailDeferredPass): the session's call throws and nothing enters the cache", () {
     // The two rasterization paths. null is the backend's own: toImageSync on host and Windows,
     // where kept images are detached, and toImage on phones, where detaching returns the image
     // unchanged. false forces the second one, so the host covers the phone path too.
@@ -3245,7 +3245,7 @@ void main() {
     /// for the failed image of the hook is not the size of the pass.
     Future<void> run(bool? sync, String failIn, {bool whole = false}) async {
       debugUseSyncRaster = sync;
-      final name = '${sync == null ? '后端自己的路径' : '强制 toImage'}，$failIn${whole ? '，整层' : ''}';
+      final name = '${sync == null ? 'path of the backend' : 'forced toImage'}, $failIn${whole ? ', whole layer' : ''}';
       LiveSession.debugSettleAfter = failIn == 'settle' ? 1 : (whole ? 8 : null);
       LiveSession.debugCellEdge = whole ? 96 : null;
       final base = docs['locals']!;
@@ -3291,8 +3291,8 @@ void main() {
         debugFailDeferredPass = null;
         probe.cancel();
         patchAt = seen.indexOf(size) - (failIn == 'inner' ? 2 : 1);
-        expect(patchAt, greaterThanOrEqualTo(0), reason: '$name：最后一帧里没有认到补丁（各个 pass：$seen）');
-        expect(seen[patchAt], isNot(size), reason: '$name：$seen');
+        expect(patchAt, greaterThanOrEqualTo(0), reason: '$name: no patch found in the last frame (passes: $seen)');
+        expect(seen[patchAt], isNot(size), reason: '$name: $seen');
       }
       var armed = false, failed = 0, nth = 0;
       var folds = 0;
@@ -3365,22 +3365,22 @@ void main() {
           commitError = e;
         }
         armed = false;
-        expect(failed, greaterThan(0), reason: '$name：没有哪个 pass 被弄失败（按尺寸 $size 没认到）');
+        expect(failed, greaterThan(0), reason: '$name: no pass was made to fail (none with size $size)');
         // Look at the cache first: a failed image stored under the committed key would show up as
         // an extra entry.
-        expect(cache.length, entries, reason: '$name：一张栅格化失败的图留下来了，缓存里却多了条目');
+        expect(cache.length, entries, reason: '$name: an image failed to rasterize, but the cache has more entries');
         expect(cache.bytes, bytes, reason: name);
-        expect(promo, isNull, reason: '$name：晋升照常交出了结果');
+        expect(promo, isNull, reason: '$name: the promotion returned a result as usual');
         if (failIn == 'settle') {
-          expect(isRasterizationFailure(updateError), isTrue, reason: '$name：定底图之后的那一次 update 应当抛出来（$updateError）');
+          expect(isRasterizationFailure(updateError), isTrue, reason: '$name: the update after settling the underlay should throw ($updateError)');
         }
-        expect(isRasterizationFailure(commitError), isTrue, reason: '$name：commit 应当抛出来（$commitError）');
+        expect(isRasterizationFailure(commitError), isTrue, reason: '$name: commit should throw ($commitError)');
         expect(DocRenderExecutor.debugLiveSessions, 0, reason: name);
         for (final o in overlays) {
           o?.dispose();
         }
         await live.settle();
-        expect(live.count, 0, reason: '$name：还有 ${live.count} 个图句柄没有释放\n${live.describe()}');
+        expect(live.count, 0, reason: '$name: ${live.count} image handles not disposed\n${live.describe()}');
       } finally {
         live.stop();
         debugFailDeferredPass = null;
@@ -3412,7 +3412,7 @@ void main() {
       expect(promo.promoted, isTrue, reason: name);
       expect(promo.finals, isNotEmpty, reason: name);
       promo.dispose();
-      expectSame(await cached(), want, '$name，之后的一笔晋升之后带缓存渲染');
+      expectSame(await cached(), want, '$name, rendered with the cache after the next stroke is promoted');
       wholeImage?.dispose();
       for (final t in tiles.values) {
         t.image.dispose();
@@ -3421,34 +3421,34 @@ void main() {
     }
 
     for (final sync in paths) {
-      final path = sync == null ? '后端自己的路径' : '强制 toImage 的路径';
-      test('$path：最后一帧并出来的 tile 失败 → commit 抛，缓存里没有它', () => run(sync, 'frame'),
+      final path = sync == null ? 'path of the backend' : 'forced toImage path';
+      test('$path: a tile merged in the last frame fails → commit throws, not in the cache', () => run(sync, 'frame'),
           timeout: const Timeout(Duration(minutes: 20)));
-      test('$path：最后一帧的补丁失败（并进了目标的图，那张图自己没有失败）→ commit 抛，缓存里没有它', () => run(sync, 'patch'),
+      test('$path: the patch of the last frame fails (merged into a target image that does not fail itself) → commit throws, not in the cache', () => run(sync, 'patch'),
           timeout: const Timeout(Duration(minutes: 20)));
-      test('$path：最后一帧里折「已经定下来的块」的那个 pass 失败 → 抛出来，缓存里没有它', () => run(sync, 'fold'),
+      test('$path: the pass that folds the final blocks fails in the last frame → throws, not in the cache', () => run(sync, 'fold'),
           timeout: const Timeout(Duration(minutes: 20)));
-      test('$path：最后一帧里画出补丁的一个中间 pass 失败（补丁自己没有失败）→ commit 抛，缓存里没有它', () => run(sync, 'inner'),
+      test('$path: an intermediate pass for the patch of the last frame fails (the patch does not fail itself) → commit throws, not in the cache', () => run(sync, 'inner'),
           timeout: const Timeout(Duration(minutes: 20)));
       if (sync == false || ui.ImageFilter.isShaderFilterSupported) {
-        test('$path：涂抹中定底图时留下来的图失败 → 之后的 update 抛，commit 也抛', () => run(sync, 'settle'),
+        test('$path: an image kept while settling the underlay fails → a later update throws, and so does commit', () => run(sync, 'settle'),
             timeout: const Timeout(Duration(minutes: 20)));
-        test('$path：松手时这个组件在输出空间的覆盖率失败 → commit 抛，缓存里没有它', () => run(sync, 'commit'),
+        test('$path: the coverage of the component in output space fails at release → commit throws, not in the cache', () => run(sync, 'commit'),
             timeout: const Timeout(Duration(minutes: 20)));
-        test('$path：松手时格子拼成的整层失败 → commit 抛，缓存里没有它', () => run(sync, 'commit', whole: true),
+        test('$path: the whole layer composed from cells fails at release → commit throws, not in the cache', () => run(sync, 'commit', whole: true),
             timeout: const Timeout(Duration(minutes: 20)));
       }
     }
   });
 
-  test('「另存原样返回」的那条路上留下来的图默认不查：涂抹中不排核对、松手时不等，照常晋升，之后带缓存渲染 ≡ 冷渲染', () async {
+  test('where detaching returns the image unchanged, kept images are not checked by default: no checks while painting, no wait at release, promotes as usual, and renders with the cache match the cold render', () async {
     addTearDown(() {
       debugUseSyncRaster = null;
       LiveSession.debugSettleAfter = null;
     });
     // This is the normal path on phones; force it on host and Windows.
     if (!ui.ImageFilter.isShaderFilterSupported) debugUseSyncRaster = false;
-    expect(LiveSession.checkKeptOnImpeller, isFalse, reason: '默认值');
+    expect(LiveSession.checkKeptOnImpeller, isFalse, reason: 'default value');
     expect(deferredResultsNeedMark, isTrue);
     // Settle the underlay every frame. With the check on, each time would schedule one.
     LiveSession.debugSettleAfter = 1;
@@ -3471,15 +3471,15 @@ void main() {
       await promo.coverageStored;
       expect(promo.promoted, isTrue);
       expect(promo.finals, isNotEmpty);
-      expect(LiveSession.debugKeptMarks, marks, reason: '涂抹中排了核对');
-      expect(LiveSession.debugKeptChecks, checks, reason: '松手时等了核对');
+      expect(LiveSession.debugKeptMarks, marks, reason: 'a check was scheduled while painting');
+      expect(LiveSession.debugKeptChecks, checks, reason: 'release waited for a check');
       promo.dispose();
       expect(DocRenderExecutor.debugLiveSessions, 0);
       // The session has released all its images (without the check, those kept for it are released
       // at once), so only the cached ones are left.
       cache.clear();
       await live.settle();
-      expect(live.count, 0, reason: '还有 ${live.count} 个图句柄没有释放\n${live.describe()}');
+      expect(live.count, 0, reason: '${live.count} image handles not disposed\n${live.describe()}');
     } finally {
       live.stop();
     }
@@ -3496,20 +3496,20 @@ void main() {
       out[layer.rectOf(id)] = await _pixels(got[id]!.image);
       got[id]!.image.dispose();
     }
-    expectSame(out, want, '默认不查：晋升之后带缓存渲染');
+    expectSame(out, want, 'not checked by default: rendered with the cache after promotion');
     for (final t in tiles.values) {
       t.image.dispose();
     }
     cache.clear();
   }, timeout: const Timeout(Duration(minutes: 5)));
 
-  group('请求的属性：晋升按开会话时的请求，对不上就不晋升', () {
+  group('request properties: promotion follows the request at the start and is skipped when they no longer match', () {
     // Like a RAW: the UI holds level 1 of the pyramid, and the full-size pixels are attached later
     // (for an image from the decode cache, `ImageNotifier.requestFullSource` decodes for a few
     // seconds). The document needs resampling, so output L1 reads canonical L0, which is finer than
     // that image and depends on whether there are pixels (`DocRenderExecutor.sourceKeyFor`).
     for (final late in [false, true]) {
-      test(late ? '像素在涂抹中途才挂上：不晋升，提交后的文档带缓存渲染 ≡ 冷渲染' : '对照：像素一开始就在，照常晋升', () async {
+      test(late ? 'pixels are attached while painting: no promotion, and the committed document rendered with the cache matches the cold render' : 'for comparison: pixels are there from the start, promotes as usual', () async {
         final px = SourcePixels.copyOf(await _pixels(image), kW, kH);
         final level = await pyramidLevelFromPixels(shaders, px, 1);
         SourcePixels.attach(level, late ? null : px);
@@ -3546,22 +3546,22 @@ void main() {
         final entries = cache.length;
         final promo = await session.commit(fin);
         await promo.coverageStored;
-        expect(promo.finals.isEmpty, late, reason: late ? '会话的像素是没有全尺寸时算的：不能按现在的键晋升' : '照常晋升');
-        if (late) expect(cache.length, entries, reason: '不晋升：什么都不往缓存里放');
+        expect(promo.finals.isEmpty, late, reason: late ? 'the session computed its pixels without full size, so it must not promote them under the current keys' : 'promotes as usual');
+        if (late) expect(cache.length, entries, reason: 'no promotion: nothing enters the cache');
         promo.dispose();
         // The committed document, with the cache and cold.
         final before = Map.of(ex.debugNodeRuns);
         final warm = await ex.render(rq(committed));
-        if (!late) expect(ex.debugNodeRuns, before, reason: '晋升之后全部命中');
+        if (!late) expect(ex.debugNodeRuns, before, reason: 'everything hits the cache after promotion');
         final cold = await DocRenderExecutor(shaders).render(rq(committed));
         final a = await _pixels(warm.image), b = await _pixels(cold.image);
         warm.dispose();
         cold.dispose();
-        expect(listEquals(a, b), isTrue, reason: '提交后的文档带缓存渲染与冷渲染不同（键相同 ≠ 像素相同）');
+        expect(listEquals(a, b), isTrue, reason: 'the committed document rendered with the cache differs from the cold render (equal keys, different pixels)');
       }, timeout: const Timeout(Duration(minutes: 10)));
     }
 
-    test('拖动途中的请求（transient）开的会话：检查点、每帧的画面、晋升的键都是拖动途中的', () async {
+    test('session opened from a transient request: its checkpoints, frames and promoted keys are transient', () async {
       // With denoise, level 1 as the canonical layer and full size available, final renders denoise
       // at full size and then downsample, while transient ones denoise on the level itself.
       final base = docs['locals']!.copyWith(
@@ -3588,7 +3588,7 @@ void main() {
       final committed = _into()(base, fin);
       final coldT = await whole(DocRenderExecutor(shaders), committed, transient: true);
       final coldF = await whole(DocRenderExecutor(shaders), committed, transient: false);
-      expect(listEquals(coldT, coldF), isFalse, reason: '两种降噪的做法在这份文档上像素不同（不然量不到东西）');
+      expect(listEquals(coldT, coldF), isFalse, reason: 'the two ways of denoising give different pixels in this document, otherwise this measures nothing');
       final cache = newCache();
       addTearDown(cache.clear);
       final ex = DocRenderExecutor(shaders, cache: cache);
@@ -3602,7 +3602,7 @@ void main() {
       );
       (await session.update(_prefix(stroke, 20)))?.dispose();
       final last = await session.update(_prefix(stroke, 40));
-      expect(listEquals(await _pixels(last!.images[layer.bounds]!), coldT), isTrue, reason: '最后一帧 ≡ 拖动途中的冷渲染');
+      expect(listEquals(await _pixels(last!.images[layer.bounds]!), coldT), isTrue, reason: 'the last frame matches the transient cold render');
       last.dispose();
       final promo = await session.commit(fin);
       await promo.coverageStored;
@@ -3610,13 +3610,13 @@ void main() {
       promo.dispose();
       // Transient request: hits everything and matches the cold render.
       final before = Map.of(ex.debugNodeRuns);
-      expect(listEquals(await whole(ex, committed, transient: true), coldT), isTrue, reason: '拖动途中的请求');
-      expect(ex.debugNodeRuns, before, reason: '晋升进的是拖动途中的键：拖动途中的请求一个节点都不执行');
+      expect(listEquals(await whole(ex, committed, transient: true), coldT), isTrue, reason: 'transient request');
+      expect(ex.debugNodeRuns, before, reason: 'promoted under transient keys: a transient request runs no node');
       // Final request: must not get transient pixels.
-      expect(listEquals(await whole(ex, committed, transient: false), coldF), isTrue, reason: '正式的请求');
+      expect(listEquals(await whole(ex, committed, transient: false), coldF), isTrue, reason: 'final request');
     }, timeout: const Timeout(Duration(minutes: 10)));
 
-    test('测试钩子 debugOutputLod 传给会话的每一个请求（每帧的画面、晋升都在那一层上）', () async {
+    test('the test hook debugOutputLod reaches every request of the session (frames and promotion are at that level)', () async {
       final base = docs['locals']!;
       DocRenderRequest rq(EditDocument d) =>
           DocRenderRequest(document: d, purpose: DocPurpose.export, source: source, debugOutputLod: 1);
@@ -3647,13 +3647,13 @@ void main() {
       try {
         screen.show(await session.update(_prefix(stroke, 40)));
         final want = await tiles(DocRenderExecutor(shaders), committed);
-        expectSame(await screen.pixels(), want, '最后一帧');
+        expectSame(await screen.pixels(), want, 'last frame');
         final promo = await session.commit(fin);
         await promo.coverageStored;
         promo.dispose();
         final before = Map.of(ex.debugNodeRuns);
-        expectSame(await tiles(ex, committed), want, '晋升之后');
-        expect(ex.debugNodeRuns, before, reason: '晋升之后全部命中');
+        expectSame(await tiles(ex, committed), want, 'after promotion');
+        expect(ex.debugNodeRuns, before, reason: 'everything hits the cache after promotion');
       } finally {
         session.cancel();
         screen.dispose();
@@ -3661,10 +3661,10 @@ void main() {
     }, timeout: const Timeout(Duration(minutes: 10)));
   });
 
-  group('笔迹兜底（7b 第四段）', () {
+  group('fallback to the trace', () {
     setUp(() => LiveSession.debugWaitForCoverage = false);
 
-    test('没备好：先出「没备好」，调用方叫了才备；备好之后的那一帧是到目前为止的整笔，之后每一帧 ≡ 冷渲染，晋升照常', () async {
+    test('not ready: returns pending, and prepares only when the caller asks; the first frame after that has the whole stroke so far, every later frame matches the cold render, and it promotes as usual', () async {
       for (final whole in [false, true]) {
         final lod = whole ? 2 : 1;
         final base = docs['locals']!;
@@ -3692,31 +3692,31 @@ void main() {
         final stroke = _walk(43, Vec2(cx - 100, cy), points: 70);
         try {
           final first = await session.update(_prefix(stroke, 6));
-          expect(first?.pending, isTrue, reason: '已提交的覆盖率不在手上：这一帧出不来（whole=$whole）');
+          expect(first?.pending, isTrue, reason: 'no committed coverage at hand: no frame possible (whole=$whole)');
           expect(session.realShown, isFalse);
           // Another frame is not possible either. The caller (the viewport) starts preparing after
           // the frame that shows the trace; call it directly here.
           expect((await session.update(_prefix(stroke, 12)))?.pending, isTrue);
-          expect(session.preparing, isFalse, reason: 'update 不自己开始备');
+          expect(session.preparing, isFalse, reason: 'update does not start preparing by itself');
           final p = session.prepare(_prefix(stroke, 12));
-          expect(identical(session.prepare(_prefix(stroke, 12)), p), isTrue, reason: '在备时不重复备');
+          expect(identical(session.prepare(_prefix(stroke, 12)), p), isTrue, reason: 'does not prepare twice at the same time');
           await p;
           expect(session.debugPendingFrames, 2);
           expect(session.debugPrepareMs, isNotNull);
           // Ready: the whole stroke so far.
           screen.show(await session.update(_prefix(stroke, 20)));
           expect(session.realShown, isTrue);
-          expectSame(await screen.pixels(), await cold(_into()(base, _prefix(stroke, 20)), lod, rects), '备好之后的第一帧（whole=$whole）');
+          expectSame(await screen.pixels(), await cold(_into()(base, _prefix(stroke, 20)), lod, rects), 'first frame after preparation (whole=$whole)');
           for (final n in [33, 51, 70]) {
             screen.show(await session.update(_prefix(stroke, n)));
-            expectSame(await screen.pixels(), await cold(_into()(base, _prefix(stroke, n)), lod, rects), '前 $n 个点（whole=$whole）');
+            expectSame(await screen.pixels(), await cold(_into()(base, _prefix(stroke, n)), lod, rects), 'first $n points (whole=$whole)');
           }
           final fin = _committed(stroke);
           final promo = await session.commit(fin);
           await promo.coverageStored;
           final want = await cold(_into()(base, fin), lod, rects);
           for (final e in promo.finals.entries) {
-            expect(listEquals(await _pixels(e.value.image), want[e.key]), isTrue, reason: '晋升的 ${e.key}（whole=$whole）');
+            expect(listEquals(await _pixels(e.value.image), want[e.key]), isTrue, reason: 'promoted ${e.key} (whole=$whole)');
           }
           promo.dispose();
         } finally {
@@ -3761,11 +3761,11 @@ void main() {
     }
 
     for (final (name, lod, whole, mask) in [
-      ('tile，L0', 0, false, false),
-      ('只有基层，L1', 1, true, false),
-      ('蒙版提示，L1', 1, true, true),
+      ('tiles, L0', 0, false, false),
+      ('base only, L1', 1, true, false),
+      ('mask hint, L1', 1, true, true),
     ]) {
-      test('出过真实结果之后走出手上那一块（$name）：readyForNext 成立时 update 不现备；prepareNext 之后每一帧 ≡ 冷渲染', () async {
+      test('stroke leaves the block at hand after a real result ($name): update prepares nothing while readyForNext holds, and every frame after prepareNext matches the cold render', () async {
         LiveSession.debugTipMargin = 8;
         final base = docs['locals']!;
         final cache = newCache();
@@ -3774,7 +3774,7 @@ void main() {
         final stroke = _walk(51 + lod, Vec2(cx - 60, cy + 10), points: 80, radius: 18, step: 7);
         final r = math.Random(5);
         try {
-          expect(session.readyForNext(_prefix(stroke, 3)), isFalse, reason: '手上一块都没有');
+          expect(session.readyForNext(_prefix(stroke, 3)), isFalse, reason: 'no block at hand');
           await session.prepare(_prefix(stroke, 3));
           var n = 3, waited = 0, frame = 0;
           screen.show(await session.update(_prefix(stroke, n)));
@@ -3787,29 +3787,29 @@ void main() {
               final had = session.debugTipBlocks;
               final job = session.prepareNext(p);
               expect(session.preparing, isTrue);
-              expect(identical(session.prepareNext(p), job), isTrue, reason: '在备时不重复备');
-              expect(session.readyForNext(p), isFalse, reason: '在备');
+              expect(identical(session.prepareNext(p), job), isTrue, reason: 'does not prepare twice at the same time');
+              expect(session.readyForNext(p), isFalse, reason: 'preparing');
               await job;
               expect(session.debugTipBlocks, had + 1);
-              expect(session.readyForNext(p), isTrue, reason: '前 $n 个点：备好了');
+              expect(session.readyForNext(p), isTrue, reason: 'first $n points: ready');
             }
             final had = session.debugTipBlocks;
             screen.show(await session.update(p));
-            expect(session.debugTipBlocks, had, reason: '前 $n 个点：update 里又现备了一块');
+            expect(session.debugTipBlocks, had, reason: 'first $n points: update prepared another block');
             final c = await session.debugCompareWithFull();
-            if (c != null) expect(c.differing, 0, reason: '前 $n 个点：${c.valid} 与整幅的不同');
+            if (c != null) expect(c.differing, 0, reason: 'first $n points: ${c.valid} differs from the full coverage');
             if (++frame % 3 == 0 || n == stroke.points.length) {
               final want = await cold(_into()(base, p), lod, rects, mask: mask ? _local : null);
-              expectSame(await screen.pixels(), want, '$name，前 $n 个点');
+              expectSame(await screen.pixels(), want, '$name, first $n points');
             }
           }
-          expect(waited, greaterThanOrEqualTo(2), reason: '这一笔应当走出过两块');
+          expect(waited, greaterThanOrEqualTo(2), reason: 'the stroke should leave two blocks');
           final fin = _committed(stroke);
           final promo = await session.commit(fin);
           await promo.coverageStored;
           final want = await cold(_into()(base, fin), lod, rects, mask: mask ? _local : null);
           for (final e in promo.finals.entries) {
-            expect(listEquals(await _pixels(e.value.image), want[e.key]), isTrue, reason: '晋升的 ${e.key}');
+            expect(listEquals(await _pixels(e.value.image), want[e.key]), isTrue, reason: 'promoted ${e.key}');
           }
           promo.dispose();
         } finally {
@@ -3821,7 +3821,7 @@ void main() {
       }, timeout: const Timeout(Duration(minutes: 20)));
     }
 
-    test('整块的已提交覆盖率在手上：readyForNext 一直成立', () async {
+    test('full committed coverage at hand: readyForNext always holds', () async {
       final base = docs['locals']!;
       final cache = newCache();
       final ex = DocRenderExecutor(shaders, cache: cache);
@@ -3833,7 +3833,7 @@ void main() {
           screen.show(await session.update(_prefix(stroke, n)));
         }
         expect(session.debugTipBlocks, 0);
-        expectSame(await screen.pixels(), await cold(_into()(base, stroke), 1, rects), '最后一帧');
+        expectSame(await screen.pixels(), await cold(_into()(base, stroke), 1, rects), 'last frame');
       } finally {
         session.cancel();
         screen.dispose();
@@ -3841,7 +3841,7 @@ void main() {
       }
     });
 
-    test('上一笔的覆盖率还在存回去时走出手上那一块：缓存里只差那一笔的块照样能用，不等它存完', () async {
+    test('stroke leaves the block at hand while the coverage of the last stroke is still being stored: cached blocks that lack only that stroke are used without waiting', () async {
       LiveSession.debugTipMargin = 8;
       final base = docs['locals']!;
       final cache = newCache();
@@ -3875,13 +3875,13 @@ void main() {
         final stroke = path.copyWith(radius: 15);
         for (var n = 4; ; n = math.min(80, n + 4)) {
           final p = _prefix(stroke, n);
-          expect(n == 4 ? s.readyFor(p) : s.readyForNext(p), isTrue, reason: '前 $n 个点');
+          expect(n == 4 ? s.readyFor(p) : s.readyForNext(p), isTrue, reason: 'first $n points');
           a.screen.show(await s.update(p).timeout(const Duration(seconds: 20)));
           if (n == 80) break;
         }
         expect(gate.isCompleted, isFalse);
         expect(s.debugTipBlocks, 0);
-        expectSame(await a.screen.pixels(), await cold(_into()(doc, stroke), 1, a.rects), '上一笔还在存回去');
+        expectSame(await a.screen.pixels(), await cold(_into()(doc, stroke), 1, a.rects), 'last stroke still being stored');
         gate.complete();
         await promo.coverageStored;
         promo.dispose();
@@ -3895,7 +3895,7 @@ void main() {
       }
     }, timeout: const Timeout(Duration(minutes: 10)));
 
-    test('两个会话在同一层上同时要同一块：只画一次；先画的那个中途关了，另一个自己画', () async {
+    test('two sessions need the same block on the same level: it is drawn once; when the one drawing it closes midway, the other draws it', () async {
       LiveSession.debugTipMargin = 8;
       final base = docs['locals']!;
       for (final closeFirst in [false, true]) {
@@ -3924,7 +3924,7 @@ void main() {
           LiveSession.debugWhileDrawing = (_) => gate.future;
           final jobs = [for (final s in [a, b]) s.session.prepareNext(p)];
           await Future<void>.delayed(const Duration(milliseconds: 20));
-          expect(LiveSession.debugDrawingBlocks(ex), 1, reason: '后一个等前一个画完，不另画一遍');
+          expect(LiveSession.debugDrawingBlocks(ex), 1, reason: 'the later one waits for the first instead of drawing it again');
           if (closeFirst) a.session.cancel();
           gate.complete();
           await Future.wait(jobs);
@@ -3936,7 +3936,7 @@ void main() {
           for (final s in [if (!closeFirst) a, b]) {
             s.screen.show(await s.session.update(p));
             final mask = identical(s, b) ? _local : null;
-            expectSame(await s.screen.pixels(), await cold(_into()(base, p), 1, s.rects, mask: mask), '前 $n 个点');
+            expectSame(await s.screen.pixels(), await cold(_into()(base, p), 1, s.rects, mask: mask), 'first $n points');
           }
         } finally {
           LiveSession.debugWhileDrawing = null;
@@ -3950,14 +3950,14 @@ void main() {
       }
     }, timeout: const Timeout(Duration(minutes: 10)));
 
-    test('「备好」（readyToStart）⇒ 第一次 update 就是真实结果：检查点、已提交的覆盖率有一样不在手上都不算备好', () async {
+    test('ready (readyToStart) means that the first update is a real result: without any one of the checkpoints or the committed coverage the session is not ready', () async {
       for (final (name, docName, lod, whole) in [
         ('tile L1', 'locals', 1, false),
-        ('基层 L2', 'locals', 2, true),
-        ('旋转 + 拉直 + 裁剪，tile L0', 'crop', 0, false),
+        ('base L2', 'locals', 2, true),
+        ('rotation + straighten + crop, tiles L0', 'crop', 0, false),
         // The local adjustment of this stroke has another brush component that subtracts; its
         // coverage in output space is a checkpoint too.
-        ('全都有，tile L1', 'rich', 1, false),
+        ('everything, tiles L1', 'rich', 1, false),
       ]) {
         final base = switch (docName) {
           'locals' => docs['locals']!,
@@ -3994,11 +3994,11 @@ void main() {
           for (final stroke in strokes) {
             final s = await open();
             try {
-              expect(s.readyToStart, isTrue, reason: '检查点、已提交的覆盖率都在（$name）');
+              expect(s.readyToStart, isTrue, reason: 'checkpoints and committed coverage are all there ($name)');
               final o = await s.update(_prefix(stroke, 1));
-              expect(o?.pending ?? false, isFalse, reason: '备好了，第一帧却是「没备好」（$name）');
+              expect(o?.pending ?? false, isFalse, reason: 'ready, but the first frame is pending ($name)');
               expect(s.realShown, isTrue, reason: name);
-              expect(s.debugTipBlocks, 0, reason: '备好了，第一帧却在笔尖周围现备覆盖率（$name）');
+              expect(s.debugTipBlocks, 0, reason: 'ready, but the first frame prepares coverage around the tip ($name)');
               o?.dispose();
             } finally {
               s.cancel();
@@ -4010,16 +4010,16 @@ void main() {
             cache.clearKind(kind);
             final s = await open();
             try {
-              expect(s.readyToStart, isFalse, reason: '${kind.name} 不在缓存里：不算备好（$name）');
+              expect(s.readyToStart, isFalse, reason: '${kind.name} not in the cache: not ready ($name)');
               expect((await s.update(_prefix(strokes[0], 1)))?.pending, isTrue, reason: name);
               await s.prepare(_prefix(strokes[0], 1));
               final o = await s.update(_prefix(strokes[0], 6));
-              expect(o?.pending ?? false, isFalse, reason: '备完之后（$name）');
+              expect(o?.pending ?? false, isFalse, reason: 'after preparation ($name)');
               final shown = _Screen(Map.of(screen.targets))..show(o);
               expectSame(
                 await shown.pixels(),
                 await cold(_into()(base, _prefix(strokes[0], 6)), lod, rects),
-                '${kind.name} 现备之后的第一帧（$name）',
+                'first frame after preparing ${kind.name} ($name)',
               );
               shown.overlay?.dispose();
             } finally {
@@ -4028,7 +4028,7 @@ void main() {
             // The checkpoints computed now are cached, so another session is ready at once.
             final again = await open();
             try {
-              expect(again.readyToStart, isTrue, reason: '${kind.name} 备过之后（$name）');
+              expect(again.readyToStart, isTrue, reason: 'after ${kind.name} was prepared ($name)');
             } finally {
               again.cancel();
             }
@@ -4037,10 +4037,10 @@ void main() {
           cache.clearKind(CacheKind.coverage);
           final s = await open();
           try {
-            expect(s.readyToStart, isFalse, reason: '已提交的覆盖率不在缓存里：不算备好（$name）');
+            expect(s.readyToStart, isFalse, reason: 'committed coverage not in the cache: not ready ($name)');
             expect((await s.update(_prefix(strokes[0], 1)))?.pending, isTrue, reason: name);
             await prewarm();
-            expect(s.readyToStart, isTrue, reason: '备料画好之后（$name）');
+            expect(s.readyToStart, isTrue, reason: 'after preparation has drawn it ($name)');
             final o = await s.update(_prefix(strokes[0], 6));
             expect(o?.pending ?? false, isFalse, reason: name);
             o?.dispose();
@@ -4058,15 +4058,15 @@ void main() {
             await ex.prewarmCoverage(req(base, lod), [id], _local);
             final one = await ex.beginLive(req(base, lod), apply: _into(), targets: [LiveTarget(r, image: screen.targets[r])]);
             try {
-              expect(one.readyToStart, isTrue, reason: '只有一个 tile 的目标（$name）');
+              expect(one.readyToStart, isTrue, reason: 'one tile as the target ($name)');
               // The sample document has no geometry: output layer pixels × 2^lod are C.
               final k = (1 << lod).toDouble();
               final edge = strokeOf('s_edge', [Vec2((r.right - 2) * k, (r.top + r.height / 2) * k)], radius: 24);
               final o = await one.update(edge);
-              expect(o?.pending ?? false, isFalse, reason: '笔尖伸到目标外面：备好了，第一帧却是「没备好」（$name）');
+              expect(o?.pending ?? false, isFalse, reason: 'the tip reaches outside the target: ready, but the first frame is pending ($name)');
               expect(one.debugTipBlocks, 0, reason: name);
               final shown = _Screen({r: screen.targets[r]})..show(o);
-              expectSame(await shown.pixels(), await cold(_into()(base, edge), lod, [r]), '笔尖伸到目标外面（$name）');
+              expectSame(await shown.pixels(), await cold(_into()(base, edge), lod, [r]), 'the tip reaches outside the target ($name)');
               shown.overlay?.dispose();
             } finally {
               one.cancel();
@@ -4080,8 +4080,8 @@ void main() {
       }
     }, timeout: const Timeout(Duration(minutes: 20)));
 
-    test('落笔之前的备料（prepareAhead）：缺检查点的目标合成一批现算、放进缓存，备完算备好；之后每帧 ≡ 冷渲染，晋升照常', () async {
-      for (final (name, docName, lod) in [('全都有，tile L1', 'rich', 1), ('旋转 + 拉直 + 裁剪，tile L0', 'crop', 0)]) {
+    test('preparation before the stroke (prepareAhead): the checkpoints that targets lack are computed as one batch and cached, then the session is ready; every frame matches the cold render, promotes as usual', () async {
+      for (final (name, docName, lod) in [('everything, tiles L1', 'rich', 1), ('rotation + straighten + crop, tiles L0', 'crop', 0)]) {
         final base = docName == 'rich' ? rich() : withLocals(docName);
         final cache = newCache();
         final ex = DocRenderExecutor(shaders, cache: cache);
@@ -4092,7 +4092,7 @@ void main() {
           screen.targets[layer.rectOf(e.key)] = e.value.image;
         }
         final rects = screen.targets.keys.toList();
-        expect(rects.length, greaterThan(2), reason: '要有几个目标（$name）');
+        expect(rects.length, greaterThan(2), reason: 'there should be several targets ($name)');
         await ex.prewarmCoverage(req(base, lod), layer.tiles, _local);
         // The cache was under pressure and all checkpoints of the targets are gone.
         cache.clearKind(CacheKind.warped);
@@ -4108,28 +4108,28 @@ void main() {
           expect(session.readyToStart, isFalse, reason: name);
           final keys = session.checkpointKeys;
           expect(keys, isNotEmpty, reason: name);
-          expect(keys.any((k) => cache.contains(k.$1, k.$2)), isFalse, reason: '检查点都不在缓存里（$name）');
+          expect(keys.any((k) => cache.contains(k.$1, k.$2)), isFalse, reason: 'no checkpoints in the cache ($name)');
           final warps = ex.debugNodeRuns[DocNodeKind.geometryWarp] ?? 0;
           final p = session.prepareAhead();
           expect(session.preparing, isTrue);
-          expect(session.readyToStart, isFalse, reason: '还在备（$name）');
-          expect(identical(session.prepareAhead(), p), isTrue, reason: '在备时不重复备');
-          expect(identical(session.prepare(_prefix(stroke, 1)), p), isTrue, reason: '这时落笔：等的就是这一次（$name）');
+          expect(session.readyToStart, isFalse, reason: 'still preparing ($name)');
+          expect(identical(session.prepareAhead(), p), isTrue, reason: 'does not prepare twice at the same time');
+          expect(identical(session.prepare(_prefix(stroke, 1)), p), isTrue, reason: 'a stroke starting now waits for this same preparation ($name)');
           await p;
           expect(session.debugUnpinnedTargets, 0, reason: name);
-          expect(session.readyToStart, isTrue, reason: '备完算备好（$name）');
-          expect((ex.debugNodeRuns[DocNodeKind.geometryWarp] ?? 0) - warps, rects.length, reason: '每个目标 warp 一次（$name）');
-          expect(keys.every((k) => cache.contains(k.$1, k.$2)), isTrue, reason: '现算的检查点都进了缓存（$name）');
-          expect(session.debugRunLeftovers, 0, reason: '备完之后执行状态里不留这一批的图（$name）');
+          expect(session.readyToStart, isTrue, reason: 'ready after preparation ($name)');
+          expect((ex.debugNodeRuns[DocNodeKind.geometryWarp] ?? 0) - warps, rects.length, reason: 'warp runs once per target ($name)');
+          expect(keys.every((k) => cache.contains(k.$1, k.$2)), isTrue, reason: 'all computed checkpoints are cached ($name)');
+          expect(session.debugRunLeftovers, 0, reason: 'after preparation the execution holds no images of the batch ($name)');
           await session.prepareAhead();
-          expect((ex.debugNodeRuns[DocNodeKind.geometryWarp] ?? 0) - warps, rects.length, reason: '都在手上：不再备（$name）');
+          expect((ex.debugNodeRuns[DocNodeKind.geometryWarp] ?? 0) - warps, rects.length, reason: 'everything at hand: nothing more to prepare ($name)');
           // Ready, so the first frame is a real result. The checkpoints were computed as one batch,
           // and the picture still matches the cold render.
           for (final n in [1, 9, 24, 48]) {
             final o = await session.update(_prefix(stroke, n));
-            expect(o?.pending ?? false, isFalse, reason: '前 $n 个点（$name）');
+            expect(o?.pending ?? false, isFalse, reason: 'first $n points ($name)');
             screen.show(o);
-            expectSame(await screen.pixels(), await cold(_into()(base, _prefix(stroke, n)), lod, rects), '前 $n 个点（$name）');
+            expectSame(await screen.pixels(), await cold(_into()(base, _prefix(stroke, n)), lod, rects), 'first $n points ($name)');
           }
           expect(session.debugPendingFrames, 0, reason: name);
           final fin = _committed(stroke);
@@ -4137,7 +4137,7 @@ void main() {
           await promo.coverageStored;
           final want = await cold(_into()(base, fin), lod, rects);
           for (final e in promo.finals.entries) {
-            expect(listEquals(await _pixels(e.value.image), want[e.key]), isTrue, reason: '晋升的 ${e.key}（$name）');
+            expect(listEquals(await _pixels(e.value.image), want[e.key]), isTrue, reason: 'promoted ${e.key} ($name)');
           }
           promo.dispose();
           // Another session takes the checkpoints from the cache without preparation.
@@ -4146,7 +4146,7 @@ void main() {
             apply: _into(),
             targets: [for (final r in rects) LiveTarget(r)],
           );
-          expect(again.debugUnpinnedTargets, 0, reason: '检查点在缓存里（$name）');
+          expect(again.debugUnpinnedTargets, 0, reason: 'checkpoints are cached ($name)');
           again.cancel();
         } finally {
           session.cancel();
@@ -4161,8 +4161,8 @@ void main() {
     // (`LivePromotion.coverageStored`). The next session does not wait: it has the version before
     // that stroke and draws the missing stroke on top in every frame.
     for (final whole in [false, true]) {
-      test('上一笔的覆盖率还在存回去时开下一笔的会话（${whole ? '基层 L1' : 'tile L0'}）：不等它就备好，每帧 ≡ 冷渲染；'
-          '存完之后换成画全的那一块', () async {
+      test('session for the next stroke while the coverage of the last one is still being stored (${whole ? 'base L1' : 'tiles L0'}): ready without waiting, every frame matches the cold render;'
+          ' uses the complete block once stored', () async {
         final gates = [Completer<void>(), Completer<void>()];
         var stores = 0;
         LiveSession.debugBeforeStore = () => gates[stores++].future;
@@ -4208,20 +4208,20 @@ void main() {
         Future<void> frames(LiveSession s, EditDocument on, Stroke stroke, List<int> counts, String where) async {
           for (final n in counts) {
             final o = await s.update(_prefix(stroke, n));
-            expect(o?.pending ?? false, isFalse, reason: '$where，前 $n 个点：应当是真实结果');
+            expect(o?.pending ?? false, isFalse, reason: '$where, first $n points: should be a real result');
             screen.show(o);
             expectSame(
               await screen.pixels(),
               await cold(_into()(on, _prefix(stroke, n)), lod, screen.targets.keys),
-              '$where，前 $n 个点',
+              '$where, first $n points',
             );
           }
         }
 
         Future<void> sameAsFull(LiveSession s, String where) async {
           final c = await s.debugCompareWithFull();
-          expect(c, isNotNull, reason: '$where：手头没有已提交的覆盖率');
-          expect(c!.differing, 0, reason: '$where：手头的那一块 ${c.valid}（接上差着的笔画）与从头画的不同');
+          expect(c, isNotNull, reason: '$where: no committed coverage at hand');
+          expect(c!.differing, 0, reason: '$where: the block at hand ${c.valid} (with the missing strokes added) differs from drawing it from the start');
         }
 
         try {
@@ -4230,9 +4230,9 @@ void main() {
           // First stroke: painted and released as usual, with storing held up.
           final s1 = _walk(91, Vec2(cx - 70, cy - 10), points: 40).copyWith(id: const NodeId('s_behind_1'));
           final a = await begin(base);
-          expect(a.readyToStart, isTrue, reason: '第一笔：已提交的覆盖率备过');
+          expect(a.readyToStart, isTrue, reason: 'first stroke: committed coverage prepared');
           expect(a.debugBaseBehind, 0);
-          await frames(a, base, s1, const [1, 20, 40], '第一笔');
+          await frames(a, base, s1, const [1, 20, 40], 'first stroke');
           final f1 = _committed(s1);
           final promo1 = await a.commit(f1);
           final stored1 = promo1.coverageStored;
@@ -4243,19 +4243,19 @@ void main() {
           // Session for the second stroke: the cache has only the block without the first stroke.
           final s2 = _walk(92, Vec2(cx - 20, cy + 15), points: 40).copyWith(id: const NodeId('s_behind_2'));
           final b = await begin(d1);
-          expect(stores, 1, reason: '第一笔存回去的那一段应当停在测试的闸上');
-          expect(b.readyToStart, isTrue, reason: '上一笔的覆盖率还在存回去：下一笔应当不等它就备好');
-          expect(b.debugBaseBehind, 1, reason: '手头的那一块差着上一笔');
-          await sameAsFull(b, '第二笔落笔前');
-          await frames(b, d1, s2, const [1, 15], '第二笔（上一笔还在存）');
+          expect(stores, 1, reason: 'storing the first stroke should be held at the gate of the test');
+          expect(b.readyToStart, isTrue, reason: 'the coverage of the last stroke is still being stored: the next stroke should be ready without waiting');
+          expect(b.debugBaseBehind, 1, reason: 'the block at hand lacks the last stroke');
+          await sameAsFull(b, 'before the second stroke');
+          await frames(b, d1, s2, const [1, 15], 'second stroke (last one still being stored)');
           // The last stroke is stored while this one is being painted, which keeps using the block
           // at hand.
           gates[0].complete();
           await stored1;
           expect(b.debugBaseBehind, 1);
-          await frames(b, d1, s2, const [28, 40], '第二笔（上一笔存完之后）');
+          await frames(b, d1, s2, const [28, 40], 'second stroke (last one stored)');
           expect(b.debugPendingFrames, 0);
-          expect(b.debugTipBlocks, 0, reason: '第二笔不该现备覆盖率');
+          expect(b.debugTipBlocks, 0, reason: 'the second stroke should not prepare coverage');
           final f2 = _committed(s2);
           final promo2 = await b.commit(f2);
           final stored2 = promo2.coverageStored;
@@ -4267,16 +4267,16 @@ void main() {
           // and before the stroke starts, it switches to the complete block.
           final c = await begin(d2);
           expect(stores, 2);
-          expect(c.readyToStart, isTrue, reason: '第二笔的覆盖率还在存回去：第三笔应当不等它就备好');
+          expect(c.readyToStart, isTrue, reason: 'the coverage of the second stroke is still being stored: the third should be ready without waiting');
           expect(c.debugBaseBehind, 1);
           gates[1].complete();
           await stored2;
           expect(c.readyToStart, isTrue);
-          expect(c.debugBaseBehind, 0, reason: '存完之后、落笔之前应当换成画全的那一块');
-          await sameAsFull(c, '两笔存回去之后');
+          expect(c.debugBaseBehind, 0, reason: 'once stored and before the stroke starts it should switch to the complete block');
+          await sameAsFull(c, 'after both strokes are stored');
           final s3 = _walk(93, Vec2(cx - 50, cy + 5), points: 24).copyWith(id: const NodeId('s_behind_3'));
-          await frames(c, d2, s3, const [1, 24], '第三笔');
-          expect(c.debugTipBlocks, 0, reason: '第三笔不该现备覆盖率');
+          await frames(c, d2, s3, const [1, 24], 'third stroke');
+          expect(c.debugTipBlocks, 0, reason: 'the third stroke should not prepare coverage');
         } finally {
           for (final s in sessions) {
             s.cancel();
@@ -4289,7 +4289,7 @@ void main() {
     }
   });
 
-  group('恢复历史画面：途中 ≡ 前缀的冷渲染，最后一帧 ≡ 提交后，晋升之后全部命中；快照的画面是会话拿着的检查点', () {
+  group('history restore: frames match the cold render of the prefix, the last frame matches the commit, everything hits the cache after promotion; the snapshot picture is a checkpoint held by the session', () {
     const hist = NodeId('h_s'), early = NodeId('h_e');
     const param = NodeId('l_p'), paramComp = NodeId('c_p');
     const twenty = Timeout(Duration(minutes: 20));
@@ -4439,7 +4439,7 @@ void main() {
         if (brush[i] != 255) continue;
         mask[i] == 0 ? zero++ : (mask[i] == 255 ? one++ : mid++);
       }
-      expect([zero, mid, one], everyElement(greaterThan(50)), reason: '蒙版里 0 / 中间值 / 1 的像素数');
+      expect([zero, mid, one], everyElement(greaterThan(50)), reason: 'numbers of mask pixels that are 0 / in between / 1');
     }
 
     /// Checks that every frame after the first one, when the checkpoints are ready, creates no
@@ -4451,8 +4451,8 @@ void main() {
         executor: (e) => ex = e,
         onFrame: (frame, s) async {
           if (frame > 1) {
-            expect(ex.debugSnapshotRuns, runs, reason: '第 $frame 帧建了子执行状态');
-            expect(ex.debugSnapshotRects, rects, reason: '第 $frame 帧算了快照的画面');
+            expect(ex.debugSnapshotRuns, runs, reason: 'frame $frame created a child execution');
+            expect(ex.debugSnapshotRects, rects, reason: 'frame $frame computed the snapshot picture');
           }
           runs = ex.debugSnapshotRuns;
           rects = ex.debugSnapshotRects;
@@ -4460,10 +4460,10 @@ void main() {
       );
     }
 
-    test('只差调色的快照，tile，L0：画进恢复历史画面的蒙版', () async {
+    test('snapshot that differs only in develop, tiles, L0: painting in the mask of the history restore', () async {
       final hook = noSubGraph();
       final r = await scenario(
-        '只差调色',
+        'only develop',
         base: doc('a'),
         stroke: _walk(3, Vec2(cx + 40, cy - 30)),
         lod: 0,
@@ -4473,10 +4473,10 @@ void main() {
       expect(r.frames, greaterThan(10));
     }, timeout: twenty);
 
-    test('快照带降噪，只有基层，L1：擦', () async {
+    test('snapshot with denoise, base only, L1: erase', () async {
       final hook = noSubGraph();
       await scenario(
-        '带降噪',
+        'with denoise',
         base: doc('b'),
         stroke: _walk(5, Vec2(cx - 120, cy - 40), mode: StrokeMode.erase, radius: 18),
         lod: 1,
@@ -4486,10 +4486,10 @@ void main() {
       );
     }, timeout: twenty);
 
-    test('快照少一笔仿制和一笔画笔，拉直 + 锐化，tile，L0', () async {
+    test('snapshot without one clone stroke and one brush stroke, straighten + sharpen, tiles, L0', () async {
       final hook = noSubGraph();
       await scenario(
-        '少两笔',
+        'two strokes less',
         base: doc('c', geometry: const DocumentGeometry(orient: OrientGeometry(straighten: 2)), sharpen: 60),
         stroke: _walk(8, Vec2(cx + 150, cy + 80), radius: 16),
         lod: 0,
@@ -4498,10 +4498,10 @@ void main() {
       );
     }, timeout: twenty);
 
-    test('快照里还有恢复历史画面，tile，L1', () async {
+    test('snapshot with a nested history restore, tiles, L1', () async {
       final hook = noSubGraph();
       await scenario(
-        '嵌套',
+        'nested',
         base: doc('a', nested: true),
         stroke: _walk(9, Vec2(cx - 40, cy + 70)),
         lod: 1,
@@ -4511,12 +4511,12 @@ void main() {
     }, timeout: twenty);
 
     for (final prepared in [false, true]) {
-      test('这一笔新建恢复历史画面的局部调整、把快照一起写进文档：${prepared ? '底图落笔前备好' : '第一帧整块重画'}，之后照常', () async {
+      test('the stroke creates the history restore and adds the snapshot to the document: ${prepared ? 'underlay prepared before the stroke' : 'the first frame draws everything'}, later frames as usual', () async {
         final snap = snapshot('c');
         final hook = noSubGraph();
         var full = 0;
         await scenario(
-          '新建',
+          'new',
           base: doc('c', restore: false),
           stroke: _walk(12, Vec2(cx - 60, cy - 10)),
           lod: 0,
@@ -4543,21 +4543,21 @@ void main() {
           },
           afterFrames: (s) async {
             expect(s.debugFullTargets, prepared ? full : greaterThan(0));
-            expect(s.debugPatches, greaterThan(10), reason: '第一帧之后是补丁');
+            expect(s.debugPatches, greaterThan(10), reason: 'patches after the first frame');
           },
         );
       }, timeout: twenty);
     }
 
     for (final whole in [false, true]) {
-      test('带恢复历史画面的文档里画参数画笔（${whole ? '只有基层、快照的画面按格子算' : 'tile'}）', () async {
+      test('parametric brush in a document with a history restore (${whole ? 'base only, snapshot picture in cells' : 'tiles'})', () async {
         if (whole) {
           DocRenderExecutor.debugHistoryCropCell = 64;
           DocRenderExecutor.debugSplitSnapshot = true;
         }
         final hook = noSubGraph();
         await scenario(
-          '参数画笔',
+          'parametric brush',
           base: doc('c', sharpen: whole ? 0 : 40),
           stroke: _walk(14, Vec2(cx - 130, cy - 50), radius: 20),
           lod: whole ? 1 : 0,
@@ -4569,10 +4569,10 @@ void main() {
       }, timeout: twenty);
     }
 
-    test('带恢复历史画面的文档里画仿制', () async {
+    test('clone in a document with a history restore', () async {
       final hook = noSubGraph();
       await scenario(
-        '仿制',
+        'clone',
         base: doc('a'),
         stroke: _walk(15, Vec2(cx - 140, cy - 30), radius: 14, points: 60),
         lod: 0,
@@ -4583,10 +4583,10 @@ void main() {
       );
     }, timeout: twenty);
 
-    test('带恢复历史画面的文档里画修复', () async {
+    test('heal in a document with a history restore', () async {
       final hook = noSubGraph();
       await scenario(
-        '修复',
+        'heal',
         base: doc('a'),
         stroke: _walk(36, Vec2(cx - 140, cy - 30), radius: 14, points: 60),
         lod: 0,
@@ -4597,7 +4597,7 @@ void main() {
       );
     }, timeout: twenty);
 
-    test('带恢复历史画面的文档里画历史记录画笔，两样用同一个快照', () async {
+    test('history brush in a document with a history restore, both using the same snapshot', () async {
       // The snapshot lacks the second clone stroke, so the history brush has something to restore
       // there, and the mask of the history restore covers it too.
       final base = _into()(
@@ -4613,11 +4613,11 @@ void main() {
           (await cold(put(base, stroke), 0, [layer.bounds]))[layer.bounds],
         ),
         isFalse,
-        reason: '这一笔应当看得出来',
+        reason: 'the stroke should be visible',
       );
       final hook = noSubGraph();
       await scenario(
-        '历史记录画笔',
+        'history brush',
         base: base,
         stroke: stroke,
         lod: 0,
@@ -4628,13 +4628,13 @@ void main() {
       );
     }, timeout: twenty);
 
-    test('蒙版是画笔和明亮度范围相交：画它前面的参数画笔，tile，L0', () async {
+    test('mask of a brush intersected with a luminance range: painting in the parametric brush before it, tiles, L0', () async {
       final base = doc('a', range: true);
       final stroke = _walk(31, Vec2(cx - 130, cy - 50), radius: 20);
       await expectRanged(_into(param, paramComp)(base, stroke), 0);
       final hook = noSubGraph();
       await scenario(
-        '明亮度范围，参数画笔',
+        'luminance range, parametric brush',
         base: base,
         stroke: stroke,
         lod: 0,
@@ -4644,7 +4644,7 @@ void main() {
       );
     }, timeout: twenty);
 
-    test('蒙版是画笔和明亮度范围相交：画仿制，蒙版每帧跟着变，只有基层，L1', () async {
+    test('mask of a brush intersected with a luminance range: cloning changes the mask every frame, base only, L1', () async {
       DocRenderExecutor.debugHistoryCropCell = 64;
       DocRenderExecutor.debugSplitSnapshot = true;
       final base = doc('c', range: true);
@@ -4654,10 +4654,10 @@ void main() {
       await expectRanged(after, 1);
       final before = await maskOf(base, 1), then = await maskOf(after, 1);
       expect([for (var i = 0; i < then.length; i++) if (then[i] != before[i]) i].length, greaterThan(100),
-          reason: '这一笔应当改了蒙版');
+          reason: 'the stroke should change the mask');
       final hook = noSubGraph();
       await scenario(
-        '明亮度范围，仿制',
+        'luminance range, clone',
         base: base,
         stroke: stroke,
         lod: 1,
@@ -4669,13 +4669,13 @@ void main() {
       );
     }, timeout: twenty);
 
-    test('蒙版是画笔和明亮度范围相交：画进它自己，tile，L0', () async {
+    test('mask of a brush intersected with a luminance range: painting in it, tiles, L0', () async {
       final base = doc('b', range: true);
       final stroke = _walk(33, Vec2(cx + 40, cy - 30), radius: 18);
       await expectRanged(_into()(base, stroke), 0);
       final hook = noSubGraph();
       await scenario(
-        '明亮度范围，画进自己',
+        'luminance range, painting in it',
         base: base,
         stroke: stroke,
         lod: 0,
@@ -4684,7 +4684,7 @@ void main() {
       );
     }, timeout: twenty);
 
-    test('蒙版多到要分组折叠（相减的画笔、第四张覆盖率、明亮度范围在第一组）：画进它自己，tile，L0', () async {
+    test('mask folded in groups (brush that subtracts, a fourth coverage, luminance range in the first group): painting in it, tiles, L0', () async {
       BrushComponent more(String id, List<Vec2> pts, {MaskOp op = MaskOp.add, double opacity = 1}) =>
           BrushComponent(id: NodeId(id), op: op, opacity: opacity, strokes: [strokeOf('s_$id', pts, radius: 30)]);
       final base = doc('c', range: true).updateLocal(
@@ -4702,7 +4702,7 @@ void main() {
       await expectRanged(base, 0);
       final hook = noSubGraph();
       await scenario(
-        '分组折叠',
+        'folded in groups',
         base: base,
         stroke: _walk(38, Vec2(cx + 10, cy - 40), radius: 24),
         lod: 0,
@@ -4711,7 +4711,7 @@ void main() {
       );
     }, timeout: twenty);
 
-    test('涂抹中视口变了：另开的会话从缓存取快照的画面、接着出，每一段 ≡ 冷渲染', () async {
+    test('the viewport changes while painting: the new session takes the snapshot picture from the cache and continues, every part matches the cold render', () async {
       final base = doc('c');
       final put = _into();
       final cache = newCache();
@@ -4730,7 +4730,7 @@ void main() {
         for (var have = from; have <= to; have += 3) {
           shown.show(await s.update(_prefix(stroke, have)));
         }
-        expectSame(await shown.pixels(), await cold(put(base, _prefix(stroke, to)), lod, shown.targets.keys), '到第 $to 个点');
+        expectSame(await shown.pixels(), await cold(put(base, _prefix(stroke, to)), lod, shown.targets.keys), 'up to point $to');
       }
 
       try {
@@ -4763,7 +4763,7 @@ void main() {
       expect(mask.where((v) => v == 0).length, greaterThan(100));
     }
 
-    test('反相：画仿制，没有画笔的 tile 也读快照的画面，tile，L0', () async {
+    test('inverted: clone, tiles without the brush read the snapshot picture too, tiles, L0', () async {
       // Cells smaller than a tile, so that the bounds are found by cells.
       DocRenderExecutor.debugHistoryCropCell = 32;
       final base = doc('a', invert: true);
@@ -4772,7 +4772,7 @@ void main() {
       await expectInverted(put(base, stroke), 0);
       final hook = noSubGraph();
       await scenario(
-        '反相，仿制',
+        'inverted, clone',
         base: base,
         stroke: stroke,
         lod: 0,
@@ -4783,13 +4783,13 @@ void main() {
       );
     }, timeout: twenty);
 
-    test('反相：画进它自己，只有基层，L1', () async {
+    test('inverted: painting in it, base only, L1', () async {
       final base = doc('c', invert: true);
       final stroke = _walk(35, Vec2(cx + 40, cy + 20), radius: 20);
       await expectInverted(_into()(base, stroke), 1);
       final hook = noSubGraph();
       await scenario(
-        '反相，画进自己',
+        'inverted, painting in it',
         base: base,
         stroke: stroke,
         lod: 1,
@@ -4799,7 +4799,7 @@ void main() {
       );
     }, timeout: twenty);
 
-    test('快照的画面不在手上时不算备好；备好之后留在缓存里，重开的会话只从缓存取', () async {
+    test('the session is not ready without the snapshot picture; once prepared it stays in the cache and another session takes it from there', () async {
       final base = doc('c');
       final cache = newCache();
       final ex = DocRenderExecutor(shaders, cache: cache);
@@ -4824,7 +4824,7 @@ void main() {
         final held = [for (final k in session.checkpointKeys) if (k.$1 == CacheKind.snapshot) k];
         expect(held.where((k) => cache.contains(k.$1, k.$2)).length, greaterThanOrEqualTo(targets.length));
         expect(session.debugRunLeftovers, 0);
-        expect(DocRenderExecutor.debugLiveRuns, running, reason: '备好了等落笔的会话（连同它的子执行状态）不算在进行的渲染');
+        expect(DocRenderExecutor.debugLiveRuns, running, reason: 'a session that is ready and waits for a stroke, with its child execution, does not count as a running render');
 
         final runs = ex.debugSnapshotRuns, before = ex.debugSnapshotRects;
         final stroke = _walk(21, Vec2(cx + 150, cy + 90));
@@ -4837,7 +4837,7 @@ void main() {
           expectSame(
             await screen.pixels(),
             await cold(_into()(base, stroke), 0, screen.targets.keys),
-            '备好之后画的一笔',
+            'a stroke painted after preparation',
           );
         } finally {
           screen.dispose();
@@ -4847,7 +4847,7 @@ void main() {
         session.cancel();
 
         again = await ex.beginLive(req(base, 0), apply: _into(), targets: [for (final t in targets) LiveTarget(t.rect)]);
-        expect(again.debugUnpinnedTargets, 0, reason: '重开的会话只从缓存取');
+        expect(again.debugUnpinnedTargets, 0, reason: 'another session only reads the cache');
         expect(ex.debugSnapshotRects, before);
       } finally {
         session.cancel();
@@ -4861,7 +4861,7 @@ void main() {
       expect(DocRenderExecutor.debugLiveRuns, running);
     }, timeout: twenty);
 
-    test('松手补帧正在备检查点时又叫了 prepareAhead：等同一次，每样只算一遍', () async {
+    test('prepareAhead is called while the commit prepares checkpoints for the missing frame: it waits for the same preparation, and everything is computed once', () async {
       final base = doc('c');
       final stroke = _walk(40, Vec2(cx - 60, cy - 10), points: 40);
       final committed = _committed(stroke);
@@ -4882,7 +4882,7 @@ void main() {
           final session = await ex.beginLive(req(base, 0), apply: _into(), targets: [
             for (final id in layer.tiles) LiveTarget(layer.rectOf(id), image: tiles[id]!.image, key: tiles[id]!.key),
           ]);
-          expect(session.debugUnpinnedTargets, layer.tiles.length, reason: '前提：检查点都还没备');
+          expect(session.debugUnpinnedTargets, layer.tiles.length, reason: 'precondition: no checkpoint is prepared yet');
           final runs = Map.of(ex.debugNodeRuns), rects = ex.debugSnapshotRects, strokes = ex.debugStrokesDrawn;
           if (again) {
             DocRenderExecutor.debugStepDelay = () async {
@@ -4898,7 +4898,7 @@ void main() {
           await second;
           await promo.coverageStored;
           for (final e in promo.finals.entries) {
-            expect(listEquals(await _pixels(e.value.image), want[e.key]), isTrue, reason: '晋升的 ${e.key} ≡ 冷渲染');
+            expect(listEquals(await _pixels(e.value.image), want[e.key]), isTrue, reason: 'promoted ${e.key} matches the cold render');
           }
           expect(promo.finals, isNotEmpty);
           promo.dispose();
@@ -4924,14 +4924,14 @@ void main() {
       final once = await release(again: false);
       expect(once.rects, greaterThan(0));
       final twice = await release(again: true);
-      expect(twice.preparing, isTrue, reason: '补帧的备料应当算作正在备');
+      expect(twice.preparing, isTrue, reason: 'preparing for the missing frame should count as preparing');
       expect(twice.runs, once.runs);
       expect(twice.rects, once.rects);
       expect(twice.strokes, once.strokes);
       expect(DocRenderExecutor.debugLiveSessions, 0);
     }, timeout: twenty);
 
-    test('松手补帧的备料出错：错从 commit 出来，等同一次的 prepareAhead 不带错', () async {
+    test('preparing for the missing frame fails: commit throws the error, and prepareAhead waiting for the same preparation does not', () async {
       final base = doc('a');
       final cache = newCache();
       final ex = DocRenderExecutor(shaders, cache: cache);
@@ -4947,7 +4947,7 @@ void main() {
         DocRenderExecutor.debugStepDelay = () async {
           if (second != null) return;
           second = session.prepareAhead();
-          throw StateError('备料出错');
+          throw StateError('failed to prepare');
         };
         await expectLater(session.commit(_walk(41, Vec2(cx, cy), points: 10)), throwsStateError);
         DocRenderExecutor.debugStepDelay = null;
@@ -4965,7 +4965,7 @@ void main() {
       }
     }, timeout: twenty);
 
-    test('键的计算器按矩形记的备忘不随帧数长', () async {
+    test('the memo by rectangle in the keyer does not grow with the number of frames', () async {
       final base = doc('c', nested: true, sharpen: 40);
       final cache = newCache();
       final ex = DocRenderExecutor(shaders, cache: cache);
@@ -4987,8 +4987,8 @@ void main() {
         }
         expect(frames, 80);
         expect(session.debugPatches, greaterThan(40));
-        expect(sizes[1], sizes[0], reason: '第 10 帧和第 40 帧之后');
-        expect(sizes[2], sizes[0], reason: '第 10 帧和第 80 帧之后');
+        expect(sizes[1], sizes[0], reason: 'after frames 10 and 40');
+        expect(sizes[2], sizes[0], reason: 'after frames 10 and 80');
       } finally {
         session.cancel();
         for (final t in tiles.values) {
@@ -5032,8 +5032,8 @@ void main() {
       return (memo: memo, passes: passes);
     }
 
-    for (final (name, apply) in [('参数画笔', _into(param, paramComp)), ('仿制', _clone(const Vec2(150, 90)))]) {
-      test('大笔画$name，补丁宽过两格：备忘不随帧数长，别的恢复历史画面每帧只多裁快照的那一个 pass', () async {
+    for (final (name, apply) in [('parametric brush', _into(param, paramComp)), ('clone', _clone(const Vec2(150, 90)))]) {
+      test('large brush$name, patches wider than two cells: the memo does not grow with the number of frames, and another history restore adds only the pass that cuts the snapshot', () async {
         DocRenderExecutor.debugHistoryCropCell = 64;
         final base = doc('c');
         final other = base.updateLocal(_local, (l) => localOf(l.id.value, l.components, const {'saturation': 40}));
@@ -5046,28 +5046,28 @@ void main() {
           within: ui.Rect.fromLTRB(cx - 170, cy - 80, cx - 40, cy + 30),
         );
         final h = await eightyFrames(base, apply, stroke);
-        expect(h.memo, everyElement(h.memo.first), reason: '第 10、40、80 帧之后');
+        expect(h.memo, everyElement(h.memo.first), reason: 'after frames 10, 40 and 80');
         final q = await eightyFrames(other, apply, stroke);
         expect(q.memo, everyElement(q.memo.first));
         expect([for (var i = 1; i < 80; i++) h.passes[i] - q.passes[i]], everyElement(1));
       }, timeout: twenty);
     }
 
-    test('快照的调色用了 LUT 文件，当前文档没有：晋升的键对得上', () async {
+    test('develop of the snapshot uses a LUT file, the current document does not: the promoted keys match', () async {
       final lut = await TestLut.create();
       final hook = noSubGraph();
       await scenario(
-        '带 LUT 的快照',
+        'snapshot with a LUT',
         base: doc('a').withSnapshot(hist, withLut(lut)),
         stroke: _walk(17, Vec2(cx + 40, cy - 30)),
         lod: 0,
         executor: hook.executor,
         onFrame: hook.onFrame,
       );
-      expect(lut.loaded, isTrue, reason: '没有装上这个 LUT');
+      expect(lut.loaded, isTrue, reason: 'the LUT is not loaded');
     }, timeout: twenty);
 
-    test('会话开出来之后、快照的画面还没算的时候，快照用的 LUT 文件换了内容：这一笔不晋升，之后的渲染 ≡ 冷渲染', () async {
+    test('the LUT file of the snapshot changes after the session opens and before the snapshot picture is computed: the stroke is not promoted, and later renders match the cold render', () async {
       final lut = await TestLut.create();
       final base = doc('a').withSnapshot(hist, withLut(lut));
       final cache = newCache();
@@ -5088,7 +5088,7 @@ void main() {
           for (var have = 5; have <= stroke.points.length; have += 5) {
             (await session.update(_prefix(stroke, have)))?.dispose();
           }
-          expect(ex.debugSnapshotRects, greaterThan(computed), reason: '前提：快照的画面是会话开着的时候算的');
+          expect(ex.debugSnapshotRects, greaterThan(computed), reason: 'precondition: the snapshot picture is computed while the session is open');
           final fin = _committed(stroke);
           final committed = _into()(base, fin);
           final promo = await session.commit(fin);
@@ -5102,7 +5102,7 @@ void main() {
             got[layer.rectOf(id)] = await _pixels(after[id]!.image);
             after[id]!.image.dispose();
           }
-          expectSame(got, await cold(committed, 0, rects), change ? '换了内容' : '没有换');
+          expectSame(got, await cold(committed, 0, rects), change ? 'content changed' : 'not changed');
         } finally {
           session.cancel();
           for (final t in tiles.values) {
@@ -5115,7 +5115,7 @@ void main() {
     }, timeout: twenty);
   });
 
-  test('透视文档的 PerspectiveParams 在样例里（核对用到的几何确实不是恒等）', () {
+  test('the sample documents include PerspectiveParams (the geometry used is not the identity)', () {
     expect(docs['perspective']!.geometry.perspective, isNot(PerspectiveParams.identity));
     expect(docs['crop']!.chain.resamples, isTrue);
     expect(docs['lens']!.chain.resamples, isTrue);

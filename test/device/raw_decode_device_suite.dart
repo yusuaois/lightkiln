@@ -32,14 +32,14 @@ String _name(String path) => path.split(RegExp(r'[\\/]')).last;
 void main() {
   final unsupported = _paths(_unsupported), supported = _paths(_supported);
 
-  test('LibRaw 版本', () {
+  test('LibRaw version', () {
     // ignore: avoid_print
     print('LibRaw ${RawBridge.libRawVersion()}');
   });
 
-  group('不支持的压缩格式', skip: unsupported.isEmpty ? '没有给 RAW_UNSUPPORTED' : false, () {
+  group('unsupported compression', skip: unsupported.isEmpty ? 'RAW_UNSUPPORTED not given' : false, () {
     for (final path in unsupported) {
-      test('${_name(path)}：三种解码都报 RawUnsupportedCompressionException；缩略图、元数据读得出', () async {
+      test('${_name(path)}: all three decoders throw RawUnsupportedCompressionException; thumbnail and metadata are readable', () async {
         for (final decode in [RawBridge.decodePreviewFast, RawBridge.decodePreview, RawBridge.decodeFull]) {
           Object? error;
           try {
@@ -50,7 +50,7 @@ void main() {
           expect(error, isA<RawUnsupportedCompressionException>(), reason: '$error');
           final e = error! as RawUnsupportedCompressionException;
           expect(e.compression, isNotEmpty);
-          expect(e.compression, isNot('unknown'), reason: '已知的格式应当有名字');
+          expect(e.compression, isNot('unknown'), reason: 'a known format should have a name');
           // The message for the user contains the file name. Translations are not loaded, so tr
           // returns the key and only the key and arguments are checked.
           final message = userErrorMessage(e, path: path);
@@ -67,26 +67,26 @@ void main() {
         expect(thumb.pixels.lengthInBytes, greaterThan(1000));
         // ignore: avoid_print
         print(
-          '${_name(path)}：${meta.cameraModel} ${meta.s0Width}×${meta.s0Height}，'
-          '缩略图 ${thumb.pixels.lengthInBytes} 字节${thumb.isJpegEncoded ? '（JPEG）' : ''}',
+          '${_name(path)}: ${meta.cameraModel} ${meta.s0Width}×${meta.s0Height}, '
+          ' thumbnail ${thumb.pixels.lengthInBytes} bytes${thumb.isJpegEncoded ? ' (JPEG)' : ''}',
         );
       });
     }
   });
 
-  group('能解的文件不受影响', skip: supported.isEmpty ? '没有给 RAW_SUPPORTED' : false, () {
+  group('decodable files are unaffected', skip: supported.isEmpty ? 'RAW_SUPPORTED not given' : false, () {
     for (final path in supported) {
       test(_name(path), () async {
         final image = await RawBridge.decodePreviewFast(path);
         expect(image.width > 0 && image.height > 0, isTrue);
         expect(image.bitsPerChannel, 16);
         // ignore: avoid_print
-        print('${_name(path)}：${image.width}×${image.height}（half size）');
+        print('${_name(path)}: ${image.width}×${image.height} (half size)');
       });
     }
   });
 
-  test('打不开的文件：仍是 RawDecodeException，不说成不支持的压缩格式', () async {
+  test('a file that cannot be opened still throws RawDecodeException, not unsupported compression', () async {
     Object? error;
     try {
       await RawBridge.decodePreviewFast('does_not_exist.NEF');

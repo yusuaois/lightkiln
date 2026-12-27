@@ -22,13 +22,13 @@ Map<String, Object?> _translations(String locale) =>
 void expectTranslated(String key, int args) {
   for (final locale in ['en-US', 'zh-CN']) {
     final text = _translations(locale)[key];
-    expect(text, isA<String>(), reason: '$locale 缺少 $key');
-    expect('{}'.allMatches(text! as String).length, args, reason: '$locale 的 $key：$text');
+    expect(text, isA<String>(), reason: '$locale lacks $key');
+    expect('{}'.allMatches(text! as String).length, args, reason: '$locale, $key: $text');
   }
 }
 
 void main() {
-  test('超分的内存不够：说明里是「要有多少可用内存」和「现在有多少」', () {
+  test('not enough memory for super-resolution: the message says how much is needed and how much is free', () {
     const gb = 1 << 30;
     final e = SrInsufficientMemoryException(requiredBytes: 3 * gb, availableBytes: 4 * gb + gb ~/ 2, reserveBytes: 2 * gb);
     expect(userErrorMessage(e), const DisplayName.key(kSuperResNotEnoughMemoryKey, ['5.0', '4.5']));
@@ -38,7 +38,7 @@ void main() {
     expect(userErrorText(e), isNot(contains('Super resolution failed')));
   });
 
-  test('不支持的压缩格式：说明是「文件名 + 不支持此压缩格式 + 格式的名字」，不是笼统的解码失败', () {
+  test('unsupported compression: the message has the file name, that the compression is unsupported and its name, not a general decode failure', () {
     final e = RawUnsupportedCompressionException('JPEG XL mosaic DNG');
     const args = ['DSC_0001.DNG', 'JPEG XL mosaic DNG'];
     // Only the file name remains, for both path separators.
@@ -57,7 +57,7 @@ void main() {
     expect(userErrorMessage(e), const DisplayName.literal('Unsupported RAW compression: JPEG XL mosaic DNG'));
   });
 
-  test('几张合不成一张：每一种原因一句话，是哪一张的带文件名；认不出的不说', () {
+  test('photos that cannot be merged: one sentence per reason, with the file name when it is about one photo; nothing for unknown errors', () {
     const gb = 1 << 30;
     const path = r'C:\照片\DSC_0002.NEF', name = 'DSC_0002.NEF';
     for (final (error, key, args) in <(Exception, String, List<String>)>[
@@ -91,18 +91,18 @@ void main() {
     expect(mergeErrorText(StateError('boom')), isNull);
   });
 
-  test('合成的结果写不进去：有这一句，参数是文件夹', () {
+  test('the result of a merge cannot be written: there is a message, with the folder as argument', () {
     // Without loaded translations tr returns the key.
     expect(mergeErrorText(const FileSystemException('denied', '/a/b/x.dng')), kMergeFolderUnwritableKey);
     expectTranslated(kMergeFolderUnwritableKey, 1);
   });
 
-  test('别的解码错误原样显示', () {
+  test('other decode errors are shown as they are', () {
     final e = RawDecodeException(-2, 'Unsupported file format or not RAW file');
     expect(userErrorMessage(e, path: '/a/b.NEF'), DisplayName.literal(e.toString()));
   });
 
-  test('不认识的错误原样显示', () {
+  test('unknown errors are shown as they are', () {
     expect(userErrorMessage(StateError('boom'), path: '/a/b.NEF'), DisplayName.literal(StateError('boom').toString()));
     expect(userErrorText(const SrFailedException('model not loaded')), 'Super resolution failed: model not loaded');
   });

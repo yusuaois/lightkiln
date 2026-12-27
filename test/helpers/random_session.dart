@@ -157,7 +157,7 @@ class RandomEditSession {
       12 => d.copyWith(grain: GrainParams(amount: rnd.nextBool() ? 0 : r(10, 60), size: r(1, 2.5))),
       _ => d.copyWith(exposure: d.exposure + 0.05),
     };
-    commit('调色', doc.copyWith(develop: next));
+    commit('develop', doc.copyWith(develop: next));
   }
 
   void detail() {
@@ -170,7 +170,7 @@ class RandomEditSession {
       4 => d.copyWith(sharpenMasking: r(0, 80)),
       _ => d.copyWith(denoiseLuma: 0, denoiseColor: 0, sharpenAmount: 0),
     };
-    commit('降噪 / 锐化', doc.copyWith(develop: next));
+    commit('denoise / sharpen', doc.copyWith(develop: next));
   }
 
   void brush() {
@@ -201,7 +201,7 @@ class RandomEditSession {
       return editSameStroke();
     }
     commit(
-      '画笔 $what',
+      'brush $what',
       doc.updateLocal(l.id, (l) => l.updateComponent(c.id, (c) => (c as BrushComponent).copyWith(strokes: strokes))),
     );
   }
@@ -211,7 +211,7 @@ class RandomEditSession {
     final at = _editing!;
     strokeEditsLeft--;
     commit(
-      '改同一笔（还剩 $strokeEditsLeft 次）',
+      'edit the same stroke ($strokeEditsLeft left)',
       doc.updateLocal(
         at.local,
         (l) => l.updateComponent(at.comp, (c) {
@@ -264,7 +264,7 @@ class RandomEditSession {
       if (rnd.nextInt(3) == 0) component(rnd.nextInt(componentKinds)),
     ];
     commit(
-      '新建局部调整',
+      'add local adjustment',
       doc.addLocal(
         localOf(
           id('l'),
@@ -283,26 +283,26 @@ class RandomEditSession {
     final l = pick(ls);
     switch (rnd.nextInt(9)) {
       case 0:
-        if (ls.length > 1) return commit('删除局部调整', doc.removeLocal(l.id));
-        return commit('改数量', doc.updateLocal(l.id, (l) => l.copyWith(amount: r(0.1, 1))));
+        if (ls.length > 1) return commit('remove local adjustment', doc.removeLocal(l.id));
+        return commit('change amount', doc.updateLocal(l.id, (l) => l.copyWith(amount: r(0.1, 1))));
       case 1:
-        return commit('改数量', doc.updateLocal(l.id, (l) => l.copyWith(amount: r(0, 1))));
+        return commit('change amount', doc.updateLocal(l.id, (l) => l.copyWith(amount: r(0, 1))));
       case 2:
-        return commit('反相', doc.updateLocal(l.id, (l) => l.copyWith(invert: !l.invert)));
+        return commit('invert', doc.updateLocal(l.id, (l) => l.copyWith(invert: !l.invert)));
       case 3:
-        return commit('开关', doc.updateLocal(l.id, (l) => l.copyWith(enabled: !l.enabled)));
+        return commit('toggle local adjustment', doc.updateLocal(l.id, (l) => l.copyWith(enabled: !l.enabled)));
       case 4:
         if (l.effect is! ParamsEffect) return;
-        return commit('改局部参数', doc.updateLocal(l.id, (l) => l.withParam(pick(['exposure', 'highlights', 'whites']), r(-1, 1))));
+        return commit('change local parameter', doc.updateLocal(l.id, (l) => l.withParam(pick(['exposure', 'highlights', 'whites']), r(-1, 1))));
       case 5:
-        return commit('加组件', doc.updateLocal(l.id, (l) => l.addComponent(component(rnd.nextInt(componentKinds)))));
+        return commit('add component', doc.updateLocal(l.id, (l) => l.addComponent(component(rnd.nextInt(componentKinds)))));
       case 6:
         if (l.components.length < 2) return;
-        return commit('删组件', doc.updateLocal(l.id, (l) => l.removeComponent(pick(l.components).id)));
+        return commit('remove component', doc.updateLocal(l.id, (l) => l.removeComponent(pick(l.components).id)));
       case 7:
         final c = pick(l.components);
         return commit(
-          '组件的运算 / 不透明度 / 开关',
+          'component operation / opacity / switch',
           doc.updateLocal(
             l.id,
             (l) => l.updateComponent(
@@ -321,7 +321,7 @@ class RandomEditSession {
         if (grads.isEmpty) return;
         final g = pick(grads);
         return commit(
-          '拖手柄',
+          'drag gradient handle',
           doc.updateLocal(
             l.id,
             (l) => l.updateComponent(
@@ -351,7 +351,7 @@ class RandomEditSession {
           _ => HistoryToolData(snapshotId: pick(snapshots)),
         };
         return commit(
-          '加修饰（$tool）',
+          'add retouch ($tool)',
           doc.appendRetouchStroke(
             RetouchStroke(
               stroke: tool.startsWith('spot') ? s.copyWith(points: StrokePoints.fromVecs([point()])) : s,
@@ -365,13 +365,13 @@ class RandomEditSession {
       case 3:
         if (strokes.isEmpty) return;
         final victim = pick(strokes);
-        return commit('删一笔修饰', doc.removeRetouchStrokesWhere((s) => identical(s, victim)));
+        return commit('remove retouch stroke', doc.removeRetouchStrokesWhere((s) => identical(s, victim)));
       case 4:
         final movable = [for (final s in strokes) if (s.data is OffsetToolData) s];
         if (movable.isEmpty) return;
         final s = pick(movable);
         return commit(
-          '改偏移',
+          'change offset',
           doc.replaceRetouchStroke(
             s.stroke.id,
             RetouchStroke(
@@ -388,7 +388,7 @@ class RandomEditSession {
         final l = pick(layers);
         final next = rnd.nextBool() ? l.copyWith(opacity: pick([1.0, 0.6, 0.35])) : l.copyWith(enabled: !l.enabled);
         return commit(
-          '修饰层的不透明度 / 开关',
+          'retouch layer opacity / switch',
           doc.copyWith(
             retouch: RetouchStack(
               layers: [for (final x in doc.retouch.layers) identical(x, l) ? next : x],
@@ -399,7 +399,7 @@ class RandomEditSession {
       case 7:
         // Start a new layer; later retouch strokes go into it.
         return commit(
-          '新的修饰层',
+          'new retouch layer',
           doc.copyWith(
             retouch: RetouchStack(
               layers: [
@@ -423,7 +423,7 @@ class RandomEditSession {
       default:
         // Store a snapshot, which later history brushes can refer to.
         return commit(
-          '存快照',
+          'store snapshot',
           doc.withSnapshot(
             NodeId(id('h')),
             HistorySnapshot(
@@ -469,7 +469,7 @@ class RandomEditSession {
         lens: g.lens.copyWith(vignettingEnabled: !g.lens.vignettingEnabled, vignettingK1: r(-0.4, 0.4)),
       ),
     };
-    commit('几何', doc.copyWith(geometry: next));
+    commit('geometry', doc.copyWith(geometry: next));
   }
 
   void undoRedo() {
@@ -480,7 +480,7 @@ class RandomEditSession {
       1 => math.min(history.length - 1, at + 1),
       _ => math.max(0, at - 1 - rnd.nextInt(2)),
     };
-    log.add('撤销 / 重做 → $to');
+    log.add('undo / redo → $to');
     at = to;
     doc = history[at];
   }
@@ -488,11 +488,11 @@ class RandomEditSession {
   void view() {
     if (rnd.nextBool()) {
       lod = rnd.nextInt(3);
-      log.add('缩放 → LOD $lod');
+      log.add('zoom → LOD $lod');
     } else {
       vx += rnd.nextInt(3) - 1;
       vy += rnd.nextInt(3) - 1;
-      log.add('平移');
+      log.add('pan');
     }
   }
 

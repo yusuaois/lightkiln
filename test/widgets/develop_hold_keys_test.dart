@@ -15,11 +15,11 @@ void main() {
   Future<DevelopHarness> held(WidgetTester tester) async {
     final h = await DevelopHarness.pump(tester);
     await tester.sendKeyDownEvent(key);
-    expect(original(h), isTrue, reason: '按着看原片');
+    expect(original(h), isTrue, reason: 'shows the original while held');
     return h;
   }
 
-  testWidgets('按着对比原片时切走窗口：放开', (tester) async {
+  testWidgets('window switched away while comparing with the original: lets go', (tester) async {
     final h = await held(tester);
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
     await tester.pump();
@@ -29,7 +29,7 @@ void main() {
     await h.settle();
   });
 
-  testWidgets('按着对比原片点预览进全屏，再松开：放开', (tester) async {
+  testWidgets('tap on the preview into full screen while comparing with the original, then release: lets go', (tester) async {
     final h = await held(tester);
     await tester.tapAt(h.rect.center);
     await h.settle();
@@ -39,7 +39,7 @@ void main() {
     expect(original(h), isFalse);
   });
 
-  testWidgets('按着对比原片进裁剪编辑，再松开：放开', (tester) async {
+  testWidgets('entering crop editing while comparing with the original, then release: lets go', (tester) async {
     final h = await held(tester);
     h.c.read(cropEditModeProvider.notifier).set(true);
     await h.settle();
@@ -48,7 +48,7 @@ void main() {
     await h.settle();
   });
 
-  testWidgets('按着对比原片点进文字框，再松开：放开', (tester) async {
+  testWidgets('tap into a text field while comparing with the original, then release: lets go', (tester) async {
     final h = await DevelopHarness.pump(tester);
     h.c.read(developToolProvider.notifier).set(DevelopTool.watermark);
     h.c.read(watermarkConfigProvider.notifier).set(const WatermarkConfig(enabled: true, exifMode: ExifMode.custom));
@@ -63,7 +63,7 @@ void main() {
     await h.settle();
   });
 
-  testWidgets('按着对比原片打开对话框，再松开：放开', (tester) async {
+  testWidgets('dialog opened while comparing with the original, then release: lets go', (tester) async {
     final h = await held(tester);
     showDialog<void>(
       context: tester.element(find.byType(Scaffold).first),

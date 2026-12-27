@@ -112,7 +112,7 @@ void main() {
     level.dispose();
   });
 
-  test('① 打分：只给搜索读的那一块 ≡ 给整幅；与原来的打分函数选到的偏移逐个相同', () {
+  test('scoring: with only the area that the search reads it matches the full image; same offsets as the earlier scoring function', () {
     final frame = RasterFrame.covering(_w.toDouble(), _h.toDouble(), _w, _h);
     final half = RasterFrame.covering(_w.toDouble(), _h.toDouble(), _w ~/ 2, _h ~/ 2);
     final halfRgba = Uint8List((_w ~/ 2) * (_h ~/ 2) * 4);
@@ -123,14 +123,14 @@ void main() {
       }
     }
     final cases = <(String, RasterFrame, Uint8List, Stroke)>[
-      ('点一下，半径 6，图中间', frame, rgba, strokeOf('a', const [Vec2(800, 600)], radius: 6)),
-      ('折线，半径 7.5', frame, rgba, strokeOf('b', const [Vec2(500, 420), Vec2(540, 450), Vec2(600, 440)], radius: 7.5)),
-      ('贴左上角', frame, rgba, strokeOf('c', const [Vec2(9, 12), Vec2(30, 20)], radius: 5)),
-      ('贴右下角', frame, rgba, strokeOf('d', const [Vec2(1590, 1188)], radius: 8)),
-      ('贴下边的长笔', frame, rgba, strokeOf('e', const [Vec2(300, 1192), Vec2(420, 1180), Vec2(520, 1195)], radius: 4)),
-      ('半径 1（最细）', frame, rgba, strokeOf('f', const [Vec2(1000, 300), Vec2(1010, 310)], radius: 1)),
-      ('缩小的 frame，半径 16', half, halfRgba, strokeOf('g', const [Vec2(700, 500), Vec2(900, 560)], radius: 16)),
-      ('缩小的 frame，半径 40，贴边', half, halfRgba, strokeOf('h', const [Vec2(60, 700), Vec2(100, 900)], radius: 40)),
+      ('tap, radius 6, middle of the image', frame, rgba, strokeOf('a', const [Vec2(800, 600)], radius: 6)),
+      ('polyline, radius 7.5', frame, rgba, strokeOf('b', const [Vec2(500, 420), Vec2(540, 450), Vec2(600, 440)], radius: 7.5)),
+      ('top left corner', frame, rgba, strokeOf('c', const [Vec2(9, 12), Vec2(30, 20)], radius: 5)),
+      ('bottom right corner', frame, rgba, strokeOf('d', const [Vec2(1590, 1188)], radius: 8)),
+      ('long stroke at the bottom edge', frame, rgba, strokeOf('e', const [Vec2(300, 1192), Vec2(420, 1180), Vec2(520, 1195)], radius: 4)),
+      ('radius 1 (thinnest)', frame, rgba, strokeOf('f', const [Vec2(1000, 300), Vec2(1010, 310)], radius: 1)),
+      ('reduced frame, radius 16', half, halfRgba, strokeOf('g', const [Vec2(700, 500), Vec2(900, 560)], radius: 16)),
+      ('reduced frame, radius 40, at the edge', half, halfRgba, strokeOf('h', const [Vec2(60, 700), Vec2(100, 900)], radius: 40)),
     ];
     for (final (name, f, px, stroke) in cases) {
       final head = searchSpotHealOffsetHead(rgba: px, frame: f, stroke: stroke);
@@ -138,27 +138,27 @@ void main() {
       final win = spotHealSearchWindow(f, stroke)!;
       final part = searchSpotHealOffset(rgba: _crop(px, f.width, win), frame: f, stroke: stroke, window: win);
       expect(head, isNotNull, reason: name);
-      expect(whole, head, reason: '$name：整幅上与原来的打分函数选到的不同');
-      expect(part, head, reason: '$name：只给那一块（$win）时选到的不同');
+      expect(whole, head, reason: '$name: differs from the earlier scoring function on the full image');
+      expect(part, head, reason: '$name: differs when given only the area ($win)');
     }
   });
 
-  group('② 执行器：读回来的那一块 ≡ 整层渲染的同一块，选到的偏移 ≡ 原来那条路', () {
+  group('executor: the area read back matches the same area of a whole-layer render, and so does the chosen offset', () {
     // (name, stroke, other retouch below, denoise)
     final cases = <(String, RetouchStroke, bool, bool)>[
-      ('半径 6（frame 全尺寸），图中间，点一下', _spot('s', const [Vec2(800, 600)], 6), false, false),
-      ('半径 7.9，折线，下面有仿制 / 修复', _spot('s', const [Vec2(760, 590), Vec2(800, 610), Vec2(850, 600)], 7.9), true, false),
-      ('半径 5，贴左上角，下面有修饰', _spot('s', const [Vec2(140, 120), Vec2(160, 140)], 5), true, false),
-      ('半径 8，贴右下角', _spot('s', const [Vec2(1588, 1186)], 8), true, false),
-      ('半径 6，带降噪，下面有修饰', _spot('s', const [Vec2(830, 615), Vec2(870, 630)], 6), true, true),
-      ('半径 12（frame 1067×800，比手里的图细），下面有修饰', _spot('s', const [Vec2(780, 600), Vec2(840, 630)], 12), true, false),
-      ('半径 12，贴上边，带降噪', _spot('s', const [Vec2(900, 14), Vec2(960, 20)], 12), false, true),
-      ('半径 30（frame 640×480，比手里的图粗），下面有修饰', _spot('s', const [Vec2(800, 610), Vec2(900, 650)], 30), true, false),
-      ('半径 80，贴左边，点一下', _spot('s', const [Vec2(70, 600)], 80), true, false),
+      ('radius 6 (full-size frame), middle of the image, tap', _spot('s', const [Vec2(800, 600)], 6), false, false),
+      ('radius 7.9, polyline, clone / heal below', _spot('s', const [Vec2(760, 590), Vec2(800, 610), Vec2(850, 600)], 7.9), true, false),
+      ('radius 5, top left corner, retouch below', _spot('s', const [Vec2(140, 120), Vec2(160, 140)], 5), true, false),
+      ('radius 8, bottom right corner', _spot('s', const [Vec2(1588, 1186)], 8), true, false),
+      ('radius 6, denoise, retouch below', _spot('s', const [Vec2(830, 615), Vec2(870, 630)], 6), true, true),
+      ('radius 12 (frame 1067×800, finer than the image at hand), retouch below', _spot('s', const [Vec2(780, 600), Vec2(840, 630)], 12), true, false),
+      ('radius 12, top edge, denoise', _spot('s', const [Vec2(900, 14), Vec2(960, 20)], 12), false, true),
+      ('radius 30 (frame 640×480, coarser than the image at hand), retouch below', _spot('s', const [Vec2(800, 610), Vec2(900, 650)], 30), true, false),
+      ('radius 80, left edge, tap', _spot('s', const [Vec2(70, 600)], 80), true, false),
     ];
     for (final (name, spot, others, denoise) in cases) {
       for (final raw in [false, true]) {
-        test('$name；${raw ? '全尺寸的像素 + 缩小的一层' : '一整张图'}', () async {
+        test('$name; ${raw ? 'full-size pixels + a reduced level' : 'one image'}', () async {
           final doc = _doc(spot, others: others, denoise: denoise);
           final source = raw ? CanonicalSource(level, doc.source) : CanonicalSource(image, doc.source);
           final frame = DocRenderExecutor.spotSearchFrame(doc.source, spot.stroke);
@@ -199,20 +199,20 @@ void main() {
           for (var i = 0; i < ref.length; i++) {
             if (ref[i] != got![i]) diff++;
           }
-          expect(diff, 0, reason: '搜索读回来的那一块（$window，frame ${frame.width}×${frame.height}）与整层渲染的同一块有 $diff 个字节不同');
-          expect(offset, want, reason: '选到的源点与原来那条路不同');
+          expect(diff, 0, reason: 'the area read back by the search ($window, frame ${frame.width}×${frame.height}) differs from the whole-layer render in $diff bytes');
+          expect(offset, want, reason: 'the chosen source differs from the whole-layer path');
           expect(offset, isNotNull);
 
           // Search again with the cache of the last search.
           final again = await ex.searchSpotHeal(doc, spot.id, source);
-          expect(again, want, reason: '带缓存再搜一次选到的不同');
+          expect(again, want, reason: 'searching again with the cache chose another source');
           cache.clear();
         });
       }
     }
   });
 
-  test('④ 平坦的图上各候选同分：取先遇到的；只给那一块 ≡ 给整幅', () {
+  test('on a flat image all candidates have the same score: the first one wins; only the area matches the full image', () {
     const w = 400, h = 300;
     final flat = Uint8List(w * h * 4);
     for (var i = 0; i < w * h; i++) {

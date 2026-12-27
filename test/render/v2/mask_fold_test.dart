@@ -262,14 +262,14 @@ void main() {
     inverted: inverted,
   );
 
-  group('① pass 数', () {
+  group('number of passes', () {
     Future<int> passes(EditDocument doc) async {
       final before = debugPassCount;
       (await DocRenderExecutor(shaders).render(request(doc))).dispose();
       return debugPassCount - before;
     }
 
-    test('三个渐变局部调整：12 个节点，warp + 调色 + 3 个 local_apply = 5 个 pass（以前 8 个）', () async {
+    test('three gradient local adjustments: 12 nodes, warp + develop + 3 local_apply = 5 passes', () async {
       final doc = docOf([
         localOf('l1', [linear('c1', const Vec2(cx, 40), const Vec2(cx, 200))], {'exposure': 0.5}),
         localOf('l2', [radial('c2', const Vec2(cx, cy), 120, 80)], {'saturation': 30}),
@@ -278,12 +278,12 @@ void main() {
         }),
       ]);
       final kinds = [for (final n in DocGraphBuilder.build(doc).nodes) n.kind];
-      expect(kinds.length, 13, reason: '源图、warp、调色 + 三个局部调整（解析蒙版 ×4、组合 ×3、应用 ×3）');
+      expect(kinds.length, 13, reason: 'source, warp, develop + three local adjustments (4 analytic masks, 3 compose, 3 apply)');
       expect(kinds.where((k) => k == DocNodeKind.maskCompose).length, 3);
       expect(await passes(doc), 5);
     });
 
-    test('画笔 ∩ 明亮度范围（减淡 / 加深的结构）：笔画的光栅化 + 覆盖率 warp + 1 个 local_apply', () async {
+    test('brush ∩ luminance range (as in dodge / burn): rasterizing strokes + coverage warp + 1 local_apply', () async {
       final only = docOf([
         localOf('l1', [brush('c1', const [Vec2(100, 100), Vec2(380, 220)])], {'exposure': 0.5}),
       ]);
@@ -302,7 +302,7 @@ void main() {
     });
   });
 
-  group('② 折叠 ≡ 逐个组件的定义', () {
+  group('the fold matches its definition component by component', () {
     // How to create each component, with variable operation and opacity.
     final makers = <MaskComponent Function(MaskOp op, double opacity)>[
       (op, o) => brush('b1', const [Vec2(60, 80), Vec2(300, 120), Vec2(420, 260)], op: op, opacity: o, radius: 55),
@@ -314,14 +314,14 @@ void main() {
     ];
     // Some combinations of (operation, opacity).
     const recipes = <String, List<(MaskOp, double)>>{
-      '加 减 交': [(MaskOp.add, 1), (MaskOp.subtract, 0.6), (MaskOp.intersect, 0.8), (MaskOp.add, 0.5), (MaskOp.subtract, 1), (MaskOp.intersect, 0.4)],
-      '全加': [(MaskOp.add, 0.7), (MaskOp.add, 0.5), (MaskOp.add, 1), (MaskOp.add, 0.3), (MaskOp.add, 0.9), (MaskOp.add, 0.2)],
-      '先加后交': [(MaskOp.add, 1), (MaskOp.intersect, 1), (MaskOp.intersect, 1), (MaskOp.intersect, 0.5), (MaskOp.subtract, 0.5), (MaskOp.add, 0.25)],
+      'add subtract intersect': [(MaskOp.add, 1), (MaskOp.subtract, 0.6), (MaskOp.intersect, 0.8), (MaskOp.add, 0.5), (MaskOp.subtract, 1), (MaskOp.intersect, 0.4)],
+      'add only': [(MaskOp.add, 0.7), (MaskOp.add, 0.5), (MaskOp.add, 1), (MaskOp.add, 0.3), (MaskOp.add, 0.9), (MaskOp.add, 0.2)],
+      'add, then intersect': [(MaskOp.add, 1), (MaskOp.intersect, 1), (MaskOp.intersect, 1), (MaskOp.intersect, 0.5), (MaskOp.subtract, 0.5), (MaskOp.add, 0.25)],
     };
 
     for (final e in recipes.entries) {
       for (final (amount, invert) in const [(1.0, false), (0.6, true)]) {
-        test('${e.key}，数量 $amount${invert ? '，反相' : ''}', () async {
+        test('${e.key}, amount $amount${invert ? ', inverted' : ''}', () async {
           const develop = DevelopParams(exposure: 0.3, contrast: 10);
           // Coverage of each component alone: the mask of a single component with add, opacity 1
           // and amount 1 is its x.
@@ -348,10 +348,10 @@ void main() {
             worst = math.max(worst, (got - want).abs());
             if (got > 8 && got < 247) nonTrivial++;
           }
-          expect(nonTrivial, greaterThan(kW * kH ~/ 10), reason: '用例要有足够多的过渡像素');
+          expect(nonTrivial, greaterThan(kW * kH ~/ 10), reason: 'there should be enough pixels in transitions');
           // The x rendered alone has 8 bits (±0.5 levels each), while gradients and luminance
           // ranges are floating-point in the fold, so the difference is within 2 levels.
-          expect(worst, lessThanOrEqualTo(2.0), reason: '蒙版与按定义折叠最多差 $worst 级');
+          expect(worst, lessThanOrEqualTo(2.0), reason: 'the mask differs from the fold by definition by at most $worst levels');
 
           // The coverage in the effect equals the mask view: out = base + (all − base)·c.
           final base = await render(docOf(const [], develop: develop));
@@ -377,13 +377,13 @@ void main() {
             n++;
           }
           expect(n, greaterThan(kW * kH ~/ 3));
-          expect(worstC, lessThanOrEqualTo(0.04), reason: '效果里的覆盖率与蒙版显示最多差 $worstC');
+          expect(worstC, lessThanOrEqualTo(0.04), reason: 'the coverage in the effect differs from the mask view by at most $worstC');
         });
       }
     }
   });
 
-  group('③ 组件多到一个 pass 放不下', () {
+  group('too many components for one pass', () {
     // 5 brushes (more than 3 textures) + 6 gradients (more than 8 items).
     List<MaskComponent Function(MaskOp, double)> makers() => [
       for (var i = 0; i < 5; i++)
@@ -398,13 +398,13 @@ void main() {
       for (final (i, m) in makers().indexed) m(i == 0 ? MaskOp.add : ops[i].$1, ops[i].$2),
     ], {'exposure': 0.8}, amount: 0.9);
 
-    test('分组：11 个组件 → 3 组；蒙版与按定义折叠一致', () async {
+    test('groups: 11 components → 3 groups; the mask matches the fold by definition', () async {
       final local = big();
       final groups = maskFoldGroups(local.components);
       expect(
         groups.map((g) => g.length).toList(),
         [3, 7, 1],
-        reason: '3 个画笔（纹理满了）；中间结果 + 2 个画笔 + 5 个渐变（8 项满了）；中间结果 + 最后一个渐变',
+        reason: '3 brushes (textures full); intermediate + 2 brushes + 5 gradients (8 items); intermediate + last gradient',
       );
       final xs = <Uint8List>[];
       for (final m in makers()) {
@@ -424,10 +424,10 @@ void main() {
         worst = math.max(worst, (shown[i * 4 + 3] - want).abs());
       }
       // Two intermediates are quantized once each.
-      expect(worst, lessThanOrEqualTo(3.0), reason: '蒙版与按定义折叠最多差 $worst 级');
+      expect(worst, lessThanOrEqualTo(3.0), reason: 'the mask differs from the fold by definition by at most $worst levels');
     });
 
-    test('tile ≡ 整图（效果和蒙版显示）', () async {
+    test('tiles match the whole image (effect and mask view)', () async {
       TileLayer.debugTileEdge = 96;
       TileLayer.debugSingleTileMaxEdge = 96;
       final local = big();
@@ -438,7 +438,7 @@ void main() {
     });
   });
 
-  group('④ 蒙版处处为 0 的 tile 上不执行', () {
+  group('not run on tiles where the mask is 0 everywhere', () {
     setUp(() {
       TileLayer.debugTileEdge = 80;
       TileLayer.debugSingleTileMaxEdge = 80;
@@ -452,7 +452,7 @@ void main() {
       final ex = DocRenderExecutor(shaders);
       final t = await tiles(ex, doc);
       final ran = ex.debugRunsOf(DocNodeKind.localApply);
-      expect(ran, inInclusiveRange(atLeast, atMost), reason: '$what：$n 个 tile 里 $ran 个跑了 local_apply');
+      expect(ran, inInclusiveRange(atLeast, atMost), reason: '$what: of $n tiles, $ran ran local_apply');
       // The whole-layer render cannot skip it, as the mask is not 0 on the whole layer. Skipped
       // tiles match it bit for bit.
       final whole = DocRenderExecutor(shaders);
@@ -465,19 +465,19 @@ void main() {
       for (var i = 0; i < w.length; i++) {
         if (w[i] != plain[i]) changed++;
       }
-      expect(changed, greaterThan(500), reason: '$what：局部调整应当改动了画面');
+      expect(changed, greaterThan(500), reason: '$what: the local adjustment should change the picture');
     }
 
-    test('画笔：只在笔画碰到的 tile 上（左上角的一小笔）', () async {
+    test('brush: only on tiles that a stroke touches (a small stroke at the top left)', () async {
       await check(
-        '画笔',
+        'brush',
         localOf('l', [brush('c', const [Vec2(50, 50), Vec2(90, 70)], radius: 25)], {'exposure': 0.8}),
         atMost: 6,
       );
     });
-    test('线性渐变：起点一侧的 tile 不跑', () async {
+    test('linear gradient: not on tiles before its start', () async {
       await check(
-        '线性渐变',
+        'linear gradient',
         localOf('l', [linear('c', const Vec2(300, cy), const Vec2(420, cy))], {'exposure': 0.8}),
         // The gradient starts at x = 300, so the three columns on the left (x < 240) are 0
         // everywhere.
@@ -485,16 +485,16 @@ void main() {
         atLeast: 8,
       );
     });
-    test('径向渐变：椭圆之外的 tile 不跑', () async {
+    test('radial gradient: not on tiles outside the ellipse', () async {
       await check(
-        '径向渐变',
+        'radial gradient',
         localOf('l', [radial('c', const Vec2(120, 100), 60, 40, rotation: 0.3)], {'exposure': 0.8}),
         atMost: 9,
       );
     });
-    test('相减、相交不会把 0 变成非 0；反相、栅格、明亮度范围不跳过', () async {
+    test('subtract and intersect do not turn 0 into other values; invert, raster and luminance range are not skipped', () async {
       await check(
-        '画笔 − 渐变 ∩ 范围',
+        'brush − gradient ∩ range',
         localOf('l', [
           brush('c', const [Vec2(50, 50), Vec2(90, 70)], radius: 25),
           linear('g', const Vec2(0, 0), const Vec2(kW * 1.0, 0), op: MaskOp.subtract, opacity: 0.5),
@@ -503,13 +503,13 @@ void main() {
         atMost: 6,
       );
       await check(
-        '反相的画笔',
+        'inverted brush',
         localOf('l', [brush('c', const [Vec2(50, 50), Vec2(90, 70)], radius: 25)], {'exposure': 0.8}, invert: true),
         atLeast: 24,
         atMost: 24,
       );
       await check(
-        '栅格',
+        'raster',
         localOf('l', [halfRaster('c', info)], {'exposure': 0.8}),
         atLeast: 24,
         atMost: 24,
@@ -517,7 +517,7 @@ void main() {
     });
   });
 
-  test('⑤ 缓存：改数量 / 反相 / 运算 / 不透明度 / 渐变 / 明亮度范围，带纹理的组件不重新 warp；结果 ≡ 冷渲染', () async {
+  test('cache: changing amount / invert / operation / opacity / gradient / luminance range does not warp textured components again; the result matches a cold render', () async {
     TileLayer.debugTileEdge = 96;
     TileLayer.debugSingleTileMaxEdge = 96;
     final cache = TileCache(availableMemory: () => null);
@@ -552,41 +552,41 @@ void main() {
       final w0 = ex.debugRunsOf(DocNodeKind.coverageWarp), s0 = ex.debugStrokesDrawn;
       final t = await tiles(ex, doc);
       expect(differing(await render(doc), layer, t), 0, reason: what);
-      expect(ex.debugStrokesDrawn - s0, what == '冷' ? greaterThan(0) : 0, reason: '$what：笔画不重画');
+      expect(ex.debugStrokesDrawn - s0, what == 'cold' ? greaterThan(0) : 0, reason: '$what: strokes are not painted again');
       return ex.debugRunsOf(DocNodeKind.coverageWarp) - w0;
     }
 
     final n = DocRenderExecutor.outputLayer(docOf(const []), DocPurpose.viewport, 0).tiles.length;
-    expect(await step('冷', make()), 2 * n, reason: '画笔 + 栅格，每个 tile 各 warp 一次');
-    expect(await step('数量', make(amount: 0.5)), 0);
-    expect(await step('反相', make(invert: true)), 0);
-    expect(await step('画笔的运算和不透明度', make(brushOp: MaskOp.intersect, brushOpacity: 0.6)), 0);
+    expect(await step('cold', make()), 2 * n, reason: 'brush + raster, one warp each per tile');
+    expect(await step('amount', make(amount: 0.5)), 0);
+    expect(await step('invert', make(invert: true)), 0);
+    expect(await step('operation and opacity of the brush', make(brushOp: MaskOp.intersect, brushOpacity: 0.6)), 0);
     // The same holds for a raster component (subject / smart region): its coverage in output space
     // depends only on the asset and the frame, so its key does not include operation or opacity.
-    expect(await step('栅格的运算和不透明度', make(rasterOp: MaskOp.subtract, rasterOpacity: 0.8)), 0);
-    expect(await step('渐变的手柄', make(end: const Vec2(cx + 80, 200))), 0);
-    expect(await step('明亮度范围', make(preset: LumPreset.highlights)), 0);
-    expect(await step('改回来', make()), 0);
+    expect(await step('operation and opacity of the raster', make(rasterOp: MaskOp.subtract, rasterOpacity: 0.8)), 0);
+    expect(await step('handle of the gradient', make(end: const Vec2(cx + 80, 200))), 0);
+    expect(await step('luminance range', make(preset: LumPreset.highlights)), 0);
+    expect(await step('change back', make()), 0);
   });
 
-  group('⑥ 分组规则和「处处为 0」的判断', () {
+  group('rules for groups and for masks that are 0 everywhere', () {
     test('maskFoldGroups', () {
       MaskComponent b(int i) => BrushComponent(id: NodeId('b$i'), strokes: const []);
       MaskComponent g(int i) => LinearGradientComponent(id: NodeId('g$i'), start: const Vec2(0, 0), end: const Vec2(1, 1));
       List<int> sizes(List<MaskComponent> c) => [for (final x in maskFoldGroups(c)) x.length];
       expect(sizes([b(0)]), [1]);
       expect(sizes([b(0), b(1), b(2)]), [3]);
-      expect(sizes([b(0), b(1), b(2), b(3)]), [3, 1], reason: '第四张纹理放不下');
+      expect(sizes([b(0), b(1), b(2), b(3)]), [3, 1], reason: 'a fourth texture does not fit');
       expect(sizes([for (var i = 0; i < 8; i++) g(i)]), [8]);
       expect(sizes([for (var i = 0; i < 9; i++) g(i)]), [8, 1]);
-      expect(sizes([for (var i = 0; i < 16; i++) g(i)]), [8, 7, 1], reason: '第二组起中间结果占一项');
-      expect(sizes([b(0), b(1), b(2), g(0), b(3), b(4), b(5)]), [4, 2, 1], reason: '第二组起中间结果占一张纹理');
+      expect(sizes([for (var i = 0; i < 16; i++) g(i)]), [8, 7, 1], reason: 'from the second group on the intermediate takes one item');
+      expect(sizes([b(0), b(1), b(2), g(0), b(3), b(4), b(5)]), [4, 2, 1], reason: 'from the second group on the intermediate takes one texture');
       // The order stays.
       final c = [b(0), g(0), b(1), b(2), b(3), g(1)];
       expect([for (final x in maskFoldGroups(c)) ...x], c);
     });
 
-    test('isZeroOn 是保守的：答「处处为 0」的矩形里渲染出来的蒙版全是 0', () async {
+    test('isZeroOn is conservative: the rendered mask is 0 in every rectangle where it says so', () async {
       final rnd = math.Random(9);
       var zeroRects = 0, checked = 0;
       for (var trial = 0; trial < 24; trial++) {
@@ -617,13 +617,13 @@ void main() {
           for (var y = y0; y < y0 + h; y++) {
             for (var x = x0; x < x0 + w; x++) {
               if (mask[(y * kW + x) * 4 + 3] != 0) {
-                fail('第 $trial 个组件（${comp.runtimeType}）：矩形 ($x0, $y0, $w×$h) 判成处处为 0，($x, $y) 却是 ${mask[(y * kW + x) * 4 + 3]}');
+                fail('component $trial (${comp.runtimeType}): rectangle ($x0, $y0, $w×$h) is taken as 0 everywhere, but ($x, $y) is ${mask[(y * kW + x) * 4 + 3]}');
               }
             }
           }
         }
       }
-      expect(zeroRects, greaterThan(checked ~/ 10), reason: '判成 0 的矩形太少，量不到东西（$zeroRects / $checked）');
+      expect(zeroRects, greaterThan(checked ~/ 10), reason: 'too few rectangles taken as 0 to measure anything ($zeroRects / $checked)');
     });
 
     // ---- Very short gradients in large images ----
@@ -635,7 +635,7 @@ void main() {
     // an effect in the whole-layer render and in export blocks, and cut the hard edge of the
     // gradient at the tile border.
 
-    test('线性渐变：对 float32 的 shader 也保守（6000×4000、9504×6336，长 0.5–14 px，离起点上千像素的 tile）', () {
+    test('linear gradient: conservative for a float32 shader too (6000×4000 and 9504×6336, 0.5–14 px long, tiles thousands of pixels from the start)', () {
       final rnd = math.Random(11);
       var zero = 0, clear = 0;
       for (final (w, h) in const [(6000, 4000), (9504, 6336)]) {
@@ -666,7 +666,7 @@ void main() {
               // defined by the float32 anchors of the shader, still count as 0.
               if (_linearMarginPx(it, rect) <= -0.5) {
                 clear++;
-                expect(isZero, isTrue, reason: '$w×$h 长 $len：$rect 离渐变的起始线半个像素以上，应当判成处处为 0');
+                expect(isZero, isTrue, reason: '$w×$h length $len: $rect is more than half a pixel from the start line of the gradient and should count as 0 everywhere');
               }
               if (!isZero) continue;
               zero++;
@@ -678,8 +678,8 @@ void main() {
                   final tt = _linearT(it, x + 0.5, y + 0.5, mode);
                   if (tt > 0) {
                     fail(
-                      '$w×$h，起点 ($sx, $sy)，长 $len：$rect 判成处处为 0，float32 的 shader（求 dot 的方式 $mode）'
-                      '在像素 ($x, $y) 上 t = $tt',
+                      '$w×$h, start ($sx, $sy), length $len: $rect is taken as 0 everywhere, but the float32 shader (dot mode $mode)'
+                      ' at pixel ($x, $y) has t = $tt',
                     );
                   }
                 }
@@ -697,11 +697,11 @@ void main() {
           }
         }
       }
-      expect(zero, greaterThan(1500), reason: '判成 0 的矩形太少，量不到东西');
+      expect(zero, greaterThan(1500), reason: 'too few rectangles taken as 0 to measure anything');
       expect(clear, greaterThan(1000));
     });
 
-    test('线性渐变：两个手柄几乎重合（双精度下相距不到 1e-6，float32 下却隔着一个 ulp）', () {
+    test('linear gradient: handles that almost coincide (less than 1e-6 apart in double, one ulp apart in float32)', () {
       // 4735.25 is exact in float32 and the next float32 is 2⁻¹¹ higher. The start is slightly
       // below the middle of the two and the end slightly above it. In double ‖e − s‖ = 2e-7, which
       // looks like the same point, but in the shader s and e are two adjacent float32 with dir =
@@ -716,10 +716,10 @@ void main() {
       );
       expect(_f32(it.a.$1), lo);
       expect(_f32(it.a.$3), lo + ulp);
-      expect(_linearT(it, 5000.5, 100.5, 0), greaterThan(1), reason: 'shader 在起点右边是 1');
+      expect(_linearT(it, 5000.5, 100.5, 0), greaterThan(1), reason: 'the shader gives 1 to the right of the start');
       expect(it.isZeroOn(const ui.Rect.fromLTRB(4864, 0, 5376, 512)), isFalse);
-      expect(it.isZeroOn(const ui.Rect.fromLTRB(4608, 1536, 5120, 2048)), isFalse, reason: '硬边穿过这个矩形');
-      expect(it.isZeroOn(const ui.Rect.fromLTRB(1024, 0, 1536, 512)), isTrue, reason: '起点左边是 0');
+      expect(it.isZeroOn(const ui.Rect.fromLTRB(4608, 1536, 5120, 2048)), isFalse, reason: 'the hard edge crosses this rectangle');
+      expect(it.isZeroOn(const ui.Rect.fromLTRB(1024, 0, 1536, 512)), isTrue, reason: '0 to the left of the start');
 
       // Handles that really coincide, or are the same number in float32: ‖dir‖² = 0 in the shader,
       // so the mask is 0 everywhere.
@@ -733,7 +733,7 @@ void main() {
       }
     });
 
-    test('径向渐变：对 float32 的 shader 也保守（大图，半径 0.5–5000 px，各种角度和羽化）', () {
+    test('radial gradient: conservative for a float32 shader too (large images, radius 0.5–5000 px, various angles and feathers)', () {
       final rnd = math.Random(12);
       var zero = 0;
       for (final (w, h) in const [(6000, 4000), (9504, 6336)]) {
@@ -765,8 +765,8 @@ void main() {
                 final v = _radialX(it, x + 0.5, y + 0.5);
                 if (v != 0) {
                   fail(
-                    '$w×$h，中心 ($cx, $cy)，半径 $rx × $ry，角度 $theta，羽化 $feather：$rect 判成处处为 0，'
-                    'float32 的 shader 在像素 ($x, $y) 上是 $v',
+                    '$w×$h, center ($cx, $cy), radius $rx × $ry, angle $theta, feather $feather: $rect is taken as 0 everywhere,'
+                    ' but at pixel ($x, $y) the float32 shader gives $v',
                   );
                 }
               }
@@ -775,10 +775,10 @@ void main() {
           }
         }
       }
-      expect(zero, greaterThan(2000), reason: '判成 0 的矩形太少，量不到东西');
+      expect(zero, greaterThan(2000), reason: 'too few rectangles taken as 0 to measure anything');
     });
 
-    group('渲染出来的结果：判成 0 而跳过的 tile ≡ 不跳过的渲染 ≡ 导出的块', () {
+    group('rendered results: tiles skipped because the mask is 0 match renders that do not skip and export blocks', () {
       // (layer width, layer height, start, end, top left corner of the tile). With double anchors
       // the tile would count as 0 everywhere, but the float32 shader gives other values in it. The
       // lengths are 0.5 / 1 / 2.04 / 6 px. With a length of 14 px the mask of such pixels is below
@@ -825,7 +825,7 @@ void main() {
 
       for (final (i, (w, h, s, e, left, top)) in cases.indexed) {
         final len = math.sqrt((e.x - s.x) * (e.x - s.x) + (e.y - s.y) * (e.y - s.y));
-        test('$w×$h，长 ${len.toStringAsFixed(2)} px，tile ($left, $top)', () async {
+        test('$w×$h, length ${len.toStringAsFixed(2)} px, tile ($left, $top)', () async {
           // Flat gray (128), so pixels without an effect are 128. The source is level 3 of the
           // pyramid, which is enlarged without full-size pixels and stays flat.
           final big = sourceOf(w, h);
@@ -859,7 +859,7 @@ void main() {
           // With a length of 6 px the mask of the affected pixels is only 0.012 (1.5 levels at +2
           // EV), which may be less than a level on other backends, so it is not required there.
           if (len < 2.5) {
-            expect(changed, greaterThan(0), reason: '这个 tile 里应当有被渐变改动的像素（不然这个用例量不到东西）');
+            expect(changed, greaterThan(0), reason: 'the gradient should change some pixels of this tile, otherwise this measures nothing');
           }
 
           // Rendered as a tile, which skips local adjustments whose mask is 0 everywhere.
@@ -868,20 +868,20 @@ void main() {
           await tileEx.renderTiles(req(DocPurpose.viewport), [id], (_, image) => tileImage = image);
           final tile = await _bytes(tileImage!);
           tileImage!.dispose();
-          expect(differ(tile, ref), 0, reason: 'tile ≡ 不跳过的渲染（$changed 个像素有效果）');
+          expect(differ(tile, ref), 0, reason: 'the tile matches the render that does not skip ($changed pixels with an effect)');
 
           // Export blocks (split evenly, at most 2048).
           final block = layer.blocks(2048).firstWhere((b) => b.contains(rect) || b.overlaps(rect));
           final part = block.intersect(rect);
           final exported = crop(await region(DocRenderExecutor(shaders), req(DocPurpose.export), block), block, part);
-          expect(differ(exported, crop(ref, rect, part)), 0, reason: '导出的块 ≡ 不跳过的渲染');
+          expect(differ(exported, crop(ref, rect, part)), 0, reason: 'the export block matches the render that does not skip');
 
           // In rectangles that count as 0 everywhere, the rendered mask is really 0.
           for (final r in [rect, block, wide]) {
             if (!MaskFoldItem.gradient(comp, doc.chain).isZeroOn(r.toRect())) continue;
             final mask = await region(DocRenderExecutor(shaders), req(DocPurpose.maskView, mask: const NodeId('l')), r);
             for (var p = 3; p < mask.length; p += 4) {
-              if (mask[p] != 0) fail('$r 判成处处为 0，蒙版却有非 0 的像素');
+              if (mask[p] != 0) fail('$r is taken as 0 everywhere, but its mask has other values');
             }
           }
 
@@ -890,13 +890,13 @@ void main() {
           // viewport never does it.
           if (i == 0) {
             final at = ((1535 - rect.top) * rect.width + 512 - rect.left) * 4;
-            expect(ref[at], isNot(128), reason: '像素 (512, 1535) 在渐变里');
+            expect(ref[at], isNot(128), reason: 'pixel (512, 1535) is inside the gradient');
           }
           if (i == 0 && !Platform.isAndroid) {
             final whole = await DocRenderExecutor(shaders).render(req(DocPurpose.viewport));
             try {
               final all = await _bytes(whole.image);
-              expect(differ(crop(all, layer.bounds, rect), ref), 0, reason: '整层 ≡ 不跳过的渲染');
+              expect(differ(crop(all, layer.bounds, rect), ref), 0, reason: 'the whole layer matches the render that does not skip');
             } finally {
               whole.dispose();
             }
@@ -908,7 +908,7 @@ void main() {
     });
   });
 
-  group('⑦ 明亮度范围：自己定两端', () {
+  group('luminance range with custom ends', () {
     // Without develop and geometry, at LOD 0, the developed image is the source image.
     const plain = DevelopParams();
     late Uint8List chartPx;
@@ -934,11 +934,11 @@ void main() {
       for (var x = 0; x < kW; x++) {
         if (x * 256 ~/ kW == level) seen.add(shown[(10 * kW + x) * 4 + 3]);
       }
-      expect(seen.length, 1, reason: '灰 $level 的蒙版不止一个值：$seen');
+      expect(seen.length, 1, reason: 'the mask of gray $level has several values: $seen');
       return seen.single;
     }
 
-    test('没有局部调整时，渲染出来的就是源图', () async {
+    test('without local adjustments the render is the source', () async {
       expect(await render(docOf(const [], develop: plain), on: chart), chartPx);
       final levels = {for (var x = 0; x < kW; x++) chartPx[(10 * kW + x) * 4]};
       expect(levels.length, 256);
@@ -954,7 +954,7 @@ void main() {
       (0.0, 0.4, 0.0),
       (0.0, 1.0, 0.0),
     ]) {
-      test('蒙版 ≡ 参照：$lo–$hi，羽化 $feather', () async {
+      test('mask matches the reference: $lo–$hi, feather $feather', () async {
         final shown = await maskOf(LumCustomCurve(lo: lo, hi: hi, feather: feather));
         var worst = 0.0, full = 0, none = 0, between = 0, skipped = 0;
         for (var i = 0; i < kW * kH; i++) {
@@ -977,16 +977,16 @@ void main() {
           }
         }
         // Half a level for rounding, plus the error allowed when a GPU converts floats to 8 bits.
-        expect(worst, lessThanOrEqualTo(0.5 + 0.13), reason: '蒙版与参照最多差 $worst 级');
+        expect(worst, lessThanOrEqualTo(0.5 + 0.13), reason: 'the mask differs from the reference by at most $worst levels');
         // When both ends coincide, only that one gray level is fully selected.
-        expect(full, greaterThan(lo == hi ? 0 : kW * kH ~/ 50), reason: '用例里要有选满的像素');
-        if (lo > 0 || hi < 1) expect(none, greaterThan(kW * kH ~/ 50), reason: '用例里要有没选上的像素');
-        if (feather >= 0.05) expect(between, greaterThan(kW * kH ~/ 50), reason: '用例里要有过渡的像素');
+        expect(full, greaterThan(lo == hi ? 0 : kW * kH ~/ 50), reason: 'the case needs fully selected pixels');
+        if (lo > 0 || hi < 1) expect(none, greaterThan(kW * kH ~/ 50), reason: 'the case needs unselected pixels');
+        if (feather >= 0.05) expect(between, greaterThan(kW * kH ~/ 50), reason: 'the case needs transition pixels');
         expect(skipped, lessThan(kW * kH ~/ 100));
       });
     }
 
-    test('效果里用的覆盖率与蒙版显示一致；tile ≡ 整图', () async {
+    test('the coverage in the effect equals the mask view; tiles match the whole image', () async {
       const curve = LumCustomCurve(lo: 0.2, hi: 0.7, feather: 0.05);
       final doc = rangeDoc(curve);
       final shown = await maskOf(curve);
@@ -1013,7 +1013,7 @@ void main() {
         n++;
       }
       expect(n, greaterThan(kW * kH ~/ 3));
-      expect(worst, lessThanOrEqualTo(0.04), reason: '效果里的覆盖率与蒙版显示最多差 $worst');
+      expect(worst, lessThanOrEqualTo(0.04), reason: 'coverage in the effect and mask view differ by up to $worst');
 
       TileLayer.debugTileEdge = 96;
       TileLayer.debugSingleTileMaxEdge = 96;
@@ -1031,7 +1031,7 @@ void main() {
     });
 
     for (final preset in LumPreset.values) {
-      test('三档就是三条自定义曲线：${preset.name}', () async {
+      test('each preset is a custom curve: ${preset.name}', () async {
         final r = LumPresetCurve(preset).range;
         final custom = LumCustomCurve(lo: r.lo, hi: r.hi, feather: r.feather);
         // Returns (number of pixels that differ, largest difference in levels).
@@ -1073,21 +1073,21 @@ void main() {
       });
     }
 
-    test('羽化是 0：两端都算在内，上端到 1 没有上限', () async {
+    test('feather 0: both ends are included, and an upper end of 1 has no limit', () async {
       Future<Uint8List> hard(double lo, double hi) => maskOf(LumCustomCurve(lo: lo, hi: hi, feather: 0));
 
       var shown = await hard(0.6, 1);
-      expect(onGray(shown, 255), 255, reason: '0.6–1 选得上纯白');
-      expect(onGray(shown, 153), 255, reason: '灰 153 正好是 0.6');
+      expect(onGray(shown, 255), 255, reason: '0.6–1 selects pure white');
+      expect(onGray(shown, 153), 255, reason: 'gray 153 is exactly 0.6');
       expect(onGray(shown, 152), 0);
 
       shown = await hard(0, 0.4);
-      expect(onGray(shown, 0), 255, reason: '0–0.4 选得上纯黑');
-      expect(onGray(shown, 102), 255, reason: '灰 102 正好是 0.4');
+      expect(onGray(shown, 0), 255, reason: '0–0.4 selects pure black');
+      expect(onGray(shown, 102), 255, reason: 'gray 102 is exactly 0.4');
       expect(onGray(shown, 103), 0);
 
       shown = await hard(0.2, 0.4);
-      expect(onGray(shown, 51), 255, reason: '灰 51 正好是 0.2');
+      expect(onGray(shown, 51), 255, reason: 'gray 51 is exactly 0.2');
       expect(onGray(shown, 50), 0);
       expect(onGray(shown, 102), 255);
       expect(onGray(shown, 103), 0);
@@ -1103,12 +1103,12 @@ void main() {
         final only = await hard(curveHi, curveHi);
         for (var i = 0; i < kW * kH; i++) {
           final isIt = chartPx[i * 4] == level && chartPx[i * 4 + 1] == level && chartPx[i * 4 + 2] == level;
-          if (only[i * 4 + 3] != (isIt ? 255 : 0)) fail('像素 $i（${chartPx.sublist(i * 4, i * 4 + 3)}）的蒙版是 ${only[i * 4 + 3]}');
+          if (only[i * 4 + 3] != (isIt ? 255 : 0)) fail('the mask of pixel $i (${chartPx.sublist(i * 4, i * 4 + 3)}) is ${only[i * 4 + 3]}');
         }
       }
     });
 
-    test('交给 shader 的数：三档照旧是 0 / 1 / 2，自定义的上端到 1 交 2，羽化是 0 时两端各让出一点', () {
+    test('values for the shader: presets are 0 / 1 / 2, a custom upper end of 1 becomes 2, and with feather 0 both ends give way a little', () {
       (double, double, double, double) a(LumCurve curve) =>
           MaskFoldItem.range(LuminanceRangeComponent(id: const NodeId('lum'), curve: curve)).a;
       expect(a(const LumPresetCurve(LumPreset.shadows)), (0.0, 0.0, 0.0, 0.0));
@@ -1125,7 +1125,7 @@ void main() {
     });
   });
 
-  test('② 补：旋转 + 裁剪之后，蒙版显示 ≡ 效果里的覆盖率', () async {
+  test('after rotation + crop, the mask view matches the coverage in the effect', () async {
     const geometry = DocumentGeometry(
       orient: OrientGeometry(quarterTurns: 1, straighten: 4),
       crop: CropBox(x: 0.1, y: 0.08, width: 0.8, height: 0.84),

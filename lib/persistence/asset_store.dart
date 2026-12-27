@@ -29,7 +29,7 @@ class MaskAsset {
 
   factory MaskAsset(Uint8List pixels, int width, int height) {
     if (pixels.length != width * height) {
-      throw ArgumentError('像素数 ${pixels.length} ≠ $width×$height');
+      throw ArgumentError('${pixels.length} pixels do not match $width×$height');
     }
     final hex = digest(pixels, width, height);
     return MaskAsset._('a_${hex.substring(0, 32)}', hex, width, height, pixels);

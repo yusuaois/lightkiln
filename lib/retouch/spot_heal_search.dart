@@ -269,8 +269,8 @@ Map<String, num> _stats(_ScoreInput input, int workers, int prepUs, int coarseUs
 /// others) have no bounds checks.
 void _checkInput(Uint8List rgba, TileRect win, _SpotGeometry g) {
   final ww = win.width, wh = win.height;
-  if (rgba.length != ww * wh * 4) throw ArgumentError('像素 ${rgba.length ~/ 4} 个，[window] 是 $ww×$wh');
-  if (!win.contains(g.window)) throw ArgumentError('[window] $win 没有包住搜索要读的那一块 ${g.window}');
+  if (rgba.length != ww * wh * 4) throw ArgumentError('${rgba.length ~/ 4} pixels for a [window] of $ww×$wh');
+  if (!win.contains(g.window)) throw ArgumentError('[window] $win does not contain ${g.window}, which the search reads');
 }
 
 /// What the geometry alone (frame, stroke, window) determines in a search: the bounds, the ring
@@ -324,7 +324,7 @@ final class _Footprint {
   static _Footprint? of(RasterFrame frame, _SpotGeometry g, TileRect win, Uint8List targetCore) {
     final w = frame.width, h = frame.height;
     final ww = win.width, wh = win.height, wl = win.left, wt = win.top;
-    if (targetCore.length != ww * wh) throw ArgumentError('[targetCore] 的长度 ${targetCore.length} ≠ $ww×$wh');
+    if (targetCore.length != ww * wh) throw ArgumentError('length ${targetCore.length} of [targetCore] ≠ $ww×$wh');
     final x0 = g.x0, y0 = g.y0, x1 = g.x1, y1 = g.y1;
     final r = g.r, band = g.band, halo = g.halo;
 
@@ -481,7 +481,7 @@ void _detail(Float64List lum, Float64List integral, Float64List det, int ww, int
 /// rows of the whole image, because all sums are integers up to 2^53 without rounding.
 void _detailBand(Uint8List rgba, Float64List det, int ww, int wh, int k, int start, int end) {
   if (rgba.length != ww * wh * 4 || det.length != ww * wh || start < 0 || end > wh || start >= end) {
-    throw ArgumentError('细节图的一带：$start–$end 行，$ww×$wh');
+    throw ArgumentError('band of the detail image: rows $start–$end of $ww×$wh');
   }
   final r0 = start - k < 0 ? 0 : start - k, r1 = end + k > wh ? wh : end + k;
   final rows = r1 - r0;

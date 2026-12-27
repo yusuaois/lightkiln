@@ -14,7 +14,7 @@ void main() {
     CropParams(orientation: 2, straighten: -10),
     CropParams.identity,
   ]) {
-    testWidgets('转 ${before.orientation * 90}°，拉直 ${before.straighten}°', (tester) async {
+    testWidgets('rotated ${before.orientation * 90}°, straightened ${before.straighten}°', (tester) async {
       // The same aspect ratio as the image in the harness (8 × 6).
       const source = SourceInfo(800, 600);
       final h = await DevelopHarness.pump(tester, source: source);
@@ -32,8 +32,8 @@ void main() {
           reason: label,
         );
         expect(after.outAspectFor(800, 600), closeTo(aspect, 0.01), reason: label);
-        expect(after.width == 1 || after.height == 1, isTrue, reason: '框尽量大');
-        expect((after.x + after.width / 2, after.y + after.height / 2), (0.5, 0.5), reason: '框在正中');
+        expect(after.width == 1 || after.height == 1, isTrue, reason: 'the frame is as large as possible');
+        expect((after.x + after.width / 2, after.y + after.height / 2), (0.5, 0.5), reason: 'the frame is centered');
       }
       await h.settle();
     });

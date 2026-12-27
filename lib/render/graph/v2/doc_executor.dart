@@ -213,7 +213,7 @@ class DocRenderRequest {
     this.pause,
     this.prefetch = false,
     this.yielding = false,
-  }) : assert(!(transient && prefetch), '预加载不是拖动途中的渲染');
+  }) : assert(!(transient && prefetch), 'a prefetch request cannot be transient');
 }
 
 /// What a batch of [DocRenderExecutor.renderTiles] or `prefetchTiles` rendered and how long it
@@ -714,7 +714,7 @@ class DocRenderExecutor {
     DocTapKind.localsApplied => DocTap.localsApplied,
     DocTapKind.full => DocTap.full,
     DocTapKind.mask => DocTap.mask(
-      maskLocal ?? (throw ArgumentError('maskView 需要 maskLocal')),
+      maskLocal ?? (throw ArgumentError('maskView needs maskLocal')),
     ),
   };
 
@@ -749,7 +749,7 @@ class DocRenderExecutor {
   /// [req] must have `prefetch: true`. Cached tiles are not touched, so they still count as not
   /// viewed. Does nothing without a cache. [stats] receives the counts and times.
   Future<int> prefetchTiles(DocRenderRequest req, Iterable<TileId> tiles, {TileBatchStats? stats}) async {
-    assert(req.prefetch, '预加载的请求要带 prefetch: true');
+    assert(req.prefetch, 'a prefetch request needs prefetch: true');
     if (cache == null) return 0;
     var n = 0;
     await _renderTiles(req, tiles, (_, _) => n++, prefetchOnly: true, stats: stats);
@@ -880,7 +880,7 @@ class DocRenderExecutor {
       for (final c in l.components) {
         if (c is! BrushComponent || c.strokes.isEmpty) continue;
         if (!DocGraphBuilder.refines(c)) continue;
-        if (c.strokes.last.id == probeId) return '画进带边缘感知的组件的一笔不走实时会话';
+        if (c.strokes.last.id == probeId) return 'a stroke in a component with edge refinement has no live session';
         if (c.enabled) refined = true;
       }
     }
@@ -888,7 +888,7 @@ class DocRenderExecutor {
     for (final l in probed.retouch.layers.reversed) {
       if (l.isPlaceholder || l.strokes.isEmpty) continue;
       final last = l.strokes.last;
-      if (last is RetouchStroke && last.id == probeId) return '文档里有带边缘感知的组件时修饰笔画不走实时会话';
+      if (last is RetouchStroke && last.id == probeId) return 'a retouch stroke has no live session in a document with edge refinement';
     }
     return null;
   }
@@ -991,7 +991,7 @@ class DocRenderExecutor {
     double retouchReach = 0,
   }) async {
     if (!req.purpose.spec.tiles) {
-      throw ArgumentError('${req.purpose} 不能开实时会话');
+      throw ArgumentError('${req.purpose} cannot have a live session');
     }
     // A probe stroke shows which component the stroke goes to and whether the graph changes. Its
     // position does not matter.
@@ -1018,7 +1018,7 @@ class DocRenderExecutor {
         if (s.id != probeId) continue;
         final rt = retouchRuntimeFor(s.toolId);
         if (rt != null && rt.hasMembranes && s.data is! OffsetToolData) {
-          throw UnsupportedError('${rt.toolId} 不走实时会话');
+          throw UnsupportedError('${rt.toolId} has no live session');
         }
       }
       live = await _prepare(
@@ -1069,7 +1069,7 @@ class DocRenderExecutor {
       if (runtime != null && runtime.hasMembranes && liveRetouch!.data is! OffsetToolData) {
         // Spot heal finds its source after pointer up. Heal knows its offset at pointer down and
         // recomputes the whole stroke on every update.
-        throw UnsupportedError('${runtime.toolId} 不走实时会话');
+        throw UnsupportedError('${runtime.toolId} has no live session');
       }
       // A retouch stroke changes only canonical space. If the nodes from the warp on are the same,
       // the content on the targets can still serve as the base.
@@ -1080,7 +1080,7 @@ class DocRenderExecutor {
       final layer = lrun._outputLayer;
       final brun = base.run;
       for (final lt in targets) {
-        assert(!lt.rect.isEmpty && layer.contains(lt.rect), '${lt.rect} 不在输出层 $layer 之内');
+        assert(!lt.rect.isEmpty && layer.contains(lt.rect), '${lt.rect} is outside the output layer $layer');
         final key = brun.keys.finalKey(base.tap, brun.withHalo(base.nodes, lt.rect, layer), lt.rect);
         final t = _LiveTarget(lt.rect, lrun.withHalo(live.nodes, lt.rect, layer), key);
         states.add(t);
@@ -1120,7 +1120,7 @@ class DocRenderExecutor {
         final read = whole ? null : region ?? LiveSession._coverageRegion(lrun, states, live.nodes);
         gate = _LiveGate(brun, tolerance, (read ?? lrun._covBounds).inflate(LiveSession._kReadMargin));
         // On a very wide photo that is visible as a whole, the stroke shows only its trace.
-        if (!brun._canonFits(gate.region)) throw UnsupportedError('颜色门的导向图放不进一张纹理');
+        if (!brun._canonFits(gate.region)) throw UnsupportedError('the guide image of the color gate does not fit in a texture');
         await gate.pinCached();
       }
       // Canonical checkpoints of a retouch stroke, also from the cache only.
@@ -1208,7 +1208,7 @@ class DocRenderExecutor {
     TileBatchStats? stats,
   }) async {
     if (!req.purpose.spec.tiles) {
-      throw ArgumentError('${req.purpose} 不能按 tile 渲染');
+      throw ArgumentError('${req.purpose} cannot be rendered in tiles');
     }
     final p = await _prepare(req, cache: cache);
     final run = p.run;
@@ -1360,7 +1360,7 @@ class DocRenderExecutor {
     Future<void> Function(TileRect rect, ui.Image image) onRect,
   ) async {
     if (!req.purpose.spec.tiles) {
-      throw ArgumentError('${req.purpose} 不能按区域渲染');
+      throw ArgumentError('${req.purpose} cannot be rendered in regions');
     }
     // Cache of this request, for patches and membranes only. It ignores the available memory, which
     // the export checks itself.
@@ -1372,7 +1372,7 @@ class DocRenderExecutor {
       var count = 0;
       for (final batch in batches) {
         await run.step();
-        assert(batch.every((r) => !r.isEmpty && layer.contains(r)), '$batch 不在输出层 $layer 之内');
+        assert(batch.every((r) => !r.isEmpty && layer.contains(r)), '$batch is outside the output layer $layer');
         run.planRects(p.nodes, p.tap, batch, layer);
         await run.prepareCanonRegion(p.nodes, batch, layer);
         for (final rect in batch) {
@@ -1469,7 +1469,7 @@ class DocRenderExecutor {
     final spec = req.purpose.spec;
     assert(
       req.source.info.sameGrid(req.document.source),
-      '源图网格 ${req.source.info} 与文档的 ${req.document.source} 不符',
+      'source grid ${req.source.info} does not match the document grid ${req.document.source}',
     );
     // Read once whether full-size pixels are available and use this answer for the whole request
     // ([CanonicalSource.pinned]). They may come or go during the awaits below.
@@ -1549,8 +1549,8 @@ class DocRenderExecutor {
       canonFrame = switch (spec.lod) {
         CanonMaxEdge(:final maxEdge) => _fitFrame(doc.source, maxEdge),
         CanonByCaller() =>
-          req.canonicalFrame ?? (throw ArgumentError('${req.purpose} 需要 canonicalFrame')),
-        _ => throw StateError('${req.purpose}：规范空间的截断点要用规范空间的 LOD 规则'),
+          req.canonicalFrame ?? (throw ArgumentError('${req.purpose} needs canonicalFrame')),
+        _ => throw StateError('${req.purpose}: a tap in canonical space needs a canonical LOD rule'),
       };
     } else {
       k = req.debugOutputLod ?? _outputLod(spec.lod, chain, req);
@@ -1630,10 +1630,10 @@ class DocRenderExecutor {
   static int _outputLod(DocLodRule rule, GeometryChain chain, DocRenderRequest req) {
     switch (rule) {
       case OutLodFull():
-        assert(req.outputLod == null, '${req.purpose} 的 LOD 由用途表决定');
+        assert(req.outputLod == null, 'the LOD of ${req.purpose} comes from the purpose table');
         return 0;
       case OutLodByCaller():
-        return req.outputLod ?? (throw ArgumentError('${req.purpose} 需要调用方给出输出 LOD'));
+        return req.outputLod ?? (throw ArgumentError('${req.purpose} needs an output LOD from the caller'));
       case OutLodCoarsest(:final minEdge):
         final out = chain.outputSize;
         var k = 0;
@@ -1644,7 +1644,7 @@ class DocRenderExecutor {
           k++;
         }
       case CanonMaxEdge() || CanonByCaller():
-        throw StateError('${req.purpose}：输出空间的截断点不能用规范空间的 LOD 规则');
+        throw StateError('${req.purpose}: a tap in output space cannot use a canonical LOD rule');
     }
   }
 
@@ -2078,7 +2078,7 @@ final class _DocDerived {
     final hit = _take(_plans, sig);
     if (hit != null) {
       DocRenderExecutor.debugPlanMemoHits++;
-      assert(_samePlan(hit, build()), '记在文档上的修饰层计划与现建的不同（$sig）');
+      assert(_samePlan(hit, build()), 'memoized retouch plan differs from a new one ($sig)');
       return hit;
     }
     final v = build();
@@ -2103,7 +2103,7 @@ final class _DocDerived {
     final hit = _take(_keyers, sig);
     if (hit != null) {
       DocRenderExecutor.debugKeyerMemoHits++;
-      assert(_sameKeyer(hit, build()), '记在文档上的键的计算器与现建的不同（$sig）');
+      assert(_sameKeyer(hit, build()), 'memoized key calculator differs from a new one ($sig)');
       return hit;
     }
     final v = build();
@@ -2755,7 +2755,7 @@ class _Run {
 
   /// Returns the sub-document of the snapshot [id], taken from the document of the outermost run.
   EditDocument _subDoc(NodeId id) =>
-      (_outer ?? this).doc.snapshotDocumentWithLocals(id) ?? (throw StateError('快照 ${id.value} 不能渲染'));
+      (_outer ?? this).doc.snapshotDocumentWithLocals(id) ?? (throw StateError('snapshot ${id.value} cannot be rendered'));
 
   /// Returns the sub-graph of the snapshot [id], memoized on the sub-document, so that it is built
   /// once across renders.
@@ -2772,7 +2772,7 @@ class _Run {
     final root = _outer ?? this;
     final hit = root._subs[id];
     if (hit != null) return hit;
-    assert(!root._disposed, '最外层的执行状态已经释放，不能再建快照的子执行状态');
+    assert(!root._disposed, 'cannot create a sub-run after the outermost run was disposed');
     final g = _subGraph(id);
     ex.debugSnapshotRuns++;
     final sub = root._subs[id] = _Run(
@@ -3261,7 +3261,7 @@ class _Run {
         case final RetouchSegmentNode n:
           await _retouch(n);
         default:
-          throw StateError('不是规范空间的节点：${nodes[i]}');
+          throw StateError('not a canonical-space node: ${nodes[i]}');
       }
     }
     // The checkpoint outlives the render, so detach it from its inputs.
@@ -3491,7 +3491,7 @@ class _Run {
       if (maskTap == null && _outer == null) await rr.narrow();
       final out = rr.take(tap);
       // With a halo there is a sharpen node; it is the last one and draws only the tile.
-      assert(isWide(out, tile.width) == (wide && _outer != null) && out.height == tile.height, '$tap 的结果不是 $tile 那么大');
+      assert(isWide(out, tile.width) == (wide && _outer != null) && out.height == tile.height, 'the result of $tap does not have the size of $tile');
       return out;
     } finally {
       rr.dispose();
@@ -3719,7 +3719,7 @@ class _Run {
       if (checkpoints) store(CacheKind.sourceLevel, key, level.clone(), priority: CachePriority.normal);
       return level;
     }
-    if (layer == null) throw StateError('源图既没有图也没有像素');
+    if (layer == null) throw StateError('the source has neither an image nor pixels');
     var img = source.image!;
     var owned = false;
     for (var i = pyramidLevelAbove(layer.width, layer.height, tw, th); i > 0; i--) {
@@ -4112,7 +4112,7 @@ class _Run {
     // L0 pixels of C per canonical pixel. Determines the spatial kernels, range sigmas and the
     // low-resolution factor.
     final plan = DenoisePlan.of(n, fullSize ? 1.0 : denoiseLodScale);
-    assert(inR.contains(out.inflate(plan.halo).intersect(layer)), '降噪的输入 $inR 没有包住 $out ⊕ ${plan.halo}');
+    assert(inR.contains(out.inflate(plan.halo).intersect(layer)), 'denoise input $inR does not contain $out expanded by ${plan.halo}');
     assert(() {
       if (ex.debugDenoiseRects.length >= 64) ex.debugDenoiseRects.removeAt(0);
       ex.debugDenoiseRects.add(out);
@@ -5053,12 +5053,12 @@ class _Run {
     final rt = lr.rt;
     final before = lr.before!;
     if (!before.rect.contains(q)) {
-      throw StateError('实时会话：规范层的 $q 不在备好的 ${before.rect} 之内');
+      throw StateError('live session: $q of the canonical layer is outside the prepared ${before.rect}');
     }
     final brun = lr.base.run;
     final cov = retouchCoverageRect(rs.stroke, canonFrame, halo: rt.coverageHalo(rs.stroke));
     if (rt.hasMembranes && cov != null && !q.contains(cov)) {
-      throw StateError('实时会话：修复的一笔要在它的整个覆盖率矩形 $cov 上画，$q 包不住');
+      throw StateError('live session: a heal stroke must be drawn on its whole coverage rectangle $cov, which $q does not contain');
     }
     final w = cov?.intersect(q);
     final mixed = lr.opacity < 1;
@@ -5085,7 +5085,7 @@ class _Run {
           inputRect = s.rect;
         }
         if (!inputRect.contains(read)) {
-          throw StateError('实时会话：这一笔读的 $read 不在备好的 $inputRect 之内');
+          throw StateError('live session: the range $read that the stroke reads is outside the prepared $inputRect');
         }
       }
       // Draws the content before the stroke and the stroke, clipped to [r], on [r] of the layer.
@@ -5186,7 +5186,7 @@ class _Run {
   Future<ui.Image> liveHealRegion(_LiveRetouch lr, TileRect q, {required bool deferred}) async {
     final before = lr.before!;
     if (!before.rect.contains(q)) {
-      throw StateError('实时会话：规范层的 $q 不在备好的 ${before.rect} 之内');
+      throw StateError('live session: $q of the canonical layer is outside the prepared ${before.rect}');
     }
     final brun = lr.base.run;
     final patch = lr.heal;
@@ -5330,7 +5330,7 @@ class _Run {
             await maskToImage(r.asset.pixels, r.asset.width, r.asset.height);
         layer = r.frame;
       default:
-        throw StateError('CoverageWarp 不支持 ${n.component.runtimeType}');
+        throw StateError('CoverageWarp does not support ${n.component.runtimeType}');
     }
     try {
       return await runGeometryWarp(
@@ -5538,7 +5538,7 @@ class _Run {
     final Uint8List bytes;
     try {
       final data = await level.toByteData(format: ui.ImageByteFormat.rawRgba);
-      if (data == null) throw StateError('参照色那一层读不回来');
+      if (data == null) throw StateError('cannot read back the reference color level');
       bytes = data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
     } finally {
       level.dispose();
@@ -5619,7 +5619,7 @@ class _Run {
     ui.Image? base, [
     ui.Offset? baseOrigin,
   ]) async {
-    assert(!deferPasses, '带颜色门的覆盖率不在实时会话每帧的执行状态里画：那里走 `LiveSession._liveCoverage`');
+    assert(!deferPasses, 'gated coverage is not drawn in the per-frame run of a live session; use `LiveSession._liveCoverage`');
     final refs = await _refsOf(strokes);
     final w = canonFrame.width, h = canonFrame.height;
     final g = await _gateGuideOn(TileKeyer.gateGuideOn(rect, w, h));
@@ -5658,7 +5658,7 @@ class _Run {
   /// canonical pixel grid. The caller owns the image. Coverage and guide image are read on [need]
   /// expanded by their support ([EdgeRefinePlan]). Computed once per render for the same rectangle.
   Future<({ui.Image image, TileRect rect})> _refinedOn(EdgeRefineNode n, TileRect need) async {
-    assert(!deferPasses, '边缘感知不在实时会话每帧的执行状态里跑');
+    assert(!deferPasses, 'edge refinement does not run in the per-frame run of a live session');
     final c = n.component;
     final memoKey = (c.id.value, need);
     final kept = _refineMemo[memoKey];
@@ -6177,7 +6177,7 @@ class _Run {
         owned = [next];
         partial = next;
       }
-      throw StateError('没有组件的局部调整不进渲染图');
+      throw StateError('a local adjustment without components does not belong in the render graph');
     } finally {
       for (final img in owned) {
         img.dispose();
@@ -6415,7 +6415,7 @@ class _RectRun {
   Future<void> exec(DocNode n) async {
     switch (n) {
       case DocSourceNode() || DocDenoiseNode() || RetouchSegmentNode():
-        throw StateError('规范空间的节点由 _Run.prepareCanon 执行：$n');
+        throw StateError('canonical-space nodes are executed by _Run.prepareCanon: $n');
       case GeometryWarpNode():
         run.ex._ran(n.kind);
         _setImage(await run._warpImage(n, rect, whole: whole));
@@ -6503,7 +6503,7 @@ class _RectRun {
   ui.Image take(DocTap tap) {
     switch (tap.kind) {
       case DocTapKind.retouched:
-        throw StateError('规范空间的截断点不在输出空间取');
+        throw StateError('a canonical-space tap cannot be taken in output space');
       case DocTapKind.mask:
         final out = composed!;
         composed = null;

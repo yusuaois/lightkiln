@@ -46,7 +46,7 @@ class StoredSetting<T> extends Notifier<T> {
       final v = raw == null ? null : _decode(raw);
       if (v != null && !_changed) state = _normalize(v);
     } catch (e) {
-      debugPrint('[Settings] 读取 $_key 失败，按默认值：$e');
+      debugPrint('[Settings] failed to load $_key, using the default: $e');
     }
   }
 
@@ -64,7 +64,7 @@ class StoredSetting<T> extends Notifier<T> {
         _ => p.setString(_key, raw as String),
       };
     } catch (e) {
-      debugPrint('[Settings] 保存 $_key 失败：$e');
+      debugPrint('[Settings] failed to save $_key: $e');
     }
   }
 }

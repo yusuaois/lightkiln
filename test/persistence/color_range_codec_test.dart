@@ -28,7 +28,7 @@ SidecarV2 _decode(Map<String, dynamic> j, {List<String>? unknowns}) =>
     decodeV2Bytes(utf8.encode(jsonEncode(j)), unknowns: unknowns);
 
 void main() {
-  test('0、1、4 个颜色：decode(encode) 相同，再写一次逐字节相同；键的次序固定', () {
+  test('0, 1 and 4 colors: decode(encode) is equal, encoding again gives identical bytes, and the order of the keys is fixed', () {
     for (final samples in <List<List<double>>>[
       [],
       [
@@ -45,7 +45,7 @@ void main() {
       final f = _file(c);
       final bytes = encodeV2Bytes(f);
       final g = decodeV2Bytes(bytes);
-      expect(g.document.locals.single.components.single, c, reason: '${samples.length} 个颜色');
+      expect(g.document.locals.single.components.single, c, reason: '${samples.length} colors');
       expect(g.document, f.document);
       expect(g.document.fp, f.document.fp);
       expect(encodeV2Bytes(g), bytes);
@@ -56,14 +56,14 @@ void main() {
     }
   });
 
-  test('新建时的默认：相交、范围 0.5、ycc、没有颜色', () {
+  test('defaults of a new one: intersect, range 0.5, ycc, no colors', () {
     const c = ColorRangeComponent(id: _id);
     expect((c.op, c.range, c.metric), (MaskOp.intersect, 0.5, ColorMetric.ycc));
     expect(c.samples, isEmpty);
     expect(const ColorRangeComponentType().space, ComponentSpace.outputImageDependent);
   });
 
-  test('两种距离都读得回来；名字就是写进文件的字', () {
+  test('both metrics can be read back, and their names are the ones written to the file', () {
     for (final m in ColorMetric.values) {
       final c = ColorRangeComponent(id: _id, samples: const [[0.1, 0.2, 0.3]], metric: m);
       final j = _json(_file(c));
@@ -73,7 +73,7 @@ void main() {
     expect([for (final m in ColorMetric.values) m.name], ['srgb', 'ycc']);
   });
 
-  test('数原样读写：小数不取整，0–1 之外的不收、不算错', () {
+  test('numbers are kept as they are: decimals are not rounded, and values outside 0–1 are neither clamped nor an error', () {
     final j = _json(_file(const ColorRangeComponent(id: _id, samples: [[0.1, 0.2, 0.3]])));
     _component(j)
       ..['samples'] = [
@@ -91,7 +91,7 @@ void main() {
     expect(jsonDecode(utf8.decode(encodeV2Bytes(f))), j);
   });
 
-  test('读不懂的键留着，写回还在原处', () {
+  test('unknown keys are kept and written back in place', () {
     final j = _json(_file(const ColorRangeComponent(id: _id, samples: [[0.1, 0.2, 0.3]])));
     _component(j)['futureColor'] = {'k': [1, 2]};
     final unknowns = <String>[];
@@ -107,33 +107,33 @@ void main() {
     expect(_component(_json(SidecarV2(document: edited)))['futureColor'], {'k': [1, 2]});
   });
 
-  group('读不了的变成占位，原样写回', () {
+  group('unreadable data becomes a placeholder and is written back verbatim', () {
     final cases = <String, void Function(Map<String, dynamic> c)>{
-      '没有 samples': (c) => c.remove('samples'),
-      '没有 range': (c) => c.remove('range'),
-      '没有 metric': (c) => c.remove('metric'),
-      'samples 不是列表': (c) => c['samples'] = {'r': 0.1},
-      'range 不是数': (c) => c['range'] = '0.5',
-      'range 是 null': (c) => c['range'] = null,
-      'metric 不是字符串': (c) => c['metric'] = 1,
-      '不认识的 metric': (c) => c['metric'] = 'oklab',
-      '一个颜色只有两个数': (c) => c['samples'] = [
+      'no samples': (c) => c.remove('samples'),
+      'no range': (c) => c.remove('range'),
+      'no metric': (c) => c.remove('metric'),
+      'samples is not a list': (c) => c['samples'] = {'r': 0.1},
+      'range is not a number': (c) => c['range'] = '0.5',
+      'range is null': (c) => c['range'] = null,
+      'metric is not a string': (c) => c['metric'] = 1,
+      'unknown metric': (c) => c['metric'] = 'oklab',
+      'a color with only two numbers': (c) => c['samples'] = [
         [0.1, 0.2],
       ],
-      '一个颜色有四个数': (c) => c['samples'] = [
+      'a color with four numbers': (c) => c['samples'] = [
         [0.1, 0.2, 0.3, 0.4],
       ],
-      '一个颜色不是列表': (c) => c['samples'] = [0.5],
-      '颜色里有不是数的': (c) => c['samples'] = [
+      'a color that is not a list': (c) => c['samples'] = [0.5],
+      'a color with something that is not a number': (c) => c['samples'] = [
         [0.1, 'a', 0.3],
       ],
-      '颜色里有 null': (c) => c['samples'] = [
+      'a color with null': (c) => c['samples'] = [
         [0.1, null, 0.3],
       ],
-      '五个颜色': (c) => c['samples'] = [
+      'five colors': (c) => c['samples'] = [
         for (var i = 0; i < 5; i++) [0.1 * i, 0.2, 0.3],
       ],
-      '更新的版本': (c) => c['v'] = 2,
+      'newer version': (c) => c['v'] = 2,
     };
     for (final e in cases.entries) {
       test(e.key, () {
@@ -150,7 +150,7 @@ void main() {
       });
     }
 
-    test('不是有限的数：读的时候就不收', () {
+    test('numbers that are not finite are refused when reading', () {
       const type = ColorRangeComponentType();
       const h = ComponentHeader(_id, MaskOp.add, true, 1);
       Map<String, Object?> body({Object? sample = 0.2, Object? range = 0.5}) => {
@@ -168,7 +168,7 @@ void main() {
     });
   });
 
-  test('不认识这种类型的版本读到的：一个不认识的组件，写回逐字节相同', () {
+  test('a version without this type reads an unknown component and writes back identical bytes', () {
     // Older versions have no colorRange in their type table and take the path for unknown types.
     // Here only the type name is replaced with one that is not in the table.
     final j = _json(_file(const ColorRangeComponent(id: _id, samples: [[0.2031, 0.4375, 0.7422]], range: 0.3)));
@@ -178,11 +178,11 @@ void main() {
     final got = f.document.locals.single.components.single as UnknownComponent;
     expect(got.type, 'colorRange2');
     expect(got.id, _id);
-    expect(unknowns.single, contains('未知的组件类型'));
+    expect(unknowns.single, contains('unknown component type'));
     expect(utf8.decode(encodeV2Bytes(f)), utf8.decode(SidecarV2Codec.toBytes(j)));
   });
 
-  test('相等和指纹：颜色、范围、距离各改一处都不相等，指纹也变', () {
+  test('equality and fingerprint: changing a color, the range or the metric makes it unequal and changes the fingerprint', () {
     const a = ColorRangeComponent(id: _id, samples: [[0.1, 0.2, 0.3], [0.4, 0.5, 0.6]], range: 0.4);
     // Another instance, with a list that is not the same object.
     final same = ColorRangeComponent(id: _id, samples: [for (final s in a.samples) [...s]], range: a.range);
@@ -203,7 +203,7 @@ void main() {
     }
   });
 
-  test('头部的修改、换源图尺寸、默认的名字', () {
+  test('edits of the header, another source size, the default name', () {
     const c = ColorRangeComponent(id: _id, samples: [[0.1, 0.2, 0.3]], range: 0.4);
     final h = c.withHeader(op: MaskOp.add, enabled: false, opacity: 0.3) as ColorRangeComponent;
     expect((h.op, h.enabled, h.opacity, h.samples, h.range), (MaskOp.add, false, 0.3, c.samples, 0.4));

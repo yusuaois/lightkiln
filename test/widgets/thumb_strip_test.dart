@@ -80,7 +80,7 @@ void main() {
       find.descendant(of: find.byWidgetPredicate((w) => w is FormatLabel && w.path == '/p/$name'), matching: what);
 
   for (final axis in Axis.values) {
-    testWidgets('$axis：先拍的在前；不是 RAW 的写着格式，RAW 上没有', (tester) async {
+    testWidgets('$axis: oldest first; files that are not RAW show their format, and RAW files do not', (tester) async {
       await strip(tester, axis);
       double along(Rect r) => axis == Axis.vertical ? r.top : r.left;
       final rects = labels(tester);
@@ -92,7 +92,7 @@ void main() {
     });
 
     for (final scale in [1.0, 2.0]) {
-      testWidgets('$axis：和旗标、多选的勾、星级不叠在一起，系统字号 $scale 倍', (tester) async {
+      testWidgets('$axis: does not overlap the flag, the check mark of multi-select or the rating, at font scale $scale', (tester) async {
         if (!await loadRoboto(tester)) return;
         await strip(tester, axis, multiSelect: true, textScale: scale);
         final others = [
@@ -118,7 +118,7 @@ void main() {
     Finder thumb(String name) =>
         find.ancestor(of: inside(name, find.byType(Text)), matching: find.byType(GestureDetector));
 
-    testWidgets('$axis：鼠标停半秒出文件名，扫过去不出', (tester) async {
+    testWidgets('$axis: the file name appears after the mouse rests for half a second, not when it passes over', (tester) async {
       await strip(tester, axis);
       final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
       await mouse.addPointer(location: tester.getCenter(thumb('b.jpg').first));
@@ -138,7 +138,7 @@ void main() {
       expect(find.text('d.png'), findsNothing);
     });
 
-    testWidgets('$axis：长按出文件名，不选中；点一下照旧选中', (tester) async {
+    testWidgets('$axis: a long press shows the file name and does not select; a tap still selects', (tester) async {
       await strip(tester, axis, multiSelect: true);
       await tester.longPress(thumb('e.tif').first);
       await tester.pump(const Duration(milliseconds: 100));
@@ -154,7 +154,7 @@ void main() {
   }
 
   for (final axis in Axis.values) {
-    group('$axis：跟着当前这张', () {
+    group('$axis: follows the current photo', () {
       final shots = [
         for (var i = 0; i < 200; i++) TetheredShot(path: '/p/$i.jpg', filename: '$i.jpg', detectedAt: DateTime(2026)),
       ];
@@ -186,7 +186,7 @@ void main() {
 
       double offset(WidgetTester tester) => tester.state<ScrollableState>(find.byType(Scrollable)).position.pixels;
 
-      testWidgets('一出来就露着；换到外面的滚过去；露着的不动', (tester) async {
+      testWidgets('visible from the start; scrolls to one that is outside; does not move for one that is visible', (tester) async {
         await open(tester, 150);
         expect(shown(tester, 150), isTrue);
         final at = offset(tester);
@@ -202,7 +202,7 @@ void main() {
         }
       });
 
-      testWidgets('两头只露着一截的：滚过去', (tester) async {
+      testWidgets('only partly visible at either end: scrolls to it', (tester) async {
         for (final step in [-1, 1]) {
           await open(tester, 100);
           await tester.pump(const Duration(milliseconds: 300));
@@ -217,7 +217,7 @@ void main() {
         }
       });
 
-      testWidgets('按住方向键一张张过去：一直跟着', (tester) async {
+      testWidgets('arrow key held through one photo after another: follows all the time', (tester) async {
         await open(tester, 0);
         for (var i = 1; i < 60; i++) {
           await open(tester, i);
@@ -227,7 +227,7 @@ void main() {
         expect(shown(tester, 59), isTrue);
       });
 
-      testWidgets('甩出去还在滑：不抢', (tester) async {
+      testWidgets('still moving after a fling: does not interfere', (tester) async {
         await open(tester, 100);
         await tester.fling(
           find.byType(TetherThumbStrip),
@@ -244,7 +244,7 @@ void main() {
         expect(shown(tester, 10), isFalse);
       });
 
-      testWidgets('手按着、滚轮刚滚过：不抢；放开之后照常跟着', (tester) async {
+      testWidgets('finger down, or wheel just used: does not interfere; follows as usual afterwards', (tester) async {
         await open(tester, 100);
         for (final (i, release) in [(10, (TestGesture g) => g.up()), (20, (TestGesture g) => g.cancel())]) {
           final at = offset(tester);
@@ -274,7 +274,7 @@ void main() {
     });
   }
 
-  testWidgets('多选时没选中的图压暗，格式的字不暗', (tester) async {
+  testWidgets('multi-select dims images that are not selected, but not the format label', (tester) async {
     if (!await loadRoboto(tester)) return;
     // The brightness of the text and of the image.
     Future<(int, int)> brightness() async {

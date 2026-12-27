@@ -163,7 +163,7 @@ void main() {
     await deleteTempDirIn(tester, dir);
   }
 
-  testWidgets('在联机：存完盘才停相机和监听，停好了才退出', (tester) async {
+  testWidgets('tethering: the camera and the watcher stop after the save, and the app exits once they have stopped', (tester) async {
     await open(tester);
     double? atStop;
     final camera = await tether(tester, onStop: () async => atStop = exposureOnDisk());
@@ -178,7 +178,7 @@ void main() {
     await finish(tester);
   });
 
-  testWidgets('停的时候又改了一下：也存上', (tester) async {
+  testWidgets('an edit made while stopping is saved too', (tester) async {
     await open(tester);
     final stopping = Completer<void>();
     final camera = await tether(tester, onStop: () => stopping.future);
@@ -192,7 +192,7 @@ void main() {
     await finish(tester);
   });
 
-  testWidgets('相机一直停不下来：5 秒之后照样退出', (tester) async {
+  testWidgets('a camera that never stops: the app exits after 5 seconds', (tester) async {
     await open(tester);
     final camera = await tether(tester, onStop: () => Completer<void>().future);
     final responses = requestExit(tester);
@@ -206,7 +206,7 @@ void main() {
     await finish(tester);
   });
 
-  testWidgets('停的时候出错：监听照样停，照样退出', (tester) async {
+  testWidgets('an error while stopping: the watcher still stops and the app exits', (tester) async {
     await open(tester);
     await tether(tester, onStop: () async => throw const SocketException('gone'));
     final responses = requestExit(tester);
@@ -216,7 +216,7 @@ void main() {
     await finish(tester);
   });
 
-  testWidgets('没有在联机：不碰，没有用过的也不建出来', (tester) async {
+  testWidgets('no tethering: nothing is touched, and unused providers are not created', (tester) async {
     await open(tester);
     var responses = requestExit(tester);
     await until(tester, () => responses.isNotEmpty);
@@ -232,7 +232,7 @@ void main() {
     await finish(tester);
   });
 
-  testWidgets('选了「取消」：联机照旧', (tester) async {
+  testWidgets('Cancel leaves tethering alone', (tester) async {
     await open(tester);
     c.read(skipExitConfirmProvider.notifier).set(false);
     final camera = await tether(tester);
@@ -247,7 +247,7 @@ void main() {
     await finish(tester);
   });
 
-  testWidgets('正在退出时又来一次：确认、停联机都只有一次，几次拿到同一个结果', (tester) async {
+  testWidgets('a second request during an exit: one confirmation, one stop, and the same result for every request', (tester) async {
     await open(tester);
     c.read(skipExitConfirmProvider.notifier).set(false);
     final stopping = Completer<void>();
@@ -269,7 +269,7 @@ void main() {
     await finish(tester);
   });
 
-  testWidgets('选了「取消」之后再来一次：照常重新问', (tester) async {
+  testWidgets('a request after Cancel asks again', (tester) async {
     await open(tester);
     c.read(skipExitConfirmProvider.notifier).set(false);
     for (final (button, response) in [('cancel', AppExitResponse.cancel), ('exit', AppExitResponse.exit)]) {
@@ -284,7 +284,7 @@ void main() {
     await finish(tester);
   });
 
-  testWidgets('存盘卡着：过了 1 秒盖上「正在保存」，返回键、点旁边都关不掉；存完就收起、退出', (tester) async {
+  testWidgets('a save that hangs shows the "Saving" dialog after 1 second, which neither back nor a tap outside closes; it goes away when the save ends and the app exits', (tester) async {
     await open(tester);
     final probe = stallSaving();
     final responses = requestExit(tester);
@@ -307,7 +307,7 @@ void main() {
     await finish(tester);
   });
 
-  testWidgets('15 秒到了：「正在保存」先收起，再问「仍然退出？」；还要停联机的，重新计时', (tester) async {
+  testWidgets('after 15 seconds the "Saving" dialog closes before the question whether to exit anyway; stopping the camera starts the time over', (tester) async {
     await open(tester);
     final camera = await tether(tester, onStop: () => Completer<void>().future);
     stallSaving();
@@ -337,7 +337,7 @@ void main() {
     await finish(tester);
   });
 
-  testWidgets('马上就存完的：「正在保存」从头到尾没有出现', (tester) async {
+  testWidgets('a save that ends at once never shows the "Saving" dialog', (tester) async {
     await open(tester);
     setExposure(0.7);
     final responses = requestExit(tester);
@@ -351,7 +351,7 @@ void main() {
     await finish(tester);
   });
 
-  testWidgets('确认框的话说实情：编辑会自动保存；自动保存关着时说会没了', (tester) async {
+  testWidgets('the confirmation tells the truth: edits are saved automatically, or will be lost with auto-save off', (tester) async {
     await open(tester);
     c.read(skipExitConfirmProvider.notifier).set(false);
     await tester.runAsync(() => c.read(sidecarEnabledProvider.notifier).loaded);

@@ -108,7 +108,7 @@ final class MaskFoldItem {
           (1.0, 0.0, c.feather, c.inverted ? 1.0 : 0.0),
         );
       default:
-        throw ArgumentError('不是渐变组件：${c.runtimeType}');
+        throw ArgumentError('not a gradient component: ${c.runtimeType}');
     }
   }
 
@@ -275,7 +275,7 @@ void bindMaskFold(
   required ui.Image placeholder,
   ui.Image? developed,
 }) {
-  assert(items.length <= kMaskFoldComponents, '一个 pass 最多折叠 $kMaskFoldComponents 个组件');
+  assert(items.length <= kMaskFoldComponents, 'a pass can fold at most $kMaskFoldComponents components');
   final ops = <double>[], a = <double>[], b = <double>[];
   final colorX = <double>[], colorU = <double>[], colorV = <double>[], colorR = <double>[];
   final textures = <ui.Image>[];
@@ -304,7 +304,7 @@ void bindMaskFold(
     colorV.addAll([it.colorV.$1, it.colorV.$2, it.colorV.$3, it.colorV.$4]);
     colorR.addAll([it.colorR.$1, it.colorR.$2, it.colorR.$3, it.colorR.$4]);
   }
-  assert(textures.length <= kMaskFoldTextures, '一个 pass 最多 $kMaskFoldTextures 个带纹理的组件');
+  assert(textures.length <= kMaskFoldTextures, 'a pass can have at most $kMaskFoldTextures components with a texture');
   // L0 position of the top-left corner of this rectangle.
   u.vec4('uOutput', rect.left * lodScale, rect.top * lodScale, lodScale, 0);
   u.vec4('uMask', items.length.toDouble(), amount.clamp(0.0, 1.0), invert ? 1 : 0, 0);

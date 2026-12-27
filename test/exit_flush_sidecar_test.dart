@@ -122,26 +122,26 @@ void main() {
     tester.binding.handleRequestAppExit().then((r) => response = r);
     await tester.pump();
     if (onDialog != null) {
-      expect(await until(tester, () => find.byType(AlertDialog).evaluate().isNotEmpty), isTrue, reason: '应该弹窗');
+      expect(await until(tester, () => find.byType(AlertDialog).evaluate().isNotEmpty), isTrue, reason: 'a dialog should appear');
       await onDialog();
     }
-    expect(await until(tester, () => response != null), isTrue, reason: '退出请求没有答复');
+    expect(await until(tester, () => response != null), isTrue, reason: 'the exit request got no answer');
     return response!;
   }
 
   for (final state in const [AppLifecycleState.hidden, AppLifecycleState.paused, AppLifecycleState.detached]) {
-    testWidgets('改一个参数 → 生命周期变成 ${state.name}：不等 500 ms，磁盘上的 sidecar 已经有这次修改', (tester) async {
+    testWidgets('an edit is in the sidecar on disk as soon as the app becomes ${state.name}, without waiting 500 ms', (tester) async {
       final path = await open(tester, 'a.jpg');
       await pumpGuard(tester);
       docs().apply(setExposure(0.7));
       await tester.pump();
-      expect(exposureOnDisk(path), isNull, reason: '保存还在防抖里等着');
+      expect(exposureOnDisk(path), isNull, reason: 'the save is still waiting for the debounce');
 
       tester.binding.handleAppLifecycleStateChanged(state);
       expect(
         await until(tester, () => exposureOnDisk(path) == 0.7),
         isTrue,
-        reason: '进后台时立即写盘（假时钟没有走：防抖的计时器不可能到点）',
+        reason: 'written at once when the app goes to the background (the fake clock has not moved, so the debounce timer cannot have fired)',
       );
 
       // The same after returning to the foreground, editing again and leaving again.
@@ -153,7 +153,7 @@ void main() {
     });
   }
 
-  testWidgets('事务还开着（手指按着滑块）时进后台：先提交，这一步也写进磁盘', (tester) async {
+  testWidgets('going to the background with an open transaction (finger on a slider) commits it first and writes that step too', (tester) async {
     final path = await open(tester, 'a.jpg');
     await pumpGuard(tester);
     c.read(isUserDraggingSliderProvider.notifier).set(true);
@@ -167,7 +167,7 @@ void main() {
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
   });
 
-  testWidgets('退出确认之后（Windows 关窗口：didRequestAppExit）：写完才答应退出', (tester) async {
+  testWidgets('a confirmed exit (window close on Windows, didRequestAppExit) is granted only after the write', (tester) async {
     final path = await open(tester, 'a.jpg');
     await pumpGuard(tester);
     docs().apply(setExposure(1.2));
@@ -179,7 +179,7 @@ void main() {
     expect(exposureOnDisk(path), 1.2);
   });
 
-  testWidgets('要确认时：点「取消」不退出，保存照旧走防抖；点「退出」才写盘、才退出', (tester) async {
+  testWidgets('with a confirmation: Cancel does not exit and leaves the save to the debounce, Exit writes and then exits', (tester) async {
     final path = await open(tester, 'a.jpg');
     c.read(skipExitConfirmProvider.notifier).set(false);
     await pumpGuard(tester);
@@ -197,7 +197,7 @@ void main() {
     for (var i = 0; i < 5; i++) {
       await step(tester);
     }
-    expect(exposureOnDisk(path), isNull, reason: '没有退出：保存照旧走防抖');
+    expect(exposureOnDisk(path), isNull, reason: 'not exited, so the save still waits for the debounce');
 
     response = await requestExit(
       tester,
@@ -210,7 +210,7 @@ void main() {
     expect(exposureOnDisk(path), 0.25);
   });
 
-  testWidgets('事务开着时确认退出：先提交再写盘', (tester) async {
+  testWidgets('a confirmed exit with an open transaction commits it before writing', (tester) async {
     final path = await open(tester, 'a.jpg');
     await pumpGuard(tester);
     docs().begin();
@@ -221,7 +221,7 @@ void main() {
     expect(exposureOnDisk(path), -1.5);
   });
 
-  testWidgets('没有等着的保存：退出不被拖住；自动保存关着：不写', (tester) async {
+  testWidgets('nothing pending does not delay the exit, and with auto-save off nothing is written', (tester) async {
     final path = await open(tester, 'a.jpg');
     await pumpGuard(tester);
     expect(await requestExit(tester), AppExitResponse.exit);
@@ -231,10 +231,10 @@ void main() {
     c.read(sidecarEnabledProvider.notifier).set(false);
     docs().apply(setExposure(0.9));
     expect(await requestExit(tester), AppExitResponse.exit);
-    expect(exposureOnDisk(path), isNull, reason: '自动保存关着：退出时也不写');
+    expect(exposureOnDisk(path), isNull, reason: 'with auto-save off, exiting writes nothing either');
   });
 
-  testWidgets('写盘失败不是静默的：照平时的规则提示；退出时另外问一次「仍然退出？」', (tester) async {
+  testWidgets('a failed write is reported as usual, and on exit a second dialog asks whether to exit anyway', (tester) async {
     final path = await open(tester, 'a.jpg');
     await pumpGuard(tester);
     final notices = <SidecarNotice>[];
@@ -254,7 +254,7 @@ void main() {
       },
     );
     expect(response, AppExitResponse.cancel);
-    expect(notices, isNotEmpty, reason: '失败按平时的规则报出来（界面上是提示条）');
+    expect(notices, isNotEmpty, reason: 'the failure is reported as usual (a snack bar in the UI)');
     expect(notices.every((n) => n.rawPath == path), isTrue);
 
     // Edit and exit again: the write still fails, and choosing to exit anyway exits.
@@ -289,13 +289,13 @@ void main() {
     File(SidecarService.sidecarPath(path)).writeAsStringSync('{"someone else wrote this": true}');
     docs().apply(setExposure(0.8));
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
-    expect(await until(tester, () => notices.isNotEmpty), isTrue, reason: '进后台时写不进去：照平时的规则提示');
+    expect(await until(tester, () => notices.isNotEmpty), isTrue, reason: 'a failed write on going to the background is reported as usual');
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     await tester.pumpWidget(const SizedBox.shrink());
     c.dispose();
   });
 
-  testWidgets('失败过一次，问题解除之后不再编辑：退出时写上了，不问', (tester) async {
+  testWidgets('after a failure whose cause is gone, exiting without a new edit saves and does not ask', (tester) async {
     final path = await open(tester, 'a.jpg');
     await pumpGuard(tester);
     final notices = <SidecarNotice>[];
@@ -314,7 +314,7 @@ void main() {
     c.dispose();
   });
 
-  testWidgets('写入一直没有结果：15 秒之后问；取消之后接着写，写成了', (tester) async {
+  testWidgets('a write without a result leads to the question after 15 seconds; after Cancel it goes on and succeeds', (tester) async {
     final path = await open(tester, 'a.jpg');
     await pumpGuard(tester);
     // A photo without a document that has only a rating: its size is probed before the write, and
@@ -340,7 +340,7 @@ void main() {
     expect(await until(tester, () => file.existsSync() && file.readAsStringSync().contains('"rating":4')), isTrue);
   });
 
-  test('退出的两条路（Windows 关窗口、Android 返回键 / 手势）都只经过 AppExitGuard.confirmExit', () {
+  test('both ways to exit (window close on Windows, back on Android) go only through AppExitGuard.confirmExit', () {
     // Android back is handled by the PopScope of DevelopScreen, which is too large for this test.
     // The source shows that it calls confirmExit (confirm, commit, write) and not only a dialog.
     final screen = File('lib/screens/develop_screen.dart').readAsStringSync();

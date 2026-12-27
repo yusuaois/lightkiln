@@ -105,10 +105,10 @@ final class RenderScheduler {
   @visibleForTesting
   String get debugDescribe {
     final left = _graceUntil - monotonicNow();
-    return '在进行 ${[for (final l in RenderLane.values) if (_running[l.index] > 0) '${l.name}×${_running[l.index]}'].join(' ')}；'
-        '在等 ${[for (final w in _waiters) w.lane.name].join(' ')}；'
-        '宽限期 ${_graceLane.name} 还剩 ${left.inMicroseconds} µs，定时器${_graceTimer == null ? '没有' : '在'}；'
-        '交互 $_interactions、拖着的点 $_handleDrags${_dragging ? '、在拖滑块' : ''}';
+    return "running ${[for (final l in RenderLane.values) if (_running[l.index] > 0) '${l.name}×${_running[l.index]}'].join(' ')}; "
+        'waiting ${[for (final w in _waiters) w.lane.name].join(' ')}; '
+        'grace ${_graceLane.name} ${left.inMicroseconds} µs left, timer ${_graceTimer == null ? 'none' : 'set'}; '
+        'interactions $_interactions, handles $_handleDrags${_dragging ? ', dragging a slider' : ''}';
   }
 
   /// Starts a task. [RenderTicket.end] must follow in every case, also after a cancel or an error.

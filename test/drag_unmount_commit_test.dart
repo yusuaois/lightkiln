@@ -132,17 +132,17 @@ void main() {
   /// Checks the state after the control is gone: flag cleared, transaction ended, one more history
   /// entry, photo updated.
   void expectCommitted(String path, {required int historyBefore}) {
-    expect(dragging(), isFalse, reason: '控件卸载之后「正在拖动」要复位');
-    expect(st().inTransaction, isFalse, reason: '事务要提交');
-    expect(st().history, hasLength(historyBefore + 1), reason: '这次修改要进历史');
+    expect(dragging(), isFalse, reason: 'the dragging flag must be cleared when the control is unmounted');
+    expect(st().inTransaction, isFalse, reason: 'the transaction must be committed');
+    expect(st().history, hasLength(historyBefore + 1), reason: 'the edit must be in the history');
     expect(
       identical(c.read(shotsNotifierProvider.notifier).shotByPath(path)!.document, st().doc),
       isTrue,
-      reason: '提交的文档要写回这张图',
+      reason: 'the committed document must be written back to the photo',
     );
   }
 
-  testWithDir('滑块：拖动中被移出控件树，标志复位、修改进历史并保存', (tester) async {
+  testWithDir('slider: unmounted during a drag, it clears the flag and the edit is in the history and saved', (tester) async {
     final path = await open(tester, 'a.jpg');
     final show = ValueNotifier(true);
     await tester.pumpWidget(
@@ -166,7 +166,7 @@ void main() {
     expect(st().inTransaction, isTrue);
     final dragged = st().doc!.develop.exposure;
     expect(dragged, greaterThan(0.5));
-    expect(st().history, hasLength(1), reason: '拖动中只是预览');
+    expect(st().history, hasLength(1), reason: 'only a preview during the drag');
 
     // Another finger switches the tab: the slider is gone while the finger is still down.
     show.value = false;
@@ -176,7 +176,7 @@ void main() {
     expectCommitted(path, historyBefore: 1);
     expect(st().doc!.develop.exposure, dragged);
     final disk = await onDisk(tester, path);
-    expect(disk, isNotNull, reason: '提交之后安排了保存');
+    expect(disk, isNotNull, reason: 'a save is scheduled after the commit');
     expect(((disk!['document'] as Map)['develop'] as Map)['exposure'], dragged);
 
     await g.up();
@@ -185,7 +185,7 @@ void main() {
     expect(st().history, hasLength(2));
   });
 
-  testWithDir('滑块：正常松手仍然只提交一次', (tester) async {
+  testWithDir('slider: a normal release still commits once', (tester) async {
     await open(tester, 'a.jpg');
     final show = ValueNotifier(true);
     await tester.pumpWidget(
@@ -214,12 +214,12 @@ void main() {
     show.value = false;
     await tester.pump();
     await tester.pump();
-    expect(dragging(), isTrue, reason: '没有在拖的滑块卸载时不碰别人设的标志');
+    expect(dragging(), isTrue, reason: 'a slider that is not being dragged leaves a flag set by others alone when unmounted');
     c.read(isUserDraggingSliderProvider.notifier).set(false);
     await tester.runAsync(() => c.read(sidecarSyncProvider.notifier).settle());
   });
 
-  testWithDir('两个把手的滑块：拖动中被移出控件树，标志复位、修改进历史并保存', (tester) async {
+  testWithDir('range slider: unmounted during a drag, it clears the flag and the edit is in the history and saved', (tester) async {
     const localId = NodeId('l_lum'), compId = NodeId('c_lum');
     final base = EditDocument(
       source: _grid,
@@ -277,7 +277,7 @@ void main() {
     final dragged = curve();
     expect(dragged.lo, 0.3);
     expect(dragged.hi, greaterThan(0.6));
-    expect(st().history, hasLength(before), reason: '拖动中只是预览');
+    expect(st().history, hasLength(before), reason: 'only a preview during the drag');
 
     show.value = false;
     await tester.pump();
@@ -285,7 +285,7 @@ void main() {
 
     expectCommitted(path, historyBefore: before);
     expect(curve(), dragged);
-    expect(await onDisk(tester, path), isNotNull, reason: '提交之后安排了保存');
+    expect(await onDisk(tester, path), isNotNull, reason: 'a save is scheduled after the commit');
 
     await g.up();
     await tester.pump();
@@ -293,7 +293,7 @@ void main() {
     expect(st().history, hasLength(before + 1));
   });
 
-  testWithDir('渐变手柄：拖动中 overlay 被移出控件树，标志复位、修改进历史并保存', (tester) async {
+  testWithDir('gradient handle: unmounting the overlay during a drag clears the flag, and the edit is in the history and saved', (tester) async {
     const localId = NodeId('l_grad');
     const compId = NodeId('c_grad');
     final base = EditDocument(
@@ -334,13 +334,13 @@ void main() {
 
     expectCommitted(path, historyBefore: before);
     expect(grad().start, moved);
-    expect(await onDisk(tester, path), isNotNull, reason: '提交之后安排了保存');
+    expect(await onDisk(tester, path), isNotNull, reason: 'a save is scheduled after the commit');
 
     await g.up();
     await tester.pump(const Duration(seconds: 1));
   });
 
-  testWithDir('裁剪框：拖动中 overlay 被移出控件树，标志复位，之后的修改照常提交', (tester) async {
+  testWithDir('crop frame: unmounting the overlay during a drag clears the flag, and later edits are committed as usual', (tester) async {
     final path = await open(tester, 'a.jpg');
     final show = ValueNotifier(true);
     await tester.pumpWidget(host(show, const CropOverlay(imageDisplaySize: _size)));
@@ -356,7 +356,7 @@ void main() {
     show.value = false;
     await tester.pump();
     await tester.pump();
-    expect(dragging(), isFalse, reason: '控件卸载之后「正在拖动」要复位');
+    expect(dragging(), isFalse, reason: 'the dragging flag must be cleared when the control is unmounted');
 
     // If the flag stayed true, the next slider edit would open a transaction that nobody commits.
     docs().edit(setExposure(0.7));
@@ -368,7 +368,7 @@ void main() {
     await tester.pump();
   });
 
-  testWithDir('曲线：拖动中面板被移出控件树，事务提交、修改进历史并保存', (tester) async {
+  testWithDir('curve: unmounting the panel during a drag commits the transaction, and the edit is in the history and saved', (tester) async {
     final path = await open(tester, 'a.jpg');
     final show = ValueNotifier(true);
     await tester.pumpWidget(host(show, const CurveSection()));
@@ -390,7 +390,7 @@ void main() {
     await tester.pump();
     await tester.pump();
 
-    expect(st().inTransaction, isFalse, reason: '事务要提交');
+    expect(st().inTransaction, isFalse, reason: 'the transaction must be committed');
     expect(st().history, hasLength(2));
     expect(identical(c.read(shotsNotifierProvider.notifier).shotByPath(path)!.document, st().doc), isTrue);
     expect(await onDisk(tester, path), isNotNull);
@@ -399,9 +399,9 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
   });
 
-  group('保险', () {
+  group('safeguards', () {
     for (final state in [AppLifecycleState.paused, AppLifecycleState.detached]) {
-      testWithDir('应用进后台（${state.name}）：开着的事务先提交，标志复位', (tester) async {
+      testWithDir('app in the background (${state.name}): an open transaction is committed first and the flag cleared', (tester) async {
         final path = await open(tester, 'a.jpg');
         await tester.pumpWidget(
           UncontrolledProviderScope(
@@ -436,7 +436,7 @@ void main() {
       });
     }
 
-    testWithDir('事务开着时切图：修改提交到原来那张图上并保存，新图不带着事务', (tester) async {
+    testWithDir('changing the photo with an open transaction commits the edit to the original photo and saves it, and the new photo has no transaction', (tester) async {
       // Imported together, which selects the first new photo (a).
       final a = p.join(dir.path, 'a.jpg'), bPath = p.join(dir.path, 'b.jpg');
       await tester.runAsync(() async {
@@ -453,9 +453,9 @@ void main() {
 
       expect(st().path, bPath);
       expect(st().inTransaction, isFalse);
-      expect(st().doc!.develop.exposure, 0, reason: '新图不带着上一张的修改');
+      expect(st().doc!.develop.exposure, 0, reason: "the new photo does not get the previous one's edit");
       final shotA = c.read(shotsNotifierProvider.notifier).shotByPath(a)!;
-      expect(shotA.document!.develop.exposure, 0.6, reason: '修改提交到了原来那张图上');
+      expect(shotA.document!.develop.exposure, 0.6, reason: 'the edit is committed to the original photo');
       expect(shotA.document!.revision, 1);
       final disk = await onDisk(tester, a);
       expect(((disk!['document'] as Map)['develop'] as Map)['exposure'], 0.6);

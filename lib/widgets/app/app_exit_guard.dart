@@ -120,7 +120,7 @@ class AppExitGuard extends ConsumerStatefulWidget {
           .install(reopen: false, language: Localizations.localeOf(context).languageCode)
           .timeout(exitWait);
     } on TimeoutException {
-      debugPrint('[Update] 退出时没有装完');
+      debugPrint('[Update] installation on exit did not finish');
     } finally {
       notice.close();
     }
@@ -166,7 +166,7 @@ class AppExitGuard extends ConsumerStatefulWidget {
     try {
       await stopTethering(container).timeout(tetherWait);
     } catch (e) {
-      debugPrint('[Tether] 退出时没有停好：$e');
+      debugPrint('[Tether] did not stop cleanly on exit: $e');
     }
     await _commitAndFlush(container).timeout(tetherWait, onTimeout: () => false);
   }

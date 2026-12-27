@@ -89,7 +89,7 @@ const _barrel = LensGeometry(k1: -0.12, k2: 0.02);
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  test('一条横线：从外沿往外先是 1.2 的白，再是 1.3 的黑，笔里面和更外面是空的；放大之后线宽不变', () async {
+  test('horizontal line: from the outer edge outward first 1.2 of white and then 1.3 of black, nothing inside the stroke or farther out; the width stays the same when zoomed in', () async {
     final s = _stroke(const [Vec2(100, 160), Vec2(380, 160)]);
     final chain = GeometryChain.of(_source, GeometryParams.identity);
     for (final zoom in [0.5, 1.0, 4.0]) {
@@ -107,17 +107,17 @@ void main() {
 
         final white = sum((x, y) => p.red(x, y) > 128, p.alpha);
         final all = sum((_, _) => true, (x, y) => p.red(x, y) > 128 ? p.alpha(x, y) : (p.alpha(x, y) / 0.54).round());
-        expect(white, closeTo(1.2, 0.45), reason: '缩放 $zoom');
-        expect(all, closeTo(2.5, 0.45), reason: '缩放 $zoom');
+        expect(white, closeTo(1.2, 0.45), reason: 'zoom $zoom');
+        expect(all, closeTo(2.5, 0.45), reason: 'zoom $zoom');
         for (var d = 1; d < 20; d++) {
-          expect(p.alpha(240, out > 0 ? edge - 1 - d : edge + d), 0, reason: '笔里面，缩放 $zoom');
+          expect(p.alpha(240, out > 0 ? edge - 1 - d : edge + d), 0, reason: 'inside the stroke, zoom $zoom');
         }
         expect(p.alpha(240, edge + out * 5), 0);
       }
     }
   });
 
-  test('只画在照片上：伸出去的那一截不画', () async {
+  test('drawn only on the photo: the part that sticks out is not drawn', () async {
     final chain = GeometryChain.of(_source, GeometryParams.identity);
     final p = await _outline(_stroke(const [Vec2(-40, 100), Vec2(240, 335)], radius: 40), chain, margin: 60);
     var inside = 0;
@@ -133,7 +133,7 @@ void main() {
     expect(inside, greaterThan(500));
   });
 
-  test('这一笔全在照片外面、没有点：什么都不画', () async {
+  test('stroke entirely outside the photo, or without points: nothing is drawn', () async {
     final chain = GeometryChain.of(_source, GeometryParams.identity);
     for (final s in [
       _stroke(const [Vec2(-300, -300), Vec2(-200, -300)]),
@@ -143,7 +143,7 @@ void main() {
     }
   });
 
-  test('这一笔、几何、缩放都没变时不重画', () {
+  test('not repainted while stroke, geometry and zoom are the same', () {
     final s = _stroke(const [Vec2(100, 160), Vec2(380, 160)]);
     final chain = GeometryChain.of(_source, GeometryParams.identity);
     final old = StrokeOutlinePainter(stroke: s, chain: chain);
@@ -154,7 +154,7 @@ void main() {
     expect(StrokeOutlinePainter(stroke: s, chain: chain, markScale: 0.5).shouldRepaint(old), isTrue);
   });
 
-  group('和渲染出来的边处处差不到 1.5 个像素', () {
+  group('within 1.5 pixels of the rendered edge everywhere', () {
     late StrokeRasterizer raster;
     setUpAll(() async => raster = StrokeRasterizer(await loadShaderRegistry()));
 
@@ -174,43 +174,43 @@ void main() {
     }
 
     final warps = <String, GeometryParams>{
-      '没有几何': GeometryParams.identity,
-      '透视': const GeometryParams(perspective: _tilted),
-      '镜头校正': const GeometryParams(lens: _barrel),
-      '透视、镜头校正、拉直、转 90°、翻转、裁剪': const GeometryParams(
+      'no geometry': GeometryParams.identity,
+      'perspective': const GeometryParams(perspective: _tilted),
+      'lens correction': const GeometryParams(lens: _barrel),
+      'keystone, lens correction, straighten, 90° turn, flip, crop': const GeometryParams(
         lens: _barrel,
         perspective: _tilted,
         orient: OrientGeometry(quarterTurns: 1, straighten: 5, flipH: true),
         crop: CropBox(x: 0.1, y: 0.05, width: 0.8, height: 0.9),
       ),
       // A strip at the top is beyond the horizon.
-      '有一截没有像的透视': const GeometryParams(
+      'keystone with a part that has no image': const GeometryParams(
         perspective: PerspectiveGeometry([Vec2(0.4, 0.3), Vec2(0.6, 0.3), Vec2(1, 1), Vec2(0, 1)]),
       ),
     };
     final strokes = <String, Stroke>{
-      '交叉的一笔': _stroke(_loop()),
-      '很粗的一笔': _stroke(_loop(ry: 60), radius: 70),
-      '点很稀的折线': _stroke(_zigzag, radius: 14),
-      '压力控制大小': _stroke(_loop(), radius: 26, pressure: _pen, force: _ends),
-      '走直线、压力控制大小': _stroke(
+      'crossing itself': _stroke(_loop()),
+      'very thick': _stroke(_loop(ry: 60), radius: 70),
+      'polyline with few points': _stroke(_zigzag, radius: 14),
+      'pressure controls the size': _stroke(_loop(), radius: 26, pressure: _pen, force: _ends),
+      'straight, with pressure controlling the size': _stroke(
         [for (var i = 0; i <= 40; i++) Vec2(80 + 8.0 * i, 170)],
         radius: 28,
         pressure: _pen,
         force: _ends,
       ),
-      '一下子变粗，再一下子变细': _stroke(
+      'suddenly thicker, then suddenly thinner': _stroke(
         [for (var i = 0; i <= 50; i++) Vec2(90 + 6.0 * i, 200 - 2.0 * i)],
         radius: 36,
         pressure: _pen,
         force: (t) => t > 0.3 && t < 0.7 ? 1 : 0,
       ),
-      '点一下': _stroke(const [Vec2(250, 170)], radius: 45),
-      '竖着穿过去': _stroke([for (var i = 0; i <= 60; i++) Vec2(235 + 8 * math.sin(i / 5), 8 + 5.0 * i)], radius: 12),
+      'one click': _stroke(const [Vec2(250, 170)], radius: 45),
+      'vertically across': _stroke([for (var i = 0; i <= 60; i++) Vec2(235 + 8 * math.sin(i / 5), 8 + 5.0 * i)], radius: 12),
     };
     for (final MapEntry(key: warp, value: g) in warps.entries) {
       for (final MapEntry(key: name, value: s) in strokes.entries) {
-        test('$warp，$name', () async {
+        test('$warp, $name', () async {
           final chain = GeometryChain.of(_source, g);
           final p = await _outline(s, chain), covered = await rendered(s, chain);
           final w = p.w, h = p.h;
@@ -240,12 +240,12 @@ void main() {
               final edge = (center[i] != center[i - 1] || center[i] != center[i - w]) && inside(i).length > 1;
               if (!ring[i] && !edge || near(x, y, 5, (i) => center[i] == null)) continue;
               if (ring[i]) {
-                expect(near(x, y, 1.5, (i) => inside(i).contains(false)), isTrue, reason: '($x, $y) 有线，那里是笔的里面');
-                expect(near(x, y, 2.5 + 1.5, (i) => inside(i).contains(true)), isTrue, reason: '($x, $y) 有线，离笔太远');
+                expect(near(x, y, 1.5, (i) => inside(i).contains(false)), isTrue, reason: '($x, $y) has a line inside the stroke');
+                expect(near(x, y, 2.5 + 1.5, (i) => inside(i).contains(true)), isTrue, reason: '($x, $y) has a line too far from the stroke');
               }
               if (edge) {
                 edges++;
-                expect(near(x, y, 1.5, (i) => ring[i]), isTrue, reason: '($x, $y) 是笔的边，那里没有线');
+                expect(near(x, y, 1.5, (i) => ring[i]), isTrue, reason: '($x, $y) is an edge of the stroke without a line');
               }
             }
           }

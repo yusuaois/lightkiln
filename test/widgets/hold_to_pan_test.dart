@@ -81,13 +81,13 @@ void main() {
   const gradient = LinearGradientComponent(id: NodeId('c'), start: Vec2(3000, 2000), end: Vec2(3300, 2000));
 
   for (final (name, tool, components, picker) in [
-    ('局部画笔', DevelopTool.local, <MaskComponent>[brush], false),
-    ('仿制', DevelopTool.spotRemove, <MaskComponent>[], false),
-    ('渐变手柄', DevelopTool.local, <MaskComponent>[gradient], false),
-    ('取色', DevelopTool.light, <MaskComponent>[], true),
-    ('恢复历史画面', DevelopTool.historyRestore, <MaskComponent>[], false),
+    ('local brush', DevelopTool.local, <MaskComponent>[brush], false),
+    ('clone', DevelopTool.spotRemove, <MaskComponent>[], false),
+    ('gradient handle', DevelopTool.local, <MaskComponent>[gradient], false),
+    ('color picker', DevelopTool.light, <MaskComponent>[], true),
+    ('history restore', DevelopTool.historyRestore, <MaskComponent>[], false),
   ]) {
-    testWidgets('按着空格拖动、点一下：$name 不接，画面跟着走', (tester) async {
+    testWidgets('dragging and clicking with the space bar held: $name does not take it, and the picture follows', (tester) async {
       final h = await start(tester, tool, components: components);
       if (picker) {
         h.c.read(colorPickerModeProvider.notifier).set(true);
@@ -104,12 +104,12 @@ void main() {
       expect(await tester.sendKeyDownEvent(_space), isTrue);
       await tester.pump();
       await drag(h, h.rect.center);
-      expect((at(h) - t - _delta).distance, lessThan(1), reason: '位移和鼠标一样多');
+      expect((at(h) - t - _delta).distance, lessThan(1), reason: 'moves as far as the mouse');
       await tester.tapAt(h.rect.center, kind: PointerDeviceKind.mouse);
       await h.settle();
       await tester.sendKeyUpEvent(_space);
       await h.settle();
-      expect(identical(doc(h), before), isTrue, reason: '文档没有变');
+      expect(identical(doc(h), before), isTrue, reason: 'document unchanged');
       expect(h.c.read(pickedColorProvider), isNull);
       expect(h.c.read(previewPanHoldProvider), isFalse);
 
@@ -119,12 +119,12 @@ void main() {
       final t2 = at(h);
       await drag(h, h.rect.center + (components.contains(gradient) ? at(h) - t : Offset.zero));
       expect(at(h), t2);
-      if (tool != DevelopTool.historyRestore) expect(identical(doc(h), before), isFalse, reason: '不按空格时画得上');
+      if (tool != DevelopTool.historyRestore) expect(identical(doc(h), before), isFalse, reason: 'paints without the space bar');
       await h.finish();
     });
   }
 
-  testWidgets('按着空格：适应窗口时点一下不进全屏，放大时点两下不复位；全屏里点两下不退出', (tester) async {
+  testWidgets('space bar held: a tap at fit does not enter full screen, a double tap while zoomed in does not reset, and a double tap in full screen does not leave it', (tester) async {
     final h = await start(tester, DevelopTool.light);
     Future<void> twice() async {
       await tester.tapAt(h.rect.center, kind: PointerDeviceKind.mouse);
@@ -148,10 +148,10 @@ void main() {
     await tester.sendKeyUpEvent(_space);
     await tester.pump();
     await twice();
-    expect(h.c.read(fullscreenPreviewProvider), isFalse, reason: '松开之后照常');
+    expect(h.c.read(fullscreenPreviewProvider), isFalse, reason: 'as usual after the release');
   });
 
-  testWidgets('画到一半按空格：这一笔照常画完，和不按的逐点相同，画面不动', (tester) async {
+  testWidgets('space bar pressed during a stroke: the stroke ends as usual, equal point by point to one without it, and the picture does not move', (tester) async {
     final h = await start(tester, DevelopTool.local, components: [brush]);
     List<double> points() => [
       for (final s in (doc(h).locals.single.components.single as BrushComponent).strokes)
@@ -172,7 +172,7 @@ void main() {
     await h.finish();
   });
 
-  testWidgets('拖到一半松开空格：到抬起为止还是平移', (tester) async {
+  testWidgets('space bar released during the drag: it stays a pan until the button is released', (tester) async {
     final h = await start(tester, DevelopTool.local, components: [brush]);
     final before = doc(h), t = at(h);
     await tester.sendKeyDownEvent(_space);
@@ -187,11 +187,11 @@ void main() {
   });
 
   for (final (name, tool, components) in [
-    ('画笔在手', DevelopTool.local, <MaskComponent>[brush]),
-    ('渐变手柄', DevelopTool.local, <MaskComponent>[gradient]),
-    ('没有工具', DevelopTool.light, <MaskComponent>[]),
+    ('brush in hand', DevelopTool.local, <MaskComponent>[brush]),
+    ('gradient handle', DevelopTool.local, <MaskComponent>[gradient]),
+    ('no tool', DevelopTool.light, <MaskComponent>[]),
   ]) {
-    testWidgets('中键、右键拖动是平移：$name', (tester) async {
+    testWidgets('dragging with the middle or right button pans: $name', (tester) async {
       final h = await start(tester, tool, components: components);
       final before = doc(h);
       for (final (buttons, by) in [(kMiddleMouseButton, _delta), (kSecondaryMouseButton, -_delta)]) {
@@ -203,7 +203,7 @@ void main() {
     });
   }
 
-  testWidgets('右键拖到一半按下 Alt：接着平移。按着 Alt 的右键是改画笔大小，画面不动', (tester) async {
+  testWidgets('Alt pressed during a drag with the right button: keeps panning; with Alt held first, the right button changes the brush size and the picture does not move', (tester) async {
     final h = await start(tester, DevelopTool.local, components: [brush]);
     double radius() => h.c.read(brushSettingsProvider).radius;
     final before = doc(h), t = at(h), r = radius();
@@ -240,8 +240,8 @@ void main() {
     await h.settle();
   }
 
-  for (final (name, tool) in [('局部画笔', DevelopTool.local), ('仿制', DevelopTool.spotRemove)]) {
-    testWidgets('触摸板双指滑动，$name 在手：画面跟着走，不画；光标不变，滑完照常画', (tester) async {
+  for (final (name, tool) in [('local brush', DevelopTool.local), ('clone', DevelopTool.spotRemove)]) {
+    testWidgets('two-finger swipe on the trackpad with $name in hand: the picture follows and nothing is painted; the cursor does not change, and painting works afterwards', (tester) async {
       final h = await start(tester, tool, components: [if (tool == DevelopTool.local) brush]);
       if (tool == DevelopTool.spotRemove) h.c.read(retouchToolProvider.notifier).setSource(const Vec2(1000, 1000));
       await h.settle();
@@ -251,13 +251,13 @@ void main() {
       expect(doc(h), before);
       final t2 = at(h);
       await drag(h, h.rect.center);
-      expect(at(h), t2, reason: '左键照旧是画');
+      expect(at(h), t2, reason: 'the left button still paints');
       expect(doc(h), isNot(before));
       await h.finish();
     });
   }
 
-  testWidgets('触摸板双指滑动：一笔正在画时画面不动，这一笔照常画完', (tester) async {
+  testWidgets('two-finger swipe on the trackpad during a stroke: the picture does not move, and the stroke ends as usual', (tester) async {
     final h = await start(tester, DevelopTool.local, components: const [brush]);
     final t = at(h);
     await drag(h, h.rect.center, midway: () => swipe(h));
@@ -277,7 +277,7 @@ void main() {
     await h.finish();
   });
 
-  testWidgets('笔的两个侧键（和右键、中键是同样的位）不算右键、中键', (tester) async {
+  testWidgets('the two side buttons of a pen, which use the same bits as the right and middle button, do not count as these', (tester) async {
     final h = await start(tester, DevelopTool.local, components: [brush]);
     final t = at(h);
     for (final button in [kPrimaryStylusButton, kSecondaryStylusButton]) {
@@ -288,7 +288,7 @@ void main() {
     await h.finish();
   });
 
-  testWidgets('按着 Ctrl、⌘ 时空格不开始平移；按着空格再按 Ctrl，松开空格照常放开', (tester) async {
+  testWidgets('the space bar does not start a pan while Ctrl or ⌘ is held; with the space bar held and then Ctrl pressed, releasing the space bar still ends it', (tester) async {
     final h = await start(tester, DevelopTool.local, components: const [brush]);
     for (final held in [LogicalKeyboardKey.controlLeft, LogicalKeyboardKey.metaLeft]) {
       await tester.sendKeyDownEvent(held);
@@ -308,7 +308,7 @@ void main() {
     await h.finish();
   });
 
-  testWidgets('Alt + 空格（窗口菜单，两个键的松开都收不到）：不平移，接着画是涂抹；再按 Alt 照常擦除', (tester) async {
+  testWidgets('Alt + space bar (window menu, neither release arrives): does not pan, and the next stroke paints; pressing Alt again erases as usual', (tester) async {
     final h = await start(tester, DevelopTool.local, components: const [brush]);
     List<Stroke> strokes() => (doc(h).locals.single.components.single as BrushComponent).strokes;
     await tester.sendKeyDownEvent(LogicalKeyboardKey.altLeft);
@@ -320,7 +320,7 @@ void main() {
     expect(h.c.read(altHeldProvider), isFalse);
     final t = at(h);
     await drag(h, h.rect.center);
-    expect(at(h), t, reason: '画面不动');
+    expect(at(h), t, reason: 'the picture does not move');
     expect(strokes().single.mode, StrokeMode.paint);
     // The engine sends the missing release before the next press of Alt.
     await tester.sendKeyUpEvent(_space);
@@ -333,7 +333,7 @@ void main() {
     await h.finish();
   });
 
-  testWidgets('空格按住不放：不会按下有焦点的按钮', (tester) async {
+  testWidgets('holding the space bar does not press the focused button', (tester) async {
     final h = await start(tester, DevelopTool.light);
     Focus.of(tester.element(find.byIcon(Icons.fullscreen))).requestFocus();
     await tester.pump();
@@ -346,7 +346,7 @@ void main() {
     expect(h.c.read(fullscreenPreviewProvider), isFalse);
   });
 
-  testWidgets('按着空格切走窗口、进全屏再松开：都放开了，正在拖的也不再算平移', (tester) async {
+  testWidgets('space bar held while the window is switched away, or released after entering full screen: lets go, and a drag in progress no longer counts as a pan', (tester) async {
     final h = await start(tester, DevelopTool.local, components: [brush]);
     await tester.sendKeyDownEvent(_space);
     await tester.pump();
@@ -371,7 +371,7 @@ void main() {
     await h.settle();
   });
 
-  testWidgets('光标：Windows 上是四向箭头，别的平台是抓手', (tester) async {
+  testWidgets('cursor: a four-way arrow on Windows and a hand on other platforms', (tester) async {
     final h = await start(tester, DevelopTool.local, components: [brush]);
     final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse, pointer: 1);
     addTearDown(mouse.removePointer);

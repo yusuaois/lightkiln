@@ -132,9 +132,9 @@ void main() {
   const f1 = RasterFrame(ui.Rect.fromLTWH(0, 0, 200, 100), 100, 50);
   const f2 = RasterFrame(ui.Rect.fromLTWH(0, 0, 200, 100), 50, 25);
 
-  group('① flow = 1：横截面 = 笔尖曲线', () {
+  group('flow = 1: cross section = tip profile', () {
     for (final h in [0.0, 0.5, 0.9]) {
-      test('硬度 $h：2 个点、81 个点、不均匀的点，结果相同且等于笔尖曲线', () async {
+      test('hardness $h: 2 points, 81 points and uneven points give the same result, equal to the tip profile', () async {
         const a = Vec2(20, 50), b = Vec2(180, 50);
         final rnd = math.Random(7);
         final uneven = [
@@ -155,11 +155,11 @@ void main() {
             }
           }
         }
-        expect(maxErr, lessThanOrEqualTo(1.5 / 255), reason: '最大误差 ${maxErr * 255}/255');
+        expect(maxErr, lessThanOrEqualTo(1.5 / 255), reason: 'largest error ${maxErr * 255}/255');
       });
     }
 
-    test('与 LOD 无关：LOD 1、LOD 2 的像素中心处等于同一条笔尖曲线', () async {
+    test('independent of the LOD: at the pixel centers of LOD 1 and LOD 2 it equals the same tip profile', () async {
       final s = stroke(line(const Vec2(20, 50), const Vec2(180, 50), 9), hardness: 0.5);
       for (final (frame, k) in [(f1, 1), (f2, 2)]) {
         final c = await coverage(raster, frame, [s]);
@@ -173,13 +173,13 @@ void main() {
             maxErr = math.max(maxErr, (c[j * frame.width + i] - want).abs());
           }
         }
-        expect(maxErr, lessThanOrEqualTo(1.5 / 255), reason: 'LOD $k：${maxErr * 255}/255');
+        expect(maxErr, lessThanOrEqualTo(1.5 / 255), reason: 'LOD $k: ${maxErr * 255}/255');
       }
     });
   });
 
-  group('② flow < 1：重复涂抹逐渐加深，与点的疏密无关', () {
-    test('来回三趟比一趟深，但不超过 flow = 1；点稀疏或密集结果相同', () async {
+  group('flow < 1: painting over the same place gets darker, independent of the point density', () {
+    test('three passes are darker than one but not beyond flow = 1; sparse and dense points give the same result', () async {
       const a = Vec2(20, 50), b = Vec2(180, 50);
       List<Vec2> passes(int n, int perPass) => [
         for (var k = 0; k < n; k++)
@@ -198,11 +198,11 @@ void main() {
           maxDiff = math.max(maxDiff, (threeSparse[i] - threeDense[i]).abs());
         }
       }
-      expect(deeper, greaterThan(30 * 80 * 0.8), reason: '三趟应当明显比一趟深');
-      expect(maxDiff, lessThanOrEqualTo(2 / 255), reason: '疏密不同：${maxDiff * 255}/255');
+      expect(deeper, greaterThan(30 * 80 * 0.8), reason: 'three passes should be clearly darker than one');
+      expect(maxDiff, lessThanOrEqualTo(2 / 255), reason: 'other point density: ${maxDiff * 255}/255');
     });
 
-    test('与 Dart 的弧长积分参考一致（多块、端帽）', () async {
+    test('matches the arc length integral in Dart (several blocks, end caps)', () async {
       // A curve with 100 points: 4 blocks.
       final pts = [
         for (var i = 0; i < 100; i++)
@@ -220,11 +220,11 @@ void main() {
             maxErr = math.max(maxErr, (c[y * 200 + x] - want).abs());
           }
         }
-        expect(maxErr, lessThanOrEqualTo(3 / 255), reason: 'flow ${s.flow}：${maxErr * 255}/255');
+        expect(maxErr, lessThanOrEqualTo(3 / 255), reason: 'flow ${s.flow}: ${maxErr * 255}/255');
       }
     });
 
-    test('细线（r·(1 + h) < aa）：与 Dart 参考一致（k × 在 r* 上的；两块、端帽、单击）', () async {
+    test('thin lines (r·(1 + h) < aa): match the Dart reference (k × the value at r*; two blocks, end caps, tap)', () async {
       final pts = [for (var i = 0; i < 40; i++) Vec2(60 + i * 2.5, 50 + 15 * math.sin(i / 39 * math.pi * 2))];
       for (final s in [
         stroke(pts, flow: 0.3, hardness: 0.3, radius: 0.4),
@@ -239,11 +239,11 @@ void main() {
             maxErr = math.max(maxErr, (c[y * 200 + x] - want).abs());
           }
         }
-        expect(maxErr, lessThanOrEqualTo(3 / 255), reason: '半径 ${s.radius}，flow ${s.flow}：${maxErr * 255}/255');
+        expect(maxErr, lessThanOrEqualTo(3 / 255), reason: 'radius ${s.radius}, flow ${s.flow}: ${maxErr * 255}/255');
       }
     });
 
-    test('单击：中心 = flow，边缘按笔尖曲线', () async {
+    test('tap: center = flow, edge follows the tip profile', () async {
       final s = stroke([const Vec2(100, 50)], flow: 0.4, hardness: 0.5, radius: 20);
       final c = await coverage(raster, f0, [s]);
       expect(c[50 * 200 + 100], closeTo(0.4, 1.5 / 255));
@@ -254,8 +254,8 @@ void main() {
     });
   });
 
-  group('笔画之间', () {
-    test('paint = srcOver，erase = dstOut，opacity 是这一笔的上限', () async {
+  group('between strokes', () {
+    test('paint = srcOver, erase = dstOut, opacity is the maximum of a stroke', () async {
       final paint = stroke(line(const Vec2(20, 50), const Vec2(180, 50), 2), hardness: 1, radius: 30);
       final half = stroke(
         line(const Vec2(100, 10), const Vec2(100, 90), 2),
@@ -272,18 +272,18 @@ void main() {
         id: 's_erase',
       );
       final c = await coverage(raster, f0, [half, paint, erase]);
-      expect(c[50 * 200 + 60], closeTo(1, 1 / 255), reason: '只有 paint');
-      expect(c[50 * 200 + 150], closeTo(0, 1 / 255), reason: '被 erase 擦掉');
-      expect(c[90 * 200 + 60], closeTo(0, 1 / 255), reason: '在两笔之外');
+      expect(c[50 * 200 + 60], closeTo(1, 1 / 255), reason: 'only paint');
+      expect(c[50 * 200 + 150], closeTo(0, 1 / 255), reason: 'erased');
+      expect(c[90 * 200 + 60], closeTo(0, 1 / 255), reason: 'outside both strokes');
       expect(c[5 * 200 + 60], closeTo(0, 1 / 255));
       final halfOnly = await coverage(raster, f0, [half]);
-      expect(halfOnly[30 * 200 + 100], closeTo(0.5, 1 / 255), reason: 'opacity 0.5 是上限');
+      expect(halfOnly[30 * 200 + 100], closeTo(0.5, 1 / 255), reason: 'opacity 0.5 is the maximum');
       // half and then paint: srcOver gives 1.
       expect(c[50 * 200 + 100], closeTo(1, 1 / 255));
     });
   });
 
-  group('③ 一笔分成几次 draw（阶段 6 子步骤 b）', () {
+  group('a stroke split into several draws', () {
     tearDown(() {
       StrokeRasterizer.debugChunksPerDraw = null;
       StrokeRasterizer.debugTempBudgetBytes = null;
@@ -321,17 +321,17 @@ void main() {
     const whole = RasterFrame(ui.Rect.fromLTWH(0, 0, 400, 300), 400, 300);
     const part = RasterFrame(ui.Rect.fromLTWH(37, 21, 240, 180), 240, 180);
     final sets = <String, List<Stroke>>{
-      '14 块，flow < 1': [stroke(walk(4, 420, 4, 400, 300), flow: 0.15, hardness: 0.5, radius: 22)],
-      '40 块，flow = 1': [stroke(walk(5, 1230, 2.5, 400, 300), hardness: 0.8, radius: 9)],
-      '40 块，flow < 1': [stroke(walk(6, 1230, 2.5, 400, 300), flow: 0.1, hardness: 0.2, radius: 12)],
-      '几笔叠在一起（不透明度、擦除）': [
+      '14 blocks, flow < 1': [stroke(walk(4, 420, 4, 400, 300), flow: 0.15, hardness: 0.5, radius: 22)],
+      '40 blocks, flow = 1': [stroke(walk(5, 1230, 2.5, 400, 300), hardness: 0.8, radius: 9)],
+      '40 blocks, flow < 1': [stroke(walk(6, 1230, 2.5, 400, 300), flow: 0.1, hardness: 0.2, radius: 12)],
+      'overlapping strokes (opacity, erase)': [
         stroke(walk(10, 80, 7, 400, 300), radius: 30, hardness: 0.2, id: 'a'),
         stroke(walk(11, 300, 5, 400, 300), radius: 16, opacity: 0.5, flow: 0.6, id: 'b'),
         stroke(walk(12, 90, 7, 400, 300), radius: 25, mode: StrokeMode.erase, hardness: 0.7, id: 'c'),
         stroke(walk(13, 500, 3, 400, 300), radius: 12, opacity: 0.37, flow: 0.3, mode: StrokeMode.erase, id: 'd'),
         stroke(walk(14, 60, 9, 400, 300), radius: 40, opacity: 0.8, hardness: 0, id: 'e'),
       ],
-      '从画布外面画进来': [
+      'painted in from outside the canvas': [
         stroke(
           [for (var i = 0; i < 400; i++) Vec2(-700 + i * 3.0, 150 + 60 * math.sin(i / 17))],
           radius: 20,
@@ -341,7 +341,7 @@ void main() {
     };
 
     for (final e in sets.entries) {
-      test('${e.key}：每次 draw 几块、中途栅格化都不改变结果', () async {
+      test('${e.key}: neither the number of blocks per draw nor rasterizing midway changes the result', () async {
         for (final frame in [whole, part]) {
           final byApi = <Uint8List>[];
           // Compare each rasterization API separately; a real backend uses only one.
@@ -359,7 +359,7 @@ void main() {
               for (var i = 0; i < want.length; i++) {
                 if (want[i] != got[i]) diff++;
               }
-              expect(diff, 0, reason: '${e.key}：sync $sync、每次 $k 块、预算 $budget 时有 $diff 个像素不同');
+              expect(diff, 0, reason: '${e.key}: sync $sync, $k blocks per draw, budget $budget: $diff pixels differ');
             }
           }
           debugUseSyncRaster = null;
@@ -370,12 +370,12 @@ void main() {
           for (var i = 0; i < byApi[0].length; i++) {
             maxDiff = math.max(maxDiff, (byApi[0][i] - byApi[1][i]).abs());
           }
-          expect(maxDiff, lessThanOrEqualTo(1), reason: '${e.key}：两种栅化 API 之间差 $maxDiff 级');
+          expect(maxDiff, lessThanOrEqualTo(1), reason: '${e.key}: the two rasterization APIs differ by $maxDiff levels');
         }
       });
     }
 
-    test('长笔画按空间分成区域，每个区域一次 draw；只有分不开的小区域才用中间 pass', () async {
+    test('long strokes are split into regions with one draw each; only small regions that cannot be split use intermediate passes', () async {
       Future<(int, int)> run(List<Vec2> pts, {double radius = 8}) async {
         (await raster.rasterize(whole, [stroke(pts, radius: radius)])).dispose();
         return (raster.debugLastDraws, raster.debugLastIntermediatePasses);
@@ -397,10 +397,10 @@ void main() {
       ];
       final (blobDraws, blobPasses) = await run(blob, radius: 20);
       expect(blobPasses, greaterThanOrEqualTo(2));
-      expect(blobPasses, blobDraws * 2, reason: '每个区域 20 块：2 个中间 pass + 1 次 draw');
+      expect(blobPasses, blobDraws * 2, reason: '20 blocks per region: 2 intermediate passes + 1 draw');
     });
 
-    test('区域互不重叠、盖住全部块，每个区域带着与它相交的块', () {
+    test('regions do not overlap, cover all blocks, and each has the blocks that intersect it', () {
       final rnd = math.Random(5);
       for (var round = 0; round < 40; round++) {
         final rects = [
@@ -423,14 +423,14 @@ void main() {
             expect(math.max(a.rect.width, a.rect.height), lessThanOrEqualTo(kStrokeMaxChainRegion));
           }
           for (final b in regions.skip(i + 1)) {
-            expect(a.rect.overlaps(b.rect), isFalse, reason: '第 $round 轮：${a.rect} 与 ${b.rect} 重叠');
+            expect(a.rect.overlaps(b.rect), isFalse, reason: 'round $round: ${a.rect} overlaps ${b.rect}');
           }
         }
         // No more intermediate passes than relaying over the whole bounds, when those are within
         // the limit for relays.
         if (math.max(bounds.width, bounds.height) <= kStrokeMaxChainRegion) {
           final passes = regions.fold(0, (n, a) => n + (a.chunks.length - 1) ~/ 8);
-          expect(passes, lessThanOrEqualTo((rects.length - 1) ~/ 8), reason: '第 $round 轮');
+          expect(passes, lessThanOrEqualTo((rects.length - 1) ~/ 8), reason: 'round $round');
         }
         // The area of every block is covered by regions.
         for (final (k, r) in rects.indexed) {
@@ -439,12 +439,12 @@ void main() {
             final x = a.rect.intersect(r);
             if (x.width > 0 && x.height > 0) covered += x.width * x.height;
           }
-          expect(covered, r.width * r.height, reason: '第 $round 轮：第 $k 块没有被盖全');
+          expect(covered, r.width * r.height, reason: 'round $round: block $k is not fully covered');
         }
       }
     });
 
-    test('多次 draw 的笔画与 Dart 的弧长积分参考一致', () async {
+    test('a stroke with several draws matches the arc length integral in Dart', () async {
       // 14 blocks in several regions with different blocks. Each block quantizes once, so the error
       // is slightly larger than with 4 blocks.
       final s = stroke(
@@ -463,12 +463,12 @@ void main() {
         }
       }
       // ignore: avoid_print
-      print('多次 draw 对 Dart 参考：最大误差 ${(maxErr * 255).toStringAsFixed(2)}/255');
+      print('several draws against the Dart reference: largest error ${(maxErr * 255).toStringAsFixed(2)}/255');
       expect(maxErr, lessThanOrEqualTo(4 / 255), reason: '${maxErr * 255}/255');
     });
   });
 
-  group('④ 涂抹中的一笔：接着折好的图画', () {
+  group('a stroke being painted: continues on the folded image', () {
     tearDown(() {
       StrokeRasterizer.debugChunksPerDraw = null;
       StrokeRasterizer.debugTempBudgetBytes = null;
@@ -600,20 +600,20 @@ void main() {
       for (var i = 0; i < a.length; i++) {
         if (a[i] != b[i]) diff++;
       }
-      expect(diff, 0, reason: '$reason，$region：有 $diff 个字节不同');
+      expect(diff, 0, reason: '$reason, $region: $diff bytes differ');
       return used;
     }
 
     final kinds = <String, Stroke Function()>{
-      '流量 1': () => scrub(1, 700),
-      '流量 0.1、软边': () => scrub(2, 700, flow: 0.1, hardness: 0.2, radius: 18),
-      '压力控制大小和流量、擦除、不透明度 0.7': () => scrub(
+      'flow 1': () => scrub(1, 700),
+      'flow 0.1, soft edge': () => scrub(2, 700, flow: 0.1, hardness: 0.2, radius: 18),
+      'pressure controls size and flow, erase, opacity 0.7': () => scrub(
         3, 600, //
         radius: 20, flow: 0.6, opacity: 0.7, mode: StrokeMode.erase,
         pressure: const PressureMapping(size: true, flow: true, minSize: 0.2),
       ),
-      '细线': () => scrub(4, 600, radius: 0.4, flow: 0.5, step: 4, b: const ui.Rect.fromLTWH(1000, 1005, 50, 40)),
-      '开头满压力、后来变轻': () => scrub(
+      'thin line': () => scrub(4, 600, radius: 0.4, flow: 0.5, step: 4, b: const ui.Rect.fromLTWH(1000, 1005, 50, 40)),
+      'full pressure at the start, lighter later': () => scrub(
         5, 700, //
         radius: 16, pressure: const PressureMapping(flow: true), pressure01: (i) => i < 420 ? 1 : 0.3,
       ),
@@ -621,9 +621,9 @@ void main() {
 
     for (final (gated, e) in [
       for (final e in kinds.entries) (false, e),
-      for (final e in kinds.entries.where((e) => e.key != '细线')) (true, e),
+      for (final e in kinds.entries.where((e) => e.key != 'thin line')) (true, e),
     ]) {
-      test('${e.key}${gated ? '，带颜色门' : ''}：随机的前缀、随机的区域，每一次 ≡ 从第一块画起', () async {
+      test('${e.key}${gated ? ', color gate' : ''}: for random prefixes and regions, every draw matches drawing from the first block', () async {
         final full = e.value();
         final n = full.points.length;
         for (final (perDraw, sync, keep) in <(int, bool, int?)>[
@@ -639,14 +639,14 @@ void main() {
           final r = math.Random(perDraw * 10 + (sync ? 1 : 0));
           final tracker = LiveStrokeTracker(frame);
           final fold = StrokeFold(frame, canvas, tracker: tracker);
-          final name = '${e.key}，每次 $perDraw 块、sync $sync、上限 $keep';
+          final name = '${e.key}, $perDraw blocks per draw, sync $sync, limit $keep';
           try {
             var have = 0, passes = 0;
             while (have < n) {
               have = math.min(n, have + 1 + r.nextInt(30));
               final s = prefix(full, have);
               final d = tracker.advance(s)!.intersect(canvas);
-              passes += (await same(fold, s, d, '$name，前 $have 个点', gated: gated)).mid;
+              passes += (await same(fold, s, d, '$name, first $have points', gated: gated)).mid;
               if (r.nextInt(5) == 0) {
                 // Draw the same prefix elsewhere, as for another target in the viewport; the stroke
                 // may not touch it at all.
@@ -654,10 +654,10 @@ void main() {
                   880 + r.nextInt(150).toDouble(), 900 + r.nextInt(120).toDouble(), //
                   40 + r.nextInt(180).toDouble(), 40 + r.nextInt(140).toDouble(),
                 );
-                passes += (await same(fold, s, at, '$name，前 $have 个点，另一块', gated: gated)).mid;
+                passes += (await same(fold, s, at, '$name, first $have points, elsewhere', gated: gated)).mid;
               }
             }
-            expect(passes, greaterThan(0), reason: '$name：没有折过');
+            expect(passes, greaterThan(0), reason: '$name: nothing was folded');
             if (keep == 1) expect(fold.bytes, 0, reason: name);
             if (keep != null) expect(fold.bytes, lessThanOrEqualTo(keep), reason: name);
           } finally {
@@ -668,35 +668,35 @@ void main() {
       }, timeout: const Timeout(Duration(minutes: 10)));
     }
 
-    test('换了参数、折过的点变了、折线变短、一格被丢掉：留着的不再用，结果照样相同', () async {
+    test('other parameters, changed folded points, a shorter polyline or a dropped cell: the kept image is not used and the result is the same', () async {
       final fold = StrokeFold(frame, canvas);
       addTearDown(fold.dispose);
       final a = scrub(11, 700, flow: 0.5);
       Future<void> at(Stroke s, String reason) => same(fold, s, box.inflate(30), reason);
-      await at(prefix(a, 600), '600 个点');
+      await at(prefix(a, 600), '600 points');
       expect(fold.debugImages, greaterThan(0));
-      await at(prefix(a, 640), '接着画');
+      await at(prefix(a, 640), 'continued');
       final others = <String, Stroke>{
-        '半径': prefix(a, 660).copyWith(radius: 19),
-        '硬度': prefix(a, 660).copyWith(radius: 19, hardness: 0.1),
-        '流量': prefix(a, 660).copyWith(radius: 19, hardness: 0.1, flow: 0.2),
-        '变短': prefix(a, 80).copyWith(radius: 19, hardness: 0.1, flow: 0.2),
-        '又变长': prefix(a, 700).copyWith(radius: 19, hardness: 0.1, flow: 0.2),
-        '点数一样、点不同': scrub(12, 700).copyWith(radius: 19, hardness: 0.1, flow: 0.2),
+        'radius': prefix(a, 660).copyWith(radius: 19),
+        'hardness': prefix(a, 660).copyWith(radius: 19, hardness: 0.1),
+        'flow': prefix(a, 660).copyWith(radius: 19, hardness: 0.1, flow: 0.2),
+        'shorter': prefix(a, 80).copyWith(radius: 19, hardness: 0.1, flow: 0.2),
+        'longer again': prefix(a, 700).copyWith(radius: 19, hardness: 0.1, flow: 0.2),
+        'same number of points, other points': scrub(12, 700).copyWith(radius: 19, hardness: 0.1, flow: 0.2),
       };
       for (final e in others.entries) {
         await at(e.value, e.key);
       }
       fold.clear();
-      await at(others.values.last, '全部丢掉之后');
+      await at(others.values.last, 'after dropping everything');
       // A region that reaches outside the kept range counts as not given.
       final small = StrokeFold(frame, box);
       addTearDown(small.dispose);
-      await same(small, a, box.inflate(30), '范围包不住');
+      await same(small, a, box.inflate(30), 'range too small');
       expect(small.debugImages, 0);
     });
 
-    test('折线变短，正好在折过的最后一块的末点结束：那个点成了终点，留着的不再用', () async {
+    test('polyline gets shorter and ends exactly at the last point of the last folded block: that point is now the end, so the kept image is not used', () async {
       StrokeRasterizer.debugChunksPerDraw = 1;
       final fold = StrokeFold(frame, canvas);
       addTearDown(fold.dispose);
@@ -712,13 +712,13 @@ void main() {
       const region = ui.Rect.fromLTWH(680, 770, 600, 60);
       final head = LiveStrokeTracker.finalChunks(300) * (kStrokeChunkPoints - 1) + 1;
       for (final n in [head, head + 1]) {
-        await same(fold, s, region, '300 个点');
+        await same(fold, s, region, '300 points');
         expect(fold.debugImages, greaterThan(0));
-        await same(fold, prefix(s, n), region, '变短到 $n 个点');
+        await same(fold, prefix(s, n), region, 'shortened to $n points');
       }
     });
 
-    test('250 个点以内：不折，draw 数、中间 pass 数与不带时一样', () async {
+    test('up to 250 points: nothing is folded, with the same number of draws and intermediate passes as without', () async {
       final fold = StrokeFold(frame, canvas);
       addTearDown(fold.dispose);
       final s = scrub(13, 249, flow: 0.5);
@@ -726,7 +726,7 @@ void main() {
         final p = prefix(s, n), region = box.inflate(30);
         (await raster.rasterize(frame, [under, p], region: region)).dispose();
         final want = (mid: raster.debugLastIntermediatePasses, draws: raster.debugLastDraws);
-        expect(await same(fold, p, region, '前 $n 个点'), want, reason: '前 $n 个点');
+        expect(await same(fold, p, region, 'first $n points'), want, reason: 'first $n points');
         expect(want.mid, 0);
         expect(fold.debugImages, 0);
       }

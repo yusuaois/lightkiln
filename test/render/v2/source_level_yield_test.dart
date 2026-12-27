@@ -103,7 +103,7 @@ void main() {
     level.dispose();
   });
 
-  test('① 金字塔分块：块之间暂停 ≡ 不暂停；m = 0 分块再拼 ≡ 整张上传（整层、一块区域）', () async {
+  test('pyramid in blocks: pausing between blocks matches not pausing; m = 0 composed from blocks matches one upload (whole layer, a region)', () async {
     final whole0 = await pixels.upload(const TileRect(0, 0, _w, _h));
     final ref0 = await _bytes(whole0);
     whole0.dispose();
@@ -133,15 +133,15 @@ void main() {
         );
         final yieldedBytes = await _bytes(yielded);
         yielded.dispose();
-        final what = 'm = $m${m == 0 && r != null ? '，区域 $r' : ''}';
-        expect(paused, greaterThan(2), reason: '$what：块之间要停过');
-        expect(_diff(yieldedBytes, plainBytes), 0, reason: '$what：暂停过的 ≠ 没暂停的');
-        if (m == 0) expect(_diff(yieldedBytes, r == null ? ref0 : refRegion), 0, reason: '$what：分块再拼 ≠ 整张上传');
+        final what = 'm = $m${m == 0 && r != null ? ', region $r' : ''}';
+        expect(paused, greaterThan(2), reason: '$what: should pause between blocks');
+        expect(_diff(yieldedBytes, plainBytes), 0, reason: '$what: with pauses ≠ without');
+        if (m == 0) expect(_diff(yieldedBytes, r == null ? ref0 : refRegion), 0, reason: '$what: composed from blocks ≠ one upload');
       }
     }
   });
 
-  test('② 污点修复的搜索：源图那一层（非金字塔 frame，比手里的图细）每个检查点都暂停 ≡ 不暂停 ≡ 整张上传', () async {
+  test('spot heal search: at the source level (a frame that is not a pyramid level, finer than the image at hand), pausing at every checkpoint matches not pausing and one upload', () async {
     final doc = _doc();
     // Radius 10 C px: the frame of the search is scaled so that the radius becomes 8 pixels. It is
     // not a pyramid level and is finer than level 1 at hand.
@@ -157,7 +157,7 @@ void main() {
       ),
     );
     final frame = DocRenderExecutor.spotSearchFrame(d.source, spot.stroke);
-    expect(frame.width > level.width && frame.width < _w, isTrue, reason: '$frame 要比手里的图细、比全尺寸粗');
+    expect(frame.width > level.width && frame.width < _w, isTrue, reason: '$frame should be finer than the image at hand and coarser than full size');
     var pauses = 0;
     Future<(Uint8List, Vec2?)> search({required bool yieldEverywhere}) async {
       pauses = 0;
@@ -190,18 +190,18 @@ void main() {
       DocRenderExecutor.debugSourceBlock = 256;
       final (plain, plainOffset) = await search(yieldEverywhere: false);
       final (yielded, yieldedOffset) = await search(yieldEverywhere: true);
-      expect(_diff(plain, whole), 0, reason: '分块上传 ≠ 整张上传（读回的那一块）');
-      expect(_diff(yielded, plain), 0, reason: '暂停过的 ≠ 没暂停的（读回的那一块）');
+      expect(_diff(plain, whole), 0, reason: 'upload in blocks ≠ one upload (the block read back)');
+      expect(_diff(yielded, plain), 0, reason: 'with pauses ≠ without (the block read back)');
       expect([plainOffset, yieldedOffset], [wholeOffset, wholeOffset]);
       // 1300×900 in blocks of 256 is 6 × 4: 23 more checkpoints between blocks, and one before
       // scaling.
-      expect(pauses, greaterThanOrEqualTo(wholePauses + 23), reason: '块之间要停过（整张上传时 $wholePauses 次）');
+      expect(pauses, greaterThanOrEqualTo(wholePauses + 23), reason: 'should pause between blocks ($wholePauses times with one upload)');
     } finally {
       DocRenderExecutor.spotScoreInIsolate = true;
     }
   });
 
-  test('③ 别的渲染不让路、不分块：非金字塔 frame 的整层渲染里暂停的次数与原来相同', () async {
+  test('other renders do not yield or split: a whole-layer render with a frame that is not a pyramid level pauses as often as before', () async {
     final doc = _doc();
     final frame = RasterFrame.covering(_w.toDouble(), _h.toDouble(), 1061, 735);
     var pauses = 0;
@@ -230,11 +230,11 @@ void main() {
     debugBlockLevel0 = true;
     DocRenderExecutor.debugSourceBlock = 256;
     final again = await run();
-    expect(pauses, wholePauses, reason: '整层渲染不该在源图的块之间多停');
+    expect(pauses, wholePauses, reason: 'a whole-layer render should not pause between source blocks');
     expect(_diff(again, whole), 0);
   });
 
-  test('④ 搜索途中取消（源图那一层分块途中、整层那条路途中）：活着的图只有缓存里的；在同一个缓存上接着搜 ≡ 从头搜', () async {
+  test('cancel during the search (between source blocks, and on the whole-layer path): only cached images are alive; searching again on the same cache matches a search from the start', () async {
     final doc = _doc();
     final spot = RetouchStroke(
       stroke: strokeOf('s', const [Vec2(640, 300), Vec2(680, 310)], radius: 10, hardness: 0.6),
@@ -286,17 +286,17 @@ void main() {
         expect(total, greaterThan(23), reason: 'whole=$whole');
         // Every third checkpoint and the last one.
         for (final k in [for (var k = 1; k < total; k += 3) k, total]) {
-          final what = 'whole=$whole，第 $k / $total 个检查点上取消';
+          final what = 'whole=$whole, cancelled at checkpoint $k / $total';
           final cache = TileCache(budgetBytes: 256 << 20);
           final live = LiveImages();
           try {
             cancelAt = k;
             await expectLater(search(cache), throwsA(isA<DocRenderCancelled>()), reason: what);
             await _settled(live, cache);
-            expect(live.count, cache.length, reason: '$what：活着的图只有缓存里的');
+            expect(live.count, cache.length, reason: '$what: only cached images are alive');
             cancelAt = 0;
             final (got, offset) = await search(cache);
-            expect(_diff(got, ref), 0, reason: '$what：接着搜读回的那一块 ≠ 从头搜');
+            expect(_diff(got, ref), 0, reason: '$what: the block read back after continuing ≠ a search from the start');
             expect(offset, refOffset, reason: what);
             await _settled(live, cache);
             expect(live.count, cache.length, reason: what);
@@ -313,7 +313,7 @@ void main() {
     }
   }, timeout: const Timeout(Duration(minutes: 4)));
 
-  test('⑤ 源图的预加载：1024 一块地传，块之间停；途中取消不留图，再来一次 ≡ 整张上传', () async {
+  test('preloading the source: uploads blocks of 1024 and pauses between them; a cancel leaves no image, and the next try matches one upload', () async {
     debugBlockLevel0 = true;
     final doc = EditDocument(source: sourceOf(_w, _h));
     var cancelled = false;
@@ -342,7 +342,7 @@ void main() {
     final cache = TileCache(budgetBytes: 256 << 20);
     final live = LiveImages();
     try {
-      expect(await prewarm(cache, cancel: true), 1024 * _h, reason: '停在第二块之前');
+      expect(await prewarm(cache, cancel: true), 1024 * _h, reason: 'stopped before the second block');
       await _settled(live, cache);
       expect((live.count, cache.length), (0, 0));
       expect(await prewarm(cache), _w * _h);
@@ -350,7 +350,7 @@ void main() {
       expect((live.count, cache.length), (1, 1));
       final got = await _bytes(cache.debugImages.single.$2);
       expect(_diff(got, await _bytes(image)), 0);
-      expect(await prewarm(cache), 0, reason: '缓存里已经有了');
+      expect(await prewarm(cache), 0, reason: 'already in the cache');
     } finally {
       live.stop();
       cache.clear();

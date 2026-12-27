@@ -17,7 +17,7 @@ import '../helpers/damage.dart';
 Matcher _near(num want) => closeTo(want, 2e-6);
 
 void main() {
-  group('真的镜头库', () {
+  group('real database', () {
     late final LensfunData db;
     setUpAll(() async => db = await readLensfunDir('assets/lensfun/data/db'));
 
@@ -42,7 +42,7 @@ void main() {
 
     // Computed separately with Lensfun's algorithm for commit 698a39ee of the submodule
     // assets/lensfun. Compute them again after an update.
-    test('十组照片算出来的参数', () {
+    test('parameters for ten photos', () {
       void check(
         LensAutoCorrection? got,
         String lens, {
@@ -63,7 +63,7 @@ void main() {
           v.distortionScale,
         ];
         for (final (i, x) in have.indexed) {
-          expect(x, _near(d[i]), reason: '$lens 畸变 $i');
+          expect(x, _near(d[i]), reason: '$lens distortion $i');
         }
         expect((v.opticalCenterX, v.opticalCenterY), (0.5, 0.5));
         expect(v.enabled, ca != null, reason: lens);
@@ -141,26 +141,26 @@ void main() {
       expect(auto('Canon', 'EOS 5D Mark III', 'EF24-105mm f/4L IS USM', 0, 4, 5760, 3840), isNull);
     });
 
-    test('认不出的都是 null，不抛错', () {
+    test('unknown cameras and lenses give null without throwing', () {
       for (final (model, lens, focal) in const [
         ('ILCE-7M3', '', 50.0),
         ('EOS 5D Mark III', '0.0mm f/0.0', 50.0),
         ('ILCE-7M3', 'DT 0mm F0 SAM', 50.0),
         ('ILCE-7M3', '----', 50.0),
         ('EOS 5D Mark III', 'EF24-105mm f/4L IS USM', 0.0),
-        ('没有这台', 'EF24-105mm f/4L IS USM', 24.0),
+        ('no such camera', 'EF24-105mm f/4L IS USM', 24.0),
         ('', '', 0.0),
       ]) {
         expect(
           auto(model.startsWith('EOS') ? 'Canon' : 'Sony', model, lens, focal, 4, 6000, 4000),
           isNull,
-          reason: '$model「$lens」$focal',
+          reason: '$model "$lens" $focal',
         );
       }
     });
   });
 
-  group('读库', () {
+  group('reading the database', () {
     late Directory dir;
     setUp(() => dir = Directory.systemTemp.createTempSync('e4pix_lens_db_'));
     tearDown(() => dir.deleteSync(recursive: true));
@@ -186,7 +186,7 @@ void main() {
       height: 4000,
     );
 
-    test('同时要两次只读一遍；作废之后读到换过的文件', () async {
+    test('two requests at once read it once, and after invalidation the replaced file is read', () async {
       write('a.xml', 'Acme 50mm f/2');
       var reads = 0;
       final db = LensfunDatabase.forTest(
@@ -196,23 +196,23 @@ void main() {
           return readLensfunDir(d);
         },
       );
-      final both = await Future.wait([auto(db, 'Acme 50mm f/2'), auto(db, '没有这支')]);
+      final both = await Future.wait([auto(db, 'Acme 50mm f/2'), auto(db, 'no such lens')]);
       expect(both[0]?.lens, 'Acme 50mm f/2');
       expect(both[1], isNull);
       await auto(db, 'Acme 50mm f/2');
       expect(reads, 1);
 
       write('a.xml', 'Acme 50mm f/1.4');
-      expect(await auto(db, 'Acme 50mm f/1.4'), isNull, reason: '还是读进来的那一份');
+      expect(await auto(db, 'Acme 50mm f/1.4'), isNull, reason: 'still the one already read');
       db.invalidate();
       expect((await auto(db, 'Acme 50mm f/1.4'))?.lens, 'Acme 50mm f/1.4');
       expect(reads, 2);
     });
 
-    test('坏的文件跳过，别的照样能用；全都坏了才抛错', () async {
+    test('a damaged file is skipped and the others work; only when all are damaged does it throw', () async {
       File(p.join(dir.path, '0.xml')).writeAsStringSync('<lensdatabase><lens>');
       write('a.xml', 'Acme 50mm f/2');
-      File(p.join(dir.path, 'notes.txt')).writeAsStringSync('不是 xml');
+      File(p.join(dir.path, 'notes.txt')).writeAsStringSync('not xml');
       final data = await readLensfunDir(dir.path);
       expect(data.lenses, hasLength(1));
       expect(data.skipped, hasLength(1));
@@ -223,7 +223,7 @@ void main() {
       await expectLater(auto(LensfunDatabase.forTest(dir.path), 'x'), throwsA(isA<FileSystemException>()));
     });
 
-    test('空的文件夹是没有；放进文件之后就有，不用作废', () async {
+    test('an empty folder gives none, and files added later are found without invalidation', () async {
       final db = LensfunDatabase.forTest(dir.path);
       expect(await auto(db, 'Acme 50mm f/2'), isNull);
       write('a.xml', 'Acme 50mm f/2');
@@ -231,7 +231,7 @@ void main() {
       expect((await LensfunDatabase.forTest(p.join(dir.path, 'missing')).load()).lenses, isEmpty);
     });
 
-    test('读到一半作废：旧的那次失败了，不清掉新读的', () async {
+    test('invalidated during a read: the failure of the old read does not clear the new one', () async {
       write('a.xml', 'Acme 50mm f/2');
       final old = Completer<LensfunData>();
       var reads = 0;
@@ -246,25 +246,25 @@ void main() {
       await pumpEventQueue();
       db.invalidate();
       expect((await auto(db, 'Acme 50mm f/2'))?.lens, 'Acme 50mm f/2');
-      old.completeError(StateError('读不了'));
+      old.completeError(StateError('unreadable'));
       await first;
       await pumpEventQueue();
       await auto(db, 'Acme 50mm f/2');
       expect(reads, 2);
     });
 
-    test('失败过的下次再试', () async {
+    test('a failed read is tried again next time', () async {
       write('a.xml', 'Acme 50mm f/2');
       var reads = 0;
       final db = LensfunDatabase.forTest(
         dir.path,
-        read: (d) => ++reads == 1 ? Future.error(StateError('读不了')) : readLensfunDir(d),
+        read: (d) => ++reads == 1 ? Future.error(StateError('unreadable')) : readLensfunDir(d),
       );
       await expectLater(auto(db, 'Acme 50mm f/2'), throwsStateError);
       expect((await auto(db, 'Acme 50mm f/2'))?.lens, 'Acme 50mm f/2');
     });
 
-    test('写坏的数：算不出来的那一样不校正，参数都是有限的', () async {
+    test('invalid numbers: what cannot be computed is not corrected, and all parameters are finite', () async {
       const lens = '<lens><maker>Acme</maker><model>Acme 24-70mm f/2</model><mount>Test</mount>'
           '<cropfactor>1</cropfactor><aspect-ratio>3:2</aspect-ratio><calibration>'
           '<distortion model="ptlens" focal="24" a="0.01" b="-0.03" c="0.02"/>'
@@ -314,7 +314,7 @@ void main() {
       }
     });
 
-    test('只有一样标定的镜头：别的两样关着、是中性的', () async {
+    test('a lens with only one kind of calibration: the other two are off and neutral', () async {
       write('a.xml', 'Acme 50mm f/2');
       final got = (await auto(LensfunDatabase.forTest(dir.path), 'Acme 50mm f/2'))!.params;
       expect(got.distortionEnabled, isTrue);

@@ -56,7 +56,7 @@ void main() {
   });
   tearDown(() => debugMonotonicNow = null);
 
-  test('TileCache：可用内存的读数每 250 ms（单调时钟）重新读一次', () async {
+  test('TileCache: reads the free memory again every 250 ms of the monotonic clock', () async {
     var reads = 0;
     int? avail = 5000 << 20;
     final cache = TileCache(
@@ -77,7 +77,7 @@ void main() {
     avail = 1400 << 20;
     await Future<void>.delayed(const Duration(milliseconds: 300));
     expect(cache.put(CacheKind.finalTile, 2, await _image(16, 16)), isTrue);
-    expect(reads, 1, reason: '单调时钟没有走：用的还是上一次的读数（不看系统时间）');
+    expect(reads, 1, reason: 'the monotonic clock has not moved, so the last reading is still used');
 
     // The monotonic clock advances 250 ms: read again, now below the limit, and cleared.
     now += TileCache.memoryCheckInterval;
@@ -89,14 +89,14 @@ void main() {
     // From here on it is read once per interval, never in between.
     avail = 5000 << 20;
     now += TileCache.memoryCheckInterval - const Duration(milliseconds: 1);
-    expect(cache.put(CacheKind.finalTile, 4, await _image(16, 16)), isFalse, reason: '还差 1 ms：仍是「下限以下」的读数');
+    expect(cache.put(CacheKind.finalTile, 4, await _image(16, 16)), isFalse, reason: '1 ms short: still the reading below the limit');
     expect(reads, 2);
     now += const Duration(milliseconds: 1);
     expect(cache.put(CacheKind.finalTile, 5, await _image(16, 16)), isTrue);
     expect(reads, 3);
   });
 
-  group('要真实的文档状态的', () {
+  group('with real document state', () {
     late ProviderContainer c;
     late Directory dir;
 
@@ -114,7 +114,7 @@ void main() {
       } on FileSystemException catch (_) {}
     });
 
-    test('debouncedDocumentProvider：拖动时每 33 ms（单调时钟）给预览一份文档', () async {
+    test('debouncedDocumentProvider: during a drag the preview gets a document every 33 ms of the monotonic clock', () async {
       c = ProviderContainer(
         overrides: [
           activeSourceInfoProvider.overrideWith((ref) => ref.watch(activeShotPathProvider) == null ? null : _grid),
@@ -147,27 +147,27 @@ void main() {
       await c.pump();
       docs.begin();
       await drag(0.1);
-      expect(seen.last, 0.1, reason: '拖动的第一步马上给');
+      expect(seen.last, 0.1, reason: 'the first step of a drag is passed on at once');
       // The next step is in the same interval, so it waits for its end.
       await drag(0.2);
       expect(seen.last, 0.1);
       await Future<void>.delayed(const Duration(milliseconds: 250));
-      expect(seen.last, 0.2, reason: '间隔结束时给出最新的');
+      expect(seen.last, 0.2, reason: 'the end of the interval passes on the latest one');
 
       // Once the monotonic clock has advanced by one interval, the next step is passed on at once,
       // even if only milliseconds have really passed.
       now += interval;
       await drag(0.25);
-      expect(seen.last, 0.25, reason: '按单调时钟已经过了一个间隔（不看系统时间）');
+      expect(seen.last, 0.25, reason: 'one interval has passed on the monotonic clock, whatever the system time says');
       now += interval;
       await drag(0.3);
-      expect(seen.last, 0.3, reason: '又过了一个间隔（真的时间离上一步不到 1 ms）');
+      expect(seen.last, 0.3, reason: 'another interval has passed (less than 1 ms of real time)');
 
       // The monotonic clock stands still: 100 ms of real time are still the same interval, so this
       // step waits but is not lost.
       await Future<void>.delayed(const Duration(milliseconds: 100));
       await drag(0.4);
-      expect(seen.last, 0.3, reason: '单调时钟没有走：还在同一个间隔里（真的时间过了 100 ms 不算）');
+      expect(seen.last, 0.3, reason: 'the monotonic clock stands still, so this is the same interval despite 100 ms of real time');
       await Future<void>.delayed(const Duration(milliseconds: 250));
       expect(seen.last, 0.4);
 
@@ -180,7 +180,7 @@ void main() {
       expect(seen.last, 0.5);
     });
 
-    test('ThumbnailRenderer：历史缩略图一张一张来时每秒（单调时钟）最多画一张', () async {
+    test('ThumbnailRenderer: draws at most one history thumbnail per second of the monotonic clock', () async {
       final image = await _image(8, 8);
       addTearDown(image.dispose);
       c = ProviderContainer(
@@ -221,16 +221,16 @@ void main() {
       }
 
       thumbs.requestFull('history', 'a', doc);
-      expect(await turned('a', const Duration(milliseconds: 800)), isTrue, reason: '第一张不等');
+      expect(await turned('a', const Duration(milliseconds: 800)), isTrue, reason: 'the first one does not wait');
 
       // The monotonic clock has advanced by one interval, so the next one gets its turn at once.
       now += ThumbnailRenderer.fullThumbInterval;
       thumbs.requestFull('history', 'b', doc);
-      expect(await turned('b', const Duration(milliseconds: 600)), isTrue, reason: '按单调时钟已经过了一个间隔');
+      expect(await turned('b', const Duration(milliseconds: 600)), isTrue, reason: 'one interval has passed on the monotonic clock');
 
       // The monotonic clock stands still: less than one interval since the last one, so it waits.
       thumbs.requestFull('history', 'c', doc);
-      expect(await turned('c', const Duration(milliseconds: 300)), isFalse, reason: '离上一张还不到 1 秒（单调时钟）');
+      expect(await turned('c', const Duration(milliseconds: 300)), isFalse, reason: 'less than 1 second since the last one on the monotonic clock');
       // Let it finish, so that nothing is left in the queue after the test.
       now += ThumbnailRenderer.fullThumbInterval;
     });

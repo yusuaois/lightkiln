@@ -32,8 +32,8 @@ void main() {
     addTearDown(() => TetherNotificationService.debugDisabled = false);
   });
 
-  for (final (name, size) in const [('宽', Size(1400, 900)), ('窄', Size(406, 902))]) {
-    testWidgets('开发页（$name）：按快门；断开时说在等它，快门按不了；回来了照旧', (tester) async {
+  for (final (name, size) in const [('wide', Size(1400, 900)), ('narrow', Size(406, 902))]) {
+    testWidgets('develop screen ($name): the shutter works; when disconnected it says that it is waiting and the shutter is disabled; works as before once the camera is back', (tester) async {
       final h = await DevelopHarness.pump(tester, size: size);
       expect(find.byType(CameraShutterButton), findsNothing);
       final camera = FakeCamera();
@@ -70,7 +70,7 @@ void main() {
         for (var j = 0; j < 20; j++) {
           await tester.pump(const Duration(milliseconds: 500));
         }
-        expect(find.text(failed), findsNothing, reason: '提示自己收起');
+        expect(find.text(failed), findsNothing, reason: 'the message closes itself');
         await tester.tap(find.byType(CameraShutterButton));
         await tester.pump();
       }
@@ -83,7 +83,7 @@ void main() {
     });
   }
 
-  group('插上相机时的提示', () {
+  group('notice when a camera is plugged in', () {
     late DevelopHarness h;
     late FakeCamera camera;
 
@@ -108,7 +108,7 @@ void main() {
       if (folder != null) await h.until(() => h.c.read(tetherFolderProvider) == folder);
     }
 
-    testWidgets('点「开始联机」：设过默认文件夹的直接连，连着时不再提示', (tester) async {
+    testWidgets('tapping the start button: connects at once with a default folder set, and gives no more notices while connected', (tester) async {
       final folder = Directory.systemTemp.createTempSync('e4pix_camera_');
       addTearDown(() => deleteTempDir(folder));
       await open(tester, folder: folder.path);
@@ -128,7 +128,7 @@ void main() {
       await h.finish();
     });
 
-    testWidgets('没有默认文件夹、文件夹不在了：打开对话框', (tester) async {
+    testWidgets('no default folder, or the folder is gone: opens the dialog', (tester) async {
       for (final folder in [null, '/e4pix-missing']) {
         await open(tester, folder: folder);
         await plug(tester);
@@ -138,7 +138,7 @@ void main() {
 
         camera.found = const [_r10];
         await plug(tester);
-        expect(find.text('已连接 Canon EOS R10'), findsNothing, reason: '盖着对话框');
+        expect(find.text('已连接 Canon EOS R10'), findsNothing, reason: 'covered by the dialog');
         await tester.pump(const Duration(seconds: 1));
         await tester.tap(find.text('取消'));
         await tester.pump(const Duration(seconds: 1));
@@ -146,7 +146,7 @@ void main() {
       }
     });
 
-    testWidgets('窗口最小化时不看', (tester) async {
+    testWidgets('does not look for cameras while the window is minimized', (tester) async {
       await open(tester);
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
@@ -160,7 +160,7 @@ void main() {
     });
   });
 
-  group('选相机的对话框', () {
+  group('dialog to choose a camera', () {
     late FakeCamera camera;
     setUp(() {
       SharedPreferences.setMockInitialValues({});
@@ -195,7 +195,7 @@ void main() {
             .icon ==
         Icons.radio_button_checked;
 
-    testWidgets('每台相机那一行有 44 高，点在字的上面也选得中', (tester) async {
+    testWidgets('the row of every camera is 44 high, and a tap above the text selects it too', (tester) async {
       camera.found = const [_s5, _r10];
       await open(tester);
       for (final model in ['DC-S5', 'Canon EOS R10']) {
@@ -208,7 +208,7 @@ void main() {
       await tester.pumpAndSettle();
     });
 
-    testWidgets('插上就出现，选着的那台不变；关了就不再看', (tester) async {
+    testWidgets('a camera appears when plugged in, and the selected one does not change; stops looking once closed', (tester) async {
       await open(tester);
       expect(find.textContaining('未找到相机，请检查连接线和相机的 USB 模式'), findsOneWidget);
       camera.found = const [_s5];
@@ -228,7 +228,7 @@ void main() {
       expect(camera.detects, detects);
     });
 
-    testWidgets('窄屏、字号两倍：都放得下', (tester) async {
+    testWidgets('narrow screen with twice the font size: everything fits', (tester) async {
       tester.view.physicalSize = const Size(320, 700) * tester.view.devicePixelRatio;
       tester.platformDispatcher.textScaleFactorTestValue = 2;
       addTearDown(tester.view.resetPhysicalSize);
@@ -239,39 +239,39 @@ void main() {
       expect(find.text('usb:04da,2382'), findsNWidgets(2));
     });
 
-    testWidgets('看不了的时候写原因；好了就照常列出来', (tester) async {
-      camera.error = CameraException('缺少组件');
+    testWidgets('shows the reason when it cannot look for cameras, and lists them as usual once it can', (tester) async {
+      camera.error = CameraException('missing component');
       await open(tester);
-      expect(find.text('缺少组件'), findsOneWidget);
+      expect(find.text('missing component'), findsOneWidget);
       camera
         ..error = null
         ..found = const [_s5];
       await tester.pump(const Duration(seconds: 2));
       await tester.pump();
-      expect(find.text('缺少组件'), findsNothing);
+      expect(find.text('missing component'), findsNothing);
       expect(find.text('DC-S5'), findsOneWidget);
     });
 
-    testWidgets('自己看的那一次出错：列出来的不动；点「重新检测」出错才写原因，不同时看两次', (tester) async {
+    testWidgets('an error in a detection that repeats on its own keeps the list; an error after Refresh shows the reason, and there are never two at once', (tester) async {
       camera.found = const [_s5];
       await open(tester);
-      camera.error = CameraException('缺少组件');
+      camera.error = CameraException('missing component');
       await tester.pump(const Duration(seconds: 2));
       await tester.pump();
       expect(find.text('DC-S5'), findsOneWidget);
-      expect(find.text('缺少组件'), findsNothing);
+      expect(find.text('missing component'), findsNothing);
 
       final hold = camera.hold = Completer<void>();
       await tester.pump(const Duration(seconds: 2));
       final detects = camera.detects;
       await tester.tap(find.byIcon(Icons.refresh));
       await tester.pump();
-      expect(camera.detects, detects, reason: '还没回来的那一次就算这一次');
+      expect(camera.detects, detects, reason: 'the running one counts as this one');
       expect(find.byType(CircularProgressIndicator), findsOneWidget);
       hold.complete();
       await tester.pump();
       await tester.pump();
-      expect(find.text('缺少组件'), findsOneWidget);
+      expect(find.text('missing component'), findsOneWidget);
       expect(find.text('DC-S5'), findsNothing);
     });
   });

@@ -108,7 +108,7 @@ void main() {
     ];
   }
 
-  test('① flutter_tester / 设备都能加载并执行 FragmentProgram', () async {
+  test('flutter_tester and devices can load and run a FragmentProgram', () async {
     final s = shaderFor(3, 2, 2)..setFloat(_iValue, 1.0);
     final px = await _record(2, 2, (c) {
       c.drawRect(const ui.Rect.fromLTWH(0, 0, 2, 2), ui.Paint()..shader = s);
@@ -117,8 +117,8 @@ void main() {
     expect(px.sublist(0, 4), [255, 255, 255, 255]);
   });
 
-  group('② FlutterFragCoord', () {
-    test('不带变换时返回像素中心 (i + 0.5, j + 0.5)', () async {
+  group('FlutterFragCoord', () {
+    test('returns the pixel center (i + 0.5, j + 0.5) without a transform', () async {
       const w = 16, h = 8;
       final fc = await fragCoords(w, h, (c, p) {
         c.drawRect(const ui.Rect.fromLTWH(0, 0, w * 1.0, h * 1.0), p);
@@ -139,7 +139,7 @@ void main() {
       expect(bad, isEmpty, reason: bad.take(8).join('\n'));
     });
 
-    test('drawRect 不从原点开始时仍是该像素的中心', () async {
+    test('still the center of the pixel when drawRect does not start at the origin', () async {
       const w = 16, h = 8;
       final fc = await fragCoords(w, h, (c, p) {
         c.drawRect(const ui.Rect.fromLTWH(3, 2, 10, 5), p);
@@ -149,7 +149,7 @@ void main() {
       expect(iy + fy, closeTo(4.5, 0.01));
     });
 
-    test('canvas 变换下的值（只记录）', () async {
+    test('values under a canvas transform (only recorded)', () async {
       const w = 8, h = 4;
       final translated = await fragCoords(w, h, (c, p) {
         c.translate(-100, -50);
@@ -165,16 +165,16 @@ void main() {
       }
 
       _log(
-        'translate(-100,-50)：像素 (0,0) → ${at(translated, 0, 0)}，'
+        'translate(-100,-50): pixel (0,0) → ${at(translated, 0, 0)}, '
         '(5,3) → ${at(translated, 5, 3)}',
       );
       _log(
-        'scale(2)：像素 (0,0) → ${at(scaled, 0, 0)}，(5,3) → ${at(scaled, 5, 3)}',
+        'scale(2): pixel (0,0) → ${at(scaled, 0, 0)}, (5,3) → ${at(scaled, 5, 3)}',
       );
     });
   });
 
-  group('③ uniform 数组', () {
+  group('uniform arrays', () {
     Future<List<List<int>>> renderArr(void Function(ui.FragmentShader) set) async {
       final s = shaderFor(2, 4, 1);
       set(s);
@@ -193,7 +193,7 @@ void main() {
     ];
     List<double> rgba(int k) => [for (final v in want[k]) v / 255];
 
-    test('setFloat 按下标写，循环下标读出', () async {
+    test('setFloat writes by index, and the loop variable reads it', () async {
       final got = await renderArr((s) {
         for (int k = 0; k < 4; k++) {
           for (int c = 0; c < 4; c++) {
@@ -204,7 +204,7 @@ void main() {
       expect(got, want);
     });
 
-    test('getUniformVec4Array 与 setFloat 下标一致', () async {
+    test('getUniformVec4Array agrees with the setFloat indices', () async {
       final got = await renderArr((s) {
         final arr = s.getUniformVec4Array('uArr');
         for (int k = 0; k < 4; k++) {
@@ -216,7 +216,7 @@ void main() {
     });
   });
 
-  test('④ 同一个 shader 在一个 Picture 里两次 draw：各按 draw 时的 uniform', () async {
+  test('two draws of one shader in a Picture: each uses the uniforms at its draw', () async {
     final s = shaderFor(3, 4, 1);
     final paint = ui.Paint()..shader = s;
     final px = await _record(4, 1, (c) {
@@ -227,19 +227,19 @@ void main() {
     });
     s.dispose();
     final left = px[0], right = px[8];
-    _log('左半 $left（设 0.25 → 64），右半 $right（设 0.75 → 191）');
+    _log('left half $left (set 0.25 → 64), right half $right (set 0.75 → 191)');
     expect((left - 64).abs() <= 1 && (right - 191).abs() <= 1, isTrue,
-        reason: '左 $left 右 $right');
+        reason: 'left $left right $right');
   });
 
-  test('⑤ 按名字取到的下标与声明顺序一致', () {
+  test('indices found by name follow the order of declaration', () {
     final s = program.fragmentShader();
     final got = {
       for (final n in ['uSize', 'uMode', 'uValue', 'uArr', 'uSample'])
         n: s.getUniformFloat(n, 0).shaderIndex,
     };
     s.dispose();
-    _log('uniform 下标：$got');
+    _log('uniform indices: $got');
     expect(got, {
       'uSize': _iSize,
       'uMode': _iMode,
@@ -249,7 +249,7 @@ void main() {
     });
   });
 
-  test('⑤ 按名字绑定与按下标绑定结果相同', () async {
+  test('binding by name gives the same result as binding by index', () async {
     final tex = await _imageFromRgba(
       Uint8List.fromList([10, 20, 30, 255, 200, 150, 100, 255]),
       2,
@@ -290,7 +290,7 @@ void main() {
     expect(byIndex.sublist(0, 4), [10, 20, 30, 255]);
   });
 
-  group('⑥ setImageSampler 的 FilterQuality', () {
+  group('FilterQuality of setImageSampler', () {
     // 4×4 texture: R = 64·x, G = 64·y.
     Future<ui.Image> ramp() {
       final px = Uint8List(4 * 4 * 4);
@@ -328,12 +328,12 @@ void main() {
       return px;
     }
 
-    test('纹素中心在 (i + 0.5) / 尺寸：none / low / medium 精确取到该纹素', () async {
+    test('texel centers are at (i + 0.5) / size: none, low and medium return exactly that texel', () async {
       final tex = await ramp();
       for (final q in ui.FilterQuality.values) {
         final px = await sample(tex, q, 4, 4, 0);
         final row = [for (int x = 0; x < 4; x++) px[(1 * 4 + x) * 4]];
-        _log('$q 偏移 0：第 1 行 R = $row');
+        _log('$q offset 0: row 1 R = $row');
         // high is a bicubic filter that mixes in neighbors even at the texel center, so it is only
         // recorded.
         if (q != ui.FilterQuality.high) {
@@ -343,20 +343,20 @@ void main() {
       tex.dispose();
     });
 
-    test('偏移 0.25 纹素：none 取最近纹素，low 双线性插值', () async {
+    test('offset of 0.25 texel: none takes the nearest texel, low interpolates bilinearly', () async {
       final tex = await ramp();
       final res = <ui.FilterQuality, List<int>>{};
       for (final q in ui.FilterQuality.values) {
         final px = await sample(tex, q, 4, 4, 0.25);
         res[q] = [for (int x = 0; x < 3; x++) px[(1 * 4 + x) * 4]];
-        _log('$q 偏移 0.25：第 1 行 R = ${res[q]}');
+        _log('$q offset 0.25: row 1 R = ${res[q]}');
       }
       tex.dispose();
       expect(res[ui.FilterQuality.none], [0, 64, 128]);
       expect(res[ui.FilterQuality.low], [16, 80, 144]);
     });
 
-    test('缩小 16 倍采样 1px 棋盘格（是否 mipmap，只记录）', () async {
+    test('sampling a 1 px checkerboard reduced by 16 (mipmap or not, only recorded)', () async {
       const n = 64;
       final px = Uint8List(n * n * 4);
       for (int y = 0; y < n; y++) {
@@ -372,7 +372,7 @@ void main() {
         // The center of output pixel i maps to the center of texel 16i + 8.5, which is white, so it
         // reads 255 without mipmaps.
         final out = await sample(tex, q, 4, 4, 1 / 32);
-        _log('$q 缩小 16×：R = ${[for (int i = 0; i < 4; i++) out[i * 4]]}');
+        _log('$q reduced 16×: R = ${[for (int i = 0; i < 4; i++) out[i * 4]]}');
       }
       tex.dispose();
     });

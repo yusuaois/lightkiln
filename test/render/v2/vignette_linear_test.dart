@@ -44,7 +44,7 @@ void main() {
   const info = SourceInfo(_w, _h);
 
   for (final (k1, k2, src) in [(-0.4, 0.0, 128), (-0.25, -0.1, 60), (0.3, 0.0, 200)]) {
-    test('暗角补偿 = 线性光里除以多项式（k1 $k1, k2 $k2, 源图 $src）', () async {
+    test('vignetting correction divides by the polynomial in linear light (k1 $k1, k2 $k2, source $src)', () async {
       final image = await _flat(src);
       final lens = LensCorrectionParams(
         enabled: true,
@@ -82,11 +82,11 @@ void main() {
       // The polynomial varies enough between center and corners to tell correction of encoded
       // values apart.
       expect(maxP - minP, greaterThan(0.2));
-      expect(worst, lessThanOrEqualTo(1.5), reason: '与线性光的期望最多差 $worst 级');
+      expect(worst, lessThanOrEqualTo(1.5), reason: 'largest difference from linear light $worst levels');
     });
   }
 
-  test('畸变带缩放：暗角按没有乘缩放的半径算，放大之后跟着内容走', () async {
+  test('distortion with scale: vignetting uses the radius without the scale, so it follows the content when enlarged', () async {
     const src = 128, k1 = -0.4, scale = 1.2;
     final image = await _flat(src);
     const lens = LensCorrectionParams(
@@ -114,6 +114,6 @@ void main() {
         worst = math.max(worst, (out.at(x, y, 1) - want).abs());
       }
     }
-    expect(worst, lessThanOrEqualTo(1.5), reason: '最多差 $worst 级');
+    expect(worst, lessThanOrEqualTo(1.5), reason: 'largest difference $worst levels');
   });
 }

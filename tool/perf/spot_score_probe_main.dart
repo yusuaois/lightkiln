@@ -82,8 +82,8 @@ Future<void> _run() async {
     ]),
   );
   final cases = <(String, Stroke)>[
-    ('1:1 短笔', strokeAt(3000, 2000, 9.9, 5)),
-    ('1:1 长一点', strokeAt(2600, 1900, 9.9, 12)),
+    ('1:1 short stroke', strokeAt(3000, 2000, 9.9, 5)),
+    ('1:1 longer stroke', strokeAt(2600, 1900, 9.9, 12)),
   ];
   for (final (name, stroke) in cases) {
     final win = spotHealSearchWindow(frame, stroke)!;

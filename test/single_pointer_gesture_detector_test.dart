@@ -38,7 +38,7 @@ List<String> _taps(List<String> log) => [
 void main() {
   const at = Offset(200, 200);
 
-  testWidgets('① 手指按着时收窄到笔和鼠标：手指抬起之后鼠标、笔照常能点、能拖', (tester) async {
+  testWidgets('narrowed to pen and mouse while a finger is down: after it is up, mouse and pen can tap and drag', (tester) async {
     final log = <String>[];
     await tester.pumpWidget(_host(log));
     final finger = await tester.startGesture(at, kind: PointerDeviceKind.touch);
@@ -64,7 +64,7 @@ void main() {
     expect(log, ['panStart stylus', 'panEnd']);
   });
 
-  testWidgets('② 手指按着时放宽：抬起不多减，之后两根手指照常让给外层', (tester) async {
+  testWidgets('widened while a finger is down: the up event does not subtract too much, and two fingers still go to the outer detector', (tester) async {
     final log = <String>[];
     await tester.pumpWidget(_host(log, devices: kStylusModeOverlayDevices));
     final pen = await tester.startGesture(at, kind: PointerDeviceKind.stylus);
@@ -84,7 +84,7 @@ void main() {
     expect(find.byType(IgnorePointer), findsNothing);
   });
 
-  testWidgets('③ 一根手指是点 / 拖；第二根落下时取消、让给外层；都抬起之后恢复', (tester) async {
+  testWidgets('one finger taps or drags; a second one cancels and goes to the outer detector; it works again when all are up', (tester) async {
     final log = <String>[];
     await tester.pumpWidget(_host(log));
     final a = await tester.startGesture(at, kind: PointerDeviceKind.touch);

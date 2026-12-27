@@ -31,14 +31,14 @@ String _keyOf(String preset) =>
     brushToolPresets.firstWhere((p) => p.id == preset).paramKey ?? 'exposure';
 
 void main() {
-  test('只显示选中项；开关关掉时不显示', () {
+  test('shown only for the selected item, and not with the switch off', () {
     final l = _local('l_a');
     expect(LocalMaskOverlay.maskLocalToShow(selected: l, visible: true), l.id);
     expect(LocalMaskOverlay.maskLocalToShow(selected: l, visible: false), isNull);
     expect(LocalMaskOverlay.maskLocalToShow(selected: null, visible: true), isNull);
   });
 
-  test('预设画笔：只显示这支画笔自己的项', () {
+  test('preset brush: shown only for items of this brush', () {
     final dodge = _local('l_dodge', preset: BrushToolPreset.dodgeId, param: 0.5);
     final desat = _local('l_desat', preset: BrushToolPreset.spongeId, param: -40);
     final gradient = _local('l_grad');
@@ -55,7 +55,7 @@ void main() {
     expect(LocalMaskOverlay.maskLocalToShow(selected: desat, visible: false, isPresetItem: isDesat), isNull);
   });
 
-  testWidgets('快捷键 O：只在有蒙版提示的页面上切换显隐', (tester) async {
+  testWidgets('key O toggles it only on pages with a mask hint', (tester) async {
     SharedPreferences.setMockInitialValues({});
     final c = ProviderContainer();
     addTearDown(c.dispose);

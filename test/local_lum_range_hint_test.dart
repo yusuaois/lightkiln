@@ -15,14 +15,14 @@ import 'package:e4pix/widgets/develop/sections/local/local_controls.dart';
 const _key = 'localComponentLumRangeHint';
 
 void main() {
-  test('中英文翻译都有这句说明', () {
+  test('both translations have the hint', () {
     for (final f in ['assets/translations/zh-CN.json', 'assets/translations/en-US.json']) {
       final map = jsonDecode(File(f).readAsStringSync()) as Map<String, dynamic>;
       expect((map[_key] as String?)?.trim(), isNotEmpty, reason: f);
     }
   });
 
-  testWidgets('选中明亮度范围组件时显示说明；选中别的组件时不显示', (tester) async {
+  testWidgets('the hint is shown for a selected luminance range and not for other components', (tester) async {
     SharedPreferences.setMockInitialValues({});
     final c = ProviderContainer();
     addTearDown(c.dispose);

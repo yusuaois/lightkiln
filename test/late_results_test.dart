@@ -154,11 +154,11 @@ void main() {
     return captured;
   }
 
-  group('智能选区、主体选择', () {
+  group('smart select and subject', () {
     Future<bool> wand(WidgetRef ref) =>
         SmartRegionService.compute(ref, localId: _local, seed: const ui.Offset(0.5, 0.5));
 
-    testWidgets('还没算完就换了照片：两张都不变', (tester) async {
+    testWidgets('the photo changes before the result: both stay unchanged', (tester) async {
       final ref = await widgetRef(tester);
       await tester.runAsync(() async {
         await import();
@@ -171,7 +171,7 @@ void main() {
       });
     });
 
-    testWidgets('没有换：写到这一张上', (tester) async {
+    testWidgets('no change: written to this photo', (tester) async {
       final ref = await widgetRef(tester);
       await tester.runAsync(() async {
         await import();
@@ -182,7 +182,7 @@ void main() {
       });
     });
 
-    testWidgets('文档换过来了、图还是前一张的：当作还没有图，两张都不变', (tester) async {
+    testWidgets('the document has changed but the image is still the previous one: treated as no image, and both stay unchanged', (tester) async {
       final ref = await widgetRef(tester);
       await tester.runAsync(() async {
         await import();
@@ -196,7 +196,7 @@ void main() {
       });
     });
 
-    testWidgets('主体选择：写之前核对是不是同一张', (tester) async {
+    testWidgets('subject: checks that it is the same photo before writing', (tester) async {
       final ref = await widgetRef(tester);
       await tester.runAsync(() async {
         await import();
@@ -212,11 +212,11 @@ void main() {
     });
   });
 
-  group('AI 建议', () {
+  group('AI suggestion', () {
     final suggestion = AIColorSuggestion(reasoning: 'r', mood: 'm', raw: {'exposure': 0.5});
     _AutoAI ai() => c.read(aiAutoNotifierProvider.notifier) as _AutoAI;
 
-    testWidgets('自动的：换到别的照片，横幅不出现，也应用不上；换回来还在，写到那一张上', (tester) async {
+    testWidgets('automatic: on another photo the banner is hidden and cannot be applied; back on the photo it is there and is written to it', (tester) async {
       await tester.pumpWidget(
         UncontrolledProviderScope(
           container: c,
@@ -245,7 +245,7 @@ void main() {
       expect(banner, findsNothing);
     });
 
-    test('手动的：对话框开着时换了照片，不写', () async {
+    test('manual: nothing is written when the photo changes while the dialog is open', () async {
       await import();
       final before = docOf(b);
       select(b);
@@ -256,13 +256,13 @@ void main() {
     });
   });
 
-  group('只导出当前这一张', () {
+  group('exporting only the active photo', () {
     void expose(String path, double v) {
       open(path);
       c.read(documentProvider.notifier).apply((d) => d.copyWith(develop: d.develop.copyWith(exposure: v)));
     }
 
-    test('文档换过来了、文件还没有：文件和编辑是同一张的', () async {
+    test('the document has changed but the file has not: file and edits are of the same photo', () async {
       await import();
       expose(b, 0.7);
       expose(a, 0.3);
@@ -274,7 +274,7 @@ void main() {
       expect([next.path, next.document?.develop.exposure], [b, 0.7]);
     });
 
-    test('那个文件刚被 RAW 顶掉、不在列表里了：没有任务', () async {
+    test('the file has just been replaced by its RAW and left the list: no job', () async {
       await import();
       expose(a, 0.3);
       c.read(importModeProvider.notifier).set(ImportMode.rawPriority);

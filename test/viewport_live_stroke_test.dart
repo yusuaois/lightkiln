@@ -153,7 +153,7 @@ void main() {
     for (final z in const [1.0, 1.5, 2.0, 3.0, 4.0, 6.0, 8.0, 12.0, 16.0]) {
       if (h.displayLod(d, z) == lod) return z;
     }
-    fail('没有显示 LOD $lod 的缩放');
+    fail('no zoom shows LOD $lod');
   }
 
   /// The visible area at [zoom] with the picture centered (in C; the sample document has no
@@ -203,14 +203,14 @@ void main() {
         h.notifier.liveUpdate(part);
       }
       await h.liveFrame();
-      if (on != null) await h.expectLiveShows(p.apply(on, part), '$where 前 $n 个点');
+      if (on != null) await h.expectLiveShows(p.apply(on, part), '$where, first $n points');
     }
   }
 
   const frames = [1, 2, 5, 12, 23, 37, 48, 60];
 
   for (final gated in [false, true]) {
-    test('① 要 tile 时：提前备好；每帧 ≡ 冷渲染；松手后 ≡ 提交后的文档，一个节点都不执行${gated ? '（画笔组件带颜色门）' : ''}', () async {
+    test('with tiles: prepared in advance; every frame equals the cold render; after the release it equals the committed document without running a node${gated ? ' (brush component with a color gate)' : ''}', () async {
       final doc = docWith(gated: gated);
       // Detach the base layer, since one covered by tiles is redrawn when idle. That is a render of
       // another level, and only those of the tiles are counted here.
@@ -218,25 +218,25 @@ void main() {
       h.setDoc(doc);
       final zoom = zoomFor(h, doc, 0);
       h.view(zoom);
-      await h.quiet(what: '打开');
+      await h.quiet(what: 'open');
       expect(h.state.complete, isTrue);
       final intent = LiveBrushIntent(placeInto(_local, _comp));
       h.notifier.liveArm(intent);
-      await h.quiet(what: '备会话');
-      expect(h.notifier.debugLiveArmed, isTrue, reason: '空闲时应该已经把会话备好');
+      await h.quiet(what: 'prepare the session');
+      expect(h.notifier.debugLiveArmed, isTrue, reason: 'the session must be prepared when idle');
       final armed = h.notifier.debugLiveSession;
 
       // Pointer down with another placement of equal content, since the overlay creates a new one
       // every time: the prepared session and its placement are used.
       final p = h.notifier.liveStart(LiveBrushIntent(placeInto(_local, _comp)));
-      expect(identical(p, intent.placement), isTrue, reason: '备好的会话对得上时返回备它时的放法');
-      expect(identical(h.notifier.debugLiveSession, armed), isTrue, reason: '落笔时不应该重开会话');
-      expect(h.scheduler.debugActiveTasks, greaterThan(0), reason: '涂抹期间登记在调度器里');
+      expect(identical(p, intent.placement), isTrue, reason: 'when the prepared session matches, returns the placement it was prepared with');
+      expect(identical(h.notifier.debugLiveSession, armed), isTrue, reason: 'the pointer down must not open the session again');
+      expect(h.scheduler.debugActiveTasks, greaterThan(0), reason: 'registered in the scheduler while painting');
       final s = walk(11, zoom);
-      await paint(h, s, frames, p, on: doc, where: '①');
+      await paint(h, s, frames, p, on: doc, where: 'while painting');
       expect(h.state.liveTiles, isNotEmpty);
-      expect(identical(h.state.shownDoc, doc), isTrue, reason: '涂抹中的画面不算文档的内容');
-      expect(armed!.debugFullTargets, 0, reason: '目标都有图：不用整块重画');
+      expect(identical(h.state.shownDoc, doc), isTrue, reason: 'the picture while painting does not count as content of the document');
+      expect(armed!.debugFullTargets, 0, reason: 'all targets have images, so nothing is redrawn as a whole');
       expect(armed.debugPatches, greaterThan(0));
 
       final ex = h.notifier.debugExecutor!;
@@ -245,28 +245,28 @@ void main() {
       final committed = p.apply(doc, fin);
       h.notifier.liveCommit(fin);
       h.setDoc(committed);
-      await h.quiet(what: '提交');
+      await h.quiet(what: 'commit');
       expect(h.state.liveTiles, isEmpty);
       expect(h.state.complete, isTrue);
       expect(identical(h.state.shownDoc, committed), isTrue);
-      await h.expectLiveShows(committed, '① 提交后');
-      expect(ex.debugNodeRuns, runs, reason: '提交后的 tile、接着备的会话都应该全部命中');
-      expect(h.notifier.debugLiveArmed, isTrue, reason: '提交之后按新的文档又备好了');
+      await h.expectLiveShows(committed, 'after the commit');
+      expect(ex.debugNodeRuns, runs, reason: 'the committed tiles and the next session must hit the cache completely');
+      expect(h.notifier.debugLiveArmed, isTrue, reason: 'prepared again for the new document after the commit');
       expect(identical(h.notifier.debugLiveSession, armed), isFalse);
     });
   }
 
-  test('① 补：放大到 8:1 画一笔：每帧 ≡ 冷渲染；松手后 ≡ 提交后的文档，一个节点都不执行', () async {
+  test('a stroke at 8:1: every frame equals the cold render; after the release it equals the committed document without running a node', () async {
     final h = await harness(attach: false);
     h.setDoc(doc);
     final dpr = ui.PlatformDispatcher.instance.views.first.devicePixelRatio;
     final zoom = 8 * _w / (_display.width * dpr);
     expect(h.displayLod(doc, zoom), 0);
     h.view(zoom);
-    await h.quiet(what: '打开');
+    await h.quiet(what: 'open');
     expect(h.state.complete, isTrue);
     h.notifier.liveArm(LiveBrushIntent(placeInto(_local, _comp)));
-    await h.quiet(what: '备会话');
+    await h.quiet(what: 'prepare the session');
     expect(h.notifier.debugLiveArmed, isTrue);
     final p = h.notifier.liveStart(LiveBrushIntent(placeInto(_local, _comp)));
     final s = walk(83, zoom);
@@ -279,31 +279,31 @@ void main() {
     final committed = p.apply(doc, fin);
     h.notifier.liveCommit(fin);
     h.setDoc(committed);
-    await h.quiet(what: '提交');
+    await h.quiet(what: 'commit');
     expect(h.state.liveTiles, isEmpty);
     expect(identical(h.state.shownDoc, committed), isTrue);
-    await h.expectLiveShows(committed, '8:1 提交后');
-    expect(ex.debugNodeRuns, runs, reason: '晋升之后应该全部命中');
+    await h.expectLiveShows(committed, '8:1 after the commit');
+    expect(ex.debugNodeRuns, runs, reason: 'everything must hit the cache after the promotion');
     // The stroke is visible in the picture, otherwise the comparisons above compare nothing.
     final seen = h.visible(doc, 0);
     final before = await h.coldTiles(doc, 0, seen), after = await h.coldTiles(committed, 0, seen);
     expect(seen.any((id) => !listEquals(before[id], after[id])), isTrue);
   });
 
-  test('② 只有基层时：实时的那一张代替基层；松手后一个节点都不执行，基层换成提交后的文档的', () async {
+  test('only the base layer: the live image replaces it; after the release no node runs, and the base layer of the committed document takes over', () async {
     final h = await harness();
     h.setDoc(doc);
     h.view(1);
-    await h.quiet(what: '打开');
+    await h.quiet(what: 'open');
     expect(h.state.tiles, isEmpty);
     final intent = LiveBrushIntent(placeInto(_local, _comp));
     h.notifier.liveArm(intent);
-    await h.quiet(what: '备会话');
+    await h.quiet(what: 'prepare the session');
     expect(h.notifier.debugLiveArmed, isTrue);
 
     final p = h.notifier.liveStart(intent);
     final s = walk(12, 1.6);
-    await paint(h, s, frames, p, on: doc, where: '②');
+    await paint(h, s, frames, p, on: doc, where: 'while painting');
     expect(h.state.liveBase, isNotNull);
     expect(h.state.liveTiles, isEmpty);
     expect(identical(h.state.baseDoc, doc), isTrue);
@@ -317,36 +317,36 @@ void main() {
     h.notifier.detachBase();
     h.notifier.liveCommit(fin);
     h.setDoc(committed);
-    expect(await _until(() => h.notifier.debugLastPromotionMs != null), isTrue, reason: '晋升完');
+    expect(await _until(() => h.notifier.debugLastPromotionMs != null), isTrue, reason: 'promoted');
     await pumpFrame();
-    expect(identical(h.state.baseDoc, doc), isTrue, reason: '基层还是落笔前的');
-    expect(h.state.liveBase, isNotNull, reason: '晋升出来的那一张留着显示');
+    expect(identical(h.state.baseDoc, doc), isTrue, reason: 'the base layer is still the one before the stroke');
+    expect(h.state.liveBase, isNotNull, reason: 'the promoted image stays on screen');
     expect(
       ViewportHarness.samePixels(
         await pixelsOf(h.state.liveBase!),
         await h.coldWhole(committed, h.notifier.baseLodFor(committed, dragging: false)),
       ),
       isTrue,
-      reason: '② 晋升后留着的那一张与提交后的冷渲染不同',
+      reason: 'the image kept after the promotion differs from the cold render after the commit',
     );
     h.notifier.attachBase();
-    await h.quiet(what: '提交');
-    expect(h.state.liveBase, isNull, reason: '基层换成提交后的文档的之后，留着的那一张放掉');
-    await h.expectShowsCurrent('② 提交后');
-    expect(ex.debugNodeRuns, runs, reason: '提交后的基层、接着备的会话都应该全部命中');
+    await h.quiet(what: 'commit');
+    expect(h.state.liveBase, isNull, reason: 'the kept image is released once the base layer shows the committed document');
+    await h.expectShowsCurrent('after the commit, base layer only');
+    expect(ex.debugNodeRuns, runs, reason: 'the committed base layer and the next session must hit the cache completely');
   });
 
   for (final fit in [false, true]) {
-    test('平滑的一笔（点从采样器来，${fit ? '适应窗口' : '1:1'}）：每帧 ≡ 冷渲染；松手时补的点和提交紧挨着，照常晋升，'
-        '之后一个节点都不执行，≡ 提交后的文档', () async {
+    test('a smoothed stroke (points from the sampler, ${fit ? 'fit' : '1:1'}): every frame equals the cold render; the points added at the release come right before the commit and are promoted as usual,'
+        ' after which no node runs and the picture equals the committed document', () async {
       final h = await harness(attach: fit);
       h.setDoc(doc);
       final zoom = fit ? 1.0 : zoomFor(h, doc, 0);
       h.view(zoom);
-      await h.quiet(what: '打开');
+      await h.quiet(what: 'open');
       final intent = LiveBrushIntent(placeInto(_local, _comp));
       h.notifier.liveArm(intent);
-      await h.quiet(what: '备会话');
+      await h.quiet(what: 'prepare the session');
       expect(h.notifier.debugLiveArmed, isTrue);
 
       // Path of the pointer: a random walk in display coordinates. The sample document has no
@@ -378,7 +378,7 @@ void main() {
         hand();
         if (!frames.contains(i + 1)) continue;
         await h.liveFrame();
-        await h.expectLiveShows(p.apply(doc, now(sampler.points)), '平滑 前 ${i + 1} 个点');
+        await h.expectLiveShows(p.apply(doc, now(sampler.points)), 'smoothed, first ${i + 1} points');
       }
       expect((sampler.displayOffsets.last - at).distance, greaterThan(1 / zoom));
 
@@ -392,49 +392,49 @@ void main() {
       h.setDoc(committed);
       // The session draws the added points during the promotion, and later renders hit the cache
       // completely.
-      expect(await _until(() => h.notifier.debugLastPromotionMs != promoted), isTrue, reason: '照常晋升');
+      expect(await _until(() => h.notifier.debugLastPromotionMs != promoted), isTrue, reason: 'promoted as usual');
       final ex = h.notifier.debugExecutor!;
       final runs = Map.of(ex.debugNodeRuns);
-      await h.quiet(what: '提交');
-      expect(ex.debugNodeRuns, runs, reason: '晋升之后应该全部命中');
+      await h.quiet(what: 'commit');
+      expect(ex.debugNodeRuns, runs, reason: 'everything must hit the cache after the promotion');
       if (fit) {
-        await h.expectShowsCurrent('平滑 提交后');
+        await h.expectShowsCurrent('smoothed, after the commit');
       } else {
         expect(identical(h.state.shownDoc, committed), isTrue);
-        await h.expectLiveShows(committed, '平滑 提交后');
+        await h.expectLiveShows(committed, 'smoothed, after the commit');
       }
     });
   }
 
-  test('③ 没有提前备就落笔（擦除）：现开，每帧 ≡ 冷渲染，松手后 ≡ 提交后的文档', () async {
+  test('pointer down without a prepared session (erase): it opens then, every frame equals the cold render, and after the release it equals the committed document', () async {
     final h = await harness();
     h.setDoc(doc);
     final zoom = zoomFor(h, doc, 0);
     h.view(zoom);
-    await h.quiet(what: '打开');
+    await h.quiet(what: 'open');
     final intent = LiveBrushIntent(placeInto(_local, _comp));
     final p = h.notifier.liveStart(intent);
     expect(identical(p, intent.placement), isTrue);
     final s = walk(13, zoom, mode: StrokeMode.erase);
-    await paint(h, s, frames, p, on: doc, where: '③');
+    await paint(h, s, frames, p, on: doc, where: 'while painting');
     final fin = strokeCommitted(s);
     final committed = p.apply(doc, fin);
     h.notifier.liveCommit(fin);
     h.setDoc(committed);
-    await h.quiet(what: '提交');
-    await h.expectShowsCurrent('③ 提交后');
+    await h.quiet(what: 'commit');
+    await h.expectShowsCurrent('without a prepared session, after the commit');
   });
 
-  test('④ 取消：画面回到落笔前，缓存里没有多出东西；之后还能接着画', () async {
+  test('cancel: the picture returns to before the stroke, nothing was added to the cache, and painting works afterwards', () async {
     for (final fit in [false, true]) {
       final h = await harness();
       h.setDoc(doc);
       final zoom = fit ? 1.0 : zoomFor(h, doc, 0);
       h.view(zoom);
-      await h.quiet(what: '打开');
+      await h.quiet(what: 'open');
       final intent = LiveBrushIntent(placeInto(_local, _comp));
       h.notifier.liveArm(intent);
-      await h.quiet(what: '备会话');
+      await h.quiet(what: 'prepare the session');
       final cache = h.container.read(renderCacheProvider);
       final entries = cache.length;
       final p = h.notifier.liveStart(intent);
@@ -444,28 +444,28 @@ void main() {
       h.notifier.liveCancel();
       expect(h.state.liveTiles, isEmpty);
       expect(h.state.liveBase, isNull);
-      await h.quiet(what: '取消');
-      expect(cache.length, entries, reason: '取消的一笔不往缓存里放东西（fit=$fit）');
-      await h.expectShowsCurrent('④ 取消后（fit=$fit）');
+      await h.quiet(what: 'cancel');
+      expect(cache.length, entries, reason: 'a canceled stroke puts nothing in the cache (fit=$fit)');
+      await h.expectShowsCurrent('after the cancel (fit=$fit)');
       // Paint another stroke as usual.
-      expect(h.notifier.debugLiveArmed, isTrue, reason: '取消之后重新备好');
+      expect(h.notifier.debugLiveArmed, isTrue, reason: 'prepared again after the cancel');
       final p2 = h.notifier.liveStart(intent);
-      await paint(h, s, const [3, 20], p2, on: doc, where: '④ 取消后再画');
+      await paint(h, s, const [3, 20], p2, on: doc, where: 'painting after the cancel');
       h.notifier.liveCancel();
-      await h.quiet(what: '再取消');
+      await h.quiet(what: 'canceled again');
       await h.dispose();
     }
   });
 
-  test('⑤ 提交之后撤销（预览区两次文档变化都看到了；晋升还在进行 / 已经做完）：画面是落笔前的文档', () async {
+  test('undo after the commit (the preview area sees both changes; promotion running or done): the picture is the document before the stroke', () async {
     addTearDown(() => ViewportRenderNotifier.debugBeforePromote = null);
     for (final (fit, gated) in [(false, true), (false, false), (true, true), (true, false)]) {
-      final where = 'fit=$fit，晋升${gated ? '还在进行' : '照常'}';
+      final where = 'fit=$fit, promotion ${gated ? 'still running' : 'as usual'}';
       final h = await harness();
       h.setDoc(doc);
       final zoom = fit ? 1.0 : zoomFor(h, doc, 0);
       h.view(zoom);
-      await h.quiet(what: '打开');
+      await h.quiet(what: 'open');
       final intent = LiveBrushIntent(placeInto(_local, _comp));
       final p = h.notifier.liveStart(intent);
       final s = walk(15, fit ? 1.6 : zoom);
@@ -484,80 +484,80 @@ void main() {
       h.setDoc(doc);
       await pumpFrame();
       sub.close();
-      expect(changes, 2, reason: '预览区应该先后看到提交后的文档和撤销（$where）');
+      expect(changes, 2, reason: 'the preview area must see the committed document and then the undo ($where)');
       if (gated) {
         gate.complete();
         ViewportRenderNotifier.debugBeforePromote = null;
       }
-      await h.quiet(what: '撤销');
+      await h.quiet(what: 'undo');
       expect(h.state.liveTiles, isEmpty);
-      expect(h.state.liveBase, isNull, reason: '撤销之后不该还留着晋升出来的那一张（$where）');
+      expect(h.state.liveBase, isNull, reason: 'the promoted image must not stay after the undo ($where)');
       expect(h.state.liveTraces, isEmpty);
-      await h.expectShowsCurrent('⑤ 撤销后（$where）');
+      await h.expectShowsCurrent('after the undo ($where)');
       // Redo: hits what the promotion put in the cache.
       final ex = h.notifier.debugExecutor!;
       final runs = Map.of(ex.debugNodeRuns);
       final redo = p.apply(doc, fin);
       h.setDoc(redo);
       await _until(() => fit ? identical(h.state.baseDoc, redo) : identical(h.state.shownDoc, redo));
-      if (!fit) expect(ex.debugNodeRuns, runs, reason: '重做命中晋升时放进缓存的 tile');
-      await h.quiet(what: '重做');
-      await h.expectShowsCurrent('⑤ 重做后（fit=$fit）');
+      if (!fit) expect(ex.debugNodeRuns, runs, reason: 'the redo hits the tiles that the promotion put in the cache');
+      await h.quiet(what: 'redo');
+      await h.expectShowsCurrent('after the redo (fit=$fit)');
       await h.dispose();
     }
   });
 
-  test('⑥ 涂抹中文档变了：按新的文档接着出；松手后 ≡ 提交后的文档', () async {
+  test('the document changes while painting: goes on with the new one, and after the release equals the committed document', () async {
     final h = await harness();
     h.setDoc(doc);
     final zoom = zoomFor(h, doc, 0);
     h.view(zoom);
-    await h.quiet(what: '打开');
+    await h.quiet(what: 'open');
     final intent = LiveBrushIntent(placeInto(_local, _comp));
     final p = h.notifier.liveStart(intent);
     final s = walk(16, zoom);
-    await paint(h, s, const [1, 10, 25], p, on: doc, where: '⑥ 之前');
+    await paint(h, s, const [1, 10, 25], p, on: doc, where: 'before the document change');
     final first = h.notifier.debugLiveSession;
     final doc2 = doc.copyWith(develop: doc.develop.copyWith(exposure: doc.develop.exposure + 0.35));
     h.setDoc(doc2);
     // The new session catches up with the whole stroke so far, without another point.
     await h.liveFrame();
-    expect(identical(h.notifier.debugLiveSession, first), isFalse, reason: '文档变了：另开一个会话');
-    await h.expectLiveShows(p.apply(doc2, strokePrefix(s, 25)), '⑥ 文档变了之后');
-    await paint(h, s, const [33, 47, 60], p, on: doc2, where: '⑥ 之后');
+    expect(identical(h.notifier.debugLiveSession, first), isFalse, reason: 'the document changed: another session is opened');
+    await h.expectLiveShows(p.apply(doc2, strokePrefix(s, 25)), 'right after the document change');
+    await paint(h, s, const [33, 47, 60], p, on: doc2, where: 'painting on after the document change');
     final fin = strokeCommitted(s);
     h.notifier.liveCommit(fin);
     h.setDoc(p.apply(doc2, fin));
-    await h.quiet(what: '提交');
-    await h.expectShowsCurrent('⑥ 提交后');
+    await h.quiet(what: 'commit');
+    await h.expectShowsCurrent('document change, after the commit');
   });
 
-  test('⑥ 补：涂抹中撤掉同一项里的上一笔：接着出，松手后 ≡ 提交后的文档；撤掉的是这一项：松手后画面 ≡ 撤销后的文档', () async {
+  test('an earlier stroke of the same item is undone while painting: goes on, and after the release equals the committed document; when the item itself is undone, the picture after the release equals the document after the undo', () async {
     final h = await harness();
     final placed = placeInto(_local, _comp);
     final zoom = zoomFor(h, doc, 0);
     final older = placed.apply(doc, strokeCommitted(walk(17, zoom, id: 's_older')));
     h.setDoc(older);
     h.view(zoom);
-    await h.quiet(what: '打开');
+    await h.quiet(what: 'open');
     final s = walk(18, zoom);
     var p = h.notifier.liveStart(LiveBrushIntent(placed));
-    await paint(h, s, const [1, 10, 25], p, on: older, where: '⑥ 补 撤销之前');
+    await paint(h, s, const [1, 10, 25], p, on: older, where: 'before the undo');
     h.setDoc(doc);
     await h.liveFrame();
-    await paint(h, s, const [33, 60], p, on: doc, where: '⑥ 补 撤销之后');
+    await paint(h, s, const [33, 60], p, on: doc, where: 'painting on after the undo');
     final fin = strokeCommitted(s);
     h.notifier.liveCommit(fin);
     final committed = p.apply(doc, fin);
     h.setDoc(committed);
-    await h.quiet(what: '提交');
-    await h.expectShowsCurrent('⑥ 补 提交后');
+    await h.quiet(what: 'commit');
+    await h.expectShowsCurrent('undo while painting, after the commit');
 
     // The whole item is gone, so a commit changes nothing and the preview area is told that nothing
     // was committed.
     final gone = committed.copyWith(locals: [for (final l in committed.locals) if (l.id != _local) l]);
     p = h.notifier.liveStart(LiveBrushIntent(placed));
-    await paint(h, s, const [1, 10], p, where: '⑥ 补 去掉之前');
+    await paint(h, s, const [1, 10], p, where: 'before the item is removed');
     h.setDoc(gone);
     for (final n in const [20, 40, 60]) {
       h.notifier.liveUpdate(strokePrefix(s, n));
@@ -565,30 +565,30 @@ void main() {
     }
     h.notifier.liveCommit(fin);
     h.notifier.liveCancelCommitted();
-    await h.quiet(what: '去掉之后');
-    await h.expectShowsCurrent('⑥ 补 去掉之后');
+    await h.quiet(what: 'item removed');
+    await h.expectShowsCurrent('after the item is removed');
   });
 
-  test('⑦ 涂抹中视口变了：平移到别处、缩小到只剩基层，停稳之后按新的目标接着出', () async {
+  test('the viewport changes while painting (panned, or zoomed out to only the base layer): goes on with the new targets once it settles', () async {
     final h = await harness();
     h.setDoc(doc);
     final zoom = zoomFor(h, doc, 0);
     h.view(zoom);
-    await h.quiet(what: '打开');
+    await h.quiet(what: 'open');
     final intent = LiveBrushIntent(placeInto(_local, _comp));
     final p = h.notifier.liveStart(intent);
     // The stroke spans both viewports.
     const wide = ui.Rect.fromLTRB(_w * 0.3, _h * 0.3, _w * 0.8, _h * 0.7);
     final s = walkStroke(17, const Vec2(_w * 0.5, _h * 0.5), within: wide, radius: 7, step: 5, points: 70);
-    await paint(h, s, const [1, 12, 30], p, on: doc, where: '⑦ 之前');
+    await paint(h, s, const [1, 12, 30], p, on: doc, where: 'before the viewport change');
     final first = h.notifier.debugLiveSession;
     // Pan (mouse wheel while painting, window size changed, and so on).
     h.view(zoom, const Offset(0.62, 0.55));
     expect(await _until(() => !identical(h.notifier.debugLiveSession, first) && h.notifier.debugLiveSession != null), isTrue);
-    await h.quiet(what: '平移', stroking: true);
+    await h.quiet(what: 'pan', stroking: true);
     await h.liveFrame();
-    await h.expectLiveShows(p.apply(doc, strokePrefix(s, 30)), '⑦ 平移之后');
-    await paint(h, s, const [41, 52], p, on: doc, where: '⑦ 平移之后');
+    await h.expectLiveShows(p.apply(doc, strokePrefix(s, 30)), 'after the pan');
+    await paint(h, s, const [41, 52], p, on: doc, where: 'after the pan');
     // Zoom out to only the base layer.
     h.view(1);
     final second = h.notifier.debugLiveSession;
@@ -601,27 +601,27 @@ void main() {
     expect(
       ViewportHarness.samePixels(await pixelsOf(h.state.liveBase!), await h.coldWhole(part, baseLod)),
       isTrue,
-      reason: '⑦ 缩小之后实时的基层与冷渲染不同',
+      reason: 'the live base layer differs from the cold render after zooming out',
     );
     final fin = strokeCommitted(s);
     h.notifier.liveCommit(fin);
     h.setDoc(p.apply(doc, fin));
-    await h.quiet(what: '提交');
-    await h.expectShowsCurrent('⑦ 提交后');
+    await h.quiet(what: 'commit');
+    await h.expectShowsCurrent('viewport change, after the commit');
   });
 
   for (final gated in [false, true]) {
-    test('⑧ 连着两笔，上一笔还在晋升就落下一笔：第二笔的画面带着第一笔${gated ? '（画笔组件带颜色门）' : ''}', () async {
+    test('two strokes in a row, the second while the first is being promoted: the picture of the second includes the first${gated ? ' (brush component with a color gate)' : ''}', () async {
       final doc = docWith(gated: gated);
       for (final fit in [false, true]) {
         final h = await harness();
         h.setDoc(doc);
         final zoom = fit ? 1.0 : zoomFor(h, doc, 0);
         h.view(zoom);
-        await h.quiet(what: '打开');
+        await h.quiet(what: 'open');
         final intent = LiveBrushIntent(placeInto(_local, _comp));
         h.notifier.liveArm(intent);
-        await h.quiet(what: '备会话');
+        await h.quiet(what: 'prepare the session');
         final p1 = h.notifier.liveStart(intent);
         final s1 = walk(18, fit ? 1.6 : zoom, id: 's_one');
         await paint(h, s1, const [1, 20, 60], p1);
@@ -632,13 +632,13 @@ void main() {
         // Start the second stroke at once, without waiting.
         final p2 = h.notifier.liveStart(LiveBrushIntent(placeInto(_local, _comp)));
         final s2 = walk(19, fit ? 1.6 : zoom, id: 's_two');
-        await paint(h, s2, const [1, 8, 30, 60], p2, on: d1, where: '⑧ 第二笔（fit=$fit）');
+        await paint(h, s2, const [1, 8, 30, 60], p2, on: d1, where: 'second stroke (fit=$fit)');
         final f2 = strokeCommitted(s2);
         final d2 = p2.apply(d1, f2);
         h.notifier.liveCommit(f2);
         h.setDoc(d2);
-        await h.quiet(what: '提交');
-        await h.expectShowsCurrent('⑧ 两笔之后（fit=$fit）');
+        await h.quiet(what: 'commit');
+        await h.expectShowsCurrent('after two strokes (fit=$fit)');
         await h.dispose();
       }
     });
@@ -647,7 +647,7 @@ void main() {
   // After the release and the promoted images, the coverage is still being stored
   // (`LivePromotion.coverageStored`). The live level is already free, and the session of the next
   // stroke does not wait for it.
-  group('⑧ 补：上一笔的覆盖率还在存回去', () {
+  group('the coverage of the previous stroke is still being stored', () {
     late Completer<void> gate;
     setUp(() {
       gate = Completer<void>();
@@ -667,10 +667,10 @@ void main() {
       h.setDoc(doc);
       final zoom = fit ? 1.0 : zoomFor(h, doc, 0);
       h.view(zoom);
-      await h.quiet(what: '打开');
+      await h.quiet(what: 'open');
       final intent = LiveBrushIntent(placeInto(_local, _comp));
       h.notifier.liveArm(intent);
-      await h.quiet(what: '备会话');
+      await h.quiet(what: 'prepare the session');
       final p1 = h.notifier.liveStart(intent);
       final s1 = walk(81, fit ? 1.6 : zoom, id: 's_store_1');
       await paint(h, s1, const [1, 20, 60], p1);
@@ -682,98 +682,98 @@ void main() {
       expect(
         await _until(() => h.notifier.debugSelEvents.any((e) => e.$1 == 'promoted')),
         isTrue,
-        reason: '⑧ 补：第一笔没有晋升完（${h.notifier.debugBusy}）',
+        reason: 'the first stroke was not promoted (${h.notifier.debugBusy})',
       );
-      expect(h.notifier.debugSelEvents.any((e) => e.$1 == 'liveEnd'), isFalse, reason: '⑧ 补：存回去的那一段应当还停着');
+      expect(h.notifier.debugSelEvents.any((e) => e.$1 == 'liveEnd'), isFalse, reason: 'the storing must still be held');
       return (h, d1, fit ? 1.6 : zoom);
     }
 
     for (final fit in [false, true]) {
-      test('下一笔的会话不等它就开，也不等它就备好（fit=$fit）', () async {
+      test('the session of the next stroke opens and gets ready without waiting for it (fit=$fit)', () async {
         final (h, d1, _) = await afterFirst(fit);
         expect(
           await _until(() => h.notifier.debugLiveArmed, timeoutMs: 8000),
           isTrue,
-          reason: '⑧ 补：覆盖率还在存回去时，下一笔的会话应当已经开出来（${h.notifier.debugBusy}）',
+          reason: 'while the coverage is being stored, the session of the next stroke must be open (${h.notifier.debugBusy})',
         );
         expect(
           await _until(() => h.notifier.debugLiveReady, timeoutMs: 8000),
           isTrue,
-          reason: '⑧ 补：覆盖率还在存回去时，下一笔应当已经备好（${h.notifier.debugNotReadyWhy}）',
+          reason: 'while the coverage is being stored, the next stroke must be ready (${h.notifier.debugNotReadyWhy})',
         );
-        expect(h.notifier.debugSelEvents.any((e) => e.$1 == 'liveEnd'), isFalse, reason: '⑧ 补：存回去的那一段应当还停着');
+        expect(h.notifier.debugSelEvents.any((e) => e.$1 == 'liveEnd'), isFalse, reason: 'the storing must still be held');
         gate.complete();
-        await h.quiet(what: '⑧ 补 存完');
-        expect(h.notifier.debugLiveReady, isTrue, reason: '⑧ 补：存完之后下一笔备好');
-        await h.expectShowsCurrent('⑧ 补 存完之后（fit=$fit）');
+        await h.quiet(what: 'stored');
+        expect(h.notifier.debugLiveReady, isTrue, reason: 'the next stroke is ready after the storing');
+        await h.expectShowsCurrent('after the storing (fit=$fit)');
         expect(identical(h.state.shownDoc ?? h.state.baseDoc, d1), isTrue);
       }, timeout: const Timeout(Duration(minutes: 3)));
 
-      test('这时落下一笔：不等存完，每帧 ≡ 冷渲染，松手后 ≡ 提交后的文档（fit=$fit）', () async {
+      test('a stroke now: does not wait for the storing, every frame equals the cold render, and after the release it equals the committed document (fit=$fit)', () async {
         // Frames that are not ready do not wait in the session, so one without the real result
         // would differ from the cold render.
         LiveSession.debugWaitForCoverage = false;
         final (h, d1, z) = await afterFirst(fit);
-        expect(await _until(() => h.notifier.debugLiveReady, timeoutMs: 8000), isTrue, reason: '⑧ 补：下一笔没有备好');
+        expect(await _until(() => h.notifier.debugLiveReady, timeoutMs: 8000), isTrue, reason: 'the next stroke is not ready');
         final p2 = h.notifier.liveStart(LiveBrushIntent(placeInto(_local, _comp)));
         final s2 = walk(82, z, id: 's_store_2');
-        await paint(h, s2, const [1, 8, 30, 60], p2, on: d1, where: '⑧ 补 第二笔（fit=$fit）');
-        expect(h.notifier.debugSelEvents.any((e) => e.$1 == 'liveEnd'), isFalse, reason: '⑧ 补：存回去的那一段应当还停着');
+        await paint(h, s2, const [1, 8, 30, 60], p2, on: d1, where: 'second stroke during the storing (fit=$fit)');
+        expect(h.notifier.debugSelEvents.any((e) => e.$1 == 'liveEnd'), isFalse, reason: 'the storing must still be held');
         final f2 = strokeCommitted(s2);
         final d2 = p2.apply(d1, f2);
         h.notifier.liveCommit(f2);
         h.setDoc(d2);
         gate.complete();
-        await h.quiet(what: '⑧ 补 提交');
-        await h.expectShowsCurrent('⑧ 补 两笔之后（fit=$fit）');
+        await h.quiet(what: 'commit during the storing');
+        await h.expectShowsCurrent('after two strokes, stored (fit=$fit)');
         // With the stored coverage of both strokes, every frame of another stroke still equals the
         // cold render.
-        expect(h.notifier.debugLiveReady, isTrue, reason: '⑧ 补：两笔都存完之后没有备好');
+        expect(h.notifier.debugLiveReady, isTrue, reason: 'not ready after both strokes were stored');
         final p3 = h.notifier.liveStart(LiveBrushIntent(placeInto(_local, _comp)));
         final s3 = walk(85, z, id: 's_store_2b');
-        await paint(h, s3, const [1, 20, 60], p3, on: d2, where: '⑧ 补 第三笔（fit=$fit）');
+        await paint(h, s3, const [1, 20, 60], p3, on: d2, where: 'third stroke (fit=$fit)');
         final f3 = strokeCommitted(s3);
         h.notifier.liveCommit(f3);
         h.setDoc(p3.apply(d2, f3));
-        await h.quiet(what: '⑧ 补 第三笔 提交');
-        await h.expectShowsCurrent('⑧ 补 三笔之后（fit=$fit）');
+        await h.quiet(what: 'commit of the third stroke');
+        await h.expectShowsCurrent('after three strokes (fit=$fit)');
       }, timeout: const Timeout(Duration(minutes: 3)));
 
-      test('这时撤销、重做：画面 ≡ 那一步的文档（fit=$fit）', () async {
+      test('undo and redo now: the picture equals the document of that step (fit=$fit)', () async {
         final (h, d1, _) = await afterFirst(fit);
         h.setDoc(doc);
         await Future<void>.delayed(const Duration(milliseconds: 60));
         gate.complete();
-        await h.quiet(what: '⑧ 补 撤销');
-        await h.expectShowsCurrent('⑧ 补 撤销之后（fit=$fit）');
+        await h.quiet(what: 'undo during the storing');
+        await h.expectShowsCurrent('after the undo during the storing (fit=$fit)');
         h.setDoc(d1);
-        await h.quiet(what: '⑧ 补 重做');
-        await h.expectShowsCurrent('⑧ 补 重做之后（fit=$fit）');
+        await h.quiet(what: 'redo during the storing');
+        await h.expectShowsCurrent('after the redo during the storing (fit=$fit)');
       }, timeout: const Timeout(Duration(minutes: 3)));
 
-      test('这时换到另一个组件再画一笔：每帧 ≡ 冷渲染（fit=$fit）', () async {
+      test('a stroke in another component now: every frame equals the cold render (fit=$fit)', () async {
         final (h, d1, z) = await afterFirst(fit);
         final other = LiveBrushIntent(placeNew(const NodeId('l_other'), const NodeId('c_other'), const {'exposure': 0.6}));
         h.notifier.liveArm(other);
         final p2 = h.notifier.liveStart(other);
         final s2 = walk(83, z, id: 's_store_other');
-        await paint(h, s2, const [1, 12, 40], p2, on: d1, where: '⑧ 补 另一个组件（fit=$fit）');
+        await paint(h, s2, const [1, 12, 40], p2, on: d1, where: 'another component (fit=$fit)');
         gate.complete();
         final f2 = strokeCommitted(strokePrefix(s2, 40));
         final d2 = p2.apply(d1, f2);
         h.notifier.liveCommit(f2);
         h.setDoc(d2);
-        await h.quiet(what: '⑧ 补 另一个组件 提交');
-        await h.expectShowsCurrent('⑧ 补 另一个组件之后（fit=$fit）');
+        await h.quiet(what: 'commit in another component');
+        await h.expectShowsCurrent('after the stroke in another component (fit=$fit)');
       }, timeout: const Timeout(Duration(minutes: 3)));
 
-      test('连着两笔都还没存完时再画一笔、松手（还没有真实结果：留着笔迹）：之后画面 ≡ 三笔之后的文档（fit=$fit）', () async {
+      test('a third stroke is painted and released while neither of the first two is stored (no real result yet, so the trace stays): the picture then equals the document after three strokes (fit=$fit)', () async {
         LiveSession.debugWaitForCoverage = false;
         final (h, d1, z) = await afterFirst(fit);
-        expect(await _until(() => h.notifier.debugLiveReady, timeoutMs: 8000), isTrue, reason: '⑧ 补：第二笔没有备好');
+        expect(await _until(() => h.notifier.debugLiveReady, timeoutMs: 8000), isTrue, reason: 'the second stroke is not ready');
         final p2 = h.notifier.liveStart(LiveBrushIntent(placeInto(_local, _comp)));
         final s2 = walk(84, z, id: 's_store_3');
-        await paint(h, s2, const [1, 15, 40], p2, on: d1, where: '⑧ 补 第二笔（fit=$fit）');
+        await paint(h, s2, const [1, 15, 40], p2, on: d1, where: 'second stroke during the storing (fit=$fit)');
         final f2 = strokeCommitted(strokePrefix(s2, 40));
         final d2 = p2.apply(d1, f2);
         h.notifier.debugSelEvents.clear();
@@ -782,33 +782,33 @@ void main() {
         expect(
           await _until(() => h.notifier.debugSelEvents.any((e) => e.$1 == 'promoted')),
           isTrue,
-          reason: '⑧ 补：第二笔没有晋升完（${h.notifier.debugBusy}）',
+          reason: 'the second stroke was not promoted (${h.notifier.debugBusy})',
         );
-        expect(await _until(() => h.notifier.debugLiveArmed, timeoutMs: 8000), isTrue, reason: '⑧ 补：第三笔的会话没有开出来');
-        expect(h.notifier.debugLiveReady, isFalse, reason: '⑧ 补：手头的覆盖率差着两笔，这时落笔第一帧出不了真实结果');
+        expect(await _until(() => h.notifier.debugLiveArmed, timeoutMs: 8000), isTrue, reason: 'the session of the third stroke did not open');
+        expect(h.notifier.debugLiveReady, isFalse, reason: 'the coverage at hand lacks two strokes, so the first frame of a stroke now cannot have the real result');
         final p3 = h.notifier.liveStart(LiveBrushIntent(placeInto(_local, _comp)));
         final s3 = walk(86, z, id: 's_store_3b');
         await paint(h, s3, const [1, 15, 40], p3, trace: true);
-        expect(h.state.liveTraces, isNotEmpty, reason: '⑧ 补：前两笔的覆盖率都还没存完，这一笔应当先出笔迹');
+        expect(h.state.liveTraces, isNotEmpty, reason: 'the coverage of the first two strokes is not stored, so this stroke must show the trace first');
         final f3 = strokeCommitted(strokePrefix(s3, 40));
         final d3 = p3.apply(d2, f3);
         h.notifier.liveCommit(f3);
         h.setDoc(d3);
         gate.complete();
-        await h.quiet(what: '⑧ 补 第三笔 提交');
-        await h.expectShowsCurrent('⑧ 补 三笔之后（fit=$fit）');
-        expect(h.state.liveTraces, isEmpty, reason: '⑧ 补：画面上的文档有了这一笔，笔迹应当撤掉');
+        await h.quiet(what: 'commit of the third stroke');
+        await h.expectShowsCurrent('after three strokes (fit=$fit)');
+        expect(h.state.liveTraces, isEmpty, reason: 'the document on screen has the stroke, so the trace must be gone');
       }, timeout: const Timeout(Duration(minutes: 3)));
     }
   });
 
-  test('⑨ 提交被拒绝：liveCancelCommitted 之后画面回到原来的文档', () async {
+  test('commit refused: after liveCancelCommitted the picture is the original document', () async {
     for (final fit in [false, true]) {
       final h = await harness();
       h.setDoc(doc);
       final zoom = fit ? 1.0 : zoomFor(h, doc, 0);
       h.view(zoom);
-      await h.quiet(what: '打开');
+      await h.quiet(what: 'open');
       final intent = LiveBrushIntent(placeInto(_local, _comp));
       final p = h.notifier.liveStart(intent);
       final s = walk(20, fit ? 1.6 : zoom);
@@ -816,26 +816,26 @@ void main() {
       h.notifier.liveCommit(strokeCommitted(s));
       // The document is unchanged.
       h.notifier.liveCancelCommitted();
-      await h.quiet(what: '拒绝');
+      await h.quiet(what: 'refused');
       expect(h.state.liveBase, isNull);
       expect(h.state.liveTiles, isEmpty);
-      await h.expectShowsCurrent('⑨ 提交被拒绝之后（fit=$fit）');
+      await h.expectShowsCurrent('after the refused commit (fit=$fit)');
       await h.dispose();
     }
   });
 
   for (final gated in [false, true]) {
-    test('⑩ 蒙版提示：实时的那几张 ≡ 蒙版的冷渲染；松手后晋升出来的接着显示${gated ? '（画笔组件带颜色门）' : ''}', () async {
+    test('mask hint: the live images equal the cold render of the mask; after the release the promoted ones stay on screen${gated ? ' (brush component with a color gate)' : ''}', () async {
       final doc = docWith(gated: gated);
       final h = await harness();
       h.setDoc(doc);
       final zoom = zoomFor(h, doc, 0);
       h.view(zoom);
-      await h.quiet(what: '打开');
+      await h.quiet(what: 'open');
       h.notifier.showMask(_local);
       final intent = LiveBrushIntent(placeInto(_local, _comp), mask: const LiveMaskTarget(_local));
       h.notifier.liveArm(intent);
-      await h.quiet(what: '备会话');
+      await h.quiet(what: 'prepare the session');
       final p = h.notifier.liveStart(intent);
       final s = walk(21, zoom);
       // The mask hint updates every other frame. A skipped frame keeps the image of the previous
@@ -846,39 +846,39 @@ void main() {
         final part = strokePrefix(s, n);
         h.notifier.liveUpdate(part);
         await h.liveFrame();
-        await h.expectLiveShows(p.apply(doc, part), '⑩ 前 $n 个点');
-        await h.expectMaskShows(p.apply(doc, part), _local, '⑩ 前 $n 个点：实时的蒙版提示');
+        await h.expectLiveShows(p.apply(doc, part), 'mask hint on, first $n points');
+        await h.expectMaskShows(p.apply(doc, part), _local, 'live mask hint, first $n points');
       }
-      expect(h.notifier.debugMaskSkips - skips0, greaterThan(0), reason: '⑩ 蒙版提示应当隔帧更新');
+      expect(h.notifier.debugMaskSkips - skips0, greaterThan(0), reason: 'the mask hint must update every other frame');
       final fin = strokeCommitted(s);
       final committed = p.apply(doc, fin);
       h.notifier.liveCommit(fin);
       h.setDoc(committed);
-      await h.quiet(what: '提交');
-      await h.expectShowsCurrent('⑩ 提交后');
-      await h.expectMaskShows(committed, _local, '⑩ 提交后（晋升出来的接着显示）');
+      await h.quiet(what: 'commit');
+      await h.expectShowsCurrent('mask hint on, after the commit');
+      await h.expectMaskShows(committed, _local, 'mask hint after the commit (the promoted images stay)');
       // Paint a second stroke, with the kept image as its base.
       final p2 = h.notifier.liveStart(intent);
       final s2 = walk(22, zoom, id: 's_two');
       h.notifier.liveUpdate(strokePrefix(s2, 40));
       await h.liveFrame();
-      await h.expectMaskShows(p2.apply(committed, strokePrefix(s2, 40)), _local, '⑩ 第二笔：实时的蒙版提示');
+      await h.expectMaskShows(p2.apply(committed, strokePrefix(s2, 40)), _local, 'live mask hint of the second stroke');
       h.notifier.liveCancel();
-      await h.expectMaskShows(committed, _local, '⑩ 取消第二笔：回到第一笔之后的那几张');
+      await h.expectMaskShows(committed, _local, 'second stroke canceled: back to the images after the first');
       h.notifier.showMask(null);
-      expect(h.state.maskLocal, isNull, reason: '蒙版提示关掉');
-      await h.quiet(what: '收尾');
+      expect(h.state.maskLocal, isNull, reason: 'mask hint off');
+      await h.quiet(what: 'cleanup');
     });
   }
 
-  test('⑪ 效果是中性的局部调整：效果的会话不出图，蒙版的照出', () async {
+  test('local adjustment with a neutral effect: the effect session gives no image, the mask session does', () async {
     final neutral = doc.addLocal(localOf('l_n', [const BrushComponent(id: NodeId('c_n'), strokes: [])], const {}));
     const local = NodeId('l_n'), comp = NodeId('c_n');
     final h = await harness();
     h.setDoc(neutral);
     final zoom = zoomFor(h, neutral, 0);
     h.view(zoom);
-    await h.quiet(what: '打开');
+    await h.quiet(what: 'open');
     final intent = LiveBrushIntent(placeInto(local, comp), mask: const LiveMaskTarget(local));
     final p = h.notifier.liveStart(intent);
     final s = walk(23, zoom);
@@ -886,61 +886,61 @@ void main() {
       final part = strokePrefix(s, n);
       h.notifier.liveUpdate(part);
       await h.liveFrame();
-      expect(h.state.liveTiles, isEmpty, reason: '效果是中性的：画面不动');
-      await h.expectMaskShows(p.apply(neutral, part), local, '⑪ 前 $n 个点：涂抹期间临时显示的蒙版提示');
+      expect(h.state.liveTiles, isEmpty, reason: 'neutral effect: the picture does not change');
+      await h.expectMaskShows(p.apply(neutral, part), local, 'mask hint shown only while painting, first $n points');
     }
     final fin = strokeCommitted(s);
     h.notifier.liveCommit(fin);
     h.setDoc(p.apply(neutral, fin));
-    await h.quiet(what: '提交');
-    await h.expectShowsCurrent('⑪ 提交后');
-    expect(h.state.maskLocal, isNull, reason: '松手后按开关收起（临时显示的）');
+    await h.quiet(what: 'commit');
+    await h.expectShowsCurrent('neutral effect, after the commit');
+    expect(h.state.maskLocal, isNull, reason: 'hidden after the release according to the switch, since it was shown only for the stroke');
     h.notifier.liveArm(null);
     expect(h.state.maskLocal, isNull);
   });
 
-  test('⑫ 涂抹中销毁、晋升中销毁：没有泄漏的图句柄、没有没结束的渲染', () async {
+  test('disposed while painting or during the promotion: no image handles leak and no render is unfinished', () async {
     // Run once first, so that what the process shares and never frees does not count as a leak.
     final warm = await ViewportHarness.create(image: image, display: _display, idleEdge: 130, draggingEdge: 70);
     warm.setDoc(doc);
     warm.view(2);
-    await warm.quiet(what: '预热');
+    await warm.quiet(what: 'warm-up');
     await warm.dispose();
 
     final live = LiveImages(traces: const bool.fromEnvironment('LEAK_TRACES'));
     addTearDown(live.stop);
     final runs0 = DocRenderExecutor.debugLiveRuns, sessions0 = DocRenderExecutor.debugLiveSessions;
-    for (final ending in ['涂抹中', '晋升中', '备好了没有用', '提交之后']) {
+    for (final ending in ['painting', 'promoting', 'prepared but not used', 'after commit']) {
       for (final fit in [false, true]) {
         final h = await ViewportHarness.create(image: image, display: _display, idleEdge: 130, draggingEdge: 70);
         h.setDoc(doc);
         final zoom = fit ? 1.0 : zoomFor(h, doc, 0);
         h.view(zoom);
-        await h.quiet(what: '打开');
+        await h.quiet(what: 'open');
         h.notifier.showMask(_local);
         final intent = LiveBrushIntent(placeInto(_local, _comp), mask: const LiveMaskTarget(_local));
         h.notifier.liveArm(intent);
-        await h.quiet(what: '备会话');
-        if (ending != '备好了没有用') {
+        await h.quiet(what: 'prepare the session');
+        if (ending != 'prepared but not used') {
           final p = h.notifier.liveStart(intent);
           final s = walk(24, fit ? 1.6 : zoom);
           await paint(h, s, const [1, 22, 50], p);
-          if (ending != '涂抹中') {
+          if (ending != 'painting') {
             final fin = strokeCommitted(s);
             h.notifier.liveCommit(fin);
             h.setDoc(p.apply(doc, fin));
-            if (ending == '提交之后') await h.quiet(what: '提交');
+            if (ending == 'after commit') await h.quiet(what: 'commit');
           }
         }
         final scheduler = h.scheduler;
         final cache = h.container.read(renderCacheProvider);
         await h.dispose();
-        expect(await _until(() => DocRenderExecutor.debugLiveRuns == runs0), isTrue, reason: '$ending（fit=$fit）：还有没结束的渲染');
+        expect(await _until(() => DocRenderExecutor.debugLiveRuns == runs0), isTrue, reason: '$ending (fit=$fit): there are unfinished renders');
         // Renders still running at the disposal put their results in the cache as usual, since the
         // cache lives as long as the preview area in the app. Clear it once more here.
         cache.clear();
-        expect(DocRenderExecutor.debugLiveSessions, sessions0, reason: '$ending（fit=$fit）：还有没结束的会话');
-        expect(scheduler.debugActiveTasks, 0, reason: '$ending（fit=$fit）：调度器里还有任务');
+        expect(DocRenderExecutor.debugLiveSessions, sessions0, reason: '$ending (fit=$fit): there are unfinished sessions');
+        expect(scheduler.debugActiveTasks, 0, reason: '$ending (fit=$fit): the scheduler still has tasks');
         for (var i = 0; i < 3; i++) {
           await pumpFrame();
         }
@@ -948,18 +948,18 @@ void main() {
           await Future<void>.delayed(const Duration(milliseconds: 5));
         }
         await live.settle();
-        expect(live.count, 0, reason: '$ending（fit=$fit）：还有 ${live.count} 个图句柄没有释放\n${live.describe()}');
+        expect(live.count, 0, reason: '$ending (fit=$fit): ${live.count} image handles were not released\n${live.describe()}');
       }
     }
   });
 
-  test('⑬ 会话备好要等已提交的覆盖率：空闲时的备料画好才算备好；缓存里没有时落笔在笔尖周围备块，结果照样 ≡ 冷渲染', () async {
+  test('a session is ready only with the committed coverage, prepared when idle; when the cache lacks it, blocks are prepared around the tip at the pointer down, and the result still equals the cold render', () async {
     for (final fit in [false, true]) {
       final h = await harness();
       h.setDoc(doc);
       final zoom = fit ? 1.0 : zoomFor(h, doc, 0);
       h.view(zoom);
-      await h.quiet(what: '打开');
+      await h.quiet(what: 'open');
       // The cache lacks the committed coverage, as with a full cache after many strokes on a phone.
       // The checkpoints of the targets are gone too: the session computes them after it opens,
       // while the coverage waits until this local adjustment is selected.
@@ -967,24 +967,24 @@ void main() {
       cache.clear();
       final intent = LiveBrushIntent(placeInto(_local, _comp));
       h.notifier.liveArm(intent);
-      await h.quiet(what: '备会话');
-      expect(h.notifier.debugLiveArmed, isTrue, reason: '会话照样备好（fit=$fit）');
-      expect(h.notifier.debugLiveReady, isFalse, reason: '已提交的覆盖率不在缓存里：还不算备好（fit=$fit）');
+      await h.quiet(what: 'prepare the session');
+      expect(h.notifier.debugLiveArmed, isTrue, reason: 'the session is prepared as usual (fit=$fit)');
+      expect(h.notifier.debugLiveReady, isFalse, reason: 'the committed coverage is not in the cache, so it is not ready (fit=$fit)');
       // Select this local adjustment: the idle preparation draws the whole coverage, and only then
       // is the session ready.
       h.container.read(selectedLocalIdProvider.notifier).set(_local);
-      await h.quiet(what: '空闲时的备料');
-      expect(h.notifier.debugLiveReady, isTrue, reason: '备料画好之后算备好（fit=$fit）');
+      await h.quiet(what: 'idle preparation');
+      expect(h.notifier.debugLiveReady, isTrue, reason: 'ready after the preparation (fit=$fit)');
       var p = h.notifier.liveStart(intent);
       final s1 = walk(31, fit ? 1.6 : zoom, id: 's_one');
-      await paint(h, s1, const [1, 12, 30, 60], p, on: doc, where: '⑬ 备好之后（fit=$fit）');
-      expect(h.notifier.debugLiveSession!.debugTipBlocks, 0, reason: '整块的在手上：不用在笔尖周围备');
+      await paint(h, s1, const [1, 12, 30, 60], p, on: doc, where: 'painting when ready (fit=$fit)');
+      expect(h.notifier.debugLiveSession!.debugTipBlocks, 0, reason: 'the whole coverage is at hand, so nothing is prepared around the tip');
       final f1 = strokeCommitted(s1);
       final d1 = p.apply(doc, f1);
       h.notifier.liveCommit(f1);
       h.setDoc(d1);
-      await h.quiet(what: '第一笔提交');
-      await h.expectShowsCurrent('⑬ 第一笔之后（fit=$fit）');
+      await h.quiet(what: 'commit of the first stroke');
+      await h.expectShowsCurrent('after the first stroke (fit=$fit)');
 
       // Deselect (no preparation), put the brush away (no prepared session) and clear the cache,
       // then start a stroke: the new session finds no committed coverage in the cache and prepares
@@ -993,30 +993,30 @@ void main() {
       h.notifier.liveArm(null);
       final d1b = d1.copyWith(develop: d1.develop.copyWith(exposure: 0.15));
       h.setDoc(d1b);
-      await h.quiet(what: '改调色');
+      await h.quiet(what: 'adjustments changed');
       cache.clear();
       final blocks = h.notifier.debugTipBlocks;
       p = h.notifier.liveStart(LiveBrushIntent(placeInto(_local, _comp)));
       final s2 = walk(32, fit ? 1.6 : zoom, id: 's_two');
-      await paint(h, s2, const [1, 8, 30, 60], p, on: d1b, where: '⑬ 缓存里没有（fit=$fit）');
+      await paint(h, s2, const [1, 8, 30, 60], p, on: d1b, where: 'not in the cache (fit=$fit)');
       final f2 = strokeCommitted(s2);
       final d2 = p.apply(d1b, f2);
       h.notifier.liveCommit(f2);
       h.setDoc(d2);
-      await h.quiet(what: '第二笔提交');
-      expect(h.notifier.debugTipBlocks, greaterThan(blocks), reason: '缓存里没有：应当在笔尖周围备过（fit=$fit）');
-      await h.expectShowsCurrent('⑬ 第二笔之后（fit=$fit）');
+      await h.quiet(what: 'commit of the second stroke');
+      expect(h.notifier.debugTipBlocks, greaterThan(blocks), reason: 'not in the cache: blocks must have been prepared around the tip (fit=$fit)');
+      await h.expectShowsCurrent('after the second stroke (fit=$fit)');
       // Point the brush at it again and select it: the idle preparation draws the whole coverage
       // apart from the blocks stored by the promotion, and the session is ready again.
       h.notifier.liveArm(intent);
       h.container.read(selectedLocalIdProvider.notifier).set(_local);
-      await h.quiet(what: '又一次备料');
-      expect(h.notifier.debugLiveReady, isTrue, reason: '备料做完又算备好（fit=$fit）');
+      await h.quiet(what: 'prepared once more');
+      expect(h.notifier.debugLiveReady, isTrue, reason: 'ready again after the preparation (fit=$fit)');
       await h.dispose();
     }
   });
 
-  group('⑬ 补：出过真实结果之后走出备好的那一块', () {
+  group('leaving the prepared block after real results were shown', () {
     // Gates that hold the next block of each session. [release] lets one block through and holds
     // the one after it.
     final gates = Map<LiveSession, Completer<void>>.identity();
@@ -1072,7 +1072,7 @@ void main() {
       while (!ok()) {
         await pumpFrame();
         await Future<void>.delayed(const Duration(milliseconds: 1));
-        if (sw.elapsedMilliseconds > 15000) fail('等不到：$what');
+        if (sw.elapsedMilliseconds > 15000) fail('not reached: $what');
       }
     }
 
@@ -1095,19 +1095,19 @@ void main() {
       h.setDoc(on);
       final zoom = fit ? 1.0 : zoomFor(h, on, 0);
       h.view(zoom);
-      await h.quiet(what: '打开');
+      await h.quiet(what: 'open');
       if (shown ?? mask) h.notifier.showMask(_local);
       final intent = LiveBrushIntent(
         placeInto(_local, _comp),
         mask: mask ? const LiveMaskTarget(_local) : null,
       );
       h.notifier.liveArm(intent);
-      await h.quiet(what: '备会话');
+      await h.quiet(what: 'prepare the session');
       // The whole committed coverage is neither at hand nor in the cache: open the session again.
       h.container.read(renderCacheProvider).clear();
       h.notifier.liveArm(null);
       h.notifier.liveArm(intent);
-      await h.quiet(what: '再备');
+      await h.quiet(what: 'prepare again');
       if (!mask || (shown ?? mask)) return (h: h, p: h.notifier.liveStart(intent), zoom: zoom);
       h.container.read(renderCacheProvider).clear();
       final p = intent.placement;
@@ -1123,7 +1123,7 @@ void main() {
       final mask = h.notifier.debugLiveMaskSession;
       await pumpUntil(
         () => h.notifier.debugLiveSettled && (neutral || effectPoints(h) == 3) && (mask == null || maskPoints(h) == 3),
-        '第一次真实结果',
+        'first real result',
       );
       expect(h.state.liveTraces, isEmpty);
       for (final x in [h.notifier.debugLiveSession, h.notifier.debugLiveMaskSession]) {
@@ -1150,27 +1150,27 @@ void main() {
       for (var n = 4; n <= s.points.length; n++) {
         feedTo(h, s, n);
         await pumpFrame();
-        await pumpUntil(() => out() || h.notifier.debugLiveSettled, '第 $n 个点');
+        await pumpUntil(() => out() || h.notifier.debugLiveSettled, 'point $n');
         each(n);
         if (out()) return n;
       }
-      fail('整笔都没有走出备好的那一块');
+      fail('the whole stroke never left the prepared block');
     }
 
     /// On screen: the result of the session in charge ([real] points) and the trace together reach
     /// exactly point [n].
     void joined(ViewportHarness h, int real, int n, {required bool waits, String where = ''}) {
       if (!waits) {
-        expect(h.state.liveTraces, isEmpty, reason: '$where 前 $n 个点：不在等，没有笔迹');
+        expect(h.state.liveTraces, isEmpty, reason: '$where, first $n points: nothing waits, so there is no trace');
         return;
       }
       final t = h.state.liveTraces.single;
-      expect(t.points.length, n, reason: '$where：笔迹到最后一个点');
-      expect(t.from, real - 1, reason: '$where：从结果的最后一个点画起');
+      expect(t.points.length, n, reason: '$where: the trace goes up to the last point');
+      expect(t.from, real - 1, reason: '$where: starts at the last point of the result');
     }
 
     for (final fit in [false, true]) {
-      test('笔迹接上，真实的部分 ≡ 那个前缀的冷渲染，块到了收掉（fit=$fit）', () async {
+      test('the trace continues the real part, which equals the cold render of that prefix, and goes away when the block arrives (fit=$fit)', () async {
         final o = await open(fit: fit);
         final h = o.h, s = across(o.zoom, fit: fit);
         await firstReal(h, s);
@@ -1181,10 +1181,10 @@ void main() {
         for (final n in [at + 1, at + 3]) {
           feedTo(h, s, n);
           await pumpFrame();
-          joined(h, real, n, waits: true, where: '等着');
+          joined(h, real, n, waits: true, where: 'waiting');
           expect(effectPoints(h), real);
           expect(h.notifier.debugFeedbackShownPoints, n);
-          await h.expectLiveShows(o.p.apply(on, strokePrefix(s, real)), '等着（fit=$fit）');
+          await h.expectLiveShows(o.p.apply(on, strokePrefix(s, real)), 'waiting (fit=$fit)');
         }
         expect(h.notifier.debugLiveSettled, isFalse);
         expect(h.notifier.debugTailFrames, greaterThan(0));
@@ -1192,14 +1192,14 @@ void main() {
         await h.liveFrame();
         joined(h, effectPoints(h), at + 3, waits: false);
         expect(effectPoints(h), at + 3);
-        await h.expectLiveShows(o.p.apply(on, strokePrefix(s, at + 3)), '块到了（fit=$fit）');
-        await paint(h, s, const [50, 60], o.p, on: on, where: '之后（fit=$fit）', trace: true);
+        await h.expectLiveShows(o.p.apply(on, strokePrefix(s, at + 3)), 'the block arrived (fit=$fit)');
+        await paint(h, s, const [50, 60], o.p, on: on, where: 'afterwards (fit=$fit)', trace: true);
         h.notifier.liveCancel();
-        await h.quiet(what: '放弃');
+        await h.quiet(what: 'discard');
       });
     }
 
-    test('蒙版提示开着，只有效果在等：没有笔迹，提示每帧都更新', () async {
+    test('mask hint on and only the effect waits: no trace, and the hint updates every frame', () async {
       final o = await open(mask: true);
       final h = o.h, s = across(o.zoom);
       await firstReal(h, s);
@@ -1209,22 +1209,22 @@ void main() {
       for (final n in [at + 1, at + 2, at + 3]) {
         final skips = h.notifier.debugMaskSkips;
         feedTo(h, s, n);
-        await pumpUntil(() => maskPoints(h) == n && !h.notifier.debugLiveWaiting.mask, '提示到第 $n 个点');
-        expect(h.notifier.debugMaskSkips, skips, reason: '不隔过去');
+        await pumpUntil(() => maskPoints(h) == n && !h.notifier.debugLiveWaiting.mask, 'the hint reaches point $n');
+        expect(h.notifier.debugMaskSkips, skips, reason: 'no frame is skipped');
         expect(h.state.liveTraces, isEmpty);
         expect(effectPoints(h), lessThan(at));
         expect(h.notifier.debugFeedbackShownPoints, n);
-        await h.expectMaskShows(o.p.apply(on, strokePrefix(s, n)), _local, '提示，前 $n 个点');
+        await h.expectMaskShows(o.p.apply(on, strokePrefix(s, n)), _local, 'hint, first $n points');
       }
       release(eff);
       openGates();
       await h.liveFrame();
-      await h.expectLiveShows(o.p.apply(on, strokePrefix(s, at + 3)), '都到了');
+      await h.expectLiveShows(o.p.apply(on, strokePrefix(s, at + 3)), 'both arrived');
       h.notifier.liveCancel();
-      await h.quiet(what: '放弃');
+      await h.quiet(what: 'discard');
     });
 
-    test('只有提示在等：笔迹从提示的点数画起，效果每帧都更新', () async {
+    test('only the hint waits: the trace starts at the points of the hint, and the effect updates every frame', () async {
       final o = await open(mask: true);
       final h = o.h, s = across(o.zoom);
       await firstReal(h, s);
@@ -1233,21 +1233,21 @@ void main() {
       final red = maskPoints(h);
       for (final n in [at + 1, at + 2]) {
         feedTo(h, s, n);
-        await pumpUntil(() => effectPoints(h) == n && !h.notifier.debugLiveWaiting.effect, '效果到第 $n 个点');
+        await pumpUntil(() => effectPoints(h) == n && !h.notifier.debugLiveWaiting.effect, 'the effect reaches point $n');
         joined(h, red, n, waits: true);
-        await h.expectLiveShows(o.p.apply(on, strokePrefix(s, n)), '效果，前 $n 个点');
-        await h.expectMaskShows(o.p.apply(on, strokePrefix(s, red)), _local, '提示停着');
+        await h.expectLiveShows(o.p.apply(on, strokePrefix(s, n)), 'effect, first $n points');
+        await h.expectMaskShows(o.p.apply(on, strokePrefix(s, red)), _local, 'the hint stands still');
       }
       openGates();
       await h.liveFrame();
       joined(h, maskPoints(h), at + 2, waits: false);
       expect(maskPoints(h), at + 2);
       h.notifier.liveCancel();
-      await h.quiet(what: '放弃');
+      await h.quiet(what: 'discard');
     });
 
     for (final effectFirst in [true, false]) {
-      test('两个会话都在等，${effectFirst ? '效果' : '提示'}先到：笔迹只跟着提示', () async {
+      test('both sessions wait and the ${effectFirst ? 'effect' : 'hint'} arrives first: the trace follows only the hint', () async {
         final o = await open(mask: true);
         final h = o.h, s = across(o.zoom);
         await firstReal(h, s);
@@ -1258,11 +1258,11 @@ void main() {
         joined(h, red, at, waits: true);
         release(effectFirst ? eff : mask);
         if (effectFirst) {
-          await pumpUntil(() => effectPoints(h) == at, '效果先到');
-          joined(h, red, at, waits: true, where: '效果到了、提示没到');
+          await pumpUntil(() => effectPoints(h) == at, 'the effect arrives first');
+          joined(h, red, at, waits: true, where: 'the effect is there, the hint is not');
         } else {
-          await pumpUntil(() => maskPoints(h) == at, '提示先到');
-          joined(h, at, at, waits: false, where: '提示到了、效果没到');
+          await pumpUntil(() => maskPoints(h) == at, 'the hint arrives first');
+          joined(h, at, at, waits: false, where: 'the hint is there, the effect is not');
           expect(effectPoints(h), lessThan(at));
         }
         openGates();
@@ -1270,11 +1270,11 @@ void main() {
         expect((effectPoints(h), maskPoints(h)), (at, at));
         expect(h.state.liveTraces, isEmpty);
         h.notifier.liveCancel();
-        await h.quiet(what: '放弃');
+        await h.quiet(what: 'discard');
       });
     }
 
-    test('笔比备料快：每备好一块，真实结果都往前走一次；笔停住之后自己追到最后一个点', () async {
+    test('the pen is faster than the preparation: every prepared block moves the real result forward, and it catches up to the last point once the pen stops', () async {
       LiveSession.debugTipAlign = 8;
       final o = await open();
       final h = o.h, s = across(o.zoom);
@@ -1283,14 +1283,14 @@ void main() {
       bool out() => h.notifier.debugLiveWaiting.effect;
       var n = await walkOut(h, s, out, (_) {});
       for (var block = 0; block < 3; block++) {
-        expect(out(), isTrue, reason: '第 $block 块之前还在等');
+        expect(out(), isTrue, reason: 'still waiting before block $block');
         final real = effectPoints(h);
         n = math.min(n + 17, 60);
         feedTo(h, s, n);
         await pumpFrame();
         release(eff);
-        await pumpUntil(() => effectPoints(h) > real, '第 $block 块之后真实结果往前走');
-        joined(h, effectPoints(h), n, waits: out(), where: '第 $block 块');
+        await pumpUntil(() => effectPoints(h) > real, 'the real result moves forward after block $block');
+        joined(h, effectPoints(h), n, waits: out(), where: 'block $block');
         // From this frame on the next block is prepared at the current tip, and later points leave
         // it again.
         await pumpFrame();
@@ -1298,16 +1298,16 @@ void main() {
       feedTo(h, s, 60);
       await pumpFrame();
       openGates();
-      await pumpUntil(() => h.notifier.debugLiveSettled, '笔停着');
+      await pumpUntil(() => h.notifier.debugLiveSettled, 'the pen rests');
       expect(effectPoints(h), 60);
       expect(h.state.liveTraces, isEmpty);
-      await h.expectLiveShows(o.p.apply(on, s), '追到最后一个点');
+      await h.expectLiveShows(o.p.apply(on, s), 'caught up to the last point');
       h.notifier.liveCancel();
-      await h.quiet(what: '放弃');
+      await h.quiet(what: 'discard');
     });
 
     for (final fit in [false, true]) {
-      test('等着时松手：照常晋升，画面上的点不变少，提交后执行的节点和没有等过的一笔一样多（fit=$fit）', () async {
+      test('released while waiting: promoted as usual, no points disappear from the screen, and after the commit as many nodes run as for a stroke that never waited (fit=$fit)', () async {
         final ran = <Map<Object, int>>[];
         var at = 0;
         for (final waits in [true, false]) {
@@ -1332,8 +1332,8 @@ void main() {
           h.setDoc(committed);
           for (var i = 0; i < 3; i++) {
             await pumpFrame();
-            joined(h, real, at, waits: waits, where: '松手之后、换上之前');
-            await h.expectLiveShows(o.p.apply(on, strokePrefix(s, real)), '结果留着');
+            joined(h, real, at, waits: waits, where: 'released, not replaced yet');
+            await h.expectLiveShows(o.p.apply(on, strokePrefix(s, real)), 'the result is kept');
           }
           // The session computes the rest during the promotion. Count from the update that shows
           // the promoted images and removes the trace.
@@ -1346,10 +1346,10 @@ void main() {
           addTearDown(sub.close);
           openGates();
           promote.complete();
-          await h.quiet(what: '提交');
+          await h.quiet(what: 'commit');
           expect(adopted, isTrue);
           expect(h.state.liveTraces, isEmpty);
-          await h.expectShowsCurrent('提交之后（fit=$fit，waits=$waits）');
+          await h.expectShowsCurrent('after the commit (fit=$fit, waits=$waits)');
           ran.add({for (final e in h.notifier.debugExecutor!.debugNodeRuns.entries) e.key: e.value - (before[e.key] ?? 0)});
           await h.dispose();
         }
@@ -1364,16 +1364,16 @@ void main() {
     Future<void> switchPhoto(ViewportHarness h, EditDocument now) async {
       await h.container.read(activeFilePathProvider.notifier).set('b.jpg');
       await pumpFrame();
-      expect(h.state.liveTraces, isEmpty, reason: '换照片：上一张的笔迹马上撤掉');
-      expect(h.state.liveTiles, isEmpty, reason: '换照片：上一张的结果马上撤掉');
+      expect(h.state.liveTraces, isEmpty, reason: 'photo change: the trace of the previous photo goes away at once');
+      expect(h.state.liveTiles, isEmpty, reason: 'photo change: the result of the previous photo goes away at once');
       h.notifier
         ..detachBase()
         ..attachBase();
       h.setDoc(now.copyWith(develop: now.develop.copyWith(exposure: now.develop.exposure + 0.05)));
     }
 
-    for (final how in ['放弃', '撤销', '换照片', '平移', '缩小']) {
-      test('等着时$how：没有留下的笔迹、泄漏的图，画面 ≡ 当前文档', () async {
+    for (final how in ['discard', 'undo', 'photo change', 'pan', 'smaller scale']) {
+      test('$how while waiting: no trace is left, no images leak, and the picture equals the current document', () async {
         final o = await open();
         final h = o.h, s = across(o.zoom);
         await firstReal(h, s);
@@ -1381,25 +1381,25 @@ void main() {
         var base = on;
         final was = h.notifier.debugLiveSession;
         switch (how) {
-          case '放弃':
+          case 'discard':
             h.notifier.liveCancel();
             expect(h.state.liveTraces, isEmpty);
-          case '撤销':
+          case 'undo':
             // Undo the previous stroke in the same component.
             base = on.updateLocal(
               _local,
               (l) => l.updateComponent(_comp, (c) => (c as BrushComponent).removeStroke(c.strokes.last.id)),
             );
             h.setDoc(base);
-          case '换照片':
+          case 'photo change':
             await switchPhoto(h, on);
-          case '平移':
+          case 'pan':
             h.view(o.zoom, const Offset(0.62, 0.55));
           case _:
             h.view(1);
         }
         openGates();
-        if (how != '放弃' && how != '换照片') {
+        if (how != 'discard' && how != 'photo change') {
           await pumpUntil(
             () => !identical(h.notifier.debugLiveSession, was) && h.notifier.debugLiveSettled && h.state.liveTraces.isEmpty,
             how,
@@ -1407,13 +1407,13 @@ void main() {
           await h.expectLiveShows(o.p.apply(base, strokePrefix(s, at)), how);
           h.notifier.liveCancel();
         }
-        await h.quiet(what: '收尾');
+        await h.quiet(what: 'cleanup');
         await h.expectShowsCurrent(how);
       });
     }
 
     for (final shown in [false, true]) {
-      test('提示后面接着笔迹时松手（效果是中性的，「显示蒙版」${shown ? '开着：笔迹留到换上' : '关着：提示和笔迹一起收'}）', () async {
+      test('released while the trace continues the hint (neutral effect, "Show mask" ${shown ? 'on: the trace stays until it is replaced' : 'off: hint and trace go away together'})', () async {
         final neutral = ParamsEffect(LocalParamValues(const {}));
         final o = await open(
           mask: true,
@@ -1437,19 +1437,19 @@ void main() {
         await pumpFrame();
         expect(after, isNotEmpty);
         if (shown) {
-          joined(h, red, at, waits: true, where: '松手之后、换上之前');
+          joined(h, red, at, waits: true, where: 'released, not replaced yet');
         } else {
           expect([for (final a in after) (a.traces.length, a.mask)], everyElement((0, null)));
         }
         openGates();
-        await h.quiet(what: '提交');
+        await h.quiet(what: 'commit');
         if (!shown) expect([for (final a in after) (a.traces.length, a.mask)], everyElement((0, null)));
         expect(h.state.liveTraces, isEmpty);
-        await h.expectShowsCurrent('提交之后');
+        await h.expectShowsCurrent('after commit');
       });
     }
 
-    test('效果的更新还没回来时松手：这一帧不再更新提示的会话，两个都照常晋升', () async {
+    test('released before the effect update returns: this frame no longer updates the hint session, and both are promoted as usual', () async {
       final o = await open(mask: true);
       final h = o.h, s = across(o.zoom);
       await firstReal(h, s);
@@ -1465,7 +1465,7 @@ void main() {
       addTearDown(() => LiveSession.debugBeforeRender = null);
       final n = math.min(at + 2, 60);
       feedTo(h, s, n);
-      await pumpUntil(() => held == 1, '停在效果的更新里');
+      await pumpUntil(() => held == 1, 'held in the update of the effect');
       release(mask);
       for (var i = 0; i < 5; i++) {
         await pumpFrame();
@@ -1479,14 +1479,14 @@ void main() {
       LiveSession.debugBeforeRender = null;
       hold.complete();
       openGates();
-      await h.quiet(what: '提交');
+      await h.quiet(what: 'commit');
       expect(h.notifier.debugLiveWork['mask']![0], updates);
       expect(h.state.liveTraces, isEmpty);
-      await h.expectShowsCurrent('提交之后');
-      await h.expectMaskShows(committed, _local, '提交之后的提示');
+      await h.expectShowsCurrent('after commit');
+      await h.expectMaskShows(committed, _local, 'hint after the commit');
     });
 
-    test('每一次状态更新：笔迹从结果的最后一个点画起，画到的点只增不减', () async {
+    test('every state update: the trace starts at the last point of the result, and the points drawn never go back', () async {
       final o = await open();
       final h = o.h, s = across(o.zoom);
       await firstReal(h, s);
@@ -1497,13 +1497,13 @@ void main() {
         final real = effectPoints(h), t = st.liveTraces.firstOrNull;
         if (t != null) {
           tails++;
-          if (t.from != real - 1) wrong.add('从 ${t.from} 画起，结果到 $real');
+          if (t.from != real - 1) wrong.add('starts at ${t.from} with the result at $real');
         } else if (had) {
           dropped++;
         }
         had = t != null;
         final to = t?.points.length ?? real;
-        if (to < drawn) wrong.add('从 $drawn 个点退回 $to');
+        if (to < drawn) wrong.add('back from $drawn points to $to');
         drawn = to;
       });
       addTearDown(sub.close);
@@ -1514,41 +1514,41 @@ void main() {
         if (n % 7 == 0) release(eff);
       }
       openGates();
-      await pumpUntil(() => h.notifier.debugLiveSettled, '画完');
+      await pumpUntil(() => h.notifier.debugLiveSettled, 'stroke finished');
       expect(wrong, isEmpty);
       expect(drawn, 60);
       expect(h.state.liveTraces, isEmpty);
       expect(tails, greaterThan(5));
       expect(dropped, greaterThan(0));
       h.notifier.liveCancel();
-      await h.quiet(what: '放弃');
+      await h.quiet(what: 'discard');
     });
 
-    test('备下一块出一次错：由更新自己备，照常出真实结果', () async {
+    test('one error while preparing the next block: the update prepares it itself, and the real result appears as usual', () async {
       final o = await open();
       final h = o.h, s = across(o.zoom);
       await firstReal(h, s);
       gates.clear();
       var failures = 0;
       LiveSession.debugBeforePrepareNext = (_) async {
-        if (failures++ == 0) throw StateError('测试：备下一块出错');
+        if (failures++ == 0) throw StateError('test: preparing the next block fails');
       };
       for (var n = 4; n <= 60; n++) {
         feedTo(h, s, n);
         await pumpFrame();
       }
-      await pumpUntil(() => h.notifier.debugLiveSettled, '画完');
-      expect(failures, greaterThan(1), reason: '出过错之后还照常备');
-      expect((effectPoints(h), h.notifier.debugTraceFrames), (60, 1), reason: '只有落笔那一帧是整笔的笔迹');
-      await h.expectLiveShows(o.p.apply(on, s), '画完');
+      await pumpUntil(() => h.notifier.debugLiveSettled, 'stroke finished');
+      expect(failures, greaterThan(1), reason: 'still prepares after the error');
+      expect((effectPoints(h), h.notifier.debugTraceFrames), (60, 1), reason: 'only the frame of the pointer down shows the whole stroke as a trace');
+      await h.expectLiveShows(o.p.apply(on, s), 'stroke finished');
       h.notifier.liveCancel();
-      await h.quiet(what: '放弃');
+      await h.quiet(what: 'discard');
     });
 
-    test('备下一块一直出错：退回整笔的笔迹，松手照常提交，没有泄漏', () async {
+    test('preparing the next block always fails: falls back to a trace of the whole stroke, the release commits as usual, and nothing leaks', () async {
       final warm = await open();
       warm.h.notifier.liveCancel();
-      await warm.h.quiet(what: '预热');
+      await warm.h.quiet(what: 'warm-up');
       await warm.h.dispose();
       final live = LiveImages();
       addTearDown(live.stop);
@@ -1557,8 +1557,8 @@ void main() {
       final h = o.h, s = across(o.zoom);
       await firstReal(h, s);
       gates.clear();
-      LiveSession.debugBeforePrepareNext = (_) => throw StateError('测试：备下一块出错');
-      LiveSession.debugWhileDrawing = (_) => throw StateError('测试：现备也出错');
+      LiveSession.debugBeforePrepareNext = (_) => throw StateError('test: preparing the next block fails');
+      LiveSession.debugWhileDrawing = (_) => throw StateError('test: preparing on the spot fails too');
       addTearDown(() => LiveSession.debugWhileDrawing = null);
       for (var n = 4; n <= 40; n++) {
         feedTo(h, s, n);
@@ -1567,14 +1567,14 @@ void main() {
       }
       final t = h.state.liveTraces.single;
       expect((t.from, t.points.length), (0, 40));
-      expect(DocRenderExecutor.debugLiveSessions, sessions0, reason: '出错的会话放掉了');
+      expect(DocRenderExecutor.debugLiveSessions, sessions0, reason: 'the failed session was released');
       LiveSession.debugWhileDrawing = null;
       final fin = strokeCommitted(strokePrefix(s, 40));
       h.notifier.liveCommit(fin);
       h.setDoc(o.p.apply(on, fin));
-      await h.quiet(what: '提交');
+      await h.quiet(what: 'commit');
       expect(h.state.liveTraces, isEmpty);
-      await h.expectShowsCurrent('提交之后');
+      await h.expectShowsCurrent('after commit');
       final cache = h.container.read(renderCacheProvider);
       await h.dispose();
       cache.clear();
@@ -1582,8 +1582,8 @@ void main() {
       expect(live.count, 0, reason: live.describe());
     });
 
-    for (final how in ['松手', '放弃', '换照片']) {
-      test('块到了、更新还没回来时$how：画面 ≡ 当前文档，没有还在画的块', () async {
+    for (final how in ['release', 'discard', 'photo change']) {
+      test('$how after the block arrived and before the update returns: the picture equals the current document, and no block is still being drawn', () async {
         final o = await open();
         final h = o.h, s = across(o.zoom);
         await firstReal(h, s);
@@ -1596,13 +1596,13 @@ void main() {
         };
         addTearDown(() => LiveSession.debugBeforeRender = null);
         openGates();
-        await pumpUntil(() => held == 1, '停在更新里');
+        await pumpUntil(() => held == 1, 'held in the update');
         switch (how) {
-          case '松手':
+          case 'release':
             final fin = strokeCommitted(strokePrefix(s, at));
             h.notifier.liveCommit(fin);
             h.setDoc(o.p.apply(on, fin));
-          case '放弃':
+          case 'discard':
             h.notifier.liveCancel();
           case _:
             await switchPhoto(h, on);
@@ -1617,7 +1617,7 @@ void main() {
       });
     }
 
-    test('整块的在手上的一笔：结果晚到几帧也不出笔迹', () async {
+    test('a stroke with the whole coverage at hand shows no trace even when results come a few frames late', () async {
       final h = await harness();
       h.setDoc(doc);
       final zoom = zoomFor(h, doc, 0);
@@ -1625,7 +1625,7 @@ void main() {
       final intent = LiveBrushIntent(placeInto(_local, _comp));
       h.notifier.liveArm(intent);
       h.container.read(selectedLocalIdProvider.notifier).set(_local);
-      await h.quiet(what: '备好');
+      await h.quiet(what: 'ready');
       expect(h.notifier.debugLiveReady, isTrue);
       final p = h.notifier.liveStart(intent);
       final s = across(zoom);
@@ -1634,17 +1634,17 @@ void main() {
       for (var n = 1; n <= 60; n++) {
         feedTo(h, s, n);
         await pumpFrame();
-        expect(h.state.liveTraces, isEmpty, reason: '第 $n 个点');
+        expect(h.state.liveTraces, isEmpty, reason: 'point $n');
       }
       await h.liveFrame();
-      expect(h.notifier.debugLiveLateFrames, greaterThan(0), reason: '有晚到的结果，这里才说明问题');
+      expect(h.notifier.debugLiveLateFrames, greaterThan(0), reason: 'only late results make this case meaningful');
       expect((h.notifier.debugTraceFrames, h.notifier.debugTailFrames), (0, 0));
-      await h.expectLiveShows(p.apply(doc, s), '画完');
+      await h.expectLiveShows(p.apply(doc, s), 'stroke finished');
       h.notifier.liveCancel();
-      await h.quiet(what: '放弃');
+      await h.quiet(what: 'discard');
     });
 
-    test('等着时视口动了一点、会话没有换：笔迹还是只接在结果后面，不回到整笔', () async {
+    test('the viewport moves a little while waiting and the session stays: the trace still only continues the result instead of showing the whole stroke', () async {
       final o = await open();
       final h = o.h, s = across(o.zoom);
       await firstReal(h, s);
@@ -1656,18 +1656,18 @@ void main() {
       while (sw.elapsedMilliseconds < 600) {
         await pumpFrame();
         await Future<void>.delayed(const Duration(milliseconds: 5));
-        joined(h, real, at, waits: true, where: '视口动了一点');
+        joined(h, real, at, waits: true, where: 'viewport moved a little');
       }
       expect(identical(h.notifier.debugLiveSession, session), isTrue);
       openGates();
       await h.liveFrame();
       expect(h.state.liveTraces, isEmpty);
-      await h.expectLiveShows(o.p.apply(on, strokePrefix(s, at)), '块到了');
+      await h.expectLiveShows(o.p.apply(on, strokePrefix(s, at)), 'the block arrived');
       h.notifier.liveCancel();
-      await h.quiet(what: '放弃');
+      await h.quiet(what: 'discard');
     });
 
-    test('擦除、压力控制大小的一笔：笔迹从对的点画起，带着擦除和逐点的宽度', () async {
+    test('erasing and a stroke whose size follows the pressure: the trace starts at the right point, with the erase mode and the width of each point', () async {
       for (final erase in [true, false]) {
         final o = await open();
         final h = o.h, s = across(o.zoom, mode: erase ? StrokeMode.erase : StrokeMode.paint, pen: !erase);
@@ -1679,27 +1679,27 @@ void main() {
         expect(t.scale?.length, erase ? null : at);
         openGates();
         await h.liveFrame();
-        await h.expectLiveShows(o.p.apply(on, strokePrefix(s, at)), '块到了（erase=$erase）');
+        await h.expectLiveShows(o.p.apply(on, strokePrefix(s, at)), 'the block arrived (erase=$erase)');
         h.notifier.liveCancel();
-        await h.quiet(what: '放弃');
+        await h.quiet(what: 'discard');
         await h.dispose();
       }
     });
   });
 
-  test('⑭ 落笔时空闲的备料不取消：停在检查点上，松手之后接着；画笔工具指着时备好的那一块留着', () async {
+  test('a pointer down does not cancel the idle preparation: it pauses at a checkpoint and goes on after the release; the prepared coverage is kept while the brush points at it', () async {
     addTearDown(() => DocRenderExecutor.debugStepDelay = null);
     for (final fit in [false, true]) {
       final h = await harness();
       h.setDoc(doc);
       final zoom = fit ? 1.0 : zoomFor(h, doc, 0);
       h.view(zoom);
-      await h.quiet(what: '打开');
+      await h.quiet(what: 'open');
       final cache = h.container.read(renderCacheProvider);
       cache.clear();
       final intent = LiveBrushIntent(placeInto(_local, _comp));
       h.notifier.liveArm(intent);
-      await h.quiet(what: '备会话');
+      await h.quiet(what: 'prepare the session');
       // Slow down rendering, so that the preparation is still running at the pointer down.
       DocRenderExecutor.debugStepDelay = () => Future<void>.delayed(const Duration(milliseconds: 30));
       final cancels = h.notifier.debugSelCancels;
@@ -1707,37 +1707,37 @@ void main() {
       expect(await _until(() => h.notifier.debugSelBusy > 0), isTrue);
       final p = h.notifier.liveStart(intent);
       final s1 = walk(41, fit ? 1.6 : zoom, id: 's_hold');
-      await paint(h, s1, const [1, 12, 30, 60], p, on: doc, where: '⑭ 备料停着（fit=$fit）');
-      expect(h.notifier.debugSelBusy, greaterThan(0), reason: '涂抹期间备料停着，没有结束（fit=$fit）');
-      expect(h.notifier.debugSelCancels, cancels, reason: '落笔不取消备料（fit=$fit）');
+      await paint(h, s1, const [1, 12, 30, 60], p, on: doc, where: 'preparation paused (fit=$fit)');
+      expect(h.notifier.debugSelBusy, greaterThan(0), reason: 'the preparation is paused while painting, not finished (fit=$fit)');
+      expect(h.notifier.debugSelCancels, cancels, reason: 'the pointer down does not cancel the preparation (fit=$fit)');
       DocRenderExecutor.debugStepDelay = null;
       final f1 = strokeCommitted(s1);
       final d1 = p.apply(doc, f1);
       h.notifier.liveCommit(f1);
       h.setDoc(d1);
-      await h.quiet(what: '提交');
-      expect(h.notifier.debugSelCancels, cancels, reason: '提交只改了文档：备料做完、按新的文档补，不作废（fit=$fit）');
+      await h.quiet(what: 'commit');
+      expect(h.notifier.debugSelCancels, cancels, reason: 'the commit changes only the document: the preparation finishes and catches up with the new one, without being discarded (fit=$fit)');
       expect(h.notifier.debugSelBusy, 0);
-      expect(h.notifier.debugLiveReady, isTrue, reason: '备料做完、会话又备好了（fit=$fit）');
-      expect(cache.debugHeldCoverage, isNotEmpty, reason: '画笔工具指着：备好的那一块留着（fit=$fit）');
-      await h.expectShowsCurrent('⑭ 提交之后（fit=$fit）');
+      expect(h.notifier.debugLiveReady, isTrue, reason: 'the preparation is done and the session is ready again (fit=$fit)');
+      expect(cache.debugHeldCoverage, isNotEmpty, reason: 'the brush points at it, so the prepared coverage is kept (fit=$fit)');
+      await h.expectShowsCurrent('preparation paused, after the commit (fit=$fit)');
       // The brush is put away: nothing is kept any more.
       h.notifier.liveArm(null);
-      await h.quiet(what: '收起画笔');
+      await h.quiet(what: 'brush put away');
       expect(cache.debugHeldCoverage, isEmpty, reason: 'fit=$fit');
       // The brush points at it, then it is deselected (another tool): dropped too.
       h.notifier.liveArm(intent);
-      await h.quiet(what: '又指着');
+      await h.quiet(what: 'pointing again');
       expect(cache.debugHeldCoverage, isNotEmpty, reason: 'fit=$fit');
       h.container.read(selectedLocalIdProvider.notifier).set(null);
-      await h.quiet(what: '取消选中');
-      expect(cache.debugHeldCoverage, isEmpty, reason: '取消选中之后不再留（fit=$fit）');
+      await h.quiet(what: 'deselected');
+      expect(cache.debugHeldCoverage, isEmpty, reason: 'not kept after deselecting (fit=$fit)');
       await h.dispose();
     }
   }, timeout: const Timeout(Duration(minutes: 3)));
 
   for (final fit in [false, true]) {
-    test('⑭ 补：没备好就松手的一笔：下一笔要的覆盖率马上备，不等画面换成提交后的（fit=$fit）', () async {
+    test('a stroke released before it was ready: the coverage for the next one is prepared at once, without waiting for the committed picture (fit=$fit)', () async {
       final gate = Completer<void>();
       addTearDown(() {
         LiveSession.debugBeforePrepare = null;
@@ -1748,11 +1748,11 @@ void main() {
       h.setDoc(doc);
       final zoom = fit ? 1.0 : zoomFor(h, doc, 0);
       h.view(zoom);
-      await h.quiet(what: '打开');
+      await h.quiet(what: 'open');
       h.container.read(renderCacheProvider).clear();
       final intent = LiveBrushIntent(placeInto(_local, _comp));
       h.notifier.liveArm(intent);
-      await h.quiet(what: '备会话');
+      await h.quiet(what: 'prepare the session');
       expect(h.notifier.debugLiveReady, isFalse);
       LiveSession.debugBeforePrepare = () => gate.future;
       final p = h.notifier.liveStart(intent);
@@ -1769,16 +1769,16 @@ void main() {
       h.notifier.liveCommit(f);
       h.setDoc(d1);
       expect(await _until(() => h.notifier.debugSelBusy > 0), isTrue);
-      expect(identical(h.state.shownDoc, d1), isFalse, reason: '等到画面换成提交后的才开始备');
+      expect(identical(h.state.shownDoc, d1), isFalse, reason: 'the preparation waited for the committed picture');
       gate.complete();
       DocRenderExecutor.debugStepDelay = null;
-      await h.quiet(what: '提交');
+      await h.quiet(what: 'commit');
       expect(h.notifier.debugLiveReady, isTrue);
-      await h.expectShowsCurrent('⑭ 补：提交之后（fit=$fit）');
+      await h.expectShowsCurrent('released before it was ready, after the commit (fit=$fit)');
     }, timeout: const Timeout(Duration(minutes: 3)));
   }
 
-  test('⑭ 补：选中的覆盖率还在备时画笔工具指过来（只差留不留、蒙版那一层）：不作废，笔画不多画一遍；选中的项变了照旧作废', () async {
+  test('the brush points at the item while the selected coverage is being prepared (only keeping it and the mask layer differ): the preparation is not discarded and no stroke is drawn twice; a change of the selected item still discards it', () async {
     ViewportRenderNotifier.debugRecordSelEvents = true;
     addTearDown(() {
       ViewportRenderNotifier.debugRecordSelEvents = false;
@@ -1800,7 +1800,7 @@ void main() {
         h.view(fit ? 1.0 : zoomFor(h, doc, 0));
         // With the mask hint at fit, the coverage of the mask layer has to be prepared too.
         if (fit && maskShown) h.notifier.showMask(_local);
-        await h.quiet(what: '打开');
+        await h.quiet(what: 'open');
         h.container.read(renderCacheProvider).clear();
         final rasters = <String>[];
         var called = false;
@@ -1814,9 +1814,9 @@ void main() {
         };
         h.container.read(selectedLocalIdProvider.notifier).set(_local);
         if (!atRaster) then(h);
-        await h.quiet(what: '备料');
+        await h.quiet(what: 'preparation');
         debugPassTrace = null;
-        expect(called, atRaster, reason: '选中之后没有光栅化过（fit=$fit）');
+        expect(called, atRaster, reason: 'nothing was rasterized after the selection (fit=$fit)');
         return (h: h, rasters: rasters..sort(), events: [for (final e in h.notifier.debugSelEvents) e.$1]);
       }
 
@@ -1826,30 +1826,30 @@ void main() {
       await ref.h.dispose();
       final got = await run(true, (h) => h.notifier.liveArm(intent));
       final h = got.h;
-      expect(count(got.events, 'cancel'), 0, reason: '进行中的备料被作废了（fit=$fit）：${got.events}');
+      expect(count(got.events, 'cancel'), 0, reason: 'the running preparation was discarded (fit=$fit): ${got.events}');
       expect(
         count(got.events, 'done'),
         count(got.events, 'start'),
-        reason: '进行中的备料没有做完就放下了（fit=$fit）：${got.events}',
+        reason: 'the running preparation was dropped before it finished (fit=$fit): ${got.events}',
       );
-      expect(got.rasters, ref.rasters, reason: '覆盖率多画了（fit=$fit）');
+      expect(got.rasters, ref.rasters, reason: 'coverage was drawn more than needed (fit=$fit)');
       expect(
         h.container.read(renderCacheProvider).debugHeldCoverage,
         isNotEmpty,
-        reason: '画笔工具指着：备好的那一块留着（fit=$fit）',
+        reason: 'the brush points at it, so the prepared coverage is kept (fit=$fit)',
       );
-      expect(h.notifier.debugLiveReady, isTrue, reason: '备料做完、会话备好了（fit=$fit）');
+      expect(h.notifier.debugLiveReady, isTrue, reason: 'the preparation is done and the session is ready (fit=$fit)');
       // What was prepared is correct: paint a stroke with it.
       final p = h.notifier.liveStart(intent);
       final s = walk(57, fit ? 1.6 : zoomFor(h, doc, 0), id: 's_after');
-      await paint(h, s, const [1, 12, 30, 60], p, on: doc, where: '⑭ 补（fit=$fit）');
+      await paint(h, s, const [1, 12, 30, 60], p, on: doc, where: 'painting with the prepared coverage (fit=$fit)');
       final f = strokeCommitted(s);
       final d1 = p.apply(doc, f);
       h.notifier.liveCommit(f);
       h.setDoc(d1);
-      await h.quiet(what: '提交');
-      await h.expectShowsCurrent('⑭ 补 提交之后（fit=$fit）');
-      if (fit) await h.expectMaskShows(d1, _local, '⑭ 补 提交之后（fit=$fit）：蒙版提示');
+      await h.quiet(what: 'commit');
+      await h.expectShowsCurrent('prepared coverage, after the commit (fit=$fit)');
+      if (fit) await h.expectMaskShows(d1, _local, 'prepared coverage, mask hint after the commit (fit=$fit)');
       await h.dispose();
 
       // The mask hint and the brush arrive together. The whole mask hint and the added preparation
@@ -1860,7 +1860,7 @@ void main() {
           h.notifier.liveArm(intent);
         });
         final drawn = [for (final r in both.rasters) if (!r.startsWith('strokes=0 ')) r];
-        expect(drawn.toSet().length, drawn.length, reason: '同一块覆盖率画了两遍：${both.rasters}');
+        expect(drawn.toSet().length, drawn.length, reason: 'the same coverage was drawn twice: ${both.rasters}');
         expect(count(both.events, 'done'), count(both.events, 'start'), reason: '${both.events}');
         // The added preparation looks at the mask layer only after the whole mask hint is drawn.
         expect(
@@ -1869,7 +1869,7 @@ void main() {
           reason: '${both.events}',
         );
         expect(both.h.notifier.debugLiveReady, isTrue);
-        await both.h.expectMaskShows(doc, _local, '⑭ 补 蒙版提示与画笔工具同时到');
+        await both.h.expectMaskShows(doc, _local, 'mask hint and brush at the same time');
         await both.h.dispose();
       }
 
@@ -1878,14 +1878,14 @@ void main() {
       expect(
         count(gone.events, 'done'),
         lessThan(count(gone.events, 'start')),
-        reason: '取消选中之后那一次备料还算做完了（fit=$fit）：${gone.events}',
+        reason: 'the preparation still counts as finished after deselecting (fit=$fit): ${gone.events}',
       );
       expect(gone.h.container.read(renderCacheProvider).debugHeldCoverage, isEmpty, reason: 'fit=$fit');
       await gone.h.dispose();
     }
   }, timeout: const Timeout(Duration(minutes: 3)));
 
-  test('⑮ 笔迹兜底：没备好时显示笔迹、真实结果出来的那一次更新里撤掉，之后每帧 ≡ 冷渲染；松手后 ≡ 提交后的文档', () async {
+  test('trace as fallback: shown until ready and removed in the update that shows the real result; every later frame equals the cold render, and after the release it equals the committed document', () async {
     addTearDown(() => LiveSession.debugBeforePrepare = null);
     var gate = Completer<void>();
     for (final fit in [false, true]) {
@@ -1894,13 +1894,13 @@ void main() {
       h.setDoc(doc);
       final zoom = fit ? 1.0 : zoomFor(h, doc, 0);
       h.view(zoom);
-      await h.quiet(what: '打开');
+      await h.quiet(what: 'open');
       final cache = h.container.read(renderCacheProvider);
       cache.clear();
       final intent = LiveBrushIntent(placeInto(_local, _comp));
       h.notifier.liveArm(intent);
-      await h.quiet(what: '备会话');
-      expect(h.notifier.debugLiveReady, isFalse, reason: '已提交的覆盖率不在缓存里（fit=$fit）');
+      await h.quiet(what: 'prepare the session');
+      expect(h.notifier.debugLiveReady, isFalse, reason: 'the committed coverage is not in the cache (fit=$fit)');
       // Slow down rendering, so that the preparation takes longer than the first few frames.
       gate = Completer<void>();
       LiveSession.debugBeforePrepare = () => gate.future;
@@ -1923,33 +1923,33 @@ void main() {
       });
       addTearDown(sub.close);
       await paint(h, s, const [1, 4, 8], p, trace: true);
-      expect(h.state.liveTraces, hasLength(1), reason: '没备好：画面上是笔迹（fit=$fit）');
-      expect(h.notifier.debugLiveShownPoints, 0, reason: '还没有真实结果（fit=$fit）');
+      expect(h.state.liveTraces, hasLength(1), reason: 'not ready: the trace is on screen (fit=$fit)');
+      expect(h.notifier.debugLiveShownPoints, 0, reason: 'no real result yet (fit=$fit)');
       expect(h.notifier.debugFeedbackShownPoints, strokePrefix(s, 8).points.length);
       gate.complete();
       await h.notifier.debugLiveSession!.debugPrepared;
       // Once ready, the whole stroke so far is a real result and the trace is gone. Every later
       // frame equals the cold render.
-      await paint(h, s, const [12, 30, 60], p, on: doc, where: '⑮ 备好之后（fit=$fit）', trace: true);
+      await paint(h, s, const [12, 30, 60], p, on: doc, where: 'trace as fallback, once ready (fit=$fit)', trace: true);
       expect(h.state.liveTraces, isEmpty, reason: 'fit=$fit');
       expect(sawTrace && sawReal, isTrue);
-      expect(bothAfterReal, 0, reason: '笔迹没有接在真实结果的最后一个点上（fit=$fit）');
-      expect(traceAfterReal, 0, reason: '换成真实结果之后真实结果被撤掉、只剩笔迹（fit=$fit）');
-      expect(neither, 0, reason: '涂抹中有 $neither 次状态更新既没有笔迹也没有真实结果（fit=$fit）');
+      expect(bothAfterReal, 0, reason: 'the trace does not start at the last point of the real result (fit=$fit)');
+      expect(traceAfterReal, 0, reason: 'the real result was taken away after it was shown, leaving only the trace (fit=$fit)');
+      expect(neither, 0, reason: '$neither state updates while painting had neither trace nor real result (fit=$fit)');
       stroking = false;
       final f = strokeCommitted(s);
       final d1 = p.apply(doc, f);
       h.notifier.liveCommit(f);
       h.setDoc(d1);
-      await h.quiet(what: '提交');
-      await h.expectShowsCurrent('⑮ 提交之后（fit=$fit）');
+      await h.quiet(what: 'commit');
+      await h.expectShowsCurrent('trace as fallback, after the commit (fit=$fit)');
       expect(h.state.liveTraces, isEmpty);
       sub.close();
       await h.dispose();
     }
   }, timeout: const Timeout(Duration(minutes: 3)));
 
-  test('⑯ 松手时还没有真实结果：照常提交，笔迹留到画面上的文档包含这一笔；放弃、撤销之后马上撤掉', () async {
+  test('released before any real result: committed as usual, and the trace stays until the document on screen has the stroke; it goes away at once when given up or undone', () async {
     addTearDown(() => LiveSession.debugBeforePrepare = null);
     var gate = Completer<void>();
     for (final fit in [false, true]) {
@@ -1958,15 +1958,15 @@ void main() {
       h.setDoc(doc);
       final zoom = fit ? 1.0 : zoomFor(h, doc, 0);
       h.view(zoom);
-      await h.quiet(what: '打开');
+      await h.quiet(what: 'open');
       final cache = h.container.read(renderCacheProvider);
       final intent = LiveBrushIntent(placeInto(_local, _comp));
       Future<void> unready() async {
         cache.clear();
         h.notifier.liveArm(null);
-        await h.quiet(what: '收起');
+        await h.quiet(what: 'put away');
         h.notifier.liveArm(intent);
-        await h.quiet(what: '备会话');
+        await h.quiet(what: 'prepare the session');
         gate = Completer<void>();
       LiveSession.debugBeforePrepare = () => gate.future;
       }
@@ -1981,12 +1981,12 @@ void main() {
       final f1 = strokeCommitted(strokePrefix(s1, 14));
       final d1 = p.apply(doc, f1);
       h.notifier.liveCommit(f1);
-      expect(h.state.liveTraces, hasLength(1), reason: '松手时没有真实结果：笔迹留着（fit=$fit）');
+      expect(h.state.liveTraces, hasLength(1), reason: 'no real result at the release, so the trace stays (fit=$fit)');
       h.setDoc(d1);
       gate.complete();
-      await h.quiet(what: '提交');
-      expect(h.state.liveTraces, isEmpty, reason: '画面上的文档包含了这一笔：撤掉（fit=$fit）');
-      await h.expectShowsCurrent('⑯ 提交之后（fit=$fit）');
+      await h.quiet(what: 'commit');
+      expect(h.state.liveTraces, isEmpty, reason: 'the document on screen has the stroke, so the trace is gone (fit=$fit)');
+      await h.expectShowsCurrent('released without a real result, after the commit (fit=$fit)');
 
       // Given up: the trace goes away at once.
       await unready();
@@ -1994,9 +1994,9 @@ void main() {
       await paint(h, walk(53, fit ? 1.6 : zoom, id: 's_gone'), const [1, 6], p, trace: true);
       expect(h.state.liveTraces, hasLength(1));
       h.notifier.liveCancel();
-      expect(h.state.liveTraces, isEmpty, reason: '放弃：马上撤掉（fit=$fit）');
+      expect(h.state.liveTraces, isEmpty, reason: 'given up: the trace goes away at once (fit=$fit)');
       gate.complete();
-      await h.quiet(what: '放弃');
+      await h.quiet(what: 'discard');
 
       // Not ready at the release and undone at once: the trace does not stay.
       await unready();
@@ -2009,29 +2009,29 @@ void main() {
       await h.liveFrame();
       h.setDoc(d1);
       gate.complete();
-      await h.quiet(what: '撤销');
-      expect(h.state.liveTraces, isEmpty, reason: '撤销之后没有残留（fit=$fit）');
-      await h.expectShowsCurrent('⑯ 撤销之后（fit=$fit）');
+      await h.quiet(what: 'undo');
+      expect(h.state.liveTraces, isEmpty, reason: 'nothing is left after the undo (fit=$fit)');
+      await h.expectShowsCurrent('released without a real result, after the undo (fit=$fit)');
       await h.dispose();
     }
   }, timeout: const Timeout(Duration(minutes: 3)));
 
-  test('⑯ 补：压力控制大小的一笔，笔迹带着逐点的宽度（这一笔自己的映射和点里的压力）；别的笔画处处一样宽', () async {
+  test('when pressure controls the size, the trace has a width per point (from the mapping of the stroke and the pressure of its points); other strokes have the same width everywhere', () async {
     addTearDown(() => LiveSession.debugBeforePrepare = null);
     LiveSession.debugWaitForCoverage = false;
     final h = await harness();
     h.setDoc(doc);
     h.view(1.0);
-    await h.quiet(what: '打开');
+    await h.quiet(what: 'open');
     final cache = h.container.read(renderCacheProvider);
     final intent = LiveBrushIntent(placeInto(_local, _comp));
     var gate = Completer<void>();
     Future<void> unready() async {
       cache.clear();
       h.notifier.liveArm(null);
-      await h.quiet(what: '收起');
+      await h.quiet(what: 'put away');
       h.notifier.liveArm(intent);
-      await h.quiet(what: '备会话');
+      await h.quiet(what: 'prepare the session');
       gate = Completer<void>();
       LiveSession.debugBeforePrepare = () => gate.future;
     }
@@ -2050,24 +2050,24 @@ void main() {
       final t = h.state.liveTraces.single;
       expect(t.points.length, 14);
       if (s.pressure.size) {
-        expect(t.scale, isNotNull, reason: '压力控制大小');
+        expect(t.scale, isNotNull, reason: 'pressure controls the size');
         expect(t.scale!.length, 14);
         for (var i = 0; i < 14; i++) {
-          expect(t.scale![i], map.sizeScale(s.points.pressureAt(i)), reason: '第 $i 个点的宽度倍率');
+          expect(t.scale![i], map.sizeScale(s.points.pressureAt(i)), reason: 'width factor of point $i');
         }
         expect(t.scale!.first, 0.2);
         expect(t.scale![13], greaterThan(t.scale![1]));
       } else {
-        expect(t.scale, isNull, reason: '不控制大小的笔画处处一样宽');
+        expect(t.scale, isNull, reason: 'a stroke without size control has the same width everywhere');
       }
       h.notifier.liveCancel();
       gate.complete();
-      await h.quiet(what: '放弃');
+      await h.quiet(what: 'discard');
       expect(h.state.liveTraces, isEmpty);
     }
   }, timeout: const Timeout(Duration(minutes: 3)));
 
-  test('⑰ 上一笔还在晋升时落笔（这一笔还没有会话）：每帧都有这一笔的笔迹；晋升完了换成真实结果 ≡ 冷渲染；松手时还没有会话：笔迹留到文档包含这一笔', () async {
+  test('pointer down while the previous stroke is being promoted, without a session yet: every frame shows the trace, and after the promotion it becomes the real result; released before there is a session, the trace stays until the document has the stroke', () async {
     addTearDown(() => ViewportRenderNotifier.debugBeforePromote = null);
     // liveFrame would wait for the promotion that is held here, so only pass the points and run one
     // frame.
@@ -2089,10 +2089,10 @@ void main() {
       h.setDoc(doc);
       final zoom = fit ? 1.0 : zoomFor(h, doc, 0);
       h.view(zoom);
-      await h.quiet(what: '打开');
+      await h.quiet(what: 'open');
       final intent = LiveBrushIntent(placeInto(_local, _comp));
       h.notifier.liveArm(intent);
-      await h.quiet(what: '备会话');
+      await h.quiet(what: 'prepare the session');
 
       // First stroke: real results, with every frame checked as usual. Its promotion is held.
       var gate = Completer<void>();
@@ -2111,21 +2111,21 @@ void main() {
       final s2 = walk(62, fit ? 1.6 : zoom, center: const Offset(0.4, 0.6), id: 's_p2');
       final t0 = h.notifier.debugTraceFrames;
       await traceOnly(h, s2, const [1, 5, 9]);
-      expect(h.state.liveTraces, hasLength(1), reason: '没有会话的这一笔也有笔迹（fit=$fit）');
-      expect(h.notifier.debugTraceFrames - t0, 3, reason: '每一帧都更新笔迹（fit=$fit）');
+      expect(h.state.liveTraces, hasLength(1), reason: 'a stroke without a session has a trace too (fit=$fit)');
+      expect(h.notifier.debugTraceFrames - t0, 3, reason: 'the trace is updated in every frame (fit=$fit)');
       expect(h.notifier.debugFeedbackShownPoints, strokePrefix(s2, 9).points.length);
       gate.complete();
       // Nothing settles while painting, since the live level is held, so liveFrame waits for the
       // promotion and for the session to compute the points passed. Then this stroke has a session,
       // its whole length so far becomes the real result, and the trace is gone.
-      await paint(h, s2, const [20, 40], p, on: d1, where: '⑰ 晋升之后（fit=$fit）', trace: true);
+      await paint(h, s2, const [20, 40], p, on: d1, where: 'after the promotion (fit=$fit)', trace: true);
       expect(h.state.liveTraces, isEmpty, reason: 'fit=$fit');
       final f2 = strokeCommitted(s2);
       final d2 = p.apply(d1, f2);
       h.notifier.liveCommit(f2);
       h.setDoc(d2);
-      await h.quiet(what: '第二笔提交');
-      await h.expectShowsCurrent('⑰ 第二笔提交之后（fit=$fit）');
+      await h.quiet(what: 'commit of the second stroke');
+      await h.expectShowsCurrent('after the commit of the second stroke (fit=$fit)');
 
       // Fourth stroke: starts and is released during the promotion of the third, which is held. It
       // has no session, so the trace stays until the document has the stroke.
@@ -2143,18 +2143,18 @@ void main() {
       final f4 = strokeCommitted(strokePrefix(s4, 8));
       final d4 = p.apply(d3, f4);
       h.notifier.liveCommit(f4);
-      expect(h.state.liveTraces, hasLength(1), reason: '松手时没有会话：笔迹留着（fit=$fit）');
+      expect(h.state.liveTraces, hasLength(1), reason: 'no session at the release, so the trace stays (fit=$fit)');
       h.setDoc(d4);
       gate.complete();
-      await h.quiet(what: '第四笔提交');
-      expect(h.state.liveTraces, isEmpty, reason: '画面上的文档包含了这一笔：撤掉（fit=$fit）');
-      await h.expectShowsCurrent('⑰ 第四笔提交之后（fit=$fit）');
+      await h.quiet(what: 'commit of the fourth stroke');
+      expect(h.state.liveTraces, isEmpty, reason: 'the document on screen has the stroke, so the trace is gone (fit=$fit)');
+      await h.expectShowsCurrent('after the commit of the fourth stroke (fit=$fit)');
       ViewportRenderNotifier.debugBeforePromote = null;
       await h.dispose();
     }
   }, timeout: const Timeout(Duration(minutes: 3)));
 
-  test('⑱ 涂抹中全尺寸的像素才挂上：会话按有像素重开；之后每帧 ≡ 冷渲染，松手照常晋升', () async {
+  test('full-size pixels attached while painting: the session opens again with pixels, every later frame equals the cold render, and it is promoted as usual', () async {
     // Like a RAW: the UI holds level 1 of the pyramid, and the full-size pixels are attached later
     // (an image taken from the decode cache). The document needs resampling: its base layer reads a
     // canonical layer finer than that image, so its content depends on whether there are pixels.
@@ -2177,16 +2177,16 @@ void main() {
     final d0 = sampleDocs(_w, _h)['crop']!.copyWith(develop: doc.develop, locals: doc.locals);
     h.setDoc(d0);
     h.view(1);
-    await h.quiet(what: '打开');
+    await h.quiet(what: 'open');
     expect(h.state.tiles, isEmpty);
     final baseLod = h.notifier.baseLodFor(d0, dragging: false);
     final without = await h.coldWhole(d0, baseLod);
     final intent = LiveBrushIntent(placeInto(_local, _comp));
     h.notifier.liveArm(intent);
-    await h.quiet(what: '备会话');
+    await h.quiet(what: 'prepare the session');
     final p = h.notifier.liveStart(intent);
     final s = walk(71, 1.6);
-    await paint(h, s, const [3, 12, 25], p, on: d0, where: '⑱ 像素到之前');
+    await paint(h, s, const [3, 12, 25], p, on: d0, where: 'before the pixels arrive');
     final first = h.notifier.debugLiveSession;
     expect(first, isNotNull);
 
@@ -2194,31 +2194,31 @@ void main() {
     // handle stay the same.
     SourcePixels.attach(level, px);
     h.setFullSource(true);
-    expect(ViewportHarness.samePixels(without, await h.coldWhole(d0, baseLod)), isFalse, reason: '有没有像素，这份文档的基层像素不同');
+    expect(ViewportHarness.samePixels(without, await h.coldWhole(d0, baseLod)), isFalse, reason: 'the base layer pixels of this document differ with and without the full-size pixels');
     final unpromoted = LiveSession.debugUnpromoted;
-    await paint(h, s, const [40, 60], p, on: d0, where: '⑱ 像素到之后');
-    expect(identical(h.notifier.debugLiveSession, first), isFalse, reason: '像素到了：原来的会话是按没有像素开的，要重开');
+    await paint(h, s, const [40, 60], p, on: d0, where: 'after the pixels arrive');
+    expect(identical(h.notifier.debugLiveSession, first), isFalse, reason: 'the pixels arrived: the old session was opened without them, so another one is opened');
     final fin = strokeCommitted(s);
     final committed = p.apply(d0, fin);
     h.notifier.liveCommit(fin);
     h.setDoc(committed);
-    await h.quiet(what: '提交');
-    expect(LiveSession.debugUnpromoted, unpromoted, reason: '重开的会话是按有像素开的：照常晋升');
-    await h.expectShowsCurrent('⑱ 提交后');
+    await h.quiet(what: 'commit');
+    expect(LiveSession.debugUnpromoted, unpromoted, reason: 'the new session was opened with pixels, so it is promoted as usual');
+    await h.expectShowsCurrent('pixels attached, after the commit');
   });
 
   for (final fit in [true, false]) {
-    test('⑲ 松手到晋升换进画面之间，画面上一直是这一笔的最后一帧，蒙版提示同样（fit=$fit）', () async {
+    test('between the release and the promoted images the picture keeps the last frame of the stroke, and so does the mask hint (fit=$fit)', () async {
       addTearDown(() => ViewportRenderNotifier.debugBeforePromote = null);
       final h = await harness();
       h.setDoc(doc);
       final zoom = fit ? 1.0 : zoomFor(h, doc, 0);
       h.view(zoom);
-      await h.quiet(what: '打开');
+      await h.quiet(what: 'open');
       h.notifier.showMask(_local);
       final intent = LiveBrushIntent(placeInto(_local, _comp), mask: const LiveMaskTarget(_local));
       h.notifier.liveArm(intent);
-      await h.quiet(what: '备会话');
+      await h.quiet(what: 'prepare the session');
       final p1 = h.notifier.liveStart(intent);
       final s1 = walk(18, fit ? 1.6 : zoom, id: 's_one');
       await paint(h, s1, const [1, 20, 60], p1);
@@ -2226,11 +2226,11 @@ void main() {
       final d1 = p1.apply(doc, f1);
 
       Future<void> showsStroke(String where) async {
-        await h.expectLiveShows(d1, '⑲ $where（fit=$fit）');
-        await h.expectMaskShows(d1, _local, '⑲ $where（fit=$fit）：蒙版提示');
+        await h.expectLiveShows(d1, '$where (fit=$fit)');
+        await h.expectMaskShows(d1, _local, '$where (fit=$fit): mask hint');
       }
 
-      await showsStroke('松手之前');
+      await showsStroke('before the release');
       // Hold the promotion at its start, to look at the time between the release and the promoted
       // images. In reality this lasts as long as the waits inside the promotion, which on Skia are
       // the readbacks for the copies.
@@ -2240,20 +2240,20 @@ void main() {
       // Commit to the document, which triggers its listener.
       h.setDoc(d1);
       await pumpFrame();
-      await showsStroke('提交进文档之后、晋升之中');
+      await showsStroke('committed to the document, still promoting');
       // The next stroke starts, without points yet.
       h.notifier.liveStart(LiveBrushIntent(placeInto(_local, _comp), mask: const LiveMaskTarget(_local)));
       await pumpFrame();
-      await showsStroke('下一笔落下之后、上一笔还在晋升');
+      await showsStroke('the next stroke started, the previous one is still being promoted');
       // The next stroke is given up (second finger).
       h.notifier.liveCancel();
       await pumpFrame();
-      await showsStroke('下一笔被放弃之后、上一笔还在晋升');
+      await showsStroke('the next stroke was given up, the previous one is still being promoted');
       gate.complete();
       ViewportRenderNotifier.debugBeforePromote = null;
-      await h.quiet(what: '晋升完');
-      await h.expectShowsCurrent('⑲ 晋升完（fit=$fit）');
-      await showsStroke('晋升完');
+      await h.quiet(what: 'promoted');
+      await h.expectShowsCurrent('promoted (fit=$fit)');
+      await showsStroke('promoted');
     }, timeout: const Timeout(Duration(minutes: 3)));
   }
 
@@ -2268,20 +2268,20 @@ void main() {
   }
 
   for (final fit in [false, true]) {
-    test('⑳ 第一帧之前就松手、会话没有备好：留着笔迹，照常提交，不在晋升里现备（fit=$fit）', () async {
+    test('released before the first frame with a session that is not ready: the trace stays and the stroke is committed as usual, without preparing during the promotion (fit=$fit)', () async {
       addTearDown(() => DocRenderExecutor.debugStepDelay = null);
       LiveSession.debugWaitForCoverage = false;
       final h = await harness();
       h.setDoc(doc);
       final zoom = fit ? 1.0 : zoomFor(h, doc, 0);
       h.view(zoom);
-      await h.quiet(what: '打开');
+      await h.quiet(what: 'open');
       h.container.read(renderCacheProvider).clear();
       final intent = LiveBrushIntent(placeInto(_local, _comp));
       h.notifier.liveArm(intent);
-      await h.quiet(what: '备会话');
+      await h.quiet(what: 'prepare the session');
       expect(h.notifier.debugLiveArmed, isTrue);
-      expect(h.notifier.debugLiveReady, isFalse, reason: '检查点、已提交的覆盖率都不在缓存里：没备好');
+      expect(h.notifier.debugLiveReady, isFalse, reason: 'neither the checkpoints nor the committed coverage are in the cache, so it is not ready');
       // Slow down the preparation, which takes hundreds of milliseconds on a phone with many
       // strokes. During a promotion the screen would show nothing in that time.
       DocRenderExecutor.debugStepDelay = () => Future<void>.delayed(const Duration(milliseconds: 20));
@@ -2293,7 +2293,7 @@ void main() {
       final fin = strokeCommitted(part);
       final d1 = p.apply(doc, fin);
       h.notifier.liveCommit(fin);
-      expect(h.state.liveTraces, hasLength(1), reason: '松手那一刻起画面上就有这一笔的笔迹');
+      expect(h.state.liveTraces, hasLength(1), reason: 'the trace of the stroke is on screen from the release on');
       h.setDoc(d1);
       // Every frame has feedback until the document on screen has the stroke.
       final sw = Stopwatch()..start();
@@ -2304,27 +2304,27 @@ void main() {
         await Future<void>.delayed(const Duration(milliseconds: 4));
       }
       DocRenderExecutor.debugStepDelay = null;
-      expect(without, 0, reason: '松手之后有 $without 帧画面上既没有笔迹也没有真实结果');
-      await h.quiet(what: '提交');
-      expect(h.notifier.debugLastPromotionMs, promoted, reason: '没备好的笔不晋升');
-      expect(h.state.liveTraces, isEmpty, reason: '画面上的文档包含了这一笔：笔迹撤掉');
-      await h.expectShowsCurrent('⑳ 提交后（fit=$fit）');
+      expect(without, 0, reason: '$without frames after the release had neither trace nor real result');
+      await h.quiet(what: 'commit');
+      expect(h.notifier.debugLastPromotionMs, promoted, reason: 'a stroke that was not ready is not promoted');
+      expect(h.state.liveTraces, isEmpty, reason: 'the document on screen has the stroke, so the trace is gone');
+      await h.expectShowsCurrent('released before the first frame, after the commit (fit=$fit)');
     }, timeout: const Timeout(Duration(minutes: 3)));
   }
 
   for (final traceOnly in [false, true]) {
-    test('⑳″ 松手前最后交上来的点还没有走到一帧：留着的笔迹也有它们（${traceOnly ? '只出笔迹的一笔' : '会话没有备好'}）', () async {
+    test('the last points passed before the release have not been in a frame: the trace that stays includes them (${traceOnly ? 'trace-only stroke' : 'session not ready'})', () async {
       addTearDown(() => LiveSession.debugBeforePrepare = null);
       LiveSession.debugWaitForCoverage = false;
       final h = await harness();
       h.setDoc(doc);
       final zoom = zoomFor(h, doc, 0);
       h.view(zoom);
-      await h.quiet(what: '打开');
+      await h.quiet(what: 'open');
       h.container.read(renderCacheProvider).clear();
       final intent = LiveBrushIntent(placeInto(_local, _comp), traceOnly: traceOnly);
       if (!traceOnly) h.notifier.liveArm(intent);
-      await h.quiet(what: '备会话');
+      await h.quiet(what: 'prepare the session');
       final gate = Completer<void>();
       LiveSession.debugBeforePrepare = () => gate.future;
       final p = h.notifier.liveStart(intent);
@@ -2339,13 +2339,13 @@ void main() {
       expect(h.state.liveTraces.single.points, hasLength(14));
       h.setDoc(committed);
       gate.complete();
-      await h.quiet(what: '提交');
+      await h.quiet(what: 'commit');
       expect(h.state.liveTraces, isEmpty);
-      await h.expectShowsCurrent('⑳″ 提交后');
+      await h.expectShowsCurrent('last points before the release, after the commit');
     }, timeout: const Timeout(Duration(minutes: 3)));
   }
 
-  test('⑳′ 第一帧之前就松手、会话备好了：照常晋升（不留笔迹），提交后一个节点都不执行', () async {
+  test('released before the first frame with a ready session: promoted as usual without a trace, and no node runs after the commit', () async {
     LiveSession.debugWaitForCoverage = false;
     final h = await harness(attach: false);
     h.setDoc(doc);
@@ -2353,10 +2353,10 @@ void main() {
     h.view(zoom);
     // Select this local adjustment, so that its committed coverage is prepared when idle.
     h.container.read(selectedLocalIdProvider.notifier).set(_local);
-    await h.quiet(what: '打开');
+    await h.quiet(what: 'open');
     final intent = LiveBrushIntent(placeInto(_local, _comp));
     h.notifier.liveArm(intent);
-    await h.quiet(what: '备会话');
+    await h.quiet(what: 'prepare the session');
     expect(h.notifier.debugLiveReady, isTrue);
     final p = h.notifier.liveStart(intent);
     final part = strokePrefix(walk(73, zoom, id: 's_tap2'), 2);
@@ -2364,18 +2364,18 @@ void main() {
     final fin = strokeCommitted(part);
     final d1 = p.apply(doc, fin);
     h.notifier.liveCommit(fin);
-    expect(h.state.liveTraces, isEmpty, reason: '备好的笔不留笔迹：真实结果一两帧就到');
+    expect(h.state.liveTraces, isEmpty, reason: 'a ready stroke keeps no trace, since the real result comes within a frame or two');
     final ex = h.notifier.debugExecutor!;
     h.setDoc(d1);
     await _until(() => h.notifier.debugLastPromotionMs != null);
     final runs = Map.of(ex.debugNodeRuns);
-    await h.quiet(what: '提交');
-    expect(h.notifier.debugLastPromotionMs, isNotNull, reason: '备好的笔照常晋升');
-    expect(ex.debugNodeRuns, runs, reason: '晋升之后提交后的文档全部命中');
-    await h.expectLiveShows(d1, '⑳′ 提交后');
+    await h.quiet(what: 'commit');
+    expect(h.notifier.debugLastPromotionMs, isNotNull, reason: 'a ready stroke is promoted as usual');
+    expect(ex.debugNodeRuns, runs, reason: 'after the promotion the committed document hits the cache completely');
+    await h.expectLiveShows(d1, 'ready and released before the first frame, after the commit');
   }, timeout: const Timeout(Duration(minutes: 3)));
 
-  group('落笔时备好的一笔：第一次结果不等下一帧', () {
+  group('a stroke that is ready at the pointer down gets its first result without waiting for a frame', () {
     Future<(ViewportHarness, LiveBrushIntent, Stroke)> ready(bool fit) async {
       LiveSession.debugWaitForCoverage = false;
       final h = await harness();
@@ -2385,32 +2385,32 @@ void main() {
       final intent = LiveBrushIntent(placeInto(_local, _comp));
       h.notifier.liveArm(intent);
       h.container.read(selectedLocalIdProvider.notifier).set(_local);
-      await h.quiet(what: '备好');
+      await h.quiet(what: 'ready');
       expect(h.notifier.debugLiveReady, isTrue);
       return (h, intent, walk(61, fit ? 1.6 : zoom, id: 's_now'));
     }
 
     for (final fit in [false, true]) {
-      test('不走帧就有，≡ 冷渲染；下一帧不重算同样的点（fit=$fit）', () async {
+      test('there without a frame, equal to the cold render; the next frame does not compute the same points again (fit=$fit)', () async {
         final (h, intent, s) = await ready(fit);
         final frames0 = h.notifier.debugLiveFrames, late0 = h.notifier.debugLiveLateFrames;
         final p = h.notifier.liveStart(intent);
         final part = strokePrefix(s, 2);
         h.notifier.liveUpdate(part);
         expect(await _until(() => h.notifier.debugLiveShownPoints == 2, timeoutMs: 8000), isTrue);
-        await h.expectLiveShows(p.apply(doc, part), '没有走帧（fit=$fit）');
+        await h.expectLiveShows(p.apply(doc, part), 'no frame yet (fit=$fit)');
         for (var i = 0; i < 3; i++) {
           await pumpFrame();
         }
         expect(h.notifier.debugLiveFrames - frames0, 1);
         expect(h.notifier.debugLiveLateFrames, late0);
         expect(h.notifier.debugTraceFrames, 0);
-        await paint(h, s, const [9, 30], p, on: doc, where: '之后（fit=$fit）');
+        await paint(h, s, const [9, 30], p, on: doc, where: 'afterwards (fit=$fit)');
         h.notifier.liveCancel();
-        await h.quiet(what: '放弃');
+        await h.quiet(what: 'discard');
       });
 
-      test('第一次结果还没画过就又来了点：下一帧画的是它，不整个重算；再下一帧跟上（fit=$fit）', () async {
+      test('more points arrive before the first result was drawn: the next frame draws that result without computing everything again, and the one after it catches up (fit=$fit)', () async {
         final (h, intent, s) = await ready(fit);
         final frames0 = h.notifier.debugLiveFrames;
         final updates = h.notifier.debugLiveWork['effect']!;
@@ -2423,21 +2423,21 @@ void main() {
           h.notifier.liveUpdate(strokePrefix(s, n));
         }
         await pumpFrame();
-        expect(updates[0], updates0, reason: '这一帧不更新会话');
+        expect(updates[0], updates0, reason: 'this frame does not update the session');
         expect(h.notifier.debugLiveFrames - frames0, 1);
         expect(h.notifier.debugLiveShownPoints, 2);
-        await h.expectLiveShows(p.apply(doc, first), '第一次结果（fit=$fit）');
+        await h.expectLiveShows(p.apply(doc, first), 'first result (fit=$fit)');
         expect(h.notifier.debugLiveFrames - frames0, 1);
         await pumpFrame();
         expect(await _until(() => h.notifier.debugLiveShownPoints == 7, timeoutMs: 8000), isTrue);
-        await h.expectLiveShows(p.apply(doc, strokePrefix(s, 7)), '后来的点（fit=$fit）');
+        await h.expectLiveShows(p.apply(doc, strokePrefix(s, 7)), 'later points (fit=$fit)');
         expect(h.notifier.debugLiveFrames - frames0, 2);
         expect(h.notifier.debugTraceFrames, 0);
         h.notifier.liveCancel();
-        await h.quiet(what: '放弃');
+        await h.quiet(what: 'discard');
       });
 
-      test('第一次结果画过一帧之后才来的点：下一帧就跟上（fit=$fit）', () async {
+      test('points that arrive after the first result was drawn: the next frame has them (fit=$fit)', () async {
         final (h, intent, s) = await ready(fit);
         final frames0 = h.notifier.debugLiveFrames;
         final updates = h.notifier.debugLiveWork['effect']!;
@@ -2448,34 +2448,34 @@ void main() {
         final updates0 = updates[0];
         h.notifier.liveUpdate(strokePrefix(s, 7));
         await pumpFrame();
-        expect(updates[0], updates0 + 1, reason: '不多等一帧');
+        expect(updates[0], updates0 + 1, reason: 'no extra frame of delay');
         expect(await _until(() => h.notifier.debugLiveShownPoints == 7, timeoutMs: 8000), isTrue);
-        await h.expectLiveShows(p.apply(doc, strokePrefix(s, 7)), '后来的点（fit=$fit）');
+        await h.expectLiveShows(p.apply(doc, strokePrefix(s, 7)), 'later points (fit=$fit)');
         expect(h.notifier.debugLiveFrames - frames0, 2);
         h.notifier.liveCancel();
-        await h.quiet(what: '放弃');
+        await h.quiet(what: 'discard');
       });
 
-      test('落笔后没有走帧就放弃：画面是落笔前的，缓存里什么都不多（fit=$fit）', () async {
+      test('given up before a frame has run: the picture is the one before the stroke, and nothing was added to the cache (fit=$fit)', () async {
         final (h, intent, s) = await ready(fit);
         final cache = h.container.read(renderCacheProvider);
         final had = cache.length;
         h.notifier.liveStart(intent);
         h.notifier.liveUpdate(strokePrefix(s, 1));
         h.notifier.liveCancel();
-        await h.quiet(what: '放弃');
+        await h.quiet(what: 'discard');
         expect(cache.length, had);
-        await h.expectShowsCurrent('放弃（fit=$fit）');
+        await h.expectShowsCurrent('given up (fit=$fit)');
       });
     }
 
-    test('没有备好：不走帧时什么都不出，走一帧先出笔迹', () async {
+    test('not ready: nothing appears without a frame, and the first frame shows the trace', () async {
       final h = await harness();
       LiveSession.debugWaitForCoverage = false;
       h.setDoc(doc);
       final zoom = zoomFor(h, doc, 0);
       h.view(zoom);
-      await h.quiet(what: '打开');
+      await h.quiet(what: 'open');
       h.container.read(renderCacheProvider).clear();
       h.notifier.liveStart(LiveBrushIntent(placeInto(_local, _comp)));
       final part = strokePrefix(walk(62, zoom), 2);
@@ -2486,25 +2486,25 @@ void main() {
       await pumpFrame();
       expect(h.state.liveTraces, hasLength(1));
       h.notifier.liveCancel();
-      await h.quiet(what: '放弃');
+      await h.quiet(what: 'discard');
     });
   });
 
   for (final fit in [false, true]) {
-    test('㉑ 一帧出错之后：这一笔余下的部分退回笔迹，松手后照常渲染（fit=$fit）', () async {
+    test('after an error in a frame the rest of the stroke falls back to the trace, and it renders as usual after the release (fit=$fit)', () async {
       addTearDown(() => LiveSession.debugBeforeRender = null);
       final h = await harness();
       h.setDoc(doc);
       final zoom = fit ? 1.0 : zoomFor(h, doc, 0);
       h.view(zoom);
-      await h.quiet(what: '打开');
+      await h.quiet(what: 'open');
       final intent = LiveBrushIntent(placeInto(_local, _comp));
       h.notifier.liveArm(intent);
-      await h.quiet(what: '备会话');
+      await h.quiet(what: 'prepare the session');
       final p = h.notifier.liveStart(intent);
       final s = walk(81, fit ? 1.6 : zoom, id: 's_err');
-      await paint(h, s, const [2, 8], p, on: doc, where: '㉑ 出错之前（fit=$fit）', trace: true);
-      expect(h.state.liveTraces, isEmpty, reason: '备好的会话：真实结果');
+      await paint(h, s, const [2, 8], p, on: doc, where: 'before the error (fit=$fit)', trace: true);
+      expect(h.state.liveTraces, isEmpty, reason: 'ready session: real result');
       // From here on, every state update shows the stroke as a real result or as a trace.
       var without = 0;
       final sub = h.container.listen(viewportRenderProvider, (_, st) {
@@ -2512,9 +2512,9 @@ void main() {
       });
       addTearDown(sub.close);
       // The next frame fails inside the session.
-      LiveSession.debugBeforeRender = () => throw StateError('测试：这一帧出错');
+      LiveSession.debugBeforeRender = () => throw StateError('test: this frame fails');
       await paint(h, s, const [16], p, trace: true);
-      expect(h.state.liveTraces, hasLength(1), reason: '出错之后退回笔迹（fit=$fit）');
+      expect(h.state.liveTraces, hasLength(1), reason: 'falls back to the trace after the error (fit=$fit)');
       expect(h.notifier.debugFeedbackShownPoints, strokePrefix(s, 16).points.length);
       LiveSession.debugBeforeRender = null;
       // Later points: the trace follows them.
@@ -2525,39 +2525,39 @@ void main() {
         feed(h, strokePrefix(s, n));
         await pumpFrame();
       }
-      expect(h.notifier.debugTraceFrames - t0, 2, reason: '出错之后每一帧都更新笔迹（fit=$fit）');
+      expect(h.notifier.debugTraceFrames - t0, 2, reason: 'the trace is updated in every frame after the error (fit=$fit)');
       expect(h.notifier.debugFeedbackShownPoints, strokePrefix(s, 44).points.length);
       final fin = strokeCommitted(strokePrefix(s, 44));
       final d1 = p.apply(doc, fin);
       h.notifier.liveCommit(fin);
-      expect(h.state.liveTraces, hasLength(1), reason: '松手时不是真实结果：笔迹留着');
+      expect(h.state.liveTraces, hasLength(1), reason: 'no real result at the release, so the trace stays');
       h.setDoc(d1);
       sub.close();
-      await h.quiet(what: '提交');
-      expect(without, 0, reason: '有 $without 次状态更新里这一笔既没有真实结果也没有笔迹（fit=$fit）');
+      await h.quiet(what: 'commit');
+      expect(without, 0, reason: '$without state updates had neither a real result nor a trace of the stroke (fit=$fit)');
       expect(h.state.liveTraces, isEmpty);
-      await h.expectShowsCurrent('㉑ 提交后（fit=$fit）');
+      await h.expectShowsCurrent('error in a frame, after the commit (fit=$fit)');
     }, timeout: const Timeout(Duration(minutes: 3)));
 
-    test('㉒ 备料做完之后没有新的点：自己换成真实结果（fit=$fit）', () async {
+    test('no new points after the preparation: switches to the real result on its own (fit=$fit)', () async {
       addTearDown(() => LiveSession.debugBeforePrepare = null);
       LiveSession.debugWaitForCoverage = false;
       final h = await harness();
       h.setDoc(doc);
       final zoom = fit ? 1.0 : zoomFor(h, doc, 0);
       h.view(zoom);
-      await h.quiet(what: '打开');
+      await h.quiet(what: 'open');
       h.container.read(renderCacheProvider).clear();
       final intent = LiveBrushIntent(placeInto(_local, _comp));
       h.notifier.liveArm(intent);
-      await h.quiet(what: '备会话');
+      await h.quiet(what: 'prepare the session');
       expect(h.notifier.debugLiveReady, isFalse);
       final gate = Completer<void>();
       LiveSession.debugBeforePrepare = () => gate.future;
       final p = h.notifier.liveStart(intent);
       final s = walk(82, fit ? 1.6 : zoom, id: 's_still');
       await paint(h, s, const [1, 4, 8], p, trace: true);
-      expect(h.state.liveTraces, hasLength(1), reason: '没备好：笔迹');
+      expect(h.state.liveTraces, hasLength(1), reason: 'not ready: trace');
       // The pen is held still: no new points come after the preparation.
       gate.complete();
       bool real() => h.state.liveTraces.isEmpty && (h.state.liveTiles.isNotEmpty || h.state.liveBase != null);
@@ -2566,29 +2566,29 @@ void main() {
         await pumpFrame();
         await Future<void>.delayed(const Duration(milliseconds: 5));
       }
-      expect(real(), isTrue, reason: '备料做完了、笔没有动：画面上还是笔迹（fit=$fit）');
-      await h.expectLiveShows(p.apply(doc, strokePrefix(s, 8)), '㉒ 备好之后（fit=$fit）');
+      expect(real(), isTrue, reason: 'the preparation is done and the pen did not move, but the screen still shows the trace (fit=$fit)');
+      await h.expectLiveShows(p.apply(doc, strokePrefix(s, 8)), 'pen held still, once ready (fit=$fit)');
       h.notifier.liveCancel();
-      await h.quiet(what: '收场');
+      await h.quiet(what: 'wind up');
     }, timeout: const Timeout(Duration(minutes: 3)));
   }
 
   for (final fit in [false, true]) {
-    test('㉒′ 仿制画到带颜色门的画笔笔画上：之前每帧 ≡ 冷渲染，之后退回笔迹，松手后 ≡ 提交后的文档（fit=$fit）', () async {
+    test('clone painted onto brush strokes with a color gate: every frame before that equals the cold render, then it falls back to the trace, and after the release it equals the committed document (fit=$fit)', () async {
       final doc = docWith(gated: true);
       final h = await harness();
       h.setDoc(doc);
       final zoom = fit ? 1.0 : zoomFor(h, doc, 0);
       h.view(zoom, const Offset(0.9, 0.5));
-      await h.quiet(what: '打开');
+      await h.quiet(what: 'open');
       final intent = LiveBrushIntent(placeClone(const Vec2(0, 40)));
       h.notifier.liveArm(intent);
-      await h.quiet(what: '备会话');
+      await h.quiet(what: 'prepare the session');
       expect(h.notifier.debugLiveArmed, isTrue);
       final p = h.notifier.liveStart(intent);
       // Goes left from an empty area into the gated strokes.
       final s = strokeOf('s_live', [for (var i = 0; i < 40; i++) Vec2(466 - 4.0 * i, 150)], radius: 8);
-      await paint(h, s, const [2, 4], p, on: doc, where: '碰到之前', trace: true);
+      await paint(h, s, const [2, 4], p, on: doc, where: 'before touching them', trace: true);
       await paint(h, s, const [20], p, trace: true);
       expect(h.state.liveTiles, isEmpty);
       expect(h.state.liveTraces, hasLength(1));
@@ -2600,13 +2600,13 @@ void main() {
       h.notifier.liveCommit(fin);
       final committed = p.apply(doc, fin);
       h.setDoc(committed);
-      await h.quiet(what: '提交');
+      await h.quiet(what: 'commit');
       expect(h.state.liveTraces, isEmpty);
-      await h.expectShowsCurrent('提交后');
+      await h.expectShowsCurrent('after the commit');
     }, timeout: const Timeout(Duration(minutes: 3)));
   }
 
-  test('㉓ 画完一笔马上拖滑块（基层还没换上）：拖动途中的基层落地就放掉留着的那一张，画面跟着滑块走', () async {
+  test('a slider is dragged right after a stroke, before the base layer is replaced: the first base layer of the drag removes the image that was kept, and the picture follows the slider', () async {
     addTearDown(() {
       ViewportRenderNotifier.debugBeforePromote = null;
       DocRenderExecutor.debugStepDelay = null;
@@ -2614,10 +2614,10 @@ void main() {
     final h = await harness();
     h.setDoc(doc);
     h.view(1);
-    await h.quiet(what: '打开');
+    await h.quiet(what: 'open');
     final intent = LiveBrushIntent(placeInto(_local, _comp));
     h.notifier.liveArm(intent);
-    await h.quiet(what: '备会话');
+    await h.quiet(what: 'prepare the session');
     final p = h.notifier.liveStart(intent);
     final s = walk(91, 1.6, id: 's_then_drag');
     await paint(h, s, const [1, 20, 60], p);
@@ -2654,27 +2654,27 @@ void main() {
       if (landed > 0 && st.liveBase != null) covered++;
     }
     DocRenderExecutor.debugStepDelay = null;
-    expect(landed, greaterThan(1), reason: '拖动途中基层应该落地过几次（否则这条用例没有测到东西）');
-    expect(covered, 0, reason: '拖动途中基层落地之后，有 $covered 帧画面上仍是松手时留着的那一张（滑块没有反馈）');
+    expect(landed, greaterThan(1), reason: 'some base layers must arrive during the drag, otherwise this case tests nothing');
+    expect(covered, 0, reason: 'after a base layer of the drag arrived, $covered frames still showed the image kept at the release (no feedback from the slider)');
     h.setDragging(false);
-    await h.quiet(what: '拖动结束');
+    await h.quiet(what: 'drag ended');
     expect(h.state.liveBase, isNull);
-    await h.expectShowsCurrent('㉓ 拖动结束');
+    await h.expectShowsCurrent('slider drag after a stroke, at the end');
   }, timeout: const Timeout(Duration(minutes: 3)));
   for (final fit in [false, true]) {
-    test('㉔ 会话在涂抹中才开出来就能出真实结果：画面上这一笔的点数不比上一帧少（fit=$fit）', () async {
+    test('a session opens while painting and gives the real result at once: the picture has no fewer points of the stroke than the last frame (fit=$fit)', () async {
       LiveSession.debugWaitForCoverage = false;
       final h = await harness();
       h.setDoc(doc);
       final zoom = fit ? 1.0 : zoomFor(h, doc, 0);
       h.view(zoom);
-      await h.quiet(what: '打开');
+      await h.quiet(what: 'open');
       // Select this local adjustment, so that the idle preparation draws the committed coverage
       // (the checkpoints are in the cache too). The brush is not announced, so there is no prepared
       // session and it opens at the pointer down. This happens right after choosing the tool,
       // changing the document or promoting the previous stroke.
       h.container.read(selectedLocalIdProvider.notifier).set(_local);
-      await h.quiet(what: '空闲时的备料');
+      await h.quiet(what: 'idle preparation');
       final intent = LiveBrushIntent(placeInto(_local, _comp));
       // For every state update, how many of the first points of the stroke the feedback on screen
       // has (trace or real result).
@@ -2685,11 +2685,11 @@ void main() {
         if (!real && st.liveTraces.isEmpty) return;
         final n = h.notifier.debugFeedbackShownPoints;
         points.add(n);
-        seen.add('${st.liveTraces.isNotEmpty ? '笔迹' : ''}${real ? '真实' : ''}$n');
+        seen.add('${st.liveTraces.isNotEmpty ? 'trace' : ''}${real ? 'real' : ''}$n');
       });
       addTearDown(sub.close);
       h.notifier.liveStart(intent);
-      expect(h.notifier.debugLiveSession, isNull, reason: '落笔时会话还没有开出来');
+      expect(h.notifier.debugLiveSession, isNull, reason: 'the session is not open yet at the pointer down');
       final s = walk(71, fit ? 1.6 : zoom, id: 's_open');
       // A few more points per frame, without waiting for the session to compute it, since real
       // frames do not wait either.
@@ -2699,28 +2699,28 @@ void main() {
         await Future<void>.delayed(const Duration(milliseconds: 4));
       }
       await h.liveFrame();
-      expect(seen.any((e) => e.startsWith('笔迹')), isTrue, reason: '会话开出来之前应该有笔迹');
-      expect(seen.last.startsWith('真实'), isTrue, reason: '最后应该是真实结果');
+      expect(seen.any((e) => e.startsWith('trace')), isTrue, reason: 'there must be a trace before the session opens');
+      expect(seen.last.startsWith('real'), isTrue, reason: 'the last one must be a real result');
       var worst = 0;
       for (var i = 1; i < points.length; i++) {
         if (points[i - 1] - points[i] > worst) worst = points[i - 1] - points[i];
       }
       h.notifier.liveCancel();
-      await h.quiet(what: '收场');
-      expect(worst, 0, reason: '有一次状态更新让画面上这一笔少了 $worst 个点：${seen.join(' → ')}');
+      await h.quiet(what: 'wind up');
+      expect(worst, 0, reason: 'a state update took $worst points of the stroke off the screen: ${seen.join(' → ')}');
     }, timeout: const Timeout(Duration(minutes: 3)));
   }
 
-  test('㉕ 蒙版提示欠着一帧时松手：松手后留着的蒙版 ≡ 提交后的冷渲染', () async {
+  test('released while an update of the mask hint is due: the mask kept after the release equals the cold render of the committed document', () async {
     final h = await harness();
     h.setDoc(doc);
     final zoom = zoomFor(h, doc, 0);
     h.view(zoom);
-    await h.quiet(what: '打开');
+    await h.quiet(what: 'open');
     h.notifier.showMask(_local);
     final intent = LiveBrushIntent(placeInto(_local, _comp), mask: const LiveMaskTarget(_local));
     h.notifier.liveArm(intent);
-    await h.quiet(what: '备会话');
+    await h.quiet(what: 'prepare the session');
     final p = h.notifier.liveStart(intent);
     final s = walk(73, zoom, id: 's_owed');
     var owed = false;
@@ -2730,23 +2730,23 @@ void main() {
       final before = h.notifier.debugMaskSkips;
       h.notifier.liveUpdate(strokePrefix(s, n));
       await pumpFrame();
-      for (var i = 0; i < 200 && h.notifier.debugBusy.contains('实时会话的一帧'); i++) {
+      for (var i = 0; i < 200 && h.notifier.debugBusy.contains('live session frame'); i++) {
         await Future<void>.delayed(const Duration(milliseconds: 2));
       }
       owed = h.notifier.debugMaskSkips > before && !h.notifier.debugLiveSettled;
     }
-    expect(owed, isTrue, reason: '没有走到「蒙版提示欠着一帧」的状态');
+    expect(owed, isTrue, reason: 'never reached the state in which an update of the mask hint is due');
     final fin = strokeCommitted(strokePrefix(s, n - 4));
     final committed = p.apply(doc, fin);
     h.notifier.liveCommit(fin);
     h.setDoc(committed);
-    await h.quiet(what: '提交');
-    await h.expectShowsCurrent('㉕ 提交后');
-    await h.expectMaskShows(committed, _local, '㉕ 欠着一帧时松手：松手后的蒙版提示');
+    await h.quiet(what: 'commit');
+    await h.expectShowsCurrent('mask hint due, after the commit');
+    await h.expectMaskShows(committed, _local, 'mask hint after a release with an update due');
   }, timeout: const Timeout(Duration(minutes: 3)));
 
   for (final fit in [false, true]) {
-    test('㉖ 一笔按着不动超过 liveIdleYield：让出实时那一档、等着它的备料接着做完；来了新的点再登记；松手照常晋升（fit=$fit）', () async {
+    test('a stroke held still longer than liveIdleYield gives up the live level and the waiting preparation finishes; a new point registers it again, and it is promoted as usual (fit=$fit)', () async {
       addTearDown(() => DocRenderExecutor.debugStepDelay = null);
       // Monotonic clock = real clock + skew. Only a jump of skew counts as "that much time has
       // passed", while the grace period of the scheduler follows the real time.
@@ -2759,11 +2759,11 @@ void main() {
       h.setDoc(doc);
       final zoom = fit ? 1.0 : zoomFor(h, doc, 0);
       h.view(zoom);
-      await h.quiet(what: '打开');
+      await h.quiet(what: 'open');
       h.container.read(renderCacheProvider).clear();
       final intent = LiveBrushIntent(placeInto(_local, _comp));
       h.notifier.liveArm(intent);
-      await h.quiet(what: '备会话');
+      await h.quiet(what: 'prepare the session');
       // Slow down the preparation of the selected coverage (at the preview level), so that it is
       // still running at the pointer down and pauses at a checkpoint while painting.
       DocRenderExecutor.debugStepDelay = () => Future<void>.delayed(const Duration(milliseconds: 30));
@@ -2771,7 +2771,7 @@ void main() {
       expect(await _until(() => h.notifier.debugSelBusy > 0), isTrue);
       final p = h.notifier.liveStart(intent);
       expect(h.notifier.debugHoldsLiveLane, isTrue);
-      expect(h.notifier.debugLiveIdleArmed, isTrue, reason: '占着那一档时，到点核对的定时器开着');
+      expect(h.notifier.debugLiveIdleArmed, isTrue, reason: 'while the level is held, the timer that checks for the limit is running');
       // From here on the preparation waits for the live level and needs no slowing down. Do not
       // compare with cold renders until it is given up: the real time between two points must be
       // far below liveIdleYield, whose timer is real. The picture is checked afterwards.
@@ -2783,30 +2783,30 @@ void main() {
       // the preparation still paused.
       skew += t - const Duration(seconds: 2);
       h.notifier.debugLiveIdleFire();
-      expect(h.notifier.debugHoldsLiveLane, isTrue, reason: '没有新的点还不到 ${t.inSeconds} 秒：不让');
+      expect(h.notifier.debugHoldsLiveLane, isTrue, reason: 'not given up less than ${t.inSeconds} s after the last point');
       expect(h.notifier.debugLiveIdleArmed, isTrue);
       await Future<void>.delayed(const Duration(milliseconds: 300));
-      expect(h.notifier.debugSelBusy, greaterThan(0), reason: '涂抹期间备料停着（fit=$fit）');
+      expect(h.notifier.debugSelBusy, greaterThan(0), reason: 'the preparation is paused while painting (fit=$fit)');
 
       // At the limit the level is given up. The waiting preparation finishes and the scheduler has
       // no tasks, while the session and the stroke on screen stay.
       skew += const Duration(seconds: 3);
       h.notifier.debugLiveIdleFire();
-      expect(await _until(() => h.notifier.debugSelBusy == 0, timeoutMs: 10000), isTrue, reason: '让出之后备料没有接着做完（fit=$fit）');
+      expect(await _until(() => h.notifier.debugSelBusy == 0, timeoutMs: 10000), isTrue, reason: 'the preparation did not finish after the level was given up (fit=$fit)');
       expect(h.notifier.debugHoldsLiveLane, isFalse);
-      expect(h.notifier.debugLiveIdleArmed, isFalse, reason: '让出之后不再定时');
-      await h.quiet(what: '让出之后');
+      expect(h.notifier.debugLiveIdleArmed, isFalse, reason: 'no timer after the level was given up');
+      await h.quiet(what: 'level given up');
       expect(h.scheduler.debugActiveTasks, 0);
-      expect(h.notifier.debugLiveSession, isNotNull, reason: '会话留着');
-      await h.expectLiveShows(p.apply(doc, strokePrefix(s, 31)), '㉖ 让出之后（fit=$fit）');
+      expect(h.notifier.debugLiveSession, isNotNull, reason: 'the session stays');
+      await h.expectLiveShows(p.apply(doc, strokePrefix(s, 31)), 'after the level was given up (fit=$fit)');
 
       // New points arrive: registered again, with real results as usual.
       h.notifier.liveUpdate(strokePrefix(s, 45));
-      expect(h.notifier.debugHoldsLiveLane, isTrue, reason: '新的点来了要重新登记');
+      expect(h.notifier.debugHoldsLiveLane, isTrue, reason: 'new points must register it again');
       expect(h.notifier.debugLiveIdleArmed, isTrue);
       expect(h.scheduler.debugActiveTasks, 1);
       await h.liveFrame();
-      await h.expectLiveShows(p.apply(doc, strokePrefix(s, 45)), '㉖ 重新登记之后（fit=$fit）');
+      await h.expectLiveShows(p.apply(doc, strokePrefix(s, 45)), 'registered again (fit=$fit)');
 
       // Given up once more and then released: promoted as usual, holding the level during the
       // promotion, and the picture equals the committed document.
@@ -2816,19 +2816,19 @@ void main() {
       final fin = strokeCommitted(strokePrefix(s, 45));
       final committed = p.apply(doc, fin);
       h.notifier.liveCommit(fin);
-      expect(h.scheduler.debugActiveTasks, greaterThan(0), reason: '晋升期间登记在调度器里');
+      expect(h.scheduler.debugActiveTasks, greaterThan(0), reason: 'registered in the scheduler during the promotion');
       expect(h.notifier.debugLiveIdleArmed, isFalse);
       h.setDoc(committed);
-      await h.quiet(what: '提交');
-      expect(h.notifier.debugLastPromotionMs, isNotNull, reason: '照常晋升');
+      await h.quiet(what: 'commit');
+      expect(h.notifier.debugLastPromotionMs, isNotNull, reason: 'promoted as usual');
       expect(h.scheduler.debugActiveTasks, 0);
-      await h.expectShowsCurrent('㉖ 提交后（fit=$fit）');
+      await h.expectShowsCurrent('held still, after the commit (fit=$fit)');
     }, timeout: const Timeout(Duration(minutes: 3)));
   }
 
-  for (final why in ['请求的属性对不上', '晋升出错']) {
+  for (final why in ['request properties differ', 'promotion fails']) {
     for (final fit in [true, false]) {
-      test('㉗ 晋升没有交出东西（$why）：这一笔的最后一帧留在画面上，到正常的渲染把它换掉；蒙版提示同样（fit=$fit）', () async {
+      test('the promotion gives nothing ($why): the last frame of the stroke stays on screen until a normal render replaces it, and so does the mask hint (fit=$fit)', () async {
         addTearDown(() {
           debugDitherLastPass = false;
           LiveSession.debugBeforeRender = null;
@@ -2837,17 +2837,17 @@ void main() {
         h.setDoc(doc);
         final zoom = fit ? 1.0 : zoomFor(h, doc, 0);
         h.view(zoom);
-        await h.quiet(what: '打开');
+        await h.quiet(what: 'open');
         h.notifier.showMask(_local);
         final intent = LiveBrushIntent(placeInto(_local, _comp), mask: const LiveMaskTarget(_local));
         h.notifier.liveArm(intent);
-        await h.quiet(what: '备会话');
+        await h.quiet(what: 'prepare the session');
         final before = Map.of(h.state.tiles);
         final beforeMask = Map.of(h.state.maskTiles);
         final beforeMaskBase = h.state.maskBase;
         final p = h.notifier.liveStart(intent);
         final s = walk(91, fit ? 1.6 : zoom, id: 's_unpromoted');
-        await paint(h, s, const [1, 20, 40], p, on: doc, where: '㉗ 松手之前（$why，fit=$fit）');
+        await paint(h, s, const [1, 20, 40], p, on: doc, where: 'before the release ($why, fit=$fit)');
         // The tiles that the stroke changed, each with the image of its last frame.
         final touched = h.state.liveTiles.keys.toList();
         expect(fit ? h.state.liveBase != null : touched.isNotEmpty, isTrue);
@@ -2879,14 +2879,14 @@ void main() {
 
         final unpromoted = LiveSession.debugUnpromoted;
         final fin = strokeCommitted(s);
-        if (why == '晋升出错') {
+        if (why == 'promotion fails') {
           // There are points left at the release, so the session adds a frame during the promotion.
           // Make it fail.
           var thrown = false;
           LiveSession.debugBeforeRender = () {
             if (thrown) return Future.value();
             thrown = true;
-            throw StateError('测试：晋升出错');
+            throw StateError('test: the promotion fails');
           };
         } else {
           // A debug switch that affects pixels changes while painting. The session computed its
@@ -2898,31 +2898,31 @@ void main() {
         final committed = p.apply(doc, fin);
         h.notifier.liveCommit(fin);
         h.setDoc(committed);
-        await h.quiet(what: '提交');
+        await h.quiet(what: 'commit');
         LiveSession.debugBeforeRender = null;
-        if (why == '请求的属性对不上') {
-          expect(LiveSession.debugUnpromoted, greaterThan(unpromoted), reason: '这个用例要走到「不晋升」');
+        if (why == 'request properties differ') {
+          expect(LiveSession.debugUnpromoted, greaterThan(unpromoted), reason: 'this case must reach "not promoted"');
         }
         expect(updates, greaterThan(0));
-        expect(without, 0, reason: '松手之后有 $without 次状态更新画面上没有这一笔（$why，fit=$fit）');
-        expect(withoutMask, 0, reason: '松手之后有 $withoutMask 次状态更新没有蒙版提示（$why，fit=$fit）');
+        expect(without, 0, reason: '$without state updates after the release did not show the stroke ($why, fit=$fit)');
+        expect(withoutMask, 0, reason: '$withoutMask state updates after the release had no mask hint ($why, fit=$fit)');
         sub.close();
         expect(h.state.liveTiles, isEmpty);
-        if (fit) expect(h.state.liveBase, isNull, reason: '基层换成提交后的文档的之后，留着的那一张放掉');
-        await h.expectShowsCurrent('㉗ 提交后（$why，fit=$fit）');
+        if (fit) expect(h.state.liveBase, isNull, reason: 'the kept image is released once the base layer shows the committed document');
+        await h.expectShowsCurrent('promotion gave nothing, after the commit ($why, fit=$fit)');
         // The images that were kept have no content key, so the next stroke does not use them as
         // its base, and every frame equals the cold render.
         final p2 = h.notifier.liveStart(LiveBrushIntent(placeInto(_local, _comp), mask: const LiveMaskTarget(_local)));
         final s2 = walk(92, fit ? 1.6 : zoom, id: 's_next');
-        await paint(h, s2, const [8, 30], p2, on: committed, where: '㉗ 下一笔（$why，fit=$fit）');
+        await paint(h, s2, const [8, 30], p2, on: committed, where: 'next stroke ($why, fit=$fit)');
         h.notifier.liveCancel();
-        await h.quiet(what: '收场');
+        await h.quiet(what: 'wind up');
       }, timeout: const Timeout(Duration(minutes: 3)));
     }
   }
 
   for (final fit in [true, false]) {
-    test('㉘ 松手时会话留下来的图栅格化失败（真的失败）：晋升不成，可能失败的那一帧不留、换成笔迹，之后画面 ≡ 冷渲染（fit=$fit）', () async {
+    test('an image kept at the release fails to rasterize (a real failure): not promoted, the frame that may have failed is replaced by the trace, and the picture then equals the cold render (fit=$fit)', () async {
       addTearDown(() {
         LiveSession.checkKeptOnImpeller = false;
         debugUseSyncRaster = null;
@@ -2938,15 +2938,15 @@ void main() {
       h.setDoc(doc);
       final zoom = fit ? 1.0 : zoomFor(h, doc, 0);
       h.view(zoom);
-      await h.quiet(what: '打开');
+      await h.quiet(what: 'open');
       h.notifier.showMask(_local);
       final intent = LiveBrushIntent(placeInto(_local, _comp), mask: const LiveMaskTarget(_local));
       h.notifier.liveArm(intent);
-      await h.quiet(what: '备会话');
+      await h.quiet(what: 'prepare the session');
       final p = h.notifier.liveStart(intent);
       final s = walk(93, fit ? 1.6 : zoom, id: 's_rasterfail');
-      await paint(h, s, const [1, 20, 40], p, on: doc, where: '㉘ 松手之前（fit=$fit）', trace: true);
-      expect(h.state.liveTraces, isEmpty, reason: '松手之前画面上是真实结果');
+      await paint(h, s, const [1, 20, 40], p, on: doc, where: 'before the failure (fit=$fit)', trace: true);
+      expect(h.state.liveTraces, isEmpty, reason: 'real result on screen before the release');
       // There are points left at the release, so the session adds a frame during the promotion.
       // From the release to the end of the promotion, every combined image (a pass as large as the
       // target) really fails. Both sessions are promoted together, and a whole-layer target is
@@ -2980,50 +2980,50 @@ void main() {
       final committed = p.apply(doc, fin);
       h.notifier.liveCommit(fin);
       h.setDoc(committed);
-      await h.quiet(what: '提交');
+      await h.quiet(what: 'commit');
       debugFailDeferredPass = null;
       sub.close();
-      expect(failed, greaterThan(0), reason: '没有哪个 pass 被弄失败（按尺寸 $sizes 没认到）');
-      expect(h.notifier.debugLastPromotionMs, isNull, reason: '留下来的图失败了，却照常晋升');
+      expect(failed, greaterThan(0), reason: 'no pass was made to fail (none matched the sizes $sizes)');
+      expect(h.notifier.debugLastPromotionMs, isNull, reason: 'promoted although the image kept has failed');
       expect(updates, greaterThan(0));
-      expect(noFeedback, 0, reason: '松手之后有 $noFeedback 次状态更新画面上没有这一笔的任何东西（fit=$fit）');
-      expect(traceOnly, greaterThan(0), reason: '晋升不成之后应当换成笔迹（fit=$fit）');
-      expect(h.state.liveTraces, isEmpty, reason: '画面上的文档包含这一笔之后笔迹撤掉');
+      expect(noFeedback, 0, reason: '$noFeedback state updates after the release showed nothing of the stroke (fit=$fit)');
+      expect(traceOnly, greaterThan(0), reason: 'must switch to the trace after the failed promotion (fit=$fit)');
+      expect(h.state.liveTraces, isEmpty, reason: 'the trace goes away once the document on screen has the stroke');
       expect(h.state.liveTiles, isEmpty);
       expect(h.state.liveBase, isNull);
       // The failed image is neither in the cache nor on screen: the picture equals the cold render
       // of the committed document.
-      await h.expectShowsCurrent('㉘ 提交后（fit=$fit）');
+      await h.expectShowsCurrent('failed image, after the commit (fit=$fit)');
       // The next stroke works as usual.
       final p2 = h.notifier.liveStart(LiveBrushIntent(placeInto(_local, _comp), mask: const LiveMaskTarget(_local)));
       final s2 = walk(94, fit ? 1.6 : zoom, id: 's_next');
-      await paint(h, s2, const [8, 30], p2, on: committed, where: '㉘ 下一笔（fit=$fit）');
+      await paint(h, s2, const [8, 30], p2, on: committed, where: 'next stroke after the failure (fit=$fit)');
       h.notifier.liveCancel();
-      await h.quiet(what: '收场');
+      await h.quiet(what: 'wind up');
     }, timeout: const Timeout(Duration(minutes: 3)));
   }
 
   for (final fit in [false, true]) {
-    test('㉙ 「备好」⇒ 落笔的第一帧就是真实结果：目标的检查点不在手上的会话不算备好（fit=$fit）', () async {
+    test('"ready" means that the first frame of a stroke is the real result: a session without the checkpoints of its targets does not count as ready (fit=$fit)', () async {
       addTearDown(() => LiveSession.debugBeforePrepare = null);
       LiveSession.debugWaitForCoverage = false;
       final h = await harness();
       h.setDoc(doc);
       final zoom = fit ? 1.0 : zoomFor(h, doc, 0);
       h.view(zoom);
-      await h.quiet(what: '打开');
+      await h.quiet(what: 'open');
       final cache = h.container.read(renderCacheProvider);
       // Select this local adjustment with the brush pointing at it, so that its committed coverage
       // is prepared when idle.
       h.container.read(selectedLocalIdProvider.notifier).set(_local);
       h.notifier.liveArm(LiveBrushIntent(placeInto(_local, _comp)));
-      await h.quiet(what: '备会话');
-      expect(h.notifier.debugLiveReady, isTrue, reason: '检查点、已提交的覆盖率都在：备好了（fit=$fit）');
+      await h.quiet(what: 'prepare the session');
+      expect(h.notifier.debugLiveReady, isTrue, reason: 'checkpoints and committed coverage are there, so it is ready (fit=$fit)');
       // With a crowded cache, the checkpoints of the targets (images after `warp`) are evicted, and
       // the session opens again (here the brush is put away and taken up). Hold the preparation of
       // the checkpoints at its start, to look at the time when they are not at hand.
       h.notifier.liveArm(null);
-      await h.quiet(what: '收起画笔');
+      await h.quiet(what: 'brush put away');
       cache.clearKind(CacheKind.warped);
       final gate = Completer<void>();
       LiveSession.debugBeforePrepare = () => gate.future;
@@ -3036,39 +3036,39 @@ void main() {
       final s = walk(95, fit ? 1.6 : zoom, id: 's_ck');
       await paint(h, s, const [1], p, trace: true);
       final real = h.state.liveTraces.isEmpty && h.notifier.debugLiveShownPoints > 0;
-      expect(!ready || real, isTrue, reason: '「备好」成立，落笔的第一帧却不是真实结果（fit=$fit）');
-      expect(ready, isFalse, reason: '目标的检查点不在手上：不算备好（fit=$fit）');
-      expect(h.state.liveTraces, hasLength(1), reason: '没备好：第一帧是笔迹（fit=$fit）');
+      expect(!ready || real, isTrue, reason: '"ready" holds, but the first frame of the stroke is not the real result (fit=$fit)');
+      expect(ready, isFalse, reason: 'the checkpoints of the targets are not at hand, so it is not ready (fit=$fit)');
+      expect(h.state.liveTraces, hasLength(1), reason: 'not ready: the first frame is a trace (fit=$fit)');
       // After the preparation everything is as usual: the real result equals the cold render, and
       // after the release it equals the committed document.
       gate.complete();
       LiveSession.debugBeforePrepare = null;
       await h.notifier.debugLiveSession!.debugPrepared;
-      await paint(h, s, const [8, 30, 60], p, on: doc, where: '㉙ 备好之后（fit=$fit）', trace: true);
+      await paint(h, s, const [8, 30, 60], p, on: doc, where: 'checkpoints prepared (fit=$fit)', trace: true);
       expect(h.state.liveTraces, isEmpty, reason: 'fit=$fit');
       final fin = strokeCommitted(s);
       final committed = p.apply(doc, fin);
       h.notifier.liveCommit(fin);
       h.setDoc(committed);
-      await h.quiet(what: '提交');
-      await h.expectShowsCurrent('㉙ 提交之后（fit=$fit）');
+      await h.quiet(what: 'commit');
+      await h.expectShowsCurrent('checkpoints prepared, after the commit (fit=$fit)');
     }, timeout: const Timeout(Duration(minutes: 3)));
   }
 
   for (final fit in [false, true]) {
-    test('㉚ 目标的检查点被淘汰之后：空闲时重新备、在缓存里留着，又算备好；之后落笔一帧笔迹都没有（fit=$fit）', () async {
+    test('after the checkpoints of the targets were evicted, they are prepared again when idle and kept in the cache, and it is ready again; a stroke then has not a single frame of trace (fit=$fit)', () async {
       addTearDown(() => LiveSession.debugBeforePrepare = null);
       LiveSession.debugWaitForCoverage = false;
       final h = await harness();
       h.setDoc(doc);
       final zoom = fit ? 1.0 : zoomFor(h, doc, 0);
       h.view(zoom);
-      await h.quiet(what: '打开');
+      await h.quiet(what: 'open');
       final cache = h.container.read(renderCacheProvider);
       h.container.read(selectedLocalIdProvider.notifier).set(_local);
       final intent = LiveBrushIntent(placeInto(_local, _comp));
       h.notifier.liveArm(intent);
-      await h.quiet(what: '备会话');
+      await h.quiet(what: 'prepare the session');
       expect(h.notifier.debugLiveReady, isTrue, reason: 'fit=$fit');
       final ex = h.notifier.debugExecutor!;
       int runs() => ex.debugNodeRuns.values.fold(0, (a, b) => a + b);
@@ -3077,15 +3077,15 @@ void main() {
       bool allPinned() =>
           cache.debugHeldEntries.isNotEmpty &&
           cache.debugHeldEntries.every((k) => cache.priorityOf(k.$1, k.$2) == CachePriority.pinned);
-      expect(allPinned(), isTrue, reason: '画笔工具指着时检查点应当留着（fit=$fit）');
-      expect(h.notifier.debugCheckpointJobs, 0, reason: '检查点都在缓存里：不用备（fit=$fit）');
+      expect(allPinned(), isTrue, reason: 'the checkpoints must be kept while the brush points at it (fit=$fit)');
+      expect(h.notifier.debugCheckpointJobs, 0, reason: 'all checkpoints are in the cache, so nothing is prepared (fit=$fit)');
 
       // The checkpoints are evicted (removed directly here) and the session opens again: not ready
       // at first, prepared when idle, then ready. Two rounds.
       for (final round in [1, 2]) {
         h.notifier.liveArm(null);
-        await h.quiet(what: '收起画笔');
-        expect(cache.debugHeldEntries, isEmpty, reason: '画笔工具收起来：不再留（fit=$fit）');
+        await h.quiet(what: 'brush put away');
+        expect(cache.debugHeldEntries, isEmpty, reason: 'the brush is put away, so nothing is kept (fit=$fit)');
         cache.clearKind(CacheKind.warped);
         final jobs = h.notifier.debugCheckpointJobs, before = runs();
         // Hold the preparation at its start, to look at the state before it finishes.
@@ -3095,17 +3095,17 @@ void main() {
         expect(
           await _until(() => h.notifier.debugCheckpointJobs == jobs + 1),
           isTrue,
-          reason: '第 $round 轮：空闲时应当重新备（fit=$fit）',
+          reason: 'round $round: must be prepared again when idle (fit=$fit)',
         );
-        expect(h.notifier.debugLiveReady, isFalse, reason: '第 $round 轮：检查点不在手上，重开的会话不算备好（fit=$fit）');
+        expect(h.notifier.debugLiveReady, isFalse, reason: 'round $round: the checkpoints are not at hand, so the new session is not ready (fit=$fit)');
         gate.complete();
         LiveSession.debugBeforePrepare = null;
-        await h.quiet(what: '备检查点');
-        expect(h.notifier.debugCheckpointJobs, jobs + 1, reason: '第 $round 轮：备一次就够（fit=$fit）');
-        expect(runs(), greaterThan(before), reason: '第 $round 轮：检查点是现算的（fit=$fit）');
+        await h.quiet(what: 'prepare checkpoints');
+        expect(h.notifier.debugCheckpointJobs, jobs + 1, reason: 'round $round: prepared only once (fit=$fit)');
+        expect(runs(), greaterThan(before), reason: 'round $round: the checkpoints are computed on the spot (fit=$fit)');
         expect(h.notifier.debugLiveSession!.debugUnpinnedTargets, 0, reason: 'fit=$fit');
-        expect(h.notifier.debugLiveReady, isTrue, reason: '第 $round 轮：备完又算备好（fit=$fit）');
-        expect(allPinned(), isTrue, reason: '第 $round 轮：现算的检查点同样留着（fit=$fit）');
+        expect(h.notifier.debugLiveReady, isTrue, reason: 'round $round: ready again after the preparation (fit=$fit)');
+        expect(allPinned(), isTrue, reason: 'round $round: checkpoints computed on the spot are kept too (fit=$fit)');
       }
 
       // Ready means that the first frame of a stroke is the real result: this stroke has no frame
@@ -3114,9 +3114,9 @@ void main() {
       final armed = h.notifier.debugLiveSession!;
       final p = h.notifier.liveStart(intent);
       final s = walk(96, fit ? 1.6 : zoom, id: 's_ahead');
-      await paint(h, s, const [1, 8, 30, 60], p, on: doc, where: '㉚（fit=$fit）', trace: true);
+      await paint(h, s, const [1, 8, 30, 60], p, on: doc, where: 'checkpoints prepared again (fit=$fit)', trace: true);
       expect(identical(h.notifier.debugLiveSession, armed), isTrue, reason: 'fit=$fit');
-      expect(h.notifier.debugTraceFrames, traces, reason: '备好了：不该出笔迹（fit=$fit）');
+      expect(h.notifier.debugTraceFrames, traces, reason: 'ready, so there must be no trace (fit=$fit)');
       expect(armed.debugPendingFrames, 0, reason: 'fit=$fit');
       final fin = strokeCommitted(s);
       final committed = p.apply(doc, fin);
@@ -3126,18 +3126,18 @@ void main() {
       // The base layer renders as usual. At fit it is the target and hits the promoted image; when
       // zoomed in, tiles cover it and it is drawn when idle. Count only the preparations of
       // checkpoints.
-      await h.quiet(what: '提交');
-      await h.expectShowsCurrent('㉚ 提交之后（fit=$fit）');
+      await h.quiet(what: 'commit');
+      await h.expectShowsCurrent('checkpoints prepared again, after the commit (fit=$fit)');
       // After the commit the session opens again with the new document. The checkpoints were kept
       // in the cache, so nothing is prepared and it is ready at once.
-      expect(h.notifier.debugCheckpointJobs, 2, reason: '提交之后不该再备检查点（fit=$fit）');
-      expect(h.notifier.debugLiveReady, isTrue, reason: '提交之后（fit=$fit）');
+      expect(h.notifier.debugCheckpointJobs, 2, reason: 'no checkpoints must be prepared after the commit (fit=$fit)');
+      expect(h.notifier.debugLiveReady, isTrue, reason: 'after the commit (fit=$fit)');
       expect(allPinned(), isTrue, reason: 'fit=$fit');
-      if (fit) expect(runs(), after, reason: '提交后的基层、接着备的会话都应该命中（fit=$fit）');
+      if (fit) expect(runs(), after, reason: 'the committed base layer and the next session must hit the cache (fit=$fit)');
     }, timeout: const Timeout(Duration(minutes: 3)));
   }
 
-  test('㉛ 落笔前的检查点备料还在做就落笔：先出笔迹，备料不重来、做完自己换成真实结果，≡ 冷渲染', () async {
+  test('pointer down while the checkpoints are still being prepared: the trace comes first, the preparation is not repeated and switches to the real result when it is done, which equals the cold render', () async {
     addTearDown(() => LiveSession.debugBeforePrepare = null);
     for (final fit in [false, true]) {
       LiveSession.debugWaitForCoverage = false;
@@ -3145,14 +3145,14 @@ void main() {
       h.setDoc(doc);
       final zoom = fit ? 1.0 : zoomFor(h, doc, 0);
       h.view(zoom);
-      await h.quiet(what: '打开');
+      await h.quiet(what: 'open');
       final cache = h.container.read(renderCacheProvider);
       h.container.read(selectedLocalIdProvider.notifier).set(_local);
       final intent = LiveBrushIntent(placeInto(_local, _comp));
       h.notifier.liveArm(intent);
-      await h.quiet(what: '备会话');
+      await h.quiet(what: 'prepare the session');
       h.notifier.liveArm(null);
-      await h.quiet(what: '收起画笔');
+      await h.quiet(what: 'brush put away');
       cache.clearKind(CacheKind.warped);
       // Hold the preparation at its start, so that it is still running at the pointer down.
       final gate = Completer<void>();
@@ -3164,8 +3164,8 @@ void main() {
       final p = h.notifier.liveStart(intent);
       final s = walk(97, fit ? 1.6 : zoom, id: 's_during');
       await paint(h, s, const [1, 4, 8], p, trace: true);
-      expect(identical(h.notifier.debugLiveSession, session), isTrue, reason: '落笔不重开会话（fit=$fit）');
-      expect(h.state.liveTraces, hasLength(1), reason: '备料还在做：笔迹（fit=$fit）');
+      expect(identical(h.notifier.debugLiveSession, session), isTrue, reason: 'the pointer down does not open the session again (fit=$fit)');
+      expect(h.state.liveTraces, hasLength(1), reason: 'the preparation is still running: trace (fit=$fit)');
       expect(h.notifier.debugLiveShownPoints, 0, reason: 'fit=$fit');
       // The preparation is done: without new points it switches to the real result on its own.
       gate.complete();
@@ -3176,22 +3176,22 @@ void main() {
         await pumpFrame();
         await Future<void>.delayed(const Duration(milliseconds: 5));
       }
-      expect(real(), isTrue, reason: '备料做完了、笔没有动：画面上还是笔迹（fit=$fit）');
-      expect(h.notifier.debugCheckpointJobs, 1, reason: '备料只做一次（fit=$fit）');
-      await h.expectLiveShows(p.apply(doc, strokePrefix(s, 8)), '㉛ 备完之后（fit=$fit）');
-      await paint(h, s, const [30, 60], p, on: doc, where: '㉛（fit=$fit）', trace: true);
+      expect(real(), isTrue, reason: 'the preparation is done and the pen did not move, but the screen still shows the trace (fit=$fit)');
+      expect(h.notifier.debugCheckpointJobs, 1, reason: 'prepared only once (fit=$fit)');
+      await h.expectLiveShows(p.apply(doc, strokePrefix(s, 8)), 'prepared during the stroke (fit=$fit)');
+      await paint(h, s, const [30, 60], p, on: doc, where: 'painting on after the preparation (fit=$fit)', trace: true);
       final fin = strokeCommitted(s);
       final committed = p.apply(doc, fin);
       h.notifier.liveCommit(fin);
       h.setDoc(committed);
-      await h.quiet(what: '提交');
-      await h.expectShowsCurrent('㉛ 提交之后（fit=$fit）');
+      await h.quiet(what: 'commit');
+      await h.expectShowsCurrent('prepared during the stroke, after the commit (fit=$fit)');
       await h.dispose();
     }
   }, timeout: const Timeout(Duration(minutes: 3)));
 
   // ---- Retouch strokes: clone and the history brush use the same path as the local brush, with `local` of the placement null ----
-  group('修饰笔画', () {
+  group('retouch strokes', () {
     late EditDocument docR;
     setUpAll(() {
       final all = sampleDocs(_w, _h);
@@ -3200,29 +3200,29 @@ void main() {
       docR = all['locals']!.copyWith(retouch: all['retouch']!.retouch, snapshots: all['retouch']!.snapshots);
     });
 
-    test('R① 仿制，要 tile 时：提前备好（规范空间的检查点也在）；每帧 ≡ 冷渲染；松手后一个节点都不执行，下一笔直接备好', () async {
+    test('clone with tiles: prepared in advance, checkpoints in canonical space included; every frame equals the cold render; after the release no node runs, and the next stroke is ready at once', () async {
       final h = await harness(attach: false);
       h.setDoc(docR);
       final zoom = zoomFor(h, docR, 0);
       h.view(zoom);
-      await h.quiet(what: '打开');
+      await h.quiet(what: 'open');
       final intent = LiveBrushIntent(placeClone(const Vec2(40, -25)));
       h.notifier.liveArm(intent);
-      await h.quiet(what: '备会话');
+      await h.quiet(what: 'prepare the session');
       expect(h.notifier.debugLiveArmed, isTrue);
-      expect(h.notifier.debugLiveReady, isTrue, reason: '空闲时规范空间的检查点也备好了：这时落笔第一帧就是真实结果');
+      expect(h.notifier.debugLiveReady, isTrue, reason: 'the checkpoints in canonical space are prepared when idle too, so the first frame of a stroke is the real result');
       final armed = h.notifier.debugLiveSession!;
       expect(armed.debugCanonPinned, isTrue);
 
       final p = h.notifier.liveStart(LiveBrushIntent(placeClone(const Vec2(40, -25))));
-      expect(identical(p, intent.placement), isTrue, reason: '备好的会话对得上时返回备它时的放法');
-      expect(identical(h.notifier.debugLiveSession, armed), isTrue, reason: '落笔时不应该重开会话');
+      expect(identical(p, intent.placement), isTrue, reason: 'when the prepared session matches, returns the placement it was prepared with');
+      expect(identical(h.notifier.debugLiveSession, armed), isTrue, reason: 'the pointer down must not open the session again');
       final s = walk(61, zoom);
-      await paint(h, s, frames, p, on: docR, where: 'R①');
+      await paint(h, s, frames, p, on: docR, where: 'while painting');
       expect(h.state.liveTiles, isNotEmpty);
       expect(identical(h.state.shownDoc, docR), isTrue);
       expect(armed.debugFullTargets, 0);
-      expect(armed.debugPendingFrames, 0, reason: '备好的会话一帧笔迹都没有');
+      expect(armed.debugPendingFrames, 0, reason: 'a ready session has no frame of trace');
 
       final ex = h.notifier.debugExecutor!;
       final runs = Map.of(ex.debugNodeRuns);
@@ -3230,31 +3230,31 @@ void main() {
       final committed = p.apply(docR, fin);
       h.notifier.liveCommit(fin);
       h.setDoc(committed);
-      await h.quiet(what: '提交');
+      await h.quiet(what: 'commit');
       expect(h.state.liveTiles, isEmpty);
       expect(identical(h.state.shownDoc, committed), isTrue);
-      await h.expectLiveShows(committed, 'R① 提交后');
-      expect(ex.debugNodeRuns, runs, reason: '提交后的 tile、接着备的会话都应该全部命中');
-      expect(h.notifier.debugLiveReady, isTrue, reason: '提交之后按新的文档又备好了（规范空间那一侧松手时存回去了）');
+      await h.expectLiveShows(committed, 'clone, after the commit');
+      expect(ex.debugNodeRuns, runs, reason: 'the committed tiles and the next session must hit the cache completely');
+      expect(h.notifier.debugLiveReady, isTrue, reason: 'ready again for the new document after the commit (the canonical side was stored at the release)');
     });
 
     for (final fit in [false, true]) {
-      test('R①′ 备好之后换了大小、硬度的一笔：会话不重开、照样算备好，第一帧就是真实结果（fit=$fit）', () async {
+      test('size or hardness changed after the preparation: the session stays open and ready, and the first frame is the real result (fit=$fit)', () async {
         LiveSession.debugWaitForCoverage = false;
         final h = await harness();
         h.setDoc(docR);
         final zoom = fit ? 1.0 : zoomFor(h, docR, 0);
         h.view(zoom);
-        await h.quiet(what: '打开');
+        await h.quiet(what: 'open');
         for (final (name, place) in <(String, BrushStrokePlacement Function())>[
-          ('局部画笔', () => placeInto(_local, _comp)),
-          ('仿制', () => placeClone(const Vec2(40, -25))),
-          ('历史记录画笔', () => placeHistory(const NodeId('h_before'))),
+          ('local brush', () => placeInto(_local, _comp)),
+          ('clone', () => placeClone(const Vec2(40, -25))),
+          ('history brush', () => placeHistory(const NodeId('h_before'))),
         ]) {
           for (final (k, scale) in [0.4, 1.0, 3.0].indexed) {
-            final where = '$name，大小 ×$scale，fit=$fit';
+            final where = '$name, size ×$scale, fit=$fit';
             h.notifier.liveArm(LiveBrushIntent(place()));
-            await h.quiet(what: '备会话');
+            await h.quiet(what: 'prepare the session');
             expect(h.notifier.debugLiveReady, isTrue, reason: where);
             final armed = h.notifier.debugLiveSession;
             final traces = h.notifier.debugTraceFrames;
@@ -3265,29 +3265,29 @@ void main() {
             expect(h.notifier.debugTraceFrames, traces, reason: where);
             expect(identical(h.notifier.debugLiveSession, armed), isTrue, reason: where);
             h.notifier.liveCancel();
-            await h.quiet(what: '放弃');
+            await h.quiet(what: 'discard');
           }
           h.notifier.liveArm(null);
-          await h.quiet(what: '收起画笔');
+          await h.quiet(what: 'brush put away');
         }
       });
     }
 
-    test('R② 历史画笔，只有基层时：每帧 ≡ 冷渲染；松手后一个节点都不执行（整层的修饰结果也晋升了）', () async {
+    test('history brush with only the base layer: every frame equals the cold render; after the release no node runs (the whole-layer retouch result is promoted too)', () async {
       final h = await harness();
       h.setDoc(docR);
       h.view(1);
-      await h.quiet(what: '打开');
+      await h.quiet(what: 'open');
       expect(h.state.tiles, isEmpty);
       final intent = LiveBrushIntent(placeHistory(const NodeId('h_before')));
       h.notifier.liveArm(intent);
-      await h.quiet(what: '备会话');
+      await h.quiet(what: 'prepare the session');
       expect(h.notifier.debugLiveReady, isTrue);
       final p = h.notifier.liveStart(intent);
       // Paint over the existing clone stroke, so that the history brush restores it to the look of
       // the snapshot.
       final s = walkStroke(62, const Vec2(_w / 2 - 110, _h / 2 + 15), within: const ui.Rect.fromLTWH(60, 120, 200, 120), radius: 12, step: 5);
-      await paint(h, s, frames, p, on: docR, where: 'R②');
+      await paint(h, s, frames, p, on: docR, where: 'while painting');
       expect(h.state.liveBase, isNotNull);
       final ex = h.notifier.debugExecutor!;
       final runs = Map.of(ex.debugNodeRuns);
@@ -3295,43 +3295,43 @@ void main() {
       final committed = p.apply(docR, fin);
       h.notifier.liveCommit(fin);
       h.setDoc(committed);
-      await h.quiet(what: '提交');
+      await h.quiet(what: 'commit');
       expect(h.state.liveBase, isNull);
-      await h.expectShowsCurrent('R② 提交后');
-      expect(ex.debugNodeRuns, runs, reason: '提交后的基层、接着备的会话都应该全部命中');
+      await h.expectShowsCurrent('history brush, after the commit');
+      expect(ex.debugNodeRuns, runs, reason: 'the committed base layer and the next session must hit the cache completely');
       expect(h.notifier.debugLiveReady, isTrue);
     });
 
-    test('R③ 没有提前备就落笔（仿制，源很远；第一次用的快照的历史画笔）：现开，每帧 ≡ 冷渲染，松手后 ≡ 提交后的文档', () async {
-      final snap = HistorySnapshot(label: '早先', at: DateTime.utc(2026, 12, 1), fromRevision: 3);
+    test('pointer down without a prepared session (clone with a distant source; history brush with a snapshot used for the first time): it opens then, every frame equals the cold render, and after the release it equals the committed document', () async {
+      final snap = HistorySnapshot(label: 'earlier', at: DateTime.utc(2026, 12, 1), fromRevision: 3);
       for (final placement in [placeClone(const Vec2(-170, 90)), placeHistory(const NodeId('h_new'), snapshot: snap)]) {
         final h = await harness();
         h.setDoc(docR);
         final zoom = zoomFor(h, docR, 0);
         h.view(zoom);
-        await h.quiet(what: '打开');
+        await h.quiet(what: 'open');
         final p = h.notifier.liveStart(LiveBrushIntent(placement));
         final s = walk(63, zoom);
-        await paint(h, s, frames, p, on: docR, where: 'R③');
+        await paint(h, s, frames, p, on: docR, where: 'while painting');
         final fin = strokeCommitted(s);
         h.notifier.liveCommit(fin);
         h.setDoc(p.apply(docR, fin));
-        await h.quiet(what: '提交');
-        await h.expectShowsCurrent('R③ 提交后（${placement.key}）');
+        await h.quiet(what: 'commit');
+        await h.expectShowsCurrent('retouch without a prepared session, after the commit (${placement.key})');
         await h.dispose();
       }
     });
 
-    test('R④ 取消：画面回到落笔前，缓存里没有多出东西；之后还能接着画', () async {
+    test('cancel: the picture returns to before the stroke, nothing was added to the cache, and painting works afterwards', () async {
       for (final fit in [false, true]) {
         final h = await harness();
         h.setDoc(docR);
         final zoom = fit ? 1.0 : zoomFor(h, docR, 0);
         h.view(zoom);
-        await h.quiet(what: '打开');
+        await h.quiet(what: 'open');
         final intent = LiveBrushIntent(placeClone(const Vec2(30, 40)));
         h.notifier.liveArm(intent);
-        await h.quiet(what: '备会话');
+        await h.quiet(what: 'prepare the session');
         final cache = h.container.read(renderCacheProvider);
         final entries = cache.length;
         final p = h.notifier.liveStart(intent);
@@ -3341,25 +3341,25 @@ void main() {
         h.notifier.liveCancel();
         expect(h.state.liveTiles, isEmpty);
         expect(h.state.liveBase, isNull);
-        await h.quiet(what: '取消');
-        expect(cache.length, entries, reason: '取消的一笔不往缓存里放东西（fit=$fit）');
-        await h.expectShowsCurrent('R④ 取消后（fit=$fit）');
-        expect(h.notifier.debugLiveReady, isTrue, reason: '取消之后还是备好的');
+        await h.quiet(what: 'cancel');
+        expect(cache.length, entries, reason: 'a canceled stroke puts nothing in the cache (fit=$fit)');
+        await h.expectShowsCurrent('retouch, after the cancel (fit=$fit)');
+        expect(h.notifier.debugLiveReady, isTrue, reason: 'still ready after the cancel');
         final p2 = h.notifier.liveStart(intent);
-        await paint(h, s, const [3, 20], p2, on: docR, where: 'R④ 取消后再画');
+        await paint(h, s, const [3, 20], p2, on: docR, where: 'retouch, painting after the cancel');
         h.notifier.liveCancel();
-        await h.quiet(what: '再取消');
+        await h.quiet(what: 'canceled again');
         await h.dispose();
       }
     });
 
-    test('R⑤ 提交之后撤销：画面是落笔前的文档，没有残留；再重做：≡ 提交后的文档', () async {
+    test('undo after the commit: the picture is the document before the stroke, without leftovers; a redo equals the committed document', () async {
       for (final fit in [false, true]) {
         final h = await harness();
         h.setDoc(docR);
         final zoom = fit ? 1.0 : zoomFor(h, docR, 0);
         h.view(zoom);
-        await h.quiet(what: '打开');
+        await h.quiet(what: 'open');
         final intent = LiveBrushIntent(placeClone(const Vec2(-35, 20)));
         final p = h.notifier.liveStart(intent);
         final s = walk(65, fit ? 1.6 : zoom);
@@ -3370,35 +3370,35 @@ void main() {
         h.setDoc(committed);
         await h.liveFrame();
         h.setDoc(docR);
-        await h.quiet(what: '撤销');
+        await h.quiet(what: 'undo');
         expect(h.state.liveTiles, isEmpty);
         expect(h.state.liveBase, isNull);
         expect(h.state.liveTraces, isEmpty);
-        await h.expectShowsCurrent('R⑤ 撤销后（fit=$fit）');
+        await h.expectShowsCurrent('retouch, after the undo (fit=$fit)');
         h.setDoc(committed);
-        await h.quiet(what: '重做');
-        await h.expectShowsCurrent('R⑤ 重做后（fit=$fit）');
+        await h.quiet(what: 'redo');
+        await h.expectShowsCurrent('retouch, after the redo (fit=$fit)');
         await h.dispose();
       }
     });
 
-    test('R⑦ 涂抹中视口变了：平移到别处、缩小到只剩基层，停稳之后按新的目标接着出', () async {
+    test('the viewport changes while painting (panned, or zoomed out to only the base layer): goes on with the new targets once it settles', () async {
       final h = await harness();
       h.setDoc(docR);
       final zoom = zoomFor(h, docR, 0);
       h.view(zoom);
-      await h.quiet(what: '打开');
+      await h.quiet(what: 'open');
       final p = h.notifier.liveStart(LiveBrushIntent(placeClone(const Vec2(45, 30))));
       const wide = ui.Rect.fromLTRB(_w * 0.3, _h * 0.3, _w * 0.8, _h * 0.7);
       final s = walkStroke(67, const Vec2(_w * 0.5, _h * 0.5), within: wide, radius: 7, step: 5, points: 70);
-      await paint(h, s, const [1, 12, 30], p, on: docR, where: 'R⑦ 之前');
+      await paint(h, s, const [1, 12, 30], p, on: docR, where: 'retouch, before the viewport change');
       final first = h.notifier.debugLiveSession;
       h.view(zoom, const Offset(0.62, 0.55));
       expect(await _until(() => !identical(h.notifier.debugLiveSession, first) && h.notifier.debugLiveSession != null), isTrue);
-      await h.quiet(what: '平移', stroking: true);
+      await h.quiet(what: 'pan', stroking: true);
       await h.liveFrame();
-      await h.expectLiveShows(p.apply(docR, strokePrefix(s, 30)), 'R⑦ 平移之后');
-      await paint(h, s, const [41, 52], p, on: docR, where: 'R⑦ 平移之后');
+      await h.expectLiveShows(p.apply(docR, strokePrefix(s, 30)), 'retouch, after the pan');
+      await paint(h, s, const [41, 52], p, on: docR, where: 'retouch, after the pan');
       h.view(1);
       final second = h.notifier.debugLiveSession;
       expect(await _until(() => !identical(h.notifier.debugLiveSession, second) && h.notifier.debugLiveSession != null), isTrue);
@@ -3410,16 +3410,16 @@ void main() {
       expect(
         ViewportHarness.samePixels(await pixelsOf(h.state.liveBase!), await h.coldWhole(part, baseLod)),
         isTrue,
-        reason: 'R⑦ 缩小之后实时的基层与冷渲染不同',
+        reason: 'the live base layer differs from the cold render after zooming out (retouch)',
       );
       final fin = strokeCommitted(s);
       h.notifier.liveCommit(fin);
       h.setDoc(p.apply(docR, fin));
-      await h.quiet(what: '提交');
-      await h.expectShowsCurrent('R⑦ 提交后');
+      await h.quiet(what: 'commit');
+      await h.expectShowsCurrent('retouch, viewport change, after the commit');
     });
 
-    test('E① 碰到带边缘感知的组件的一笔不开会话：涂抹中是笔迹，松手后画面上的文档有了这一笔才收，画面 ≡ 冷渲染', () async {
+    test('a stroke that involves a component with edge-aware refinement opens no session: the trace is shown while painting and until the document on screen has the stroke, and the picture equals the cold render', () async {
       DocGraphBuilder.debugEdgeRefine = true;
       addTearDown(() => DocGraphBuilder.debugEdgeRefine = false);
       const tint = ui.Color(0x402196F3);
@@ -3434,34 +3434,34 @@ void main() {
       );
       for (final fit in [false, true]) {
         for (final retouch in [false, true]) {
-          final where = 'fit=$fit，修饰=$retouch';
+          final where = 'fit=$fit, retouch=$retouch';
           final h = await harness();
           h.setDoc(docE);
           final zoom = fit ? 1.0 : zoomFor(h, docE, 0);
           h.view(zoom);
-          await h.quiet(what: '打开');
-          await h.expectShowsCurrent('E① 打开（$where）');
+          await h.quiet(what: 'open');
+          await h.expectShowsCurrent('opened ($where)');
           final intent = retouch
               ? LiveBrushIntent(placeClone(const Vec2(40, -30)), traceColor: tint)
               : LiveBrushIntent(placeInto(_local, _comp));
           h.notifier.liveArm(intent);
-          await h.quiet(what: '选中');
-          expect(h.notifier.debugLiveSession, isNull, reason: '落笔前不备会话（$where）');
+          await h.quiet(what: 'selected');
+          expect(h.notifier.debugLiveSession, isNull, reason: 'no session is prepared before the stroke ($where)');
           final sessions = DocRenderExecutor.debugLiveSessions;
           final p = h.notifier.liveStart(intent);
           final s = walk(retouch ? 72 : 71, fit ? 1.6 : zoom, id: 's_edge');
           await paint(h, s, const [1, 6, 14], p, trace: true);
-          expect(h.notifier.debugLiveSession, isNull, reason: '不开实时会话（$where）');
+          expect(h.notifier.debugLiveSession, isNull, reason: 'no live session is opened ($where)');
           expect(DocRenderExecutor.debugLiveSessions, sessions, reason: where);
-          expect(h.state.liveTraces, hasLength(1), reason: '涂抹中画面上是这一笔的笔迹（$where）');
+          expect(h.state.liveTraces, hasLength(1), reason: 'the trace of the stroke is on screen while painting ($where)');
           final fin = strokeCommitted(strokePrefix(s, 14));
           final committed = p.apply(docE, fin);
           h.notifier.liveCommit(fin);
           h.setDoc(committed);
-          await h.quiet(what: '提交');
+          await h.quiet(what: 'commit');
           expect(identical(h.state.shownDoc, committed), isTrue);
-          expect(h.state.liveTraces, isEmpty, reason: '画面上的文档有这一笔了：笔迹收掉（$where）');
-          await h.expectShowsCurrent('E① 松手之后（$where）');
+          expect(h.state.liveTraces, isEmpty, reason: 'the document on screen has the stroke, so the trace is gone ($where)');
+          await h.expectShowsCurrent('after the release ($where)');
           h.notifier.liveArm(null);
         }
       }
@@ -3494,8 +3494,8 @@ void main() {
       },
     );
 
-    test('H① 文档里有生效的恢复历史画面：参数画笔、画进它的蒙版、蒙版提示、修饰笔画都照常开会话，落笔前备好，'
-        '每帧 ≡ 冷渲染，松手后 ≡ 提交后的文档', () async {
+    test('a history restore is active in the document: sessions open as usual for the parameter brush, for painting into its mask, for the mask hint and for retouch strokes, and are prepared before the stroke;'
+        ' every frame equals the cold render, and after the release it equals the committed document', () async {
       const tint = ui.Color(0x402196F3);
       const own = NodeId('l_live_h'), ownComp = NodeId('c_live_h');
       final docH = withRestore('h_live');
@@ -3508,13 +3508,13 @@ void main() {
         (true, 'mask'),
         (false, 'retouch'),
       ]) {
-        final where = 'fit=$fit，$kind';
+        final where = 'fit=$fit, $kind';
         final h = await harness();
         h.setDoc(docH);
         final zoom = fit ? 1.0 : zoomFor(h, docH, 0);
         h.view(zoom);
-        await h.quiet(what: '打开');
-        await h.expectShowsCurrent('H① 打开（$where）');
+        await h.quiet(what: 'open');
+        await h.expectShowsCurrent('history restore, opened ($where)');
         final intent = switch (kind) {
           'retouch' => LiveBrushIntent(placeClone(const Vec2(40, -30)), traceColor: tint),
           'mask' => LiveBrushIntent(placeInto(_local, _comp), mask: const LiveMaskTarget(_local)),
@@ -3522,30 +3522,30 @@ void main() {
           _ => LiveBrushIntent(placeInto(_local, _comp)),
         };
         h.notifier.liveArm(intent);
-        await h.quiet(what: '选中');
-        expect(h.notifier.debugLiveArmed, isTrue, reason: '落笔前照常备会话（$where）');
+        await h.quiet(what: 'selected');
+        expect(h.notifier.debugLiveArmed, isTrue, reason: 'a session is prepared before the stroke as usual ($where)');
         // The canonical checkpoints of a retouch stroke and the committed coverage of a brush are
         // prepared separately. Check only that it is ready in the end.
-        expect(await _until(() => h.notifier.debugLiveReady, timeoutMs: 8000), isTrue, reason: '没有备好（$where）');
+        expect(await _until(() => h.notifier.debugLiveReady, timeoutMs: 8000), isTrue, reason: 'not ready ($where)');
         final p = h.notifier.liveStart(intent);
         final s = walk(kind == 'retouch' ? 76 : 75, fit ? 1.6 : zoom, id: 's_hr');
-        await paint(h, s, const [1, 6, 14], p, on: docH, where: 'H①（$where）', trace: true);
-        expect(h.notifier.debugLiveSession, isNotNull, reason: '开了实时会话（$where）');
-        expect(h.state.liveTraces, isEmpty, reason: '涂抹中是真实结果，不是笔迹（$where）');
-        expect(h.notifier.debugTraceFrames, 0, reason: '备好了的一笔一帧笔迹都不出（$where）');
+        await paint(h, s, const [1, 6, 14], p, on: docH, where: 'history restore in the document ($where)', trace: true);
+        expect(h.notifier.debugLiveSession, isNotNull, reason: 'a live session is open ($where)');
+        expect(h.state.liveTraces, isEmpty, reason: 'the real result is shown while painting, not a trace ($where)');
+        expect(h.notifier.debugTraceFrames, 0, reason: 'a ready stroke has no frame of trace ($where)');
         final fin = strokeCommitted(strokePrefix(s, 14));
         final committed = p.apply(docH, fin);
         h.notifier.liveCommit(fin);
         h.setDoc(committed);
-        await h.quiet(what: '提交');
+        await h.quiet(what: 'commit');
         expect(identical(h.state.shownDoc, committed), isTrue);
-        await h.expectLiveShows(committed, 'H① 松手之后（$where）');
+        await h.expectLiveShows(committed, 'history restore, after the release ($where)');
         h.notifier.liveArm(null);
       }
     }, timeout: const Timeout(Duration(minutes: 20)));
 
-    test('H③ 这一笔新建恢复历史画面的局部调整、把快照一起写进文档：落笔前备好，每帧 ≡ 冷渲染，松手后 ≡ 提交后的文档；'
-        '下一笔画进同一个局部调整', () async {
+    test('a stroke that creates a local adjustment with a history restore and writes its snapshot: prepared before the stroke, every frame equals the cold render, and after the release it equals the committed document;'
+        ' the next stroke goes into the same local adjustment', () async {
       const id = NodeId('l_new_h'), comp = NodeId('c_new_h'), snapId = NodeId('h_new');
       final snap = HistorySnapshot(
         label: 'new',
@@ -3580,36 +3580,36 @@ void main() {
         h.setDoc(doc);
         final zoom = fit ? 1.0 : zoomFor(h, doc, 0);
         h.view(zoom);
-        await h.quiet(what: '打开');
+        await h.quiet(what: 'open');
         final intent = LiveBrushIntent(place);
         for (final (n, seed) in [(1, 78), (2, 79)]) {
-          final where = 'fit=$fit，第 $n 笔';
+          final where = 'fit=$fit, stroke $n';
           h.notifier.liveArm(intent);
-          await h.quiet(what: '选中');
-          expect(h.notifier.debugLiveArmed, isTrue, reason: '落笔前照常备会话（$where）');
-          expect(await _until(() => h.notifier.debugLiveReady, timeoutMs: 8000), isTrue, reason: '没有备好（$where）');
+          await h.quiet(what: 'selected');
+          expect(h.notifier.debugLiveArmed, isTrue, reason: 'a session is prepared before the stroke as usual ($where)');
+          expect(await _until(() => h.notifier.debugLiveReady, timeoutMs: 8000), isTrue, reason: 'not ready ($where)');
           final traces = h.notifier.debugTraceFrames;
           final p = h.notifier.liveStart(intent);
           final s = walk(seed, fit ? 1.6 : zoom, id: 's_new$n');
-          await paint(h, s, const [1, 6, 14], p, on: doc, where: 'H③（$where）', trace: true);
-          expect(h.notifier.debugLiveSession, isNotNull, reason: '开了实时会话（$where）');
-          expect(h.state.liveTraces, isEmpty, reason: '涂抹中是真实结果，不是笔迹（$where）');
-          expect(h.notifier.debugTraceFrames, traces, reason: '备好了的一笔一帧笔迹都不出（$where）');
+          await paint(h, s, const [1, 6, 14], p, on: doc, where: 'creates a history restore ($where)', trace: true);
+          expect(h.notifier.debugLiveSession, isNotNull, reason: 'a live session is open ($where)');
+          expect(h.state.liveTraces, isEmpty, reason: 'the real result is shown while painting, not a trace ($where)');
+          expect(h.notifier.debugTraceFrames, traces, reason: 'a ready stroke has no frame of trace ($where)');
           final fin = strokeCommitted(strokePrefix(s, 14));
           final committed = p.apply(doc, fin);
           expect(DocGraphBuilder.build(committed).nodes.whereType<HistoryApplyNode>(), hasLength(1));
           h.notifier.liveCommit(fin);
           h.setDoc(committed);
-          await h.quiet(what: '提交');
+          await h.quiet(what: 'commit');
           expect(identical(h.state.shownDoc, committed), isTrue);
-          await h.expectLiveShows(committed, 'H③ 松手之后（$where）');
+          await h.expectLiveShows(committed, 'creates a history restore, after the release ($where)');
           doc = committed;
         }
         h.notifier.liveArm(null);
       }
     }, timeout: const Timeout(Duration(minutes: 20)));
 
-    test('H② 恢复历史画面不生效（快照不在文档里）：照常开会话，每帧 ≡ 冷渲染，松手后 ≡ 提交后的文档', () async {
+    test('a history restore without effect (its snapshot is not in the document): sessions open as usual, every frame equals the cold render, and after the release it equals the committed document', () async {
       final docH = withRestore('h_missing');
       expect(DocGraphBuilder.build(docH).nodes.whereType<HistoryApplyNode>(), isEmpty);
       for (final fit in [false, true]) {
@@ -3618,35 +3618,35 @@ void main() {
         h.setDoc(docH);
         final zoom = fit ? 1.0 : zoomFor(h, docH, 0);
         h.view(zoom);
-        await h.quiet(what: '打开');
+        await h.quiet(what: 'open');
         final intent = LiveBrushIntent(placeInto(_local, _comp));
         h.notifier.liveArm(intent);
-        await h.quiet(what: '选中');
-        expect(h.notifier.debugLiveArmed, isTrue, reason: '落笔前照常备会话（$where）');
+        await h.quiet(what: 'selected');
+        expect(h.notifier.debugLiveArmed, isTrue, reason: 'a session is prepared before the stroke as usual ($where)');
         final p = h.notifier.liveStart(intent);
         final s = walk(77, fit ? 1.6 : zoom, id: 's_hr');
-        await paint(h, s, const [1, 6, 14], p, on: docH, where: 'H②（$where）', trace: true);
-        expect(h.notifier.debugLiveSession, isNotNull, reason: '开了实时会话（$where）');
-        expect(h.state.liveTraces, isEmpty, reason: '涂抹中是真实结果，不是笔迹（$where）');
+        await paint(h, s, const [1, 6, 14], p, on: docH, where: 'history restore without effect ($where)', trace: true);
+        expect(h.notifier.debugLiveSession, isNotNull, reason: 'a live session is open ($where)');
+        expect(h.state.liveTraces, isEmpty, reason: 'the real result is shown while painting, not a trace ($where)');
         final fin = strokeCommitted(strokePrefix(s, 14));
         final committed = p.apply(docH, fin);
         h.notifier.liveCommit(fin);
         h.setDoc(committed);
-        await h.quiet(what: '提交');
+        await h.quiet(what: 'commit');
         expect(identical(h.state.shownDoc, committed), isTrue);
-        await h.expectLiveShows(committed, 'H② 松手之后（$where）');
+        await h.expectLiveShows(committed, 'history restore without effect, after the release ($where)');
         h.notifier.liveArm(null);
       }
     }, timeout: const Timeout(Duration(minutes: 20)));
 
-    test('S① 污点修复只出笔迹：从落笔留到源点写回之后的画面上屏；搜不到（这一笔离开文档）/ 撤销 / 放弃时马上撤掉', () async {
+    test('spot heal shows only a trace, which stays from the pointer down until the picture with the source is on screen; when nothing is found (the stroke leaves the document), or after an undo or giving up, it goes away at once', () async {
       const tint = ui.Color(0x402196F3);
       for (final fit in [false, true]) {
         final h = await harness();
         h.setDoc(docR);
         final zoom = fit ? 1.0 : zoomFor(h, docR, 0);
         h.view(zoom);
-        await h.quiet(what: '打开');
+        await h.quiet(what: 'open');
         final intent = LiveBrushIntent(placeSpot(), traceColor: tint, traceOnly: true);
         EditDocument withOffset(EditDocument d, NodeId id) => d.replaceRetouchStroke(
           id,
@@ -3661,42 +3661,42 @@ void main() {
         // First stroke: a trace while painting and no session. After the release and the commit,
         // still without a source, the trace stays.
         var p = h.notifier.liveStart(intent);
-        expect(h.notifier.debugLiveSession, isNull, reason: '污点修复不开实时会话（fit=$fit）');
+        expect(h.notifier.debugLiveSession, isNull, reason: 'spot heal opens no live session (fit=$fit)');
         final s1 = walk(61, fit ? 1.6 : zoom, id: 's_spot1');
         await paint(h, s1, const [1, 6, 14], p, trace: true);
-        expect(h.state.liveTraces, hasLength(1), reason: '涂抹中画面上是这一笔的笔迹（fit=$fit）');
+        expect(h.state.liveTraces, hasLength(1), reason: 'the trace of the stroke is on screen while painting (fit=$fit)');
         expect(h.state.liveTraces.single.color, tint);
         expect(h.notifier.debugLiveSession, isNull);
         final f1 = strokeCommitted(strokePrefix(s1, 14));
         final pending = p.apply(docR, f1);
         h.notifier.liveCommit(f1);
         h.setDoc(pending);
-        await h.quiet(what: '提交（没有源点）');
+        await h.quiet(what: 'commit without a source');
         // The document has the stroke from the release on, and it is already the document on
         // screen. Rendering skips the stroke though, so the trace must stay.
         expect(identical(h.state.shownDoc, pending), isTrue);
-        expect(h.state.liveTraces, hasLength(1), reason: '源点还没有搜到：笔迹留着（fit=$fit）');
-        await h.expectShowsCurrent('S① 没有源点的一笔等于不在（fit=$fit）');
+        expect(h.state.liveTraces, hasLength(1), reason: 'the source is not found yet, so the trace stays (fit=$fit)');
+        await h.expectShowsCurrent('a stroke without a source counts as absent (fit=$fit)');
         // Other edits during the search show up as usual, and the trace is still there.
         final graded = pending.copyWith(develop: pending.develop.copyWith(exposure: pending.develop.exposure + 0.3));
         h.setDoc(graded);
-        await h.quiet(what: '搜索期间改曝光');
+        await h.quiet(what: 'exposure changed during the search');
         expect(identical(h.state.shownDoc, graded), isTrue);
-        expect(h.state.liveTraces, hasLength(1), reason: '改了曝光：笔迹还在（fit=$fit）');
-        await h.expectShowsCurrent('S① 搜索期间改曝光（fit=$fit）');
+        expect(h.state.liveTraces, hasLength(1), reason: 'exposure changed, the trace is still there (fit=$fit)');
+        await h.expectShowsCurrent('spot heal, exposure changed during the search (fit=$fit)');
         // The source is written back: the trace goes away in the state update that shows the
         // resolved result.
         final resolved = withOffset(graded, f1.id);
         h.setDoc(resolved);
         final sw = Stopwatch()..start();
         while (!identical(h.state.shownDoc, resolved) && sw.elapsedMilliseconds < 30000) {
-          expect(h.state.liveTraces, hasLength(1), reason: '解析之后的结果还没上屏：笔迹还在（fit=$fit）');
+          expect(h.state.liveTraces, hasLength(1), reason: 'the resolved result is not on screen yet, so the trace is still there (fit=$fit)');
           await pumpFrame();
           await Future<void>.delayed(const Duration(milliseconds: 4));
         }
-        expect(h.state.liveTraces, isEmpty, reason: '解析之后的结果上屏：同一次更新里收掉（fit=$fit）');
-        await h.quiet(what: '源点写回');
-        await h.expectShowsCurrent('S① 源点写回之后（fit=$fit）');
+        expect(h.state.liveTraces, isEmpty, reason: 'the resolved result is on screen, and the trace goes away in the same update (fit=$fit)');
+        await h.quiet(what: 'source written back');
+        await h.expectShowsCurrent('after the source is written back (fit=$fit)');
 
         // Second and third stroke in a row, each with its own trace. Nothing is found for the
         // second (removed from the document): its trace goes away at once, that of the third stays.
@@ -3714,25 +3714,25 @@ void main() {
         final d3 = p.apply(d2, f3);
         h.notifier.liveCommit(f3);
         h.setDoc(d3);
-        await h.quiet(what: '两笔都提交了');
-        expect(h.state.liveTraces, hasLength(2), reason: '两笔各留各的笔迹（fit=$fit）');
+        await h.quiet(what: 'both strokes committed');
+        expect(h.state.liveTraces, hasLength(2), reason: 'each of the two strokes keeps its own trace (fit=$fit)');
         final d3b = d3.removeRetouchStrokesWhere((s) => s.id == f2.id);
         h.setDoc(d3b);
         await pumpFrame();
-        expect(h.state.liveTraces, hasLength(1), reason: '搜不到的那一笔离开了文档：它的笔迹马上收掉（fit=$fit）');
+        expect(h.state.liveTraces, hasLength(1), reason: 'the stroke without a source left the document, so its trace goes away at once (fit=$fit)');
         // The third stroke is undone: its trace goes away at once.
         h.setDoc(resolved);
         await pumpFrame();
-        expect(h.state.liveTraces, isEmpty, reason: '撤销：马上收掉（fit=$fit）');
-        await h.quiet(what: '撤销');
-        await h.expectShowsCurrent('S① 撤销之后（fit=$fit）');
+        expect(h.state.liveTraces, isEmpty, reason: 'undone: the trace goes away at once (fit=$fit)');
+        await h.quiet(what: 'undo');
+        await h.expectShowsCurrent('spot heal, after the undo (fit=$fit)');
 
         // Given up (unconfirmed stroke, pointer canceled).
         p = h.notifier.liveStart(intent);
         await paint(h, walk(64, fit ? 1.6 : zoom, id: 's_spot4'), const [1, 6], p, trace: true);
         expect(h.state.liveTraces, hasLength(1));
         h.notifier.liveCancel();
-        expect(h.state.liveTraces, isEmpty, reason: '放弃：马上撤掉（fit=$fit）');
+        expect(h.state.liveTraces, isEmpty, reason: 'given up: the trace goes away at once (fit=$fit)');
         // A stroke dropped because its search failed: the resolver asks to remove its trace.
         p = h.notifier.liveStart(intent);
         final s5 = walk(65, fit ? 1.6 : zoom, id: 's_spot5');
@@ -3740,7 +3740,7 @@ void main() {
         final f5 = strokeCommitted(strokePrefix(s5, 6));
         h.notifier.liveCommit(f5);
         h.setDoc(p.apply(resolved, f5));
-        await h.quiet(what: '提交第五笔');
+        await h.quiet(what: 'commit of the fifth stroke');
         expect(h.state.liveTraces, hasLength(1));
         h.notifier.dropKeptTrace(f5.id);
         expect(h.state.liveTraces, isEmpty);
@@ -3748,7 +3748,7 @@ void main() {
       }
     }, timeout: const Timeout(Duration(minutes: 3)));
 
-    test('R⑯ 松手时还没有真实结果：照常提交，笔迹留到画面上的文档包含这一笔修饰笔画；放弃马上撤掉', () async {
+    test('released before any real result: committed as usual, and the trace stays until the document on screen has the retouch stroke; it goes away at once when given up', () async {
       addTearDown(() => LiveSession.debugBeforePrepare = null);
       for (final fit in [false, true]) {
         LiveSession.debugWaitForCoverage = false;
@@ -3756,7 +3756,7 @@ void main() {
         h.setDoc(docR);
         final zoom = fit ? 1.0 : zoomFor(h, docR, 0);
         h.view(zoom);
-        await h.quiet(what: '打开');
+        await h.quiet(what: 'open');
         // Hold the preparation: the session is open and the canonical checkpoints are not in the
         // cache, which was cleared.
         var gate = Completer<void>();
@@ -3769,12 +3769,12 @@ void main() {
         var p = h.notifier.liveStart(intent);
         final s1 = walk(52, fit ? 1.6 : zoom, id: 's_kept');
         await paint(h, s1, const [1, 6, 14], p, trace: true);
-        expect(h.state.liveTraces, hasLength(1), reason: '没备好：画面上是这一笔的笔迹（fit=$fit）');
-        expect(h.state.liveTraces.single.color, tint, reason: '笔迹的颜色是放法那一侧给的（fit=$fit）');
+        expect(h.state.liveTraces, hasLength(1), reason: 'not ready: the trace of the stroke is on screen (fit=$fit)');
+        expect(h.state.liveTraces.single.color, tint, reason: 'the color of the trace comes from the side of the placement (fit=$fit)');
         final f1 = strokeCommitted(strokePrefix(s1, 14));
         final d1 = p.apply(docR, f1);
         h.notifier.liveCommit(f1);
-        expect(h.state.liveTraces, hasLength(1), reason: '松手时没有真实结果：笔迹留着（fit=$fit）');
+        expect(h.state.liveTraces, hasLength(1), reason: 'no real result at the release, so the trace stays (fit=$fit)');
         expect(h.state.liveTraces.single.color, tint);
         h.setDoc(d1);
         gate.complete();
@@ -3782,13 +3782,13 @@ void main() {
         // document on screen lacks the stroke, and goes away in the state update that has it.
         final sw = Stopwatch()..start();
         while (!identical(h.state.shownDoc, d1) && sw.elapsedMilliseconds < 30000) {
-          expect(h.state.liveTraces, hasLength(1), reason: '画面上的文档还没有这一笔：笔迹还在（fit=$fit）');
+          expect(h.state.liveTraces, hasLength(1), reason: 'the document on screen lacks the stroke, so the trace is still there (fit=$fit)');
           await pumpFrame();
           await Future<void>.delayed(const Duration(milliseconds: 4));
         }
-        expect(h.state.liveTraces, isEmpty, reason: '画面上的文档包含了这一笔：同一次更新里撤掉（fit=$fit）');
-        await h.quiet(what: '提交');
-        await h.expectShowsCurrent('R⑯ 提交之后（fit=$fit）');
+        expect(h.state.liveTraces, isEmpty, reason: 'the document on screen has the stroke, and the trace goes away in the same update (fit=$fit)');
+        await h.quiet(what: 'commit');
+        await h.expectShowsCurrent('retouch released without a real result, after the commit (fit=$fit)');
 
         gate = Completer<void>();
         h.container.read(renderCacheProvider).clear();
@@ -3796,15 +3796,15 @@ void main() {
         await paint(h, walk(53, fit ? 1.6 : zoom, id: 's_gone'), const [1, 6], p, trace: true);
         expect(h.state.liveTraces, hasLength(1));
         h.notifier.liveCancel();
-        expect(h.state.liveTraces, isEmpty, reason: '放弃：马上撤掉（fit=$fit）');
+        expect(h.state.liveTraces, isEmpty, reason: 'given up: the trace goes away at once (fit=$fit)');
         gate.complete();
-        await h.quiet(what: '放弃');
-        await h.expectShowsCurrent('R⑯ 放弃之后（fit=$fit）');
+        await h.quiet(what: 'discard');
+        await h.expectShowsCurrent('retouch, after giving up (fit=$fit)');
         await h.dispose();
       }
     }, timeout: const Timeout(Duration(minutes: 3)));
 
-    test('R⑱ 涂抹中全尺寸的像素才挂上：会话按有像素重开；之后每帧 ≡ 冷渲染，松手照常晋升', () async {
+    test('full-size pixels attached while painting: the session opens again with pixels, every later frame equals the cold render, and it is promoted as usual', () async {
       final px = SourcePixels.copyOf(await pixelsOf(image), _w, _h);
       final level = await pyramidLevelFromPixels(await loadShaderRegistry(), px, 1);
       SourcePixels.attach(level, null);
@@ -3824,40 +3824,40 @@ void main() {
       final d0 = sampleDocs(_w, _h)['crop']!.copyWith(develop: docR.develop, locals: docR.locals, retouch: docR.retouch, snapshots: docR.snapshots);
       h.setDoc(d0);
       h.view(1);
-      await h.quiet(what: '打开');
+      await h.quiet(what: 'open');
       final intent = LiveBrushIntent(placeClone(const Vec2(50, 35)));
       h.notifier.liveArm(intent);
-      await h.quiet(what: '备会话');
+      await h.quiet(what: 'prepare the session');
       final p = h.notifier.liveStart(intent);
       final s = walk(71, 1.6);
-      await paint(h, s, const [3, 12, 25], p, on: d0, where: 'R⑱ 像素到之前');
+      await paint(h, s, const [3, 12, 25], p, on: d0, where: 'retouch, before the pixels arrive');
       final first = h.notifier.debugLiveSession;
       expect(first, isNotNull);
       SourcePixels.attach(level, px);
       h.setFullSource(true);
       final unpromoted = LiveSession.debugUnpromoted;
-      await paint(h, s, const [40, 60], p, on: d0, where: 'R⑱ 像素到之后');
-      expect(identical(h.notifier.debugLiveSession, first), isFalse, reason: '像素到了：原来的会话是按没有像素开的，要重开');
+      await paint(h, s, const [40, 60], p, on: d0, where: 'retouch, after the pixels arrive');
+      expect(identical(h.notifier.debugLiveSession, first), isFalse, reason: 'the pixels arrived: the old session was opened without them, so another one is opened');
       final fin = strokeCommitted(s);
       final committed = p.apply(d0, fin);
       h.notifier.liveCommit(fin);
       h.setDoc(committed);
-      await h.quiet(what: '提交');
-      expect(LiveSession.debugUnpromoted, unpromoted, reason: '重开的会话是按有像素开的：照常晋升');
-      await h.expectShowsCurrent('R⑱ 提交后');
+      await h.quiet(what: 'commit');
+      expect(LiveSession.debugUnpromoted, unpromoted, reason: 'the new session was opened with pixels, so it is promoted as usual');
+      await h.expectShowsCurrent('retouch, pixels attached, after the commit');
     });
 
-    test('R⑳ 第一帧之前就松手（点一下）：备好了照常晋升、一个节点都不执行；没备好留着笔迹、照常提交', () async {
+    test('released before the first frame (one click): when ready it is promoted as usual and no node runs; when not, the trace stays and it is committed as usual', () async {
       LiveSession.debugWaitForCoverage = false;
       // Ready.
       var h = await harness(attach: false);
       h.setDoc(docR);
       final zoom = zoomFor(h, docR, 0);
       h.view(zoom);
-      await h.quiet(what: '打开');
+      await h.quiet(what: 'open');
       final intent = LiveBrushIntent(placeClone(const Vec2(33, 27)));
       h.notifier.liveArm(intent);
-      await h.quiet(what: '备会话');
+      await h.quiet(what: 'prepare the session');
       expect(h.notifier.debugLiveReady, isTrue);
       var p = h.notifier.liveStart(intent);
       var part = strokePrefix(walk(73, zoom, id: 's_tap2'), 2);
@@ -3865,25 +3865,25 @@ void main() {
       var fin = strokeCommitted(part);
       var d1 = p.apply(docR, fin);
       h.notifier.liveCommit(fin);
-      expect(h.state.liveTraces, isEmpty, reason: '备好的笔不留笔迹');
+      expect(h.state.liveTraces, isEmpty, reason: 'a ready stroke keeps no trace');
       final ex = h.notifier.debugExecutor!;
       h.setDoc(d1);
       await _until(() => h.notifier.debugLastPromotionMs != null);
       final runs = Map.of(ex.debugNodeRuns);
-      await h.quiet(what: '提交');
-      expect(h.notifier.debugLastPromotionMs, isNotNull, reason: '备好的笔照常晋升');
-      expect(ex.debugNodeRuns, runs, reason: '晋升之后提交后的文档全部命中');
-      await h.expectLiveShows(d1, 'R⑳ 备好，提交后');
+      await h.quiet(what: 'commit');
+      expect(h.notifier.debugLastPromotionMs, isNotNull, reason: 'a ready stroke is promoted as usual');
+      expect(ex.debugNodeRuns, runs, reason: 'after the promotion the committed document hits the cache completely');
+      await h.expectLiveShows(d1, 'click when ready, after the commit');
       await h.dispose();
 
       // Not ready (the canonical checkpoints are not in the cache).
       h = await harness();
       h.setDoc(docR);
       h.view(zoom);
-      await h.quiet(what: '打开');
+      await h.quiet(what: 'open');
       h.container.read(renderCacheProvider).clear();
       h.notifier.liveArm(null);
-      await h.quiet(what: '收起');
+      await h.quiet(what: 'put away');
       final promoted = h.notifier.debugLastPromotionMs;
       p = h.notifier.liveStart(intent);
       part = strokePrefix(walk(74, zoom, id: 's_tap3'), 2);
@@ -3891,12 +3891,12 @@ void main() {
       fin = strokeCommitted(part);
       d1 = p.apply(docR, fin);
       h.notifier.liveCommit(fin);
-      expect(h.state.liveTraces, hasLength(1), reason: '松手那一刻起画面上就有这一笔的笔迹');
+      expect(h.state.liveTraces, hasLength(1), reason: 'the trace of the stroke is on screen from the release on');
       h.setDoc(d1);
-      await h.quiet(what: '提交');
-      expect(h.notifier.debugLastPromotionMs, promoted, reason: '没备好的笔不晋升');
+      await h.quiet(what: 'commit');
+      expect(h.notifier.debugLastPromotionMs, promoted, reason: 'a stroke that was not ready is not promoted');
       expect(h.state.liveTraces, isEmpty);
-      await h.expectShowsCurrent('R⑳ 没备好，提交后');
+      await h.expectShowsCurrent('click when not ready, after the commit');
     }, timeout: const Timeout(Duration(minutes: 3)));
 
     // ---- Heal: the result does not update every frame. The trace comes first at the pointer down. Each time the session has computed the whole stroke so far, the picture changes to that result (equal to the cold render of that prefix) and the trace shows only what was added since. At the release the session computes a last time and is promoted; meanwhile the picture shows the last result plus the trace of its end. ----
@@ -3925,29 +3925,29 @@ void main() {
     Future<void> pumpUntil(bool Function() ok, String what) async {
       final sw = Stopwatch()..start();
       while (!ok()) {
-        if (sw.elapsedMilliseconds > 30000) fail('30 s 内没有等到：$what');
+        if (sw.elapsedMilliseconds > 30000) fail('not reached within 30 s: $what');
         await pumpFrame();
         await Future<void>.delayed(const Duration(milliseconds: 2));
       }
     }
 
     for (final fit in [false, true]) {
-      test('H① 修复：提前备好；落笔先出笔迹，结果算完一次换一次（≡ 那个前缀的冷渲染），笔迹只剩结果之后新加的那一段；'
-          '追上之后松手：一个节点都不执行，下一笔直接备好（fit=$fit）', () async {
+      test('heal: prepared in advance; the trace comes first, each finished result replaces the picture (equal to the cold render of that prefix), and the trace shows only what was added since;'
+          ' released once it caught up, no node runs and the next stroke is ready at once (fit=$fit)', () async {
         final h = await harness(attach: fit);
         h.setDoc(docR);
         final zoom = fit ? 1.0 : zoomFor(h, docR, 0);
         h.view(zoom);
-        await h.quiet(what: '打开');
+        await h.quiet(what: 'open');
         final intent = healIntent(const Vec2(40, -25));
         h.notifier.liveArm(intent);
-        await h.quiet(what: '备会话');
-        expect(h.notifier.debugLiveReady, isTrue, reason: '空闲时规范空间的检查点（算上膜的外圈）备好了');
+        await h.quiet(what: 'prepare the session');
+        expect(h.notifier.debugLiveReady, isTrue, reason: 'the canonical checkpoints, the ring of the membrane included, are prepared when idle');
         final armed = h.notifier.debugLiveSession!;
         expect(armed.lags, isTrue);
         expect(armed.debugCanonPinned, isTrue);
         final p = h.notifier.liveStart(intent);
-        expect(identical(h.notifier.debugLiveSession, armed), isTrue, reason: '落笔时不应该重开会话');
+        expect(identical(h.notifier.debugLiveSession, armed), isTrue, reason: 'the pointer down must not open the session again');
         final s = walk(81, fit ? 1.6 : zoom);
         bool real() => fit ? h.state.liveBase != null : h.state.liveTiles.isNotEmpty;
 
@@ -3955,7 +3955,7 @@ void main() {
         // Before the first result the whole stroke is a trace, also with a ready session, since the
         // first result takes tens of milliseconds or more.
         feed(h, strokePrefix(s, 3));
-        await pumpUntil(() => gates.length == 1, '第一次更新开始');
+        await pumpUntil(() => gates.length == 1, 'first update starts');
         expect(h.state.liveTraces, hasLength(1));
         expect(h.state.liveTraces.single.from, 0);
         expect(h.state.liveTraces.single.color, tint);
@@ -3968,9 +3968,9 @@ void main() {
         // The first one is done: its result (3 points) is on screen, and in the same state update
         // only the trace after it remains, starting at the last point of the result.
         gates[0].complete();
-        await pumpUntil(() => gates.length == 2, '第二次更新开始');
+        await pumpUntil(() => gates.length == 2, 'second update starts');
         expect(real(), isTrue);
-        await h.expectLiveShows(p.apply(docR, strokePrefix(s, 3)), 'H① 第一次结果（fit=$fit）');
+        await h.expectLiveShows(p.apply(docR, strokePrefix(s, 3)), 'heal, first result (fit=$fit)');
         expect(h.state.liveTraces.single.from, 2);
         expect(h.state.liveTraces.single.points, hasLength(9));
         // The second one computes the latest points (9) instead of one after another.
@@ -3979,18 +3979,18 @@ void main() {
         expect(h.state.liveTraces.single.from, 2);
         expect(h.state.liveTraces.single.points, hasLength(14));
         gates[1].complete();
-        await pumpUntil(() => gates.length == 3, '第三次更新开始');
-        await h.expectLiveShows(p.apply(docR, strokePrefix(s, 9)), 'H① 第二次结果（fit=$fit）');
+        await pumpUntil(() => gates.length == 3, 'third update starts');
+        await h.expectLiveShows(p.apply(docR, strokePrefix(s, 9)), 'heal, second result (fit=$fit)');
         expect(h.state.liveTraces.single.from, 8);
         LiveSession.debugBeforeRender = null;
         gates[2].complete();
         await h.liveFrame();
-        await h.expectLiveShows(p.apply(docR, strokePrefix(s, 14)), 'H① 第三次结果（fit=$fit）');
-        expect(h.state.liveTraces, isEmpty, reason: '结果追上了最后一个点：没有笔迹');
-        expect(armed.debugHealUpdates, 3, reason: '三次更新，各把整笔重算一次');
+        await h.expectLiveShows(p.apply(docR, strokePrefix(s, 14)), 'heal, third result (fit=$fit)');
+        expect(h.state.liveTraces, isEmpty, reason: 'the result has caught up to the last point, so there is no trace');
+        expect(armed.debugHealUpdates, 3, reason: 'three updates, each computing the whole stroke again');
 
         // Every later update equals the cold render of that prefix.
-        await paint(h, s, const [23, 37, 60], p, on: docR, where: 'H①（fit=$fit）', trace: true);
+        await paint(h, s, const [23, 37, 60], p, on: docR, where: 'heal (fit=$fit)', trace: true);
         expect(h.state.liveTraces, isEmpty);
         expect(armed.debugFullTargets, 0);
 
@@ -4000,40 +4000,40 @@ void main() {
         final fin = strokeCommitted(s);
         final committed = p.apply(docR, fin);
         h.notifier.liveCommit(fin);
-        expect(h.state.liveTraces, isEmpty, reason: '松手时结果已经追上：画面上就是真实结果');
+        expect(h.state.liveTraces, isEmpty, reason: 'the result has caught up at the release, so the real result is on screen');
         h.setDoc(committed);
-        await h.quiet(what: '提交');
+        await h.quiet(what: 'commit');
         expect(real(), isFalse);
-        fit ? await h.expectShowsCurrent('H① 提交后（fit）') : await h.expectLiveShows(committed, 'H① 提交后');
-        expect(ex.debugNodeRuns, runs, reason: '提交后的画面、接着备的会话都应该全部命中（fit=$fit）');
-        expect(ex.debugPatchesComputed, patches, reason: '补丁松手时按提交后的键存回去了');
-        expect(ex.debugMembranesComputed, membranes, reason: '膜也是');
-        expect(ex.debugLiveMembranes, live, reason: '松手时结果已经追上：不再算一次');
-        expect(h.notifier.debugLiveReady, isTrue, reason: '提交之后按新的文档又备好了');
+        fit ? await h.expectShowsCurrent('heal, after the commit (fit)') : await h.expectLiveShows(committed, 'heal, after the commit');
+        expect(ex.debugNodeRuns, runs, reason: 'the committed picture and the next session must hit the cache completely (fit=$fit)');
+        expect(ex.debugPatchesComputed, patches, reason: 'the patch was stored at the release under the key of the committed document');
+        expect(ex.debugMembranesComputed, membranes, reason: 'so was the membrane');
+        expect(ex.debugLiveMembranes, live, reason: 'the result has caught up at the release, so it is not computed again');
+        expect(h.notifier.debugLiveReady, isTrue, reason: 'prepared again for the new document after the commit');
         // Adjustments change afterwards: patch and membrane of the stroke are in the cache and are
         // not computed again.
         h.setDoc(committed.copyWith(develop: committed.develop.copyWith(exposure: committed.develop.exposure + 0.2)));
-        await h.quiet(what: '改调色');
-        expect(ex.debugPatchesComputed, patches, reason: '改调色不该重算修复的补丁（fit=$fit）');
+        await h.quiet(what: 'adjustments changed');
+        expect(ex.debugPatchesComputed, patches, reason: 'a change of the adjustments must not compute the heal patch again (fit=$fit)');
         expect(ex.debugMembranesComputed, membranes);
       }, timeout: const Timeout(Duration(minutes: 3)));
 
-      test('H② 修复，结果还差一截时松手：画面上留着「上一次的结果 + 末尾的笔迹」，会话算最后一次、晋升，'
-          '晋升换上的那一次状态更新里笔迹撤掉；提交进文档、下一笔落下都不撤它（fit=$fit）', () async {
+      test('heal, released before the result has caught up: the picture keeps the last result plus the trace of its end, the session computes a last time and is promoted,'
+          ' and the trace goes away in the update that shows the promoted images; neither the commit nor the next stroke removes it earlier (fit=$fit)', () async {
         final h = await harness(attach: fit);
         h.setDoc(docR);
         final zoom = fit ? 1.0 : zoomFor(h, docR, 0);
         h.view(zoom);
-        await h.quiet(what: '打开');
+        await h.quiet(what: 'open');
         final intent = healIntent(const Vec2(-30, 35));
         h.notifier.liveArm(intent);
-        await h.quiet(what: '备会话');
+        await h.quiet(what: 'prepare the session');
         final p = h.notifier.liveStart(intent);
         final s = walk(82, fit ? 1.6 : zoom, id: 's_behind');
-        await paint(h, s, const [6], p, on: docR, where: 'H②（fit=$fit）', trace: true);
+        await paint(h, s, const [6], p, on: docR, where: 'heal, result behind (fit=$fit)', trace: true);
         final gates = gateUpdates();
         feed(h, strokePrefix(s, 30));
-        await pumpUntil(() => gates.length == 1, '第二次更新开始');
+        await pumpUntil(() => gates.length == 1, 'second update starts');
         feed(h, strokePrefix(s, 60));
         await pumpFrame();
         expect(h.state.liveTraces.single.from, 5);
@@ -4042,13 +4042,13 @@ void main() {
         final fin = strokeCommitted(s);
         final committed = p.apply(docR, fin);
         h.notifier.liveCommit(fin);
-        expect(h.state.liveTraces, hasLength(1), reason: '末尾的笔迹留着');
+        expect(h.state.liveTraces, hasLength(1), reason: 'the trace of the end stays');
         expect(h.state.liveTraces.single.from, 5);
         expect(h.state.liveTraces.single.points, hasLength(60));
-        await h.expectLiveShows(p.apply(docR, strokePrefix(s, 6)), 'H② 松手那一刻（fit=$fit）');
+        await h.expectLiveShows(p.apply(docR, strokePrefix(s, 6)), 'heal, at the moment of the release (fit=$fit)');
         h.setDoc(committed);
         await pumpFrame();
-        expect(h.state.liveTraces, hasLength(1), reason: '提交进文档不撤它');
+        expect(h.state.liveTraces, hasLength(1), reason: 'the commit to the document does not remove it');
         // The next stroke starts while the previous one is being promoted: the trace of the
         // previous one is still there, next to its own.
         final p2 = h.notifier.liveStart(intent);
@@ -4072,32 +4072,32 @@ void main() {
           await pumpFrame();
           await Future<void>.delayed(const Duration(milliseconds: 2));
         }
-        expect(h.notifier.debugLastPromotionMs, isNot(promoted), reason: '结果不逐帧的笔松手时照常晋升（fit=$fit）');
-        expect(without, 0, reason: '晋升出来之前上一笔的笔迹不能先没了（fit=$fit）');
-        expect(h.state.liveTraces.where((t) => t.points.length == 60), isEmpty, reason: '晋升换上的同一次更新里撤掉');
+        expect(h.notifier.debugLastPromotionMs, isNot(promoted), reason: 'a stroke whose result does not update every frame is promoted as usual at the release (fit=$fit)');
+        expect(without, 0, reason: 'the trace of the previous stroke must not go away before the promoted images appear (fit=$fit)');
+        expect(h.state.liveTraces.where((t) => t.points.length == 60), isEmpty, reason: 'removed in the update that shows the promoted images');
         // Finish the next stroke.
-        await paint(h, s2, const [20, 60], p2, on: committed, where: 'H② 下一笔（fit=$fit）', trace: true);
+        await paint(h, s2, const [20, 60], p2, on: committed, where: 'heal, next stroke (fit=$fit)', trace: true);
         final fin2 = strokeCommitted(s2);
         final d2 = p2.apply(committed, fin2);
         h.notifier.liveCommit(fin2);
         h.setDoc(d2);
-        await h.quiet(what: '提交第二笔');
+        await h.quiet(what: 'commit of the second heal stroke');
         expect(h.state.liveTraces, isEmpty);
-        fit ? await h.expectShowsCurrent('H② 两笔之后（fit）') : await h.expectLiveShows(d2, 'H② 两笔之后');
+        fit ? await h.expectShowsCurrent('heal, after two strokes (fit)') : await h.expectLiveShows(d2, 'heal, after two strokes');
       }, timeout: const Timeout(Duration(minutes: 3)));
 
-      test('H③ 修复，松手那一刻的几种情形：第一帧之前就松手（会话备好：晋升，笔迹留到晋升出来）、会话还在备料时松手'
-          '（留着笔迹、照常提交、不晋升）、只点一下（fit=$fit）', () async {
+      test('heal, several moments of the release: before the first frame (session ready: promoted, and the trace stays until the promoted images appear), during the preparation'
+          ' (the trace stays, and it is committed as usual without a promotion), and a single click (fit=$fit)', () async {
         LiveSession.debugWaitForCoverage = false;
         addTearDown(() => LiveSession.debugBeforePrepare = null);
         final h = await harness(attach: fit);
         h.setDoc(docR);
         final zoom = fit ? 1.0 : zoomFor(h, docR, 0);
         h.view(zoom);
-        await h.quiet(what: '打开');
+        await h.quiet(what: 'open');
         final intent = healIntent(const Vec2(36, 22));
         h.notifier.liveArm(intent);
-        await h.quiet(what: '备会话');
+        await h.quiet(what: 'prepare the session');
         expect(h.notifier.debugLiveReady, isTrue);
         // Released before the first frame with a ready session: it is promoted, and the trace of
         // the whole stroke is on screen meanwhile.
@@ -4108,26 +4108,26 @@ void main() {
         var d1 = p.apply(docR, fin);
         var promoted = h.notifier.debugLastPromotionMs;
         h.notifier.liveCommit(fin);
-        expect(h.state.liveTraces, hasLength(1), reason: '松手那一刻起画面上就有这一笔的笔迹（fit=$fit）');
+        expect(h.state.liveTraces, hasLength(1), reason: 'the trace of the stroke is on screen from the release on (fit=$fit)');
         h.setDoc(d1);
-        await h.quiet(what: '点一下');
-        expect(h.notifier.debugLastPromotionMs, isNot(promoted), reason: '备好的会话：照常晋升（fit=$fit）');
+        await h.quiet(what: 'one click');
+        expect(h.notifier.debugLastPromotionMs, isNot(promoted), reason: 'ready session: promoted as usual (fit=$fit)');
         expect(h.state.liveTraces, isEmpty);
-        fit ? await h.expectShowsCurrent('H③ 点一下（fit）') : await h.expectLiveShows(d1, 'H③ 点一下');
+        fit ? await h.expectShowsCurrent('heal, one click (fit)') : await h.expectLiveShows(d1, 'heal, one click');
 
         // Released during the preparation: the trace stays and it is committed as usual, without
         // preparing during the promotion. The prepared session is dropped and the cache cleared
         // first, so that this stroke opens one at the pointer down, without canonical checkpoints
         // in the cache and with the preparation held.
         h.notifier.liveArm(null);
-        await h.quiet(what: '收起');
+        await h.quiet(what: 'put away');
         var gate = Completer<void>();
         LiveSession.debugBeforePrepare = () => gate.future;
         h.container.read(renderCacheProvider).clear();
         p = h.notifier.liveStart(intent);
         final s = walk(85, fit ? 1.6 : zoom, id: 's_h_prep');
         await paint(h, s, const [1, 8, 20], p, trace: true);
-        expect(h.state.liveTraces, hasLength(1), reason: '没备好：整笔的笔迹（fit=$fit）');
+        expect(h.state.liveTraces, hasLength(1), reason: 'not ready: trace of the whole stroke (fit=$fit)');
         expect(h.state.liveTraces.single.from, 0);
         fin = strokeCommitted(strokePrefix(s, 20));
         final d2 = p.apply(d1, fin);
@@ -4138,72 +4138,72 @@ void main() {
         gate.complete();
         final sw = Stopwatch()..start();
         while (!identical(h.state.shownDoc, d2) && sw.elapsedMilliseconds < 30000) {
-          expect(h.state.liveTraces, hasLength(1), reason: '画面上的文档还没有这一笔：笔迹还在（fit=$fit）');
+          expect(h.state.liveTraces, hasLength(1), reason: 'the document on screen lacks the stroke, so the trace is still there (fit=$fit)');
           await pumpFrame();
           await Future<void>.delayed(const Duration(milliseconds: 4));
         }
         expect(h.state.liveTraces, isEmpty);
-        await h.quiet(what: '备料时松手');
-        expect(h.notifier.debugLastPromotionMs, promoted, reason: '没备好的笔不晋升（fit=$fit）');
-        fit ? await h.expectShowsCurrent('H③ 备料时松手（fit）') : await h.expectLiveShows(d2, 'H③ 备料时松手');
+        await h.quiet(what: 'released during the preparation');
+        expect(h.notifier.debugLastPromotionMs, promoted, reason: 'a stroke that was not ready is not promoted (fit=$fit)');
+        fit ? await h.expectShowsCurrent('heal, released during the preparation (fit)') : await h.expectLiveShows(d2, 'heal, released during the preparation');
       }, timeout: const Timeout(Duration(minutes: 3)));
 
-      test('H④ 修复，一次计算还在途中时放弃 / 指针取消：画面回到落笔前，缓存里没有多出东西；提交后立刻撤销：没有残留'
-          '（fit=$fit）', () async {
+      test('heal, given up or pointer canceled during a computation: the picture returns to before the stroke, and nothing was added to the cache; undone right after the commit: nothing is left'
+          ' (fit=$fit)', () async {
         final h = await harness(attach: fit);
         h.setDoc(docR);
         final zoom = fit ? 1.0 : zoomFor(h, docR, 0);
         h.view(zoom);
-        await h.quiet(what: '打开');
+        await h.quiet(what: 'open');
         final intent = healIntent(const Vec2(28, -40));
         h.notifier.liveArm(intent);
-        await h.quiet(what: '备会话');
+        await h.quiet(what: 'prepare the session');
         final cache = h.container.read(renderCacheProvider);
         final entries = cache.length;
         final gates = gateUpdates();
         h.notifier.liveStart(intent);
         final s = walk(86, fit ? 1.6 : zoom, id: 's_h_gone');
         feed(h, strokePrefix(s, 12));
-        await pumpUntil(() => gates.length == 1, '第一次更新开始');
+        await pumpUntil(() => gates.length == 1, 'first update starts');
         expect(h.state.liveTraces, hasLength(1));
         // Given up when membrane and patch are computed and the images come next.
         h.notifier.liveCancel();
-        expect(h.state.liveTraces, isEmpty, reason: '放弃：笔迹马上撤掉（fit=$fit）');
+        expect(h.state.liveTraces, isEmpty, reason: 'given up: the trace goes away at once (heal, fit=$fit)');
         gates[0].complete();
         LiveSession.debugBeforeRender = null;
-        await h.quiet(what: '放弃');
+        await h.quiet(what: 'discard');
         expect(h.state.liveTiles, isEmpty);
         expect(h.state.liveBase, isNull);
-        expect(cache.length, entries, reason: '放弃的一笔什么都不进缓存（fit=$fit）');
-        fit ? await h.expectShowsCurrent('H④ 放弃之后（fit）') : await h.expectLiveShows(docR, 'H④ 放弃之后');
+        expect(cache.length, entries, reason: 'a stroke that was given up puts nothing in the cache (fit=$fit)');
+        fit ? await h.expectShowsCurrent('heal, after giving up (fit)') : await h.expectLiveShows(docR, 'heal, after giving up');
 
         // Undone right after the commit, with both document changes seen by the preview area.
         final p = h.notifier.liveStart(intent);
         final s2 = walk(87, fit ? 1.6 : zoom, id: 's_h_undo');
-        await paint(h, s2, const [5, 30], p, on: docR, where: 'H④（fit=$fit）', trace: true);
+        await paint(h, s2, const [5, 30], p, on: docR, where: 'heal, undone after the commit (fit=$fit)', trace: true);
         final fin = strokeCommitted(strokePrefix(s2, 30));
         h.notifier.liveCommit(fin);
         h.setDoc(p.apply(docR, fin));
         await pumpFrame();
         h.setDoc(docR);
-        await h.quiet(what: '撤销');
+        await h.quiet(what: 'undo');
         expect(h.state.liveTraces, isEmpty);
         expect(h.state.liveTiles, isEmpty);
-        fit ? await h.expectShowsCurrent('H④ 撤销之后（fit）') : await h.expectLiveShows(docR, 'H④ 撤销之后');
+        fit ? await h.expectShowsCurrent('heal, after the undo (fit)') : await h.expectLiveShows(docR, 'heal, after the undo');
       }, timeout: const Timeout(Duration(minutes: 3)));
     }
 
     for (final fails in [false, true]) {
-      test('H② 修复，平滑的一笔（点从采样器来）：出过一次结果之后松手，补的点和提交紧挨着，留着的笔迹到指针那里'
-          '${fails ? '；晋升出错时换上的整笔的笔迹也到' : ''}', () async {
+      test('heal, a smoothed stroke (points from the sampler): released after a first result, the added points come right before the commit, and the trace that stays reaches the pointer'
+          '${fails ? '; so does the trace of the whole stroke shown when the promotion fails' : ''}', () async {
         final h = await harness();
         h.setDoc(docR);
         final zoom = zoomFor(h, docR, 0);
         h.view(zoom);
-        await h.quiet(what: '打开');
+        await h.quiet(what: 'open');
         final intent = healIntent(const Vec2(-30, 35));
         h.notifier.liveArm(intent);
-        await h.quiet(what: '备会话');
+        await h.quiet(what: 'prepare the session');
         final p = h.notifier.liveStart(intent);
         final path = walk(88, zoom, id: 's_h_smooth');
         final k = _w / _display.width;
@@ -4233,13 +4233,13 @@ void main() {
           move(i);
         }
         await h.liveFrame();
-        await h.expectLiveShows(p.apply(docR, path.copyWith(points: sampler.points)), 'H② 平滑 前 6 个点');
+        await h.expectLiveShows(p.apply(docR, path.copyWith(points: sampler.points)), 'heal, smoothed, first 6 points');
         final gates = gateUpdates();
         for (var i = 6; i < 30; i++) {
           move(i);
         }
-        await pumpUntil(() => gates.isNotEmpty, '第二次更新开始');
-        expect((h.state.liveTraces.single.points.last - at).distance, greaterThan(1 / zoom), reason: '涂抹中到笔尖');
+        await pumpUntil(() => gates.isNotEmpty, 'second update starts');
+        expect((h.state.liveTraces.single.points.last - at).distance, greaterThan(1 / zoom), reason: 'reaches the tip while painting');
 
         // Release: add a point, pass it on and commit, without a frame in between.
         expect(sampler.finish(const Duration(milliseconds: 1500)), isTrue);
@@ -4253,11 +4253,11 @@ void main() {
         expect(kept.points, hasLength(31));
         expect(kept.points.last, offsetMoreOrLessEquals(at, epsilon: 1e-4));
         if (fails) {
-          LiveSession.debugBeforeRender = () async => throw StateError('测试：晋升出错');
+          LiveSession.debugBeforeRender = () async => throw StateError('test: the promotion fails');
           for (final c in gates) {
             if (!c.isCompleted) c.complete();
           }
-          await pumpUntil(() => h.state.liveTraces.any((t) => t.from == 0), '换成整笔的笔迹');
+          await pumpUntil(() => h.state.liveTraces.any((t) => t.from == 0), 'replaced by the trace of the whole stroke');
           expect(h.state.liveTraces.single.points, hasLength(31));
           expect(h.state.liveTraces.single.points.last, offsetMoreOrLessEquals(at, epsilon: 1e-4));
           expect(h.notifier.debugLastPromotionMs, promoted);
@@ -4269,32 +4269,32 @@ void main() {
           for (final c in gates) {
             if (!c.isCompleted) c.complete();
           }
-          await pumpUntil(() => h.notifier.debugLastPromotionMs != promoted, '照常晋升');
+          await pumpUntil(() => h.notifier.debugLastPromotionMs != promoted, 'promoted as usual');
         }
-        await h.quiet(what: '提交');
+        await h.quiet(what: 'commit');
         expect(h.state.liveTraces, isEmpty);
-        await h.expectLiveShows(committed, 'H② 平滑 提交后');
+        await h.expectLiveShows(committed, 'heal, smoothed, after the commit');
       }, timeout: const Timeout(Duration(minutes: 3)));
     }
 
-    test('H⑤ 修复，涂抹中视口变了：平移到别处、缩小到只剩基层，停稳之后按新的目标接着出（先是整笔的笔迹）', () async {
+    test('heal, the viewport changes while painting (panned, or zoomed out to only the base layer): goes on with the new targets once it settles, starting with a trace of the whole stroke', () async {
       final h = await harness();
       h.setDoc(docR);
       final zoom = zoomFor(h, docR, 0);
       h.view(zoom);
-      await h.quiet(what: '打开');
+      await h.quiet(what: 'open');
       final p = h.notifier.liveStart(healIntent(const Vec2(45, 30)));
       const wide = ui.Rect.fromLTRB(_w * 0.3, _h * 0.3, _w * 0.8, _h * 0.7);
       final s = walkStroke(88, const Vec2(_w * 0.5, _h * 0.5), within: wide, radius: 7, step: 5, points: 70);
-      await paint(h, s, const [1, 12, 30], p, on: docR, where: 'H⑤ 之前', trace: true);
+      await paint(h, s, const [1, 12, 30], p, on: docR, where: 'heal, before the viewport change', trace: true);
       final first = h.notifier.debugLiveSession;
       h.view(zoom, const Offset(0.62, 0.55));
       expect(await _until(() => !identical(h.notifier.debugLiveSession, first) && h.notifier.debugLiveSession != null), isTrue);
-      await h.quiet(what: '平移', stroking: true);
+      await h.quiet(what: 'pan', stroking: true);
       await h.liveFrame();
-      await h.expectLiveShows(p.apply(docR, strokePrefix(s, 30)), 'H⑤ 平移之后');
-      expect(h.state.liveTraces, isEmpty, reason: '新的会话的结果追上了：没有笔迹');
-      await paint(h, s, const [41, 52], p, on: docR, where: 'H⑤ 平移之后', trace: true);
+      await h.expectLiveShows(p.apply(docR, strokePrefix(s, 30)), 'heal, after the pan');
+      expect(h.state.liveTraces, isEmpty, reason: 'the result of the new session has caught up, so there is no trace');
+      await paint(h, s, const [41, 52], p, on: docR, where: 'heal, after the pan', trace: true);
       h.view(1);
       final second = h.notifier.debugLiveSession;
       expect(await _until(() => !identical(h.notifier.debugLiveSession, second) && h.notifier.debugLiveSession != null), isTrue);
@@ -4306,17 +4306,17 @@ void main() {
       expect(
         ViewportHarness.samePixels(await pixelsOf(h.state.liveBase!), await h.coldWhole(part, baseLod)),
         isTrue,
-        reason: 'H⑤ 缩小之后实时的基层与冷渲染不同',
+        reason: 'heal: the live base layer differs from the cold render after zooming out',
       );
       final fin = strokeCommitted(s);
       h.notifier.liveCommit(fin);
       h.setDoc(p.apply(docR, fin));
-      await h.quiet(what: '提交');
+      await h.quiet(what: 'commit');
       expect(h.state.liveTraces, isEmpty);
-      await h.expectShowsCurrent('H⑤ 提交后');
+      await h.expectShowsCurrent('heal, viewport change, after the commit');
     }, timeout: const Timeout(Duration(minutes: 3)));
 
-    test('H⑥ 修复，涂抹中全尺寸的像素才挂上：会话按有像素重开；之后每次更新 ≡ 冷渲染，松手照常晋升', () async {
+    test('heal, full-size pixels attached while painting: the session opens again with pixels, every later update equals the cold render, and it is promoted as usual', () async {
       final px = SourcePixels.copyOf(await pixelsOf(image), _w, _h);
       final level = await pyramidLevelFromPixels(await loadShaderRegistry(), px, 1);
       SourcePixels.attach(level, null);
@@ -4336,31 +4336,31 @@ void main() {
       final d0 = sampleDocs(_w, _h)['crop']!.copyWith(develop: docR.develop, locals: docR.locals, retouch: docR.retouch, snapshots: docR.snapshots);
       h.setDoc(d0);
       h.view(1);
-      await h.quiet(what: '打开');
+      await h.quiet(what: 'open');
       final intent = healIntent(const Vec2(50, 35));
       h.notifier.liveArm(intent);
-      await h.quiet(what: '备会话');
+      await h.quiet(what: 'prepare the session');
       final p = h.notifier.liveStart(intent);
       final s = walk(89, 1.6);
-      await paint(h, s, const [3, 12, 25], p, on: d0, where: 'H⑥ 像素到之前', trace: true);
+      await paint(h, s, const [3, 12, 25], p, on: d0, where: 'heal, before the pixels arrive', trace: true);
       final first = h.notifier.debugLiveSession;
       expect(first, isNotNull);
       SourcePixels.attach(level, px);
       h.setFullSource(true);
       final unpromoted = LiveSession.debugUnpromoted;
-      await paint(h, s, const [40, 60], p, on: d0, where: 'H⑥ 像素到之后', trace: true);
-      expect(identical(h.notifier.debugLiveSession, first), isFalse, reason: '像素到了：原来的会话是按没有像素开的，要重开');
+      await paint(h, s, const [40, 60], p, on: d0, where: 'heal, after the pixels arrive', trace: true);
+      expect(identical(h.notifier.debugLiveSession, first), isFalse, reason: 'the pixels arrived: the old session was opened without them, so another one is opened');
       final fin = strokeCommitted(s);
       final committed = p.apply(d0, fin);
       h.notifier.liveCommit(fin);
       h.setDoc(committed);
-      await h.quiet(what: '提交');
-      expect(LiveSession.debugUnpromoted, unpromoted, reason: '重开的会话是按有像素开的：照常晋升');
+      await h.quiet(what: 'commit');
+      expect(LiveSession.debugUnpromoted, unpromoted, reason: 'the new session was opened with pixels, so it is promoted as usual');
       expect(h.state.liveTraces, isEmpty);
-      await h.expectShowsCurrent('H⑥ 提交后');
+      await h.expectShowsCurrent('heal, pixels attached, after the commit');
     }, timeout: const Timeout(Duration(minutes: 3)));
 
-    test('R㉑ 修饰层关着：这一笔不影响画面，不出实时的图，提交后画面不变', () async {
+    test('retouch layer switched off: the stroke does not affect the picture, there is no live image, and the picture is unchanged after the commit', () async {
       final hidden = docR.copyWith(
         retouch: RetouchStack(layers: [for (final l in docR.retouch.layers) l.copyWith(enabled: false)]),
       );
@@ -4368,10 +4368,10 @@ void main() {
       h.setDoc(hidden);
       final zoom = zoomFor(h, hidden, 0);
       h.view(zoom);
-      await h.quiet(what: '打开');
+      await h.quiet(what: 'open');
       final intent = LiveBrushIntent(placeClone(const Vec2(40, 10)));
       h.notifier.liveArm(intent);
-      await h.quiet(what: '备会话');
+      await h.quiet(what: 'prepare the session');
       final p = h.notifier.liveStart(intent);
       final s = walk(75, zoom);
       await paint(h, s, const [1, 20, 60], p);
@@ -4380,42 +4380,42 @@ void main() {
       final fin = strokeCommitted(s);
       h.notifier.liveCommit(fin);
       h.setDoc(p.apply(hidden, fin));
-      await h.quiet(what: '提交');
-      await h.expectShowsCurrent('R㉑ 提交后');
+      await h.quiet(what: 'commit');
+      await h.expectShowsCurrent('retouch layer off, after the commit');
     });
   });
 
-  test('⑫′ 涂抹中 / 晋升中换图：实时的画面撤掉、调度器里没有任务、之后还能画、没有泄漏', () async {
+  test('photo change while painting or during the promotion: the live picture goes away, the scheduler has no tasks, painting works afterwards, and nothing leaks', () async {
     addTearDown(() => ViewportRenderNotifier.debugBeforePromote = null);
     // Run once first, so that what the process shares and never frees does not count as a leak.
     final warm = await ViewportHarness.create(image: image, display: _display, idleEdge: 130, draggingEdge: 70);
     warm.setDoc(doc);
     warm.view(2);
-    await warm.quiet(what: '预热');
+    await warm.quiet(what: 'warm-up');
     await warm.dispose();
 
     final live = LiveImages();
     addTearDown(live.stop);
     final runs0 = DocRenderExecutor.debugLiveRuns, sessions0 = DocRenderExecutor.debugLiveSessions;
-    for (final ending in ['涂抹中', '晋升中']) {
+    for (final ending in ['painting', 'promoting']) {
       for (final fit in [false, true]) {
-        final where = '$ending（fit=$fit）';
+        final where = '$ending (fit=$fit)';
         final h = await ViewportHarness.create(image: image, display: _display, idleEdge: 130, draggingEdge: 70);
         await h.container.read(activeFilePathProvider.notifier).set('a.jpg');
         h.setDoc(doc);
         final zoom = fit ? 1.0 : zoomFor(h, doc, 0);
         h.view(zoom);
-        await h.quiet(what: '打开');
+        await h.quiet(what: 'open');
         final intent = LiveBrushIntent(placeInto(_local, _comp));
         h.notifier.liveArm(intent);
-        await h.quiet(what: '备会话');
+        await h.quiet(what: 'prepare the session');
         final p = h.notifier.liveStart(intent);
         final s = walk(76, fit ? 1.6 : zoom, id: 's_switch');
         await paint(h, s, const [1, 20, 50], p);
         expect(fit ? h.state.liveBase != null : h.state.liveTiles.isNotEmpty, isTrue, reason: where);
         var now = doc;
         final gate = Completer<void>();
-        if (ending == '晋升中') {
+        if (ending == 'promoting') {
           ViewportRenderNotifier.debugBeforePromote = () => gate.future;
           final fin = strokeCommitted(strokePrefix(s, 50));
           now = p.apply(doc, fin);
@@ -4425,16 +4425,16 @@ void main() {
           expect(
             fit ? h.state.liveBase != null : h.state.liveTiles.isNotEmpty,
             isTrue,
-            reason: '$where：晋升中这一笔还在画面上',
+            reason: '$where: the stroke is still on screen during the promotion',
           );
         }
         // Change the photo. The source and the document of this harness stay the same, so this
         // checks only that `_liveReset` cleans up.
         await h.container.read(activeFilePathProvider.notifier).set('b.jpg');
         await pumpFrame();
-        expect(h.state.liveTiles, isEmpty, reason: '$where：换图之后还留着上一张图的实时 tile');
-        expect(h.state.liveBase, isNull, reason: '$where：换图之后还留着上一张图的实时基层');
-        if (ending == '晋升中') {
+        expect(h.state.liveTiles, isEmpty, reason: '$where: live tiles of the previous photo remain after the photo change');
+        expect(h.state.liveBase, isNull, reason: '$where: the live base layer of the previous photo remains after the photo change');
+        if (ending == 'promoting') {
           gate.complete();
           ViewportRenderNotifier.debugBeforePromote = null;
         }
@@ -4446,28 +4446,28 @@ void main() {
           ..attachBase();
         now = now.copyWith(develop: now.develop.copyWith(exposure: now.develop.exposure + 0.05));
         h.setDoc(now);
-        await h.quiet(what: '换图之后 $where');
-        expect(h.state.liveTiles, isEmpty, reason: '$where：上一张图的晋升不该换进画面');
-        expect(h.state.liveBase, isNull, reason: '$where：上一张图的晋升不该换进画面');
-        await h.expectShowsCurrent('⑫′ 换图之后 $where');
+        await h.quiet(what: 'after the photo change, $where');
+        expect(h.state.liveTiles, isEmpty, reason: '$where: the promotion of the previous photo must not reach the screen');
+        expect(h.state.liveBase, isNull, reason: '$where: the promotion of the previous photo must not reach the screen');
+        await h.expectShowsCurrent('picture after the photo change, $where');
         // Paint a stroke as usual afterwards.
         h.notifier.liveArm(intent);
-        await h.quiet(what: '再备会话');
+        await h.quiet(what: 'prepare a session again');
         final p2 = h.notifier.liveStart(intent);
         final s2 = walk(77, fit ? 1.6 : zoom, id: 's_after');
-        await paint(h, s2, const [30], p2, on: now, where: '⑫′ 换图之后再画 $where');
+        await paint(h, s2, const [30], p2, on: now, where: 'painting after the photo change, $where');
         h.notifier.liveCancel();
-        await h.quiet(what: '收场');
+        await h.quiet(what: 'wind up');
         final scheduler = h.scheduler;
         final cache = h.container.read(renderCacheProvider);
         await h.dispose();
         for (var i = 0; i < 2000 && DocRenderExecutor.debugLiveRuns != runs0; i++) {
           await Future<void>.delayed(const Duration(milliseconds: 5));
         }
-        expect(DocRenderExecutor.debugLiveRuns, runs0, reason: '$where：还有没结束的渲染');
+        expect(DocRenderExecutor.debugLiveRuns, runs0, reason: '$where: there are unfinished renders');
         cache.clear();
-        expect(DocRenderExecutor.debugLiveSessions, sessions0, reason: '$where：还有没结束的会话');
-        expect(scheduler.debugActiveTasks, 0, reason: '$where：调度器里还有任务');
+        expect(DocRenderExecutor.debugLiveSessions, sessions0, reason: '$where: there are unfinished sessions');
+        expect(scheduler.debugActiveTasks, 0, reason: '$where: the scheduler still has tasks');
         for (var i = 0; i < 3; i++) {
           await pumpFrame();
         }
@@ -4475,15 +4475,15 @@ void main() {
           await Future<void>.delayed(const Duration(milliseconds: 5));
         }
         await live.settle();
-        expect(live.count, 0, reason: '$where：还有 ${live.count} 个图句柄没有释放 ${live.describe()}');
+        expect(live.count, 0, reason: '$where: ${live.count} image handles were not released ${live.describe()}');
       }
     }
   }, timeout: const Timeout(Duration(minutes: 5)));
 
   // ---- Mask hint, rendered by the viewport. While painting, the targets of the mask session are the visible tiles, or the whole image at fit. ----
-  group('蒙版提示（7d）', () {
+  group('mask hint', () {
     for (final fit in [false, true]) {
-      test('M① 每帧 ≡「文档 + 前缀」的 maskView 冷渲染；松手晋升，提交后一个节点都不执行（fit=$fit）', () async {
+      test('every frame equals the cold render of maskView for the document with the prefix; promoted at the release, and no node runs after the commit (fit=$fit)', () async {
         // When zoomed in, detach the base layer. Covered by tiles, it and the whole mask hint are
         // redrawn when idle, a render of another level, and only those of the tiles are counted
         // here.
@@ -4492,20 +4492,20 @@ void main() {
         final zoom = fit ? 1.0 : zoomFor(h, doc, 0);
         h.view(zoom);
         h.notifier.showMask(_local);
-        await h.quiet(what: '打开');
-        await h.expectMaskShows(doc, _local, 'M① 落笔前（fit=$fit）');
-        if (!fit) expect(h.state.maskTiles, isNotEmpty, reason: '放大时蒙版提示按 tile 出');
+        await h.quiet(what: 'open');
+        await h.expectMaskShows(doc, _local, 'mask hint before the stroke (fit=$fit)');
+        if (!fit) expect(h.state.maskTiles, isNotEmpty, reason: 'the mask hint comes in tiles when zoomed in');
         final p = placeInto(_local, _comp);
         final intent = LiveBrushIntent(p, mask: const LiveMaskTarget(_local));
         h.notifier.liveArm(intent);
-        await h.quiet(what: '备会话');
+        await h.quiet(what: 'prepare the session');
         h.notifier.liveStart(intent);
         final s = walk(41, fit ? 1.6 : zoom, id: 's_mask1');
         for (final n in frames) {
           final part = strokePrefix(s, n);
           h.notifier.liveUpdate(part);
           await h.liveFrame();
-          await h.expectMaskShows(p.apply(doc, part), _local, 'M① 前 $n 个点（fit=$fit）');
+          await h.expectMaskShows(p.apply(doc, part), _local, 'mask hint, first $n points (fit=$fit)');
         }
         final ex = h.notifier.debugExecutor!;
         final runs = Map.of(ex.debugNodeRuns);
@@ -4513,15 +4513,15 @@ void main() {
         final committed = p.apply(doc, fin);
         h.notifier.liveCommit(fin);
         h.setDoc(committed);
-        await h.quiet(what: '提交');
-        fit ? await h.expectShowsCurrent('M① 提交后（fit=$fit）') : await h.expectLiveShows(committed, 'M① 提交后');
-        await h.expectMaskShows(committed, _local, 'M① 提交后（fit=$fit）');
+        await h.quiet(what: 'commit');
+        fit ? await h.expectShowsCurrent('mask session, after the commit (fit=$fit)') : await h.expectLiveShows(committed, 'mask session, after the commit');
+        await h.expectMaskShows(committed, _local, 'mask session, after the commit (fit=$fit)');
         expect(h.state.liveMaskTiles, isEmpty);
         expect(h.state.liveMask, isNull);
-        expect(ex.debugNodeRuns, runs, reason: '提交后的效果、蒙版提示都应该全部命中（fit=$fit）');
+        expect(ex.debugNodeRuns, runs, reason: 'the committed effect and mask hint must hit the cache completely (fit=$fit)');
       }, timeout: const Timeout(Duration(minutes: 3)));
 
-      test('M② 点一下就松手、放弃（指针被取消也是这一条）：蒙版提示 ≡ 冷渲染（fit=$fit）', () async {
+      test('released after one click, or given up (also by a canceled pointer): the mask hint equals the cold render (fit=$fit)', () async {
         final h = await harness();
         h.setDoc(doc);
         final zoom = fit ? 1.0 : zoomFor(h, doc, 0);
@@ -4530,19 +4530,19 @@ void main() {
         final p = placeInto(_local, _comp);
         final intent = LiveBrushIntent(p, mask: const LiveMaskTarget(_local));
         h.notifier.liveArm(intent);
-        await h.quiet(what: '备会话');
+        await h.quiet(what: 'prepare the session');
         // A click: one point.
         h.notifier.liveStart(intent);
         final dot = strokePrefix(walk(42, fit ? 1.6 : zoom, id: 's_dot'), 1);
         h.notifier.liveUpdate(dot);
         await h.liveFrame();
-        await h.expectMaskShows(p.apply(doc, dot), _local, 'M② 点一下（fit=$fit）');
+        await h.expectMaskShows(p.apply(doc, dot), _local, 'mask hint of a click (fit=$fit)');
         final fin = strokeCommitted(dot);
         final committed = p.apply(doc, fin);
         h.notifier.liveCommit(fin);
         h.setDoc(committed);
-        await h.quiet(what: '提交');
-        await h.expectMaskShows(committed, _local, 'M② 点一下松手（fit=$fit）');
+        await h.quiet(what: 'commit');
+        await h.expectMaskShows(committed, _local, 'mask hint after the release of a click (fit=$fit)');
         // Given up: back to the images before the stroke.
         h.notifier.liveStart(intent);
         final s = walk(43, fit ? 1.6 : zoom, id: 's_gone');
@@ -4550,16 +4550,16 @@ void main() {
           h.notifier.liveUpdate(strokePrefix(s, n));
           await h.liveFrame();
         }
-        await h.expectMaskShows(p.apply(committed, strokePrefix(s, 20)), _local, 'M② 放弃之前（fit=$fit）');
+        await h.expectMaskShows(p.apply(committed, strokePrefix(s, 20)), _local, 'mask hint before giving up (fit=$fit)');
         h.notifier.liveCancel();
         await pumpFrame();
-        await h.expectMaskShows(committed, _local, 'M② 放弃之后马上（fit=$fit）');
-        await h.quiet(what: '放弃');
-        await h.expectMaskShows(committed, _local, 'M② 放弃之后（fit=$fit）');
+        await h.expectMaskShows(committed, _local, 'mask hint right after giving up (fit=$fit)');
+        await h.quiet(what: 'discard');
+        await h.expectMaskShows(committed, _local, 'mask hint after giving up (fit=$fit)');
       }, timeout: const Timeout(Duration(minutes: 3)));
     }
 
-    test('M③ 涂抹中视口变了（平移、缩放）：会话按新的目标另开，之后每帧 ≡ 冷渲染，松手照常', () async {
+    test('the viewport changes while painting (pan, zoom): another session opens with the new targets, every later frame equals the cold render, and the release works as usual', () async {
       final h = await harness();
       h.setDoc(doc);
       final zoom = zoomFor(h, doc, 0);
@@ -4568,7 +4568,7 @@ void main() {
       final p = placeInto(_local, _comp);
       final intent = LiveBrushIntent(p, mask: const LiveMaskTarget(_local));
       h.notifier.liveArm(intent);
-      await h.quiet(what: '备会话');
+      await h.quiet(what: 'prepare the session');
       h.notifier.liveStart(intent);
       final s = walk(44, zoom, id: 's_move');
       for (final n in const [5, 20]) {
@@ -4579,20 +4579,20 @@ void main() {
       // the new targets and catches up with the whole stroke so far.
       for (final (z, c) in [(zoom, const Offset(0.55, 0.52)), (zoomFor(h, doc, 1), const Offset(0.5, 0.5))]) {
         h.view(z, c);
-        await h.quiet(what: '视口变了', stroking: true);
+        await h.quiet(what: 'viewport changed', stroking: true);
         for (final n in const [30, 45]) {
           final part = strokePrefix(s, n);
           h.notifier.liveUpdate(part);
           await h.liveFrame();
-          await h.expectMaskShows(p.apply(doc, part), _local, 'M③ 视口变了之后前 $n 个点（缩放 $z）');
+          await h.expectMaskShows(p.apply(doc, part), _local, 'mask hint after the viewport change, first $n points (zoom $z)');
         }
       }
       final fin = strokeCommitted(strokePrefix(s, 45));
       final committed = p.apply(doc, fin);
       h.notifier.liveCommit(fin);
       h.setDoc(committed);
-      await h.quiet(what: '提交');
-      await h.expectMaskShows(committed, _local, 'M③ 提交后');
+      await h.quiet(what: 'commit');
+      await h.expectMaskShows(committed, _local, 'mask hint after the viewport change and the commit');
     }, timeout: const Timeout(Duration(minutes: 3)));
 
     /// Two centers close to each other that show the same tiles in a different order of distance.
@@ -4609,13 +4609,13 @@ void main() {
           seen.add((at, tiles));
         }
       }
-      fail('没有找到这样的两个中心');
+      fail('no such pair of centers was found');
     }
 
     for (final mask in [false, true]) {
       for (final painting in [false, true]) {
-        test('M⑪ ${painting ? '画到一半' : '备好之后'}平移一点、看得见的 tile 没变：会话照旧，检查点接着留着；变了才重开'
-            '（${mask ? '带' : '不带'}蒙版提示）', () async {
+        test('a small pan ${painting ? 'while painting' : 'when ready'} that keeps the visible tiles: the session stays and its checkpoints are kept; it opens again only when they change'
+            ' (${mask ? 'with' : 'without'} mask hint)', () async {
           final h = await harness();
           h.setDoc(doc);
           final zoom = zoomFor(h, doc, 0);
@@ -4626,9 +4626,9 @@ void main() {
           h.container.read(selectedLocalIdProvider.notifier).set(_local);
           final p = placeInto(_local, _comp);
           final intent = LiveBrushIntent(p, mask: mask ? const LiveMaskTarget(_local) : null);
-          await h.quiet(what: '打开');
+          await h.quiet(what: 'open');
           h.notifier.liveArm(intent);
-          await h.quiet(what: '备会话');
+          await h.quiet(what: 'prepare the session');
           expect(h.notifier.debugLiveReady, isTrue);
           final session = h.notifier.debugLiveSession, maskSession = h.notifier.debugLiveMaskSession;
           expect(session, isNotNull);
@@ -4639,8 +4639,8 @@ void main() {
 
           final s = walk(46, zoom, id: 's_near');
           Future<void> shows(EditDocument d, String where) async {
-            await h.expectLiveShows(d, 'M⑪ $where');
-            if (mask) await h.expectMaskShows(d, _local, 'M⑪ $where');
+            await h.expectLiveShows(d, 'small pan, $where');
+            if (mask) await h.expectMaskShows(d, _local, 'small pan, $where');
           }
 
           // Whether a trace of the whole stroke, starting at its first point, has appeared.
@@ -4655,49 +4655,49 @@ void main() {
           }
 
           h.view(zoom, to);
-          expect(h.notifier.debugVisibleTiles.toSet(), tiles.toSet(), reason: '看得见的还是这几块');
-          expect(h.notifier.debugVisibleTiles, isNot(tiles), reason: '远近的次序变了');
-          await h.quiet(what: '平移一点', stroking: painting);
-          expect(identical(h.notifier.debugLiveSession, session), isTrue, reason: '会话不重开');
-          expect(identical(h.notifier.debugLiveMaskSession, maskSession), isTrue, reason: '蒙版那一侧的也不重开');
-          expect(cache.debugHeldEntries, held, reason: '检查点接着留着');
+          expect(h.notifier.debugVisibleTiles.toSet(), tiles.toSet(), reason: 'the same tiles are visible');
+          expect(h.notifier.debugVisibleTiles, isNot(tiles), reason: 'their order of distance changed');
+          await h.quiet(what: 'small pan', stroking: painting);
+          expect(identical(h.notifier.debugLiveSession, session), isTrue, reason: 'the session is not opened again');
+          expect(identical(h.notifier.debugLiveMaskSession, maskSession), isTrue, reason: 'neither is the one of the mask');
+          expect(cache.debugHeldEntries, held, reason: 'the checkpoints are still kept');
 
           if (!painting) {
             expect(h.notifier.debugLiveReady, isTrue);
             h.notifier.liveStart(intent);
             await paint(h, s, const [1], p, trace: true);
-            expect(h.notifier.debugLiveShownPoints, 1, reason: '第一帧就是真实结果');
+            expect(h.notifier.debugLiveShownPoints, 1, reason: 'the first frame is the real result');
           }
           for (final n in const [30, 45]) {
             await paint(h, s, [n], p, trace: true);
-            await shows(p.apply(doc, strokePrefix(s, n)), '前 $n 个点');
+            await shows(p.apply(doc, strokePrefix(s, n)), 'first $n points');
           }
-          expect(whole, 0, reason: '没有回到整笔的笔迹');
+          expect(whole, 0, reason: 'did not go back to a trace of the whole stroke');
           final fin = strokeCommitted(strokePrefix(s, 45));
           final committed = p.apply(doc, fin);
           h.notifier.liveCommit(fin);
           h.setDoc(committed);
-          await h.quiet(what: '提交');
-          await shows(committed, '提交后');
+          await h.quiet(what: 'commit');
+          await shows(committed, 'after the commit');
 
           final next = h.notifier.debugLiveSession;
           h.view(zoom, const Offset(0.75, 0.5));
           expect(h.notifier.debugVisibleTiles.toSet(), isNot(tiles.toSet()));
-          await h.quiet(what: '平移到别处');
+          await h.quiet(what: 'panned elsewhere');
           expect(h.notifier.debugLiveSession, isNotNull);
-          expect(identical(h.notifier.debugLiveSession, next), isFalse, reason: '看得见的 tile 变了：重开');
+          expect(identical(h.notifier.debugLiveSession, next), isFalse, reason: 'the visible tiles changed, so it opens again');
         }, timeout: const Timeout(Duration(minutes: 3)));
       }
     }
 
     for (final fit in [false, true]) {
       for (final neutral in [false, true]) {
-        test('M④ 预设画笔新建局部调整的那一笔（${neutral ? '强度 0：效果中性' : '减淡'}，fit=$fit）：涂抹中有实时的蒙版提示', () async {
+        test('the stroke with which a preset brush creates a local adjustment (${neutral ? 'strength 0: neutral effect' : 'dodge'}, fit=$fit): there is a live mask hint while painting', () async {
           final h = await harness();
           h.setDoc(doc);
           final zoom = fit ? 1.0 : zoomFor(h, doc, 0);
           h.view(zoom);
-          await h.quiet(what: '打开');
+          await h.quiet(what: 'open');
           const created = NodeId('l_new'), comp = NodeId('c_new');
           final p = placeNew(created, comp, neutral ? const {} : const {'exposure': 0.6});
           // The overlay includes the mask hint with this stroke when it is switched on (nothing is
@@ -4705,16 +4705,16 @@ void main() {
           // switch, only for the stroke.
           final intent = LiveBrushIntent(p, mask: const LiveMaskTarget(created));
           h.notifier.liveArm(intent);
-          await h.quiet(what: '备会话');
-          expect(h.state.maskLocal, isNull, reason: '落笔前这个局部调整还不存在');
+          await h.quiet(what: 'prepare the session');
+          expect(h.state.maskLocal, isNull, reason: 'the local adjustment does not exist before the stroke');
           h.notifier.liveStart(intent);
           final s = walk(45, fit ? 1.6 : zoom, id: 's_first');
           for (final n in const [1, 12, 40]) {
             final part = strokePrefix(s, n);
             h.notifier.liveUpdate(part);
             await h.liveFrame();
-            await h.expectMaskShows(p.apply(doc, part), created, 'M④ 前 $n 个点（中性=$neutral，fit=$fit）');
-            if (!neutral) await h.expectLiveShows(p.apply(doc, part), 'M④ 前 $n 个点的效果（fit=$fit）');
+            await h.expectMaskShows(p.apply(doc, part), created, 'mask hint of a new adjustment, first $n points (neutral=$neutral, fit=$fit)');
+            if (!neutral) await h.expectLiveShows(p.apply(doc, part), 'effect of a new adjustment, first $n points (fit=$fit)');
           }
           final fin = strokeCommitted(strokePrefix(s, 40));
           final committed = p.apply(doc, fin);
@@ -4722,26 +4722,26 @@ void main() {
           h.setDoc(committed);
           // The switch is off (the stroke at strength 0): the overlay does not ask for it after the
           // release, so it is hidden.
-          expect(h.state.maskLocal, isNull, reason: '松手后按开关（overlay 还没有报要显示它）');
-          await h.quiet(what: '提交');
-          await h.expectShowsCurrent('M④ 提交后（中性=$neutral，fit=$fit）');
+          expect(h.state.maskLocal, isNull, reason: 'follows the switch after the release (the overlay has not asked to show it)');
+          await h.quiet(what: 'commit');
+          await h.expectShowsCurrent('new adjustment, after the commit (neutral=$neutral, fit=$fit)');
           // The switch is on: the new adjustment is selected after the commit and the overlay asks
           // to show it, so the promoted images stay.
           h.notifier.showMask(created);
-          await h.quiet(what: '显示');
-          await h.expectMaskShows(committed, created, 'M④ 提交后显示（中性=$neutral，fit=$fit）');
+          await h.quiet(what: 'show');
+          await h.expectMaskShows(committed, created, 'mask hint of a new adjustment after the commit (neutral=$neutral, fit=$fit)');
         }, timeout: const Timeout(Duration(minutes: 3)));
       }
     }
 
-    for (final how in const ['备完了再落笔', '备到一半落笔', '备到一半改参数', '备到一半平移']) {
-      test('M④″ 预设画笔新建局部调整的那一笔：底图在「备好」之后接着备（$how）；每个目标只画一次，从第一帧起 ≡ 冷渲染', () async {
+    for (final how in const ['stroke after the preparation', 'stroke during the preparation', 'parameters changed during the preparation', 'pan during the preparation']) {
+      test('the stroke with which a preset brush creates a local adjustment: its base images are prepared after it is ready ($how); every target is drawn only once, and from the first frame on it equals the cold render', () async {
         LiveSession.debugWaitForCoverage = false;
         final h = await harness();
         h.setDoc(doc);
         final zoom = zoomFor(h, doc, 0);
         h.view(zoom);
-        await h.quiet(what: '打开');
+        await h.quiet(what: 'open');
         const created = NodeId('l_new');
         final intent = LiveBrushIntent(
           placeNew(created, const NodeId('c_new'), const {'exposure': 0.6}),
@@ -4751,60 +4751,60 @@ void main() {
         var d = doc;
         LiveSession session() => h.notifier.debugLiveSession!;
         h.notifier.liveArm(intent);
-        if (how != '备完了再落笔') {
+        if (how != 'stroke after the preparation') {
           final sw = Stopwatch()..start();
           while ((h.notifier.debugLiveSession?.debugFullTargets ?? 0) == 0 && sw.elapsed.inSeconds < 60) {
             await Future<void>.delayed(Duration.zero);
           }
-          expect(session().lacksUnderlays, isTrue, reason: '还没备完');
-          expect(h.notifier.debugLiveReady, isTrue, reason: '「备好」不等底图');
+          expect(session().lacksUnderlays, isTrue, reason: 'not completely prepared yet');
+          expect(h.notifier.debugLiveReady, isTrue, reason: 'ready does not wait for the base images');
           final first = session();
-          if (how == '备到一半改参数') h.setDoc(d = d.copyWith(develop: d.develop.copyWith(exposure: d.develop.exposure + 0.1)));
-          if (how == '备到一半平移') h.view(zoom, const Offset(0.75, 0.5));
-          if (how != '备到一半落笔') {
+          if (how == 'parameters changed during the preparation') h.setDoc(d = d.copyWith(develop: d.develop.copyWith(exposure: d.develop.exposure + 0.1)));
+          if (how == 'pan during the preparation') h.view(zoom, const Offset(0.75, 0.5));
+          if (how != 'stroke during the preparation') {
             await h.quiet(what: how);
-            expect(identical(session(), first), isFalse, reason: '会话重开了');
+            expect(identical(session(), first), isFalse, reason: 'the session was opened again');
           }
         } else {
-          await h.quiet(what: '备会话');
+          await h.quiet(what: 'prepare the session');
         }
-        if (how != '备到一半落笔') {
+        if (how != 'stroke during the preparation') {
           expect(session().lacksUnderlays, isFalse);
           expect(session().debugFullTargets, session().debugTargets);
         }
         expect(session().debugTargets, greaterThan(1));
         final traces = h.notifier.debugTraceFrames;
         h.notifier.liveStart(intent);
-        if (how == '备到一半落笔') {
+        if (how == 'stroke during the preparation') {
           final had = session().debugFullTargets;
           await Future<void>.delayed(const Duration(milliseconds: 200));
-          expect(session().debugFullTargets, lessThanOrEqualTo(had + 1), reason: '落笔了就不再往下画');
+          expect(session().debugFullTargets, lessThanOrEqualTo(had + 1), reason: 'the pointer down stops drawing more of them');
           expect(session().lacksUnderlays, isTrue);
         }
         final s = walk(45, zoom, id: 's_first');
         for (final n in const [1, 12, 40]) {
           await paint(h, s, [n], p, on: d, where: how, trace: true);
-          await h.expectMaskShows(p.apply(d, strokePrefix(s, n)), created, '$how 前 $n 个点');
-          expect(session().debugFullTargets, session().debugTargets, reason: '$how：每个目标一次');
+          await h.expectMaskShows(p.apply(d, strokePrefix(s, n)), created, '$how, first $n points');
+          expect(session().debugFullTargets, session().debugTargets, reason: '$how: once per target');
         }
-        expect(h.notifier.debugTraceFrames, traces, reason: '第一帧就是真实结果');
+        expect(h.notifier.debugTraceFrames, traces, reason: 'the first frame is the real result');
         final fin = strokeCommitted(strokePrefix(s, 40));
         h.notifier.liveCommit(fin);
         h.setDoc(p.apply(d, fin));
-        await h.quiet(what: '提交');
-        await h.expectShowsCurrent('$how 提交后');
+        await h.quiet(what: 'commit');
+        await h.expectShowsCurrent('$how, after the commit');
       }, timeout: const Timeout(Duration(minutes: 3)));
     }
 
     for (final fit in [false, true]) {
-      test('M④′ 新建局部调整的那一笔撤销之后，用同一个放法再画一笔：照样备得好，从第一帧起效果、蒙版提示 ≡ 只有第二笔的'
-          '冷渲染，松手后也是（fit=$fit）', () async {
+      test('the stroke that created a local adjustment is undone and another one painted with the same placement: it is prepared as usual, and from the first frame on effect and mask hint equal the cold render'
+          ' with only the second stroke, also after the release (fit=$fit)', () async {
         LiveSession.debugWaitForCoverage = false;
         final h = await harness();
         h.setDoc(doc);
         final zoom = fit ? 1.0 : zoomFor(h, doc, 0);
         h.view(zoom);
-        await h.quiet(what: '打开');
+        await h.quiet(what: 'open');
         const created = NodeId('l_new');
         final intent = LiveBrushIntent(
           placeNew(created, const NodeId('c_new'), const {'exposure': 0.6}),
@@ -4813,9 +4813,9 @@ void main() {
         final p = intent.placement;
         final z = fit ? 1.6 : zoom;
         for (final (k, s) in [walk(46, z, id: 's_first'), walk(47, z, id: 's_second')].indexed) {
-          final where = '第 ${k + 1} 笔（fit=$fit）';
+          final where = 'stroke ${k + 1} (fit=$fit)';
           h.notifier.liveArm(intent);
-          await h.quiet(what: '备会话');
+          await h.quiet(what: 'prepare the session');
           expect(h.notifier.debugLiveReady, isTrue, reason: where);
           expect(h.state.maskLocal, isNull, reason: where);
           final traces = h.notifier.debugTraceFrames;
@@ -4823,7 +4823,7 @@ void main() {
           for (final n in const [1, 12, 40]) {
             final part = strokePrefix(s, n);
             await paint(h, s, [n], p, on: doc, where: where, trace: true);
-            await h.expectMaskShows(p.apply(doc, part), created, '$where 前 $n 个点的蒙版提示');
+            await h.expectMaskShows(p.apply(doc, part), created, '$where, mask hint of the first $n points');
           }
           expect(h.notifier.debugTraceFrames, traces, reason: where);
           final fin = strokeCommitted(strokePrefix(s, 40));
@@ -4833,15 +4833,15 @@ void main() {
           h.notifier.liveCommit(fin);
           h.setDoc(committed);
           h.notifier.showMask(created);
-          await h.quiet(what: '提交');
-          await h.expectShowsCurrent('$where 提交后');
-          await h.expectMaskShows(committed, created, '$where 提交后的蒙版提示');
+          await h.quiet(what: 'commit');
+          await h.expectShowsCurrent('$where, after the commit');
+          await h.expectMaskShows(committed, created, '$where, mask hint after the commit');
           if (k > 0) continue;
           // Undo: back to the document before the stroke, which has no such item to show.
           h.setDoc(doc);
           h.notifier.showMask(null);
-          await h.quiet(what: '撤销');
-          await h.expectShowsCurrent('撤销之后（fit=$fit）');
+          await h.quiet(what: 'undo');
+          await h.expectShowsCurrent('after undoing the new adjustment (fit=$fit)');
         }
       }, timeout: const Timeout(Duration(minutes: 3)));
     }
@@ -4851,22 +4851,22 @@ void main() {
     // all of them are there. Handle or slider, with coarser tiles while dragging (the default on
     // Android) on or off. Rendering is slowed down by 6 ms per checkpoint, so that the document has
     // always changed again when a batch is done, as on a phone.
-    for (final (what, coarse) in const [('手柄', true), ('滑块', false), ('手柄', false), ('滑块', true)]) {
-      test('M⑥ 拖动中改到蒙版（$what，粗一层${coarse ? '开' : '关'}）：每一次状态更新蒙版提示只有整图、≡ 它那份文档的冷渲染，旧的蒙版 tile '
-          '不显示；效果的 tile 照常换；松手后蒙版 tile ≡ 冷渲染，到齐之前整图一直在', () async {
+    for (final (what, coarse) in const [('handle', true), ('slider', false), ('handle', false), ('slider', true)]) {
+      test('a drag that changes the mask ($what, coarser tiles ${coarse ? 'on' : 'off'}): in every state update the mask hint is only the whole image and equals the cold render of its document, and old mask tiles'
+          ' do not appear; effect tiles change as usual; after the release the mask tiles equal the cold render, and the whole image stays until all are there', () async {
         ViewportRenderNotifier.dragCoarserTiles = coarse;
         final h = await harness();
         h.setDoc(doc);
         final zoom = zoomFor(h, doc, 0);
         h.view(zoom);
-        final local = what == '手柄' ? const NodeId('l_grad') : _local;
+        final local = what == 'handle' ? const NodeId('l_grad') : _local;
         h.notifier.showMask(local);
-        await h.quiet(what: '打开');
-        await h.expectMaskShows(doc, local, 'M⑥ 拖之前（$what）', via: 'tiles');
+        await h.quiet(what: 'open');
+        await h.expectMaskShows(doc, local, 'mask hint before the drag ($what)', via: 'tiles');
         final fine = h.state.maskTiles.keys.first.lod;
         final old = h.state.maskTiles.values.toSet();
         final g0 = doc.localById(const NodeId('l_grad'))!.componentById(const NodeId('c_lin'))! as LinearGradientComponent;
-        EditDocument step(int k) => what == '手柄'
+        EditDocument step(int k) => what == 'handle'
             ? doc.updateLocal(
                 local,
                 (l) => l.updateComponent(
@@ -4921,36 +4921,36 @@ void main() {
         dragging = false;
         DocRenderExecutor.debugStepDelay = null;
         h.setDragging(false);
-        await h.quiet(what: 'M⑥ 松手（$what）');
+        await h.quiet(what: 'drag released ($what)');
         sub.close();
-        expect(sawWhole, isTrue, reason: 'M⑥ 拖动中改到了蒙版：应当切到只按整图显示（$what）');
-        expect(tilesWhileWhole, 0, reason: 'M⑥ 切到整图之后拖动中还有 $tilesWhileWhole 次状态更新有蒙版 tile（$what）');
-        expect(oldBack, 0, reason: 'M⑥ 拖动之前的蒙版 tile 又出现了 $oldBack 次（$what）');
-        expect(blank, 0, reason: 'M⑥ 有 $blank 次状态更新没有蒙版提示（$what）');
-        expect(effectUpdates, greaterThanOrEqualTo(2), reason: 'M⑥ 拖动中效果的 tile 只换了 $effectUpdates 次（$what）');
-        expect(wholeUpdates, greaterThanOrEqualTo(2), reason: 'M⑥ 拖动中整图只换了 $wholeUpdates 次（$what）');
-        expect(h.notifier.debugMaskWhole, isFalse, reason: 'M⑥ 松手之后蒙版 tile 到齐，不再只按整图（$what）');
-        await h.expectMaskShows(d, local, 'M⑥ 松手后（$what）', via: 'tiles');
-        expect(h.state.maskTiles.keys.map((id) => id.lod).toSet(), {fine}, reason: '松手后是原来那一层');
+        expect(sawWhole, isTrue, reason: 'the drag changed the mask, so only the whole image must be shown ($what)');
+        expect(tilesWhileWhole, 0, reason: '$tilesWhileWhole state updates during the drag still had mask tiles after the change to the whole image ($what)');
+        expect(oldBack, 0, reason: 'mask tiles from before the drag appeared again $oldBack times ($what)');
+        expect(blank, 0, reason: '$blank state updates had no mask hint ($what)');
+        expect(effectUpdates, greaterThanOrEqualTo(2), reason: 'the effect tiles changed only $effectUpdates times during the drag ($what)');
+        expect(wholeUpdates, greaterThanOrEqualTo(2), reason: 'the whole image changed only $wholeUpdates times during the drag ($what)');
+        expect(h.notifier.debugMaskWhole, isFalse, reason: 'all mask tiles are there after the release, so the whole image is no longer shown alone ($what)');
+        await h.expectMaskShows(d, local, 'mask hint after the drag ($what)', via: 'tiles');
+        expect(h.state.maskTiles.keys.map((id) => id.lod).toSet(), {fine}, reason: 'the original level after the release');
         // Whole images shown during the drag (the first few) equal the cold render of their
         // document with the request used while dragging.
         for (final (img, dd) in wholes) {
           final cold = await h.coldMask(dd, local, ViewportRenderNotifier.maskBaseLodFor(dd), transient: true);
           final same = ViewportHarness.samePixels(await pixelsOf(img), cold);
           img.dispose();
-          expect(same, isTrue, reason: 'M⑥ 拖动中的整图与它那份文档的冷渲染不同（$what）');
+          expect(same, isTrue, reason: 'a whole image shown during the drag differs from the cold render of its document ($what)');
         }
       }, timeout: const Timeout(Duration(minutes: 3)));
     }
 
-    test('M⑦ 不改蒙版的拖动（拖这个局部调整的曝光）：蒙版 tile 一直是原来那几张、不切到整图；效果的 tile 照常换', () async {
+    test('a drag that does not change the mask (exposure of this local adjustment): the mask tiles stay the same, without a change to the whole image; effect tiles change as usual', () async {
       ViewportRenderNotifier.dragCoarserTiles = true;
       final h = await harness();
       h.setDoc(doc);
       h.view(zoomFor(h, doc, 0));
       h.notifier.showMask(_local);
-      await h.quiet(what: '打开');
-      await h.expectMaskShows(doc, _local, 'M⑦ 拖之前', via: 'tiles');
+      await h.quiet(what: 'open');
+      await h.expectMaskShows(doc, _local, 'mask unchanged, before the drag', via: 'tiles');
       final before = Map.of(h.state.maskTiles);
       var effectUpdates = 0, whole = 0, changed = 0;
       Map<TileId, ui.Image>? lastTiles = h.state.tiles;
@@ -4980,24 +4980,24 @@ void main() {
       }
       DocRenderExecutor.debugStepDelay = null;
       h.setDragging(false);
-      await h.quiet(what: 'M⑦ 松手');
+      await h.quiet(what: 'mask unchanged, released');
       sub.close();
-      expect(whole, 0, reason: 'M⑦ 蒙版没变，不该切到整图');
-      expect(changed, 0, reason: 'M⑦ 蒙版 tile 换了 $changed 次（蒙版没变）');
-      expect(effectUpdates, greaterThanOrEqualTo(2), reason: 'M⑦ 拖动中效果的 tile 只换了 $effectUpdates 次');
-      await h.expectShowsCurrent('M⑦ 松手后');
-      await h.expectMaskShows(d, _local, 'M⑦ 松手后', via: 'tiles');
+      expect(whole, 0, reason: 'the mask did not change, so the whole image must not be used');
+      expect(changed, 0, reason: 'the mask tiles changed $changed times (the mask did not change)');
+      expect(effectUpdates, greaterThanOrEqualTo(2), reason: 'mask unchanged: the effect tiles changed only $effectUpdates times during the drag');
+      await h.expectShowsCurrent('mask unchanged, after the drag');
+      await h.expectMaskShows(d, _local, 'mask unchanged, after the drag', via: 'tiles');
     }, timeout: const Timeout(Duration(minutes: 3)));
 
-    for (final (what, fit) in const [('手柄', false), ('手柄', true), ('手柄和拉直一起', true), ('曝光', true)]) {
-      test('M⑦′ 拖动中整图的蒙版提示按哪份文档画（$what，fit=$fit）：改到了蒙版就用最新的，不等节流；几何也变了、'
-          '蒙版没变时用节流给出的；同时只有一张在画，松手后 ≡ 冷渲染', () async {
+    for (final (what, fit) in const [('handle', false), ('handle', true), ('handle and straighten together', true), ('exposure', true)]) {
+      test('which document the whole mask hint draws during a drag ($what, fit=$fit): the latest one when the mask changed, without waiting for the throttle; the throttled one when the geometry changed too'
+          ' or the mask did not change; only one is drawn at a time, and after the release it equals the cold render', () async {
         final h = await harness();
         h.setDoc(doc);
         h.view(fit ? 1 : zoomFor(h, doc, 0));
         const local = NodeId('l_grad'), comp = NodeId('c_lin');
         h.notifier.showMask(local);
-        await h.quiet(what: '打开');
+        await h.quiet(what: 'open');
         ViewportRenderNotifier.debugRecordSelEvents = true;
         addTearDown(() => ViewportRenderNotifier.debugRecordSelEvents = false);
         h.notifier.debugSelEvents.clear();
@@ -5010,7 +5010,7 @@ void main() {
         addTearDown(sub.close);
         addTearDown(subDoc.close);
         final g0 = doc.localById(local)!.componentById(comp)! as LinearGradientComponent;
-        EditDocument step(int k) => what == '曝光'
+        EditDocument step(int k) => what == 'exposure'
             ? doc.updateLocal(local, (l) => l.copyWith(effect: ParamsEffect(LocalParamValues({'exposure': 0.02 * k}))))
             : doc
                   .updateLocal(
@@ -5018,13 +5018,13 @@ void main() {
                     (l) => l.updateComponent(comp, (_) => g0.copyWith(start: g0.start + Vec2(1.0 * k, 0))),
                   )
                   .copyWith(
-                    geometry: what == '手柄' ? doc.geometry : doc.geometry.copyWith(orient: OrientGeometry(straighten: 0.02 * k)),
+                    geometry: what == 'handle' ? doc.geometry : doc.geometry.copyWith(orient: OrientGeometry(straighten: 0.02 * k)),
                   );
         h.setDragging(true);
         var d = doc;
         int ahead() => painted.where((p) => !emitted.contains(p)).length;
         // Drag for at least a second. On a busy machine go on until enough images are drawn.
-        bool enough() => painted.length > 3 && (what != '手柄' || ahead() > 3);
+        bool enough() => painted.length > 3 && (what != 'handle' || ahead() > 3);
         final sw = Stopwatch()..start();
         for (var k = 1; sw.elapsedMilliseconds < 1000 || (!enough() && sw.elapsedMilliseconds < 20000); k++) {
           // Two steps right after each other, so the second one is always inside the throttle.
@@ -5037,23 +5037,23 @@ void main() {
         final newer = ahead();
         final events = [for (final e in h.notifier.debugSelEvents) if (e.$1.startsWith('mb')) e.$1.substring(0, 3)];
         h.setDragging(false);
-        await h.quiet(what: '松手');
+        await h.quiet(what: 'release');
         expect(painted.length, greaterThan(3));
-        expect(newer, what == '手柄' ? greaterThan(3) : 0, reason: '比节流给出的新的有 $newer 张，一共 ${painted.length} 张');
+        expect(newer, what == 'handle' ? greaterThan(3) : 0, reason: '$newer of ${painted.length} images were newer than the throttled document');
         for (final (i, e) in events.indexed) {
-          expect(e, i.isEven ? 'mb0' : 'mb1', reason: '画完一张才起下一张：$events');
+          expect(e, i.isEven ? 'mb0' : 'mb1', reason: 'the next one starts only after the previous one is done: $events');
         }
-        await h.expectMaskShows(d, local, '松手后');
-        await h.expectShowsCurrent('松手后');
+        await h.expectMaskShows(d, local, 'after the drag');
+        await h.expectShowsCurrent('after the drag');
       }, timeout: const Timeout(Duration(minutes: 3)));
     }
 
-    test('M⑧ 平常的一批：效果的 tile 先于蒙版的 tile 换上（按换上的次序）', () async {
+    test('a normal batch: effect tiles change before mask tiles', () async {
       final h = await harness();
       h.setDoc(doc);
       h.view(zoomFor(h, doc, 0));
       h.notifier.showMask(_local);
-      await h.quiet(what: '打开');
+      await h.quiet(what: 'open');
       final effectBefore = Map.of(h.state.tiles), maskBefore = Map.of(h.state.maskTiles);
       var updates = 0;
       int? effectAt, maskAt;
@@ -5071,13 +5071,13 @@ void main() {
       // so that both effect and mask tiles have to change.
       final d = doc.updateLocal(_local, (l) => l.updateComponent(_comp, (c) => (c as BrushComponent).copyWith(opacity: 0.5)));
       h.setDoc(d);
-      await h.quiet(what: 'M⑧ 改了蒙版');
+      await h.quiet(what: 'mask changed');
       sub.close();
-      expect(effectAt, isNotNull, reason: 'M⑧ 效果的 tile 没有换');
-      expect(maskAt, isNotNull, reason: 'M⑧ 蒙版的 tile 没有换');
-      expect(effectAt! < maskAt!, isTrue, reason: 'M⑧ 效果的 tile 在第 $effectAt 次、蒙版的在第 $maskAt 次状态更新换上：应当效果在前');
-      await h.expectShowsCurrent('M⑧');
-      await h.expectMaskShows(d, _local, 'M⑧', via: 'tiles');
+      expect(effectAt, isNotNull, reason: 'the effect tiles did not change');
+      expect(maskAt, isNotNull, reason: 'the mask tiles did not change');
+      expect(effectAt! < maskAt!, isTrue, reason: 'effect tiles changed in state update $effectAt and mask tiles in $maskAt: the effect must come first');
+      await h.expectShowsCurrent('after the change');
+      await h.expectMaskShows(d, _local, 'after the change', via: 'tiles');
     }, timeout: const Timeout(Duration(minutes: 3)));
 
     // A stroke right after the selection, when the tiles of the mask hint are not drawn yet. The
@@ -5099,10 +5099,10 @@ void main() {
     // none at first, but it must appear without any further input, first the whole image and then
     // the tiles. The whole image from before the stroke is not drawn while painting just for the
     // case of giving up, since that would add 1–3 passes to the start of every such stroke.
-    for (final order in const ['①', '②']) {
-      for (final how in const ['涂抹', '点一下', '放弃', '涂抹中平移']) {
-        test('M⑨ 刚选中马上落笔、蒙版 tile 还不是当前的（$how，次序 $order）：效果那一侧备好了，蒙版那一侧按整图、第一帧不整块画'
-            '蒙版 tile；每帧 ≡ 冷渲染；放弃 = 回到落笔前；松手晋升，之后蒙版 tile 到齐换上，中间每一次状态更新都有这一笔的提示', () async {
+    for (final order in const ['first', 'second']) {
+      for (final how in const ['paint', 'one click', 'discard', 'pan while painting']) {
+        test('a stroke right after the selection, when the mask tiles are not current ($how, order $order): the effect side is prepared, and the mask side uses the whole image without drawing whole mask tiles in the first frame;'
+            ' every frame equals the cold render, giving up goes back to before the stroke, and after the release the hint of the stroke is there in every state update until all mask tiles replace it', () async {
           final h = await harness();
           h.setDoc(doc);
           final zoom = zoomFor(h, doc, 0);
@@ -5111,14 +5111,14 @@ void main() {
           // effect is prepared.
           final p = placeInto(_local, _comp);
           h.notifier.liveArm(LiveBrushIntent(p));
-          await h.quiet(what: '备效果的会话');
-          expect(h.notifier.debugLiveReady, isTrue, reason: '效果那一侧的会话应当已经备好');
+          await h.quiet(what: 'prepare the effect session');
+          expect(h.notifier.debugLiveReady, isTrue, reason: 'the session of the effect must be prepared');
           // Select it with the mask hint on and start the stroke at once: the mask tiles are not
           // drawn yet, since they are at the background level, after the opening of the session.
           final intent = LiveBrushIntent(p, mask: const LiveMaskTarget(_local));
           h.notifier.showMask(_local);
           h.notifier.liveArm(intent);
-          if (order == '①') {
+          if (order == 'first') {
             final shown = Completer<void>();
             final sub = h.container.listen(viewportRenderProvider, (_, st) {
               if (st.maskBase != null && !shown.isCompleted) shown.complete();
@@ -5127,23 +5127,23 @@ void main() {
             sub.close();
           }
           final atDown = _maskKind(h.state);
-          expect(atDown, order == '①' ? 'whole' : 'none', reason: 'M⑨ 落笔时画面上的蒙版提示（次序 $order）');
-          expect(h.notifier.debugLiveSession?.readyToStart, isTrue, reason: '落笔时效果那一侧备好了（$how，次序 $order）');
-          expect(h.state.maskTiles, isEmpty, reason: '落笔时蒙版 tile 还没有');
+          expect(atDown, order == 'first' ? 'whole' : 'none', reason: 'mask hint on screen at the pointer down (order $order)');
+          expect(h.notifier.debugLiveSession?.readyToStart, isTrue, reason: 'the effect side is ready at the pointer down ($how, order $order)');
+          expect(h.state.maskTiles, isEmpty, reason: 'there are no mask tiles yet at the pointer down');
           final placed = h.notifier.liveStart(intent);
           final s = walk(46, zoom, id: 's_m9');
-          final pts = how == '点一下' ? const [1] : const [1, 12, 30];
+          final pts = how == 'one click' ? const [1] : const [1, 12, 30];
           for (final n in pts) {
             final part = strokePrefix(s, n);
             h.notifier.liveUpdate(part);
             await h.liveFrame();
-            await h.expectLiveShows(placed.apply(doc, part), 'M⑨ 前 $n 个点的效果（$how，次序 $order）');
-            await h.expectMaskShows(placed.apply(doc, part), _local, 'M⑨ 前 $n 个点的蒙版提示（$how，次序 $order）', via: 'whole');
+            await h.expectLiveShows(placed.apply(doc, part), 'right after the selection, effect of the first $n points ($how, order $order)');
+            await h.expectMaskShows(placed.apply(doc, part), _local, 'right after the selection, mask hint of the first $n points ($how, order $order)', via: 'whole');
             final ms = h.notifier.debugLiveMaskSession!;
-            expect(ms.baseKeys.length, 1, reason: 'M⑨ 蒙版那一侧的会话按整图（一个目标）');
-            expect(ms.debugFullTargets, lessThanOrEqualTo(1), reason: 'M⑨ 蒙版那一侧整块画了 ${ms.debugFullTargets} 个目标');
+            expect(ms.baseKeys.length, 1, reason: 'the mask session uses the whole image (one target)');
+            expect(ms.debugFullTargets, lessThanOrEqualTo(1), reason: 'the mask side drew ${ms.debugFullTargets} whole targets');
           }
-          if (how == '涂抹中平移') {
+          if (how == 'pan while painting') {
             h.view(zoom, const Offset(0.56, 0.52));
             // Once the viewport settles (kViewSettle), the session opens again for the new targets.
             // Do not wait until nothing runs: the task of the mask tiles queued by the selection is
@@ -5153,7 +5153,7 @@ void main() {
               final part = strokePrefix(s, n);
               h.notifier.liveUpdate(part);
               await h.liveFrame();
-              await h.expectMaskShows(placed.apply(doc, part), _local, 'M⑨ 平移之后前 $n 个点（次序 $order）', via: 'whole');
+              await h.expectMaskShows(placed.apply(doc, part), _local, 'mask hint after the pan, first $n points (order $order)', via: 'whole');
             }
           }
           // Record every new mask hint image of each state update (the whole image only when there
@@ -5180,15 +5180,15 @@ void main() {
           Future<void> expectRecorded(EditDocument d, String where) async {
             final cold = await h.coldMask(d, _local, ViewportRenderNotifier.maskBaseLodFor(d));
             for (final (i, w) in wholes.indexed) {
-              if (!ViewportHarness.samePixels(await pixelsOf(w), cold)) fail('$where：第 ${i + 1} 张整图的蒙版提示与冷渲染不同');
+              if (!ViewportHarness.samePixels(await pixelsOf(w), cold)) fail('$where: whole mask hint ${i + 1} differs from the cold render');
             }
             for (final (id, t) in tiles) {
               final c = await h.coldMaskTiles(d, _local, id.lod, [id]);
-              if (!ViewportHarness.samePixels(await pixelsOf(t), c[id]!)) fail('$where：蒙版提示的 tile $id 与冷渲染不同');
+              if (!ViewportHarness.samePixels(await pixelsOf(t), c[id]!)) fail('$where: mask hint tile $id differs from the cold render');
             }
           }
 
-          if (how == '放弃') {
+          if (how == 'discard') {
             // Giving up means going back to before the stroke: until nothing runs, no later state
             // update has the live layer, and every mask hint shown (whole image, tiles) equals the
             // cold render of the document before the stroke.
@@ -5211,36 +5211,36 @@ void main() {
               if (tilesFrame == null && h.state.maskTiles.isNotEmpty) tilesFrame = frame;
               await Future<void>.delayed(const Duration(milliseconds: 16));
             }
-            await h.quiet(what: 'M⑨ 放弃（次序 $order）');
+            await h.quiet(what: 'given up right after the selection (order $order)');
             sub.close();
-            debugPrint('M⑨ 放弃（次序 $order）：整图第 $wholeFrame 帧、蒙版 tile 第 $tilesFrame 帧；状态更新 $kinds');
-            expect(live, 0, reason: 'M⑨ 放弃之后有 $live 次状态更新还有实时的画面（次序 $order）');
-            expect(kinds, isNotEmpty, reason: 'M⑨ 放弃之后没有状态更新（次序 $order）');
+            debugPrint('given up right after the selection (order $order): whole image in frame $wholeFrame, mask tiles in frame $tilesFrame; state updates $kinds');
+            expect(live, 0, reason: '$live state updates after giving up still had the live picture (order $order)');
+            expect(kinds, isNotEmpty, reason: 'no state update after giving up (order $order)');
             if (atDown == 'none') {
               // No hint at the pointer down: there may be none right after giving up, but the first
               // one is the whole image, since the one queued by the selection is not lost, and the
               // tiles come later.
-              expect(kinds.firstWhere((k) => k != 'none', orElse: () => 'none'), 'whole', reason: 'M⑨ 放弃之后先出整图（次序 $order）');
+              expect(kinds.firstWhere((k) => k != 'none', orElse: () => 'none'), 'whole', reason: 'the whole image comes first after giving up (order $order)');
             } else {
               // A hint at the pointer down: from the first state update after giving up there is
               // always one, of the same or a sharper kind.
-              expect(kinds.where((k) => k == 'none'), isEmpty, reason: 'M⑨ 放弃之后有状态更新没有蒙版提示：$kinds（次序 $order）');
+              expect(kinds.where((k) => k == 'none'), isEmpty, reason: 'state updates after giving up had no mask hint: $kinds (order $order)');
             }
-            expect(wholeFrame, isNotNull, reason: 'M⑨ 放弃之后整图没有出来（次序 $order）');
-            expect(tilesFrame, isNotNull, reason: 'M⑨ 放弃之后蒙版 tile 没有出来（次序 $order）');
+            expect(wholeFrame, isNotNull, reason: 'the whole image did not appear after giving up (order $order)');
+            expect(tilesFrame, isNotNull, reason: 'the mask tiles did not appear after giving up (order $order)');
             // Limits on the host only; on a device they just have to appear. The whole image is
             // held at a checkpoint when the stroke is given up and goes on as soon as the live
             // level is free, without a grace period: limit 6 frames. The mask tiles are drawn after
             // the level of the whole image ends plus kPresentGrace (40 ms, about 3 frames): limit
             // 20 frames.
             if (WidgetsBinding.instance is! LiveTestWidgetsFlutterBinding) {
-              expect(wholeFrame, lessThanOrEqualTo(6), reason: 'M⑨ 放弃之后整图第 $wholeFrame 帧才出来（次序 $order）');
-              expect(tilesFrame, lessThanOrEqualTo(20), reason: 'M⑨ 放弃之后蒙版 tile 第 $tilesFrame 帧才出来（次序 $order）');
+              expect(wholeFrame, lessThanOrEqualTo(6), reason: 'the whole image appeared only in frame $wholeFrame after giving up (order $order)');
+              expect(tilesFrame, lessThanOrEqualTo(20), reason: 'the mask tiles appeared only in frame $tilesFrame after giving up (order $order)');
             }
-            await expectRecorded(doc, 'M⑨ 放弃之后（次序 $order）');
-            expect(h.notifier.debugMaskWhole, isFalse, reason: 'M⑨ 放弃之后蒙版 tile 画回来、不再只按整图');
-            await h.expectMaskShows(doc, _local, 'M⑨ 放弃之后（次序 $order）', via: 'tiles');
-            await h.expectShowsCurrent('M⑨ 放弃之后（次序 $order）');
+            await expectRecorded(doc, 'after giving up (order $order)');
+            expect(h.notifier.debugMaskWhole, isFalse, reason: 'the mask tiles are back after giving up, so the whole image is no longer shown alone');
+            await h.expectMaskShows(doc, _local, 'after giving up (order $order)', via: 'tiles');
+            await h.expectShowsCurrent('after giving up (order $order)');
             return;
           }
           // Every state update from the release on has the mask hint of this stroke. Until all mask
@@ -5254,29 +5254,29 @@ void main() {
             if (st.maskTiles.isEmpty && st.liveMask == null && st.maskBase == null) without++;
           });
           addTearDown(sub.close);
-          final fin = strokeCommitted(strokePrefix(s, pts.last == 1 ? 1 : (how == '涂抹中平移' ? 52 : 30)));
+          final fin = strokeCommitted(strokePrefix(s, pts.last == 1 ? 1 : (how == 'pan while painting' ? 52 : 30)));
           final committed = placed.apply(doc, fin);
           h.notifier.liveCommit(fin);
           h.setDoc(committed);
-          await h.quiet(what: 'M⑨ 提交（$how，次序 $order）');
+          await h.quiet(what: 'commit right after the selection ($how, order $order)');
           sub.close();
-          expect(without, 0, reason: 'M⑨ 松手之后有 $without 次状态更新没有蒙版提示（$how，次序 $order）');
-          await expectRecorded(committed, 'M⑨ 松手之后（$how，次序 $order）');
-          expect(h.notifier.debugMaskWhole, isFalse, reason: 'M⑨ 松手之后蒙版 tile 到齐，不再只按整图（$how）');
-          await h.expectShowsCurrent('M⑨ 提交后（$how，次序 $order）');
-          await h.expectMaskShows(committed, _local, 'M⑨ 提交后（$how，次序 $order）', via: 'tiles');
+          expect(without, 0, reason: '$without state updates after the release had no mask hint ($how, order $order)');
+          await expectRecorded(committed, 'after the release ($how, order $order)');
+          expect(h.notifier.debugMaskWhole, isFalse, reason: 'all mask tiles are there after the release, so the whole image is no longer shown alone ($how)');
+          await h.expectShowsCurrent('stroke right after the selection, after the commit ($how, order $order)');
+          await h.expectMaskShows(committed, _local, 'stroke right after the selection, after the commit ($how, order $order)', via: 'tiles');
         }, timeout: const Timeout(Duration(minutes: 3)));
       }
     }
 
-    test('M⑫ 1:1 平移：每一次状态更新都有整图垫在下面（新露出来的地方不空白）；停下之后蒙版 tile ≡ 冷渲染', () async {
+    test('pan at 1:1: the whole image is below the tiles in every state update, so that newly visible areas are not empty; after it stops the mask tiles equal the cold render', () async {
       final h = await harness();
       h.setDoc(doc);
       final zoom = zoomFor(h, doc, 0);
       h.view(zoom);
       h.notifier.showMask(_local);
-      await h.quiet(what: '打开');
-      await h.expectMaskShows(doc, _local, 'M⑫ 平移之前', via: 'tiles');
+      await h.quiet(what: 'open');
+      await h.expectMaskShows(doc, _local, 'mask hint before the pan', via: 'tiles');
       var updates = 0, blank = 0;
       final sub = h.container.listen(viewportRenderProvider, (_, st) {
         updates++;
@@ -5287,19 +5287,19 @@ void main() {
         h.view(zoom, c);
         await Future<void>.delayed(const Duration(milliseconds: 50));
       }
-      await h.quiet(what: 'M⑫ 平移之后');
+      await h.quiet(what: 'mask hint after the pan');
       sub.close();
       expect(updates, greaterThan(0));
-      expect(blank, 0, reason: 'M⑫ 平移中有 $blank 次状态更新没有整图垫着（可见区域里没有蒙版 tile 的地方是空白）');
-      await h.expectMaskShows(doc, _local, 'M⑫ 平移之后', via: 'tiles');
+      expect(blank, 0, reason: '$blank state updates during the pan had no whole image below (visible areas without mask tiles were empty)');
+      await h.expectMaskShows(doc, _local, 'mask hint after the pan', via: 'tiles');
     }, timeout: const Timeout(Duration(minutes: 3)));
 
-    test('M⑬ 1:1 换显示的局部调整、再换回来：换了之后的每一次状态更新都不出现上一个的提示；静下来之后 ≡ 冷渲染', () async {
+    test('another local adjustment is shown at 1:1 and then the first one again: no state update afterwards shows the hint of the previous one, and it equals the cold render in the end', () async {
       final h = await harness();
       h.setDoc(doc);
       h.view(zoomFor(h, doc, 0));
       h.notifier.showMask(_local);
-      await h.quiet(what: '打开');
+      await h.quiet(what: 'open');
       final other = doc.locals.firstWhere((l) => l.id != _local).id;
       for (final (from, to) in [(_local, other), (other, _local)]) {
         final seen = Set<ui.Image>.identity();
@@ -5320,31 +5320,31 @@ void main() {
           }
         });
         h.notifier.showMask(to);
-        await h.quiet(what: 'M⑬ $from → $to');
+        await h.quiet(what: '$from → $to');
         sub.close();
-        expect(wrongLocal, 0, reason: 'M⑬ 换到 $to 之后有 $wrongLocal 次状态更新显示的还是别的局部调整');
+        expect(wrongLocal, 0, reason: 'after changing to $to, $wrongLocal state updates still showed another local adjustment');
         final cold = await h.coldMask(doc, to, ViewportRenderNotifier.maskBaseLodFor(doc));
         for (final w in wholes) {
-          expect(ViewportHarness.samePixels(await pixelsOf(w), cold), isTrue, reason: 'M⑬ 换到 $to 之后的整图不是它的');
+          expect(ViewportHarness.samePixels(await pixelsOf(w), cold), isTrue, reason: 'the whole image after changing to $to is not its own');
         }
         for (final (id, t) in tiles) {
           final c = await h.coldMaskTiles(doc, to, id.lod, [id]);
-          expect(ViewportHarness.samePixels(await pixelsOf(t), c[id]!), isTrue, reason: 'M⑬ 换到 $to 之后的蒙版 tile $id 不是它的');
+          expect(ViewportHarness.samePixels(await pixelsOf(t), c[id]!), isTrue, reason: 'after changing to $to, mask tile $id is not its own');
         }
-        await h.expectMaskShows(doc, to, 'M⑬ $from → $to', via: 'tiles');
+        await h.expectMaskShows(doc, to, '$from → $to', via: 'tiles');
       }
     }, timeout: const Timeout(Duration(minutes: 3)));
 
-    test('M⑭ 连着画：上一笔提交之后排上、还没轮到的蒙版 tile 那一次，不把这一笔晋升出来的换回落笔前的', () async {
+    test('strokes in a row: a batch of mask tiles queued after the previous commit whose turn has not come does not replace the promoted tiles of this stroke by those before it', () async {
       final h = await harness(attach: false);
       h.setDoc(doc);
       final zoom = zoomFor(h, doc, 0);
       h.view(zoom);
       h.notifier.showMask(_local);
-      await h.quiet(what: '打开');
+      await h.quiet(what: 'open');
       final intent = LiveBrushIntent(placeInto(_local, _comp), mask: const LiveMaskTarget(_local));
       h.notifier.liveArm(intent);
-      await h.quiet(what: '备会话');
+      await h.quiet(what: 'prepare the session');
 
       // The first stroke is painted as usual. Hold the preview level before the commit, so that the
       // mask tiles queued after it, at the background level, never get their turn.
@@ -5362,7 +5362,7 @@ void main() {
       expect(
         await _until(() => h.state.liveMaskTiles.isEmpty && h.state.liveTiles.isEmpty && identical(h.state.shownDoc, d1)),
         isTrue,
-        reason: 'M⑭ 第一笔提交之后画面没有稳定下来（${h.notifier.debugBusy}）',
+        reason: 'the picture did not settle after the commit of the first stroke (${h.notifier.debugBusy})',
       );
 
       // Second stroke: the mask side uses tiles, since those promoted by the previous stroke have
@@ -5370,7 +5370,7 @@ void main() {
       final p2 = h.notifier.liveStart(intent);
       final s2 = walk(52, zoom, id: 's_m14b');
       await paint(h, s2, const [1, 12, 30], p2);
-      expect(h.notifier.debugMaskWhole, isFalse, reason: 'M⑭ 第二笔蒙版那一侧应当按 tile');
+      expect(h.notifier.debugMaskWhole, isFalse, reason: 'the mask side of the second stroke must use tiles');
       expect(h.state.liveMaskTiles, isNotEmpty);
       final d2 = p2.apply(d1, strokeCommitted(s2));
       h.notifier.liveCommit(strokeCommitted(s2));
@@ -5378,18 +5378,18 @@ void main() {
       expect(
         await _until(() => h.state.liveMaskTiles.isEmpty && h.state.liveTiles.isEmpty && identical(h.state.shownDoc, d2)),
         isTrue,
-        reason: 'M⑭ 第二笔提交之后画面没有稳定下来（${h.notifier.debugBusy}）',
+        reason: 'the picture did not settle after the commit of the second stroke (${h.notifier.debugBusy})',
       );
       // The promoted mask tiles have the committed content, compared bit by bit with the cold
       // render, and have keys.
-      await h.expectMaskShows(d2, _local, 'M⑭ 晋升之后', via: 'tiles');
+      await h.expectMaskShows(d2, _local, 'mask hint after the promotion', via: 'tiles');
       final visible = h.visible(d2, h.displayLod(d2, zoom));
       Map<TileId, int> shownKeys() => {
         for (final v in visible)
           if (h.notifier.debugMaskKeys[v] != null) v: h.notifier.debugMaskKeys[v]!,
       };
       final want = shownKeys();
-      expect(want.keys.toSet(), visible.toSet(), reason: 'M⑭ 晋升出来的蒙版 tile 都带着键');
+      expect(want.keys.toSet(), visible.toSet(), reason: 'all promoted mask tiles have keys');
 
       // Let it go: the batch queued earlier, with the document after the first stroke, gets its
       // turn. In every later state update the mask tiles with keys have the committed content.
@@ -5398,52 +5398,52 @@ void main() {
       addTearDown(sub.close);
       hold.end();
       held = false;
-      await h.quiet(what: 'M⑭ 放开之后');
+      await h.quiet(what: 'let go');
       for (final (i, m) in seen.indexed) {
         for (final e in m.entries) {
-          expect(e.value, want[e.key], reason: 'M⑭ 放开之后第 ${i + 1} 次状态更新：蒙版 tile ${e.key} 不是提交后的内容');
+          expect(e.value, want[e.key], reason: 'state update ${i + 1} after letting go: mask tile ${e.key} does not have the committed content');
         }
       }
-      await h.expectMaskShows(d2, _local, 'M⑭ 静下来之后', via: 'tiles');
+      await h.expectMaskShows(d2, _local, 'mask hint when nothing runs any more', via: 'tiles');
     }, timeout: const Timeout(Duration(minutes: 3)));
 
-    test('M⑤ 开关蒙版提示、换选中的局部调整：显示的跟着换，换回来时从缓存取', () async {
+    test('switching the mask hint on and off and selecting another local adjustment changes what is shown, and going back takes it from the cache', () async {
       final h = await harness();
       h.setDoc(doc);
       h.view(zoomFor(h, doc, 0));
-      await h.quiet(what: '打开');
+      await h.quiet(what: 'open');
       expect(h.state.maskLocal, isNull);
       h.notifier.showMask(_local);
-      await h.quiet(what: '开');
-      await h.expectMaskShows(doc, _local, 'M⑤ 开');
+      await h.quiet(what: 'on');
+      await h.expectMaskShows(doc, _local, 'mask hint on');
       final keys = Map.of(h.notifier.debugMaskKeys);
       final other = doc.locals.firstWhere((l) => l.id != _local).id;
       h.notifier.showMask(other);
-      await h.quiet(what: '换一个');
-      await h.expectMaskShows(doc, other, 'M⑤ 换一个');
+      await h.quiet(what: 'select another');
+      await h.expectMaskShows(doc, other, 'mask hint of another adjustment');
       h.notifier.showMask(null);
       expect(h.state.maskLocal, isNull);
       expect(h.state.maskTiles, isEmpty);
       final ex = h.notifier.debugExecutor!;
       final runs = Map.of(ex.debugNodeRuns);
       h.notifier.showMask(_local);
-      await h.quiet(what: '换回来');
-      await h.expectMaskShows(doc, _local, 'M⑤ 换回来');
+      await h.quiet(what: 'select the first again');
+      await h.expectMaskShows(doc, _local, 'mask hint of the first adjustment again');
       expect(h.notifier.debugMaskKeys, keys);
-      expect(ex.debugNodeRuns, runs, reason: '换回来的蒙版提示 tile 都在缓存里');
+      expect(ex.debugNodeRuns, runs, reason: 'going back finds all mask hint tiles in the cache');
     });
 
-    test('M⑯ 1:1 连着两笔（按 tile）之后小幅平移、马上落笔（蒙版 tile 不全，这一笔按整图）：从落笔起每一次状态更新，'
-        '蒙版提示都含前两笔', () async {
+    test('two strokes in a row at 1:1 (by tiles), a small pan and another stroke at once (mask tiles incomplete, so it uses the whole image): from the pointer down on, every state update'
+        ' has a mask hint with the first two strokes', () async {
       final h = await harness();
       h.setDoc(doc);
       final zoom = zoomFor(h, doc, 0);
       h.view(zoom);
       h.notifier.showMask(_local);
-      await h.quiet(what: '打开');
+      await h.quiet(what: 'open');
       final intent = LiveBrushIntent(placeInto(_local, _comp), mask: const LiveMaskTarget(_local));
       h.notifier.liveArm(intent);
-      await h.quiet(what: '备会话');
+      await h.quiet(what: 'prepare the session');
       // No pause between the strokes: the whole image covered by mask tiles is drawn only when idle
       // (kHiddenBaseDelay). Hold the level before it, so that it never gets its turn.
       final hold = h.scheduler.begin(RenderLane.background);
@@ -5456,7 +5456,7 @@ void main() {
         final p = h.notifier.liveStart(intent);
         final s = walk(seed, zoom, id: 's_m16_$i');
         await paint(h, s, const [1, 12, 30], p);
-        expect(h.state.liveMaskTiles, isNotEmpty, reason: 'M⑯ 第 ${i + 1} 笔蒙版那一侧应当按 tile');
+        expect(h.state.liveMaskTiles, isNotEmpty, reason: 'the mask side of stroke ${i + 1} must use tiles');
         final fin = strokeCommitted(s);
         final d = now = p.apply(now, fin);
         h.notifier.liveCommit(fin);
@@ -5470,12 +5470,12 @@ void main() {
                 h.notifier.debugLiveReady,
           ),
           isTrue,
-          reason: 'M⑯ 第 ${i + 1} 笔提交之后没有备好下一笔（${h.notifier.debugBusy}）',
+          reason: 'the next stroke is not ready after the commit of stroke ${i + 1} (${h.notifier.debugBusy})',
         );
       }
       final before = now;
-      await h.expectMaskShows(before, _local, 'M⑯ 两笔之后', via: 'tiles');
-      expect(identical(h.notifier.debugMaskBaseDoc, before), isFalse, reason: 'M⑯ 这个用例要的是整图还停在这两笔之前');
+      await h.expectMaskShows(before, _local, 'mask hint after two strokes', via: 'tiles');
+      expect(identical(h.notifier.debugMaskBaseDoc, before), isFalse, reason: 'this case needs the whole image to be the one from before both strokes');
 
       // Record the mask hints shown in every state update from the pointer down on: the whole image
       // (or the live one in its place) without mask tiles, otherwise the tiles.
@@ -5507,7 +5507,7 @@ void main() {
         h.notifier.liveUpdate(part);
         await h.liveFrame();
       }
-      await h.expectMaskShows(prefixes.last, _local, 'M⑯ 第三笔涂抹中', via: 'whole');
+      await h.expectMaskShows(prefixes.last, _local, 'third stroke, mask hint while painting', via: 'whole');
       sub.close();
       h.notifier.liveCancel();
       hold.end();
@@ -5524,27 +5524,27 @@ void main() {
         final ok = live
             ? coldPrefixes.any((c) => ViewportHarness.samePixels(px, c))
             : ViewportHarness.samePixels(px, coldBefore);
-        if (!ok) fail('M⑯ 落笔之后第 ${i + 1} 张整图的蒙版提示（${live ? '涂抹中的' : '落笔前的'}）不含前两笔 / 不是这一笔的前缀');
+        if (!ok) fail('whole mask hint ${i + 1} after the pointer down (${live ? 'live' : 'from before the stroke'}) lacks the first two strokes or is not a prefix of this one');
       }
-      expect(wholes.where((w) => w.$2), isNotEmpty, reason: 'M⑯ 这一笔应当出过整图的蒙版提示');
+      expect(wholes.where((w) => w.$2), isNotEmpty, reason: 'this stroke must have shown a whole mask hint');
       for (final (id, t) in tiles) {
         final c = await h.coldMaskTiles(before, _local, id.lod, [id]);
-        if (!ViewportHarness.samePixels(await pixelsOf(t), c[id]!)) fail('M⑯ 落笔之后显示的蒙版 tile $id 不是两笔之后的内容');
+        if (!ViewportHarness.samePixels(await pixelsOf(t), c[id]!)) fail('mask tile $id shown after the pointer down does not have the content after two strokes');
       }
-      await h.quiet(what: 'M⑯ 放弃之后');
-      await h.expectMaskShows(before, _local, 'M⑯ 放弃之后', via: 'tiles');
+      await h.quiet(what: 'third stroke given up');
+      await h.expectMaskShows(before, _local, 'third stroke given up', via: 'tiles');
     }, timeout: const Timeout(Duration(minutes: 3)));
 
-    test('M⑰ 1:1 撤销、重做：过时的蒙版 tile 跟着效果的那一批换上，不排在整图预览那一档（会话的备料）后面', () async {
+    test('undo and redo at 1:1: outdated mask tiles change with the batch of the effect, without queuing behind the preview level (preparation of the session)', () async {
       final h = await harness();
       h.setDoc(doc);
       final zoom = zoomFor(h, doc, 0);
       h.view(zoom);
       h.notifier.showMask(_local);
-      await h.quiet(what: '打开');
+      await h.quiet(what: 'open');
       final intent = LiveBrushIntent(placeInto(_local, _comp), mask: const LiveMaskTarget(_local));
       h.notifier.liveArm(intent);
-      await h.quiet(what: '备会话');
+      await h.quiet(what: 'prepare the session');
       final p = h.notifier.liveStart(intent);
       final s = walk(71, zoom, id: 's_m17');
       await paint(h, s, const [1, 12, 30], p);
@@ -5552,8 +5552,8 @@ void main() {
       final d1 = p.apply(doc, fin);
       h.notifier.liveCommit(fin);
       h.setDoc(d1);
-      await h.quiet(what: 'M⑰ 提交');
-      await h.expectMaskShows(d1, _local, 'M⑰ 提交后', via: 'tiles');
+      await h.quiet(what: 'commit at 1:1');
+      await h.expectMaskShows(d1, _local, 'mask hint after the commit at 1:1', via: 'tiles');
 
       // Hold the preview level: after the undo, opening the session, the selected coverage and the
       // base layer do not get their turn. The mask tiles must not wait for them.
@@ -5562,7 +5562,7 @@ void main() {
       addTearDown(() {
         if (held) hold.end();
       });
-      for (final (what, target) in [('撤销', doc), ('重做', d1)]) {
+      for (final (what, target) in [('undo', doc), ('redo', d1)]) {
         h.setDoc(target);
         expect(
           await _until(
@@ -5570,27 +5570,27 @@ void main() {
             timeoutMs: 5000,
           ),
           isTrue,
-          reason: 'M⑰ $what 之后效果的 tile 换了（${identical(h.state.shownDoc, target)}），蒙版 tile 还是过时的',
+          reason: 'after the $what the effect tiles changed (${identical(h.state.shownDoc, target)}), but the mask tiles are still outdated',
         );
-        await h.expectMaskShows(target, _local, 'M⑰ $what 之后', via: 'tiles');
+        await h.expectMaskShows(target, _local, 'mask hint after the $what', via: 'tiles');
       }
       hold.end();
       held = false;
-      await h.quiet(what: 'M⑰ 放开之后');
-      await h.expectMaskShows(d1, _local, 'M⑰ 静下来之后', via: 'tiles');
-      await h.expectShowsCurrent('M⑰ 静下来之后');
+      await h.quiet(what: 'let go after undo and redo');
+      await h.expectMaskShows(d1, _local, 'mask hint after undo and redo', via: 'tiles');
+      await h.expectShowsCurrent('mask hint after undo and redo');
     }, timeout: const Timeout(Duration(minutes: 3)));
 
-    test('M⑱ 被蒙版 tile 盖住、推迟到点的整图蒙版提示还在排队时缩小到适应窗口、拿起画笔工具：蒙版那一层的备料不等它，'
-        '两边都做完，蒙版提示 ≡ 冷渲染', () async {
+    test('zoomed out to fit with the brush taken up while the whole mask hint, covered by mask tiles and delayed, is still queued: the preparation of the mask layer does not wait for it,'
+        ' both finish, and the mask hint equals the cold render', () async {
       final h = await harness();
       h.setDoc(doc);
       final zoom = zoomFor(h, doc, 0);
       h.view(zoom);
       h.notifier.showMask(_local);
       h.container.read(selectedLocalIdProvider.notifier).set(_local);
-      await h.quiet(what: '打开');
-      await h.expectMaskShows(doc, _local, 'M⑱ 打开', via: 'tiles');
+      await h.quiet(what: 'open');
+      await h.expectMaskShows(doc, _local, 'mask tiles before zooming out', via: 'tiles');
 
       // Hold the level of the histogram and the thumbnails: the delayed whole image is at the
       // lowest level and does not get its turn.
@@ -5604,19 +5604,19 @@ void main() {
       final p = placeInto(_local, _comp);
       final d1 = p.apply(doc, strokeCommitted(walk(81, zoom, id: 's_m18')));
       h.setDoc(d1);
-      List<String> busy() => h.notifier.debugBusy.split('、');
+      List<String> busy() => h.notifier.debugBusy.split(', ');
       expect(
         await _until(
           () =>
-              busy().contains('整图的蒙版提示') &&
-              !busy().any((b) => b.contains('tile') || b.startsWith('选中的覆盖率')) &&
+              busy().contains('whole mask hint') &&
+              !busy().any((b) => b.contains('tile') || b.startsWith('selected coverage')) &&
               DocRenderExecutor.debugLiveRuns == 0,
           timeoutMs: 10000,
         ),
         isTrue,
-        reason: 'M⑱ 推迟到点的整图蒙版提示没有排上（${h.notifier.debugBusy}）',
+        reason: 'the delayed whole mask hint was not queued (${h.notifier.debugBusy})',
       );
-      await h.expectMaskShows(d1, _local, 'M⑱ 修改之后', via: 'tiles');
+      await h.expectMaskShows(d1, _local, 'mask hint after the change', via: 'tiles');
 
       // Zoom out to fit and take up the brush with the mask hint: the coverage of the mask layer
       // has to be prepared too.
@@ -5630,19 +5630,19 @@ void main() {
           return still.elapsedMilliseconds >= 300;
         }, timeoutMs: 10000),
         isTrue,
-        reason: 'M⑱ 备料一直在画（${h.notifier.debugBusy}）',
+        reason: 'the preparation keeps drawing (${h.notifier.debugBusy})',
       );
       hold.end();
       held = false;
-      await h.quiet(what: 'M⑱ 放开之后', timeoutMs: 15000);
+      await h.quiet(what: 'let go of the background level', timeoutMs: 15000);
       expect(h.notifier.debugSelBusy, 0);
-      expect(h.notifier.debugLiveReady, isTrue, reason: 'M⑱ 备料做完、会话备好了');
-      await h.expectMaskShows(d1, _local, 'M⑱ 静下来之后', via: 'whole');
-      await h.expectShowsCurrent('M⑱ 静下来之后');
+      expect(h.notifier.debugLiveReady, isTrue, reason: 'the preparation is done and the session is ready');
+      await h.expectMaskShows(d1, _local, 'mask hint at fit in the end', via: 'whole');
+      await h.expectShowsCurrent('mask hint at fit in the end');
     }, timeout: const Timeout(Duration(minutes: 3)));
 
-    test('M⑲ 1:1 平移到看得见的 tile 只剩一部分的位置，撤销只碰到视口外那些 tile 的一笔，蒙版 tile 还没跟上就拖不改蒙版的滑块；'
-        '松手之后平移回去：视口外带着旧内容的蒙版 tile 不当成当前的', () async {
+    test('panned at 1:1 to a place with only some of the tiles, a stroke is undone that touches only tiles outside the viewport, and a slider that does not change the mask is dragged before the mask tiles catch up;'
+        ' after the release and the pan back, mask tiles outside the viewport with old content do not count as current', () async {
       final h = await harness();
       // Find a zoom and a position with LOD 0 where the tiles visible after the pan are part of
       // those in the center. On devices with a low pixel ratio, the first zoom with LOD 0 shows
@@ -5668,7 +5668,7 @@ void main() {
           }
         }
       }
-      expect(away, isNotNull, reason: 'M⑲ 这个像素比下找不到那样的缩放和位置');
+      expect(away, isNotNull, reason: 'no such zoom and position for this pixel ratio');
       // A stroke only in the middle of a tile that the pan leaves out of view.
       final layer = DocRenderExecutor.outputLayer(doc, DocPurpose.viewport, 0);
       final off = v0.difference(v1).map(layer.rectOf).firstWhere((r) => r.right - r.left >= 60 && r.bottom - r.top >= 60);
@@ -5678,11 +5678,11 @@ void main() {
       h.view(zoom);
       h.setDoc(d1);
       h.notifier.showMask(_local);
-      await h.quiet(what: 'M⑲ 打开');
-      await h.expectMaskShows(d1, _local, 'M⑲ 打开', via: 'tiles');
+      await h.quiet(what: 'opened with mask tiles');
+      await h.expectMaskShows(d1, _local, 'opened with mask tiles', via: 'tiles');
       h.view(zoom, away!);
-      await h.quiet(what: 'M⑲ 平移');
-      expect(h.state.maskTiles.keys.toSet().containsAll(v0), isTrue, reason: 'M⑲ 这个用例要的是视口外的蒙版 tile 还留着');
+      await h.quiet(what: 'pan away');
+      expect(h.state.maskTiles.keys.toSet().containsAll(v0), isTrue, reason: 'this case needs the mask tiles outside the viewport to be kept');
 
       // Hold the preview level: the batch of mask tiles after the undo does not get its turn, and
       // the drag starts now.
@@ -5693,9 +5693,9 @@ void main() {
       });
       h.setDoc(doc);
       expect(
-        await _until(() => identical(h.state.shownDoc, doc) && h.notifier.debugBusy.contains('蒙版提示的 tile'), timeoutMs: 5000),
+        await _until(() => identical(h.state.shownDoc, doc) && h.notifier.debugBusy.contains('mask hint tiles'), timeoutMs: 5000),
         isTrue,
-        reason: 'M⑲ 撤销之后蒙版 tile 的那一次没有排上（${h.notifier.debugBusy}）',
+        reason: 'the batch of mask tiles after the undo was not queued (${h.notifier.debugBusy})',
       );
       h.setDragging(true);
       var d = doc;
@@ -5710,15 +5710,15 @@ void main() {
       }
       // Release: the document is still the one of the last preview.
       h.setDragging(false);
-      await h.quiet(what: 'M⑲ 松手');
-      await h.expectMaskShows(d, _local, 'M⑲ 松手之后', via: 'tiles');
+      await h.quiet(what: 'slider released');
+      await h.expectMaskShows(d, _local, 'mask hint after the release of the slider', via: 'tiles');
       h.view(zoom);
-      await h.quiet(what: 'M⑲ 平移回去');
-      await h.expectMaskShows(d, _local, 'M⑲ 平移回去之后', via: 'tiles');
-      await h.expectShowsCurrent('M⑲ 平移回去之后');
+      await h.quiet(what: 'pan back');
+      await h.expectMaskShows(d, _local, 'mask hint after the pan back', via: 'tiles');
+      await h.expectShowsCurrent('mask hint after the pan back');
     }, timeout: const Timeout(Duration(minutes: 3)));
 
-    test('M⑳ 缩小到适应窗口、细的 tile 还留着时落笔：会话的整图换上的那一次更新里留着的 tile 放掉（不盖住这一笔）', () async {
+    test('pointer down after zooming out to fit while the finer tiles are still kept: they are released in the update that shows the whole image of the session, so that they do not cover the stroke', () async {
       final h = await harness();
       h.setDoc(doc);
       final zoom = zoomFor(h, doc, 0);
@@ -5727,41 +5727,41 @@ void main() {
       final p = placeInto(_local, _comp);
       final intent = LiveBrushIntent(p, mask: const LiveMaskTarget(_local));
       h.notifier.liveArm(intent);
-      await h.quiet(what: 'M⑳ 打开');
+      await h.quiet(what: 'opened at 1:1');
       expect(h.state.tiles, isNotEmpty);
       expect(h.state.maskTiles, isNotEmpty);
 
       // Zoomed out: finer tiles are kept for 2 s. Start the stroke before that.
       final kept = Stopwatch()..start();
       h.view(1.0);
-      expect(h.state.tiles, isNotEmpty, reason: 'M⑳ 这个用例要的是缩小之后 tile 还留着');
+      expect(h.state.tiles, isNotEmpty, reason: 'this case needs the tiles to be kept after zooming out');
       h.notifier.liveStart(intent);
       final s = walk(92, 1.6, id: 's_m20');
       final part = strokePrefix(s, 12);
       h.notifier.liveUpdate(part);
       await h.liveFrame();
-      expect(h.state.liveBase, isNotNull, reason: 'M⑳ 这一笔应当按基层出');
-      expect(kept.elapsedMilliseconds, lessThan(1800), reason: 'M⑳ 第一帧来得太晚：留着的 tile 到点自己放掉了，这一次没有测到');
-      expect(h.state.tiles, isEmpty, reason: 'M⑳ 留着的效果 tile 盖在实时的基层上');
-      expect(h.state.maskTiles, isEmpty, reason: 'M⑳ 留着的蒙版 tile 盖在实时的整图蒙版提示上');
-      await h.expectLiveShows(p.apply(doc, part), 'M⑳ 前 12 个点');
-      await h.expectMaskShows(p.apply(doc, part), _local, 'M⑳ 前 12 个点', via: 'whole');
-      await paint(h, s, const [30, 60], p, on: doc, where: 'M⑳');
+      expect(h.state.liveBase, isNotNull, reason: 'this stroke must use the base layer');
+      expect(kept.elapsedMilliseconds, lessThan(1800), reason: 'the first frame came too late: the kept tiles were released by their timer, so this run tested nothing');
+      expect(h.state.tiles, isEmpty, reason: 'the effect tiles that were kept cover the live base layer');
+      expect(h.state.maskTiles, isEmpty, reason: 'the mask tiles that were kept cover the live whole mask hint');
+      await h.expectLiveShows(p.apply(doc, part), 'first 12 points at fit');
+      await h.expectMaskShows(p.apply(doc, part), _local, 'first 12 points at fit', via: 'whole');
+      await paint(h, s, const [30, 60], p, on: doc, where: 'while painting');
       final fin = strokeCommitted(s);
       final d1 = p.apply(doc, fin);
       h.notifier.liveCommit(fin);
       h.setDoc(d1);
-      await h.quiet(what: 'M⑳ 提交');
-      await h.expectShowsCurrent('M⑳ 提交之后');
-      await h.expectMaskShows(d1, _local, 'M⑳ 提交之后', via: 'whole');
+      await h.quiet(what: 'commit at fit');
+      await h.expectShowsCurrent('after the commit at fit');
+      await h.expectMaskShows(d1, _local, 'after the commit at fit', via: 'whole');
     }, timeout: const Timeout(Duration(minutes: 3)));
 
     // After zooming out to fit, tiles no longer needed are released after 2 s. The session opened
     // again for the whole image once the viewport settled and has nothing to do with them.
     for (final mask in [false, true]) {
       for (final again in [false, true]) {
-        test('M⑳ 补 缩回适应窗口${again ? '、放大又缩回来' : ''}：tile 放掉时备好的会话留着，落笔第一帧就是真实结果'
-            '（${mask ? '带' : '不带'}蒙版提示）', () async {
+        test('back to fit${again ? ', zoomed in and back again' : ''}: releasing the tiles keeps the prepared session, and the first frame of a stroke is the real result'
+            ' (${mask ? 'with' : 'without'} mask hint)', () async {
           ViewportRenderNotifier.debugRecordSelEvents = true;
           addTearDown(() => ViewportRenderNotifier.debugRecordSelEvents = false);
           final h = await harness();
@@ -5772,9 +5772,9 @@ void main() {
           h.container.read(selectedLocalIdProvider.notifier).set(_local);
           final p = placeInto(_local, _comp);
           final intent = LiveBrushIntent(p, mask: mask ? const LiveMaskTarget(_local) : null);
-          await h.quiet(what: '打开');
+          await h.quiet(what: 'open');
           h.notifier.liveArm(intent);
-          await h.quiet(what: '备会话');
+          await h.quiet(what: 'prepare the session');
           expect(h.notifier.debugLiveReady, isTrue);
 
           Map<TileId, ui.Image> tiles() => h.container.read(viewportRenderProvider).tiles;
@@ -5784,7 +5784,7 @@ void main() {
             expect(
               await _until(() => !identical(h.notifier.debugLiveSession, old) && h.notifier.debugLiveReady),
               isTrue,
-              reason: '停稳之后按整图另开，备好',
+              reason: 'opened again for the whole image once settled, and ready',
             );
           }
 
@@ -5799,10 +5799,10 @@ void main() {
             final left = 1950 - since.elapsedMilliseconds;
             if (left > 0) await Future<void>.delayed(Duration(milliseconds: left));
             h.view(1);
-            expect(await _until(() => tiles().isEmpty), isTrue, reason: 'tile 放掉了');
-            await h.quiet(what: '放掉之后');
+            expect(await _until(() => tiles().isEmpty), isTrue, reason: 'the tiles are released');
+            await h.quiet(what: 'tiles released');
           } else {
-            expect(tiles(), isNotEmpty, reason: '还在宽限期里');
+            expect(tiles(), isNotEmpty, reason: 'still in the grace period');
           }
           final session = h.notifier.debugLiveSession, maskSession = h.notifier.debugLiveMaskSession;
           expect(session, isNotNull);
@@ -5813,34 +5813,34 @@ void main() {
           final opened = opens();
           expect(opened, greaterThan(0));
 
-          expect(await _until(() => tiles().isEmpty), isTrue, reason: 'tile 放掉了');
-          await h.quiet(what: '放掉之后');
+          expect(await _until(() => tiles().isEmpty), isTrue, reason: 'the tiles are released');
+          await h.quiet(what: 'tiles released');
           // Another grace period later nothing has started again.
           await Future<void>.delayed(const Duration(milliseconds: 2200));
-          await h.quiet(what: '又过了一会儿');
+          await h.quiet(what: 'a while later');
           expect(tiles(), isEmpty);
-          expect(opens(), opened, reason: '没有再开会话');
-          expect(identical(h.notifier.debugLiveSession, session), isTrue, reason: '会话不重开');
-          expect(identical(h.notifier.debugLiveMaskSession, maskSession), isTrue, reason: '蒙版那一侧的也不重开');
-          expect(held.containsAll(cache.debugHeldEntries), isTrue, reason: '留着的检查点没有多');
+          expect(opens(), opened, reason: 'no other session was opened');
+          expect(identical(h.notifier.debugLiveSession, session), isTrue, reason: 'the session is not opened again');
+          expect(identical(h.notifier.debugLiveMaskSession, maskSession), isTrue, reason: 'neither is the one of the mask');
+          expect(held.containsAll(cache.debugHeldEntries), isTrue, reason: 'no more checkpoints are kept than before');
           expect(h.notifier.debugLiveReady, isTrue);
 
           final s = walk(47, 1.6, id: 's_fit');
           h.notifier.liveStart(intent);
           await paint(h, s, const [1], p, trace: true);
-          expect(h.notifier.debugLiveShownPoints, 1, reason: '第一帧就是真实结果');
+          expect(h.notifier.debugLiveShownPoints, 1, reason: 'the first frame is the real result');
           expect(identical(h.notifier.debugLiveSession, session), isTrue);
           await paint(h, s, const [30], p, trace: true);
           final part = p.apply(doc, strokePrefix(s, 30));
-          await h.expectLiveShows(part, 'M⑳ 补 前 30 个点');
-          if (mask) await h.expectMaskShows(part, _local, 'M⑳ 补 前 30 个点');
+          await h.expectLiveShows(part, 'first 30 points after the tiles were released');
+          if (mask) await h.expectMaskShows(part, _local, 'first 30 points after the tiles were released');
           h.notifier.liveCancel();
-          await h.quiet(what: '放弃');
+          await h.quiet(what: 'discard');
         }, timeout: const Timeout(Duration(minutes: 3)));
       }
     }
 
-    test('M⑮ 平移回看过的地方、蒙版提示那一半出错（它的 shader 没有加载上）：从缓存补上的效果 tile 照常显示', () async {
+    test('panned back to a place seen before while the mask side fails (its shader is not loaded): effect tiles from the cache are shown as usual', () async {
       // The local adjustment has a neutral effect, so the effect images do not have it and need no
       // mask_compose, while the display of its mask does.
       final all = await loadShaderRegistry();
@@ -5867,21 +5867,21 @@ void main() {
       final zoom = zoomFor(h, d, 0);
       const first = Offset(0.3, 0.3), second = Offset(0.7, 0.7);
       h.view(zoom, first);
-      await h.quiet(what: 'M⑮ 第一处');
+      await h.quiet(what: 'first place');
       final seen = h.visible(d, 0).toSet();
       h.view(zoom, second);
-      await h.quiet(what: 'M⑮ 第二处');
-      expect(seen.difference(h.visible(d, 0).toSet()), isNotEmpty, reason: '平移之后要有离开视口的 tile');
+      await h.quiet(what: 'second place');
+      expect(seen.difference(h.visible(d, 0).toSet()), isNotEmpty, reason: 'some tiles must leave the viewport after the pan');
       h.notifier.showMask(_local);
-      await h.quiet(what: 'M⑮ 打开蒙版提示');
-      expect(h.state.maskBase, isNull, reason: '蒙版显示的 shader 缺着：这个用例靠它让蒙版那一半出错');
+      await h.quiet(what: 'mask hint switched on');
+      expect(h.state.maskBase, isNull, reason: 'the shader that displays the mask is missing, which makes the mask side fail in this case');
       h.view(zoom, first);
-      await h.quiet(what: 'M⑮ 平移回去');
+      await h.quiet(what: 'panned back');
       await pumpFrame();
       for (final e in h.state.tiles.entries) {
-        expect(e.value.debugDisposed, isFalse, reason: '画面上的 tile ${e.key} 被释放了');
+        expect(e.value.debugDisposed, isFalse, reason: 'tile ${e.key} on screen was disposed');
       }
-      await h.expectShowsCurrent('M⑮ 平移回去');
+      await h.expectShowsCurrent('panned back');
     }, timeout: const Timeout(Duration(minutes: 3)));
   });
 }

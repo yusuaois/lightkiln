@@ -57,7 +57,7 @@ void main() {
       .path;
   List<String> written() => [for (final e in out.listSync()) p.basename(e.path)]..sort();
 
-  group('编辑读不出来的', () {
+  group('unreadable edits', () {
     late ProviderContainer c;
     late String good, broken;
 
@@ -111,17 +111,17 @@ void main() {
       return {for (final j in c.read(exportQueueProvider)) j.displayName: j};
     }
 
-    test('多选：这个任务失败、有说明、没有输出文件，别的照常', () async {
+    test('multi-select: this job fails with an explanation and no output file, the others succeed', () async {
       select([good, broken]);
       final jobs = await run();
       expect(jobs['good.jpg']!.status, ExportJobStatus.done);
       expect(jobs['broken.jpg']!.status, ExportJobStatus.failed);
       expect(jobs['broken.jpg']!.error, '无法读取此照片已保存的编辑，未导出');
-      expect(jobs['broken.jpg']!.editsUnread, isTrue, reason: '状态改过几次，记号还在');
+      expect(jobs['broken.jpg']!.editsUnread, isTrue, reason: 'the mark survives several state changes');
       expect(written(), ['good.jpg']);
     });
 
-    test('多选，内存里又改过的：照内存里的导出', () async {
+    test('multi-select, with edits changed in memory: exports the ones in memory', () async {
       c.read(selectShotProvider)(c.read(shotsNotifierProvider.notifier).shotByPath(broken)!);
       c.read(documentProvider.notifier).apply((d) => d.copyWith(develop: d.develop.copyWith(exposure: 0.5)));
       select([good, broken]);
@@ -131,7 +131,7 @@ void main() {
       expect(written(), ['broken.jpg', 'good.jpg']);
     });
 
-    test('一批导完说一次：成功的一条、没导出的一条，张数只算这一批的', () async {
+    test('reports once per batch: one notice for the successes, one for the failures, counting only this batch', () async {
       final shown = <(String, String)>[];
       ExportNotificationService.debugShow = (title, body) => shown.add((title, body));
       final failures = <int>[];
@@ -161,12 +161,12 @@ void main() {
         failures.clear();
         select(more);
         await run();
-        expect(shown, [('批量导出完成', '已导出 2 张'), ('导出失败', '2 张照片未能导出')], reason: '$workers 个一起');
+        expect(shown, [('批量导出完成', '已导出 2 张'), ('导出失败', '2 张照片未能导出')], reason: '$workers at a time');
         expect(failures, [2]);
       }
     });
 
-    test('两批一起排着：各说各的', () async {
+    test('two batches queued together report separately', () async {
       final shown = <(String, String)>[];
       ExportNotificationService.debugShow = (title, body) => shown.add((title, body));
       select([good]);
@@ -176,7 +176,7 @@ void main() {
       expect(shown, [('导出完成', 'good.jpg'), ('导出失败', 'broken.jpg')]);
     });
 
-    test('一批导到一半就清掉结束了的：最后说的时候照样算', () async {
+    test('jobs cleared from the list while the batch is running still count in the final report', () async {
       final shown = <(String, String)>[];
       ExportNotificationService.debugShow = (title, body) => shown.add((title, body));
       final failures = <int>[];
@@ -195,8 +195,8 @@ void main() {
       expect(failures, [1]);
     });
 
-    for (final (at, state) in [(ExportJobStatus.queued, '还没轮到'), (ExportJobStatus.running, '正在导')]) {
-      test('最后一张$state就取消了：前面成功的照样说', () async {
+    for (final (at, state) in [(ExportJobStatus.queued, 'queued'), (ExportJobStatus.running, 'running')]) {
+      test('cancelling the last job while it is $state still reports the earlier successes', () async {
         final shown = <(String, String)>[];
         ExportNotificationService.debugShow = (title, body) => shown.add((title, body));
         final more = [photo('a.jpg'), photo('b.jpg')];
@@ -213,11 +213,11 @@ void main() {
       });
     }
 
-    group('水印边框', () {
+    group('watermark border', () {
       const on = WatermarkConfig(enabled: true, backgroundType: BackgroundType.solidColor, showExif: false, imageScale: 1);
       img.Image output(String name) => img.decodeJpg(File(p.join(out.path, name)).readAsBytesSync())!;
 
-      test('照入队那一刻的，之后再开、再关都不管', () async {
+      test('uses the setting at the time of queueing, whatever is switched on or off later', () async {
         c.read(watermarkConfigProvider.notifier).set(on);
         select([good]);
         await run();
@@ -229,7 +229,7 @@ void main() {
         expect(output('good_1.jpg').width, greaterThan(24));
       });
 
-      test('带着边框也写拍摄信息', () async {
+      test('writes the shooting data with a frame too', () async {
         final path = p.join(dir.path, 'shot.jpg');
         final image = img.Image(width: 24, height: 16)..exif.imageIfd['Model'] = 'Z 6';
         File(path).writeAsBytesSync(img.encodeJpg(image));
@@ -252,7 +252,7 @@ void main() {
 
     int red(String name) => img.decodeJpg(File(p.join(out.path, name)).readAsBytesSync())!.getPixel(4, 4).r.toInt();
 
-    test('读的时候盘不在、现在接回来了：再读一次，有编辑的带着编辑，没有的照常', () async {
+    test('a drive that was missing at read time and is connected again: reads again, so photos with edits keep them and the others export normally', () async {
       final (edited, folder) = brighter('edited.jpg');
       final plain = p.join(folder.path, 'plain.jpg');
       File(photo('plain.jpg')).renameSync(plain);
@@ -265,7 +265,7 @@ void main() {
       expect(c.read(sidecarSyncProvider)[plain], isA<SidecarLoadFailed>());
 
       select([edited, plain]);
-      expect((await run()).values.map((j) => j.status), everyElement(ExportJobStatus.failed), reason: '盘还没接回来');
+      expect((await run()).values.map((j) => j.status), everyElement(ExportJobStatus.failed), reason: 'the drive is not connected yet');
       away.renameSync(folder.path);
       await run();
       expect(written(), ['edited.jpg', 'plain.jpg']);
@@ -273,7 +273,7 @@ void main() {
       expect(red('edited.jpg'), greaterThan(140));
     });
 
-    test('打开自动保存、还没读到这一张：导出时自己读', () async {
+    test('with auto-save on and this photo not read yet, the export reads the edits itself', () async {
       final (edited, _) = brighter('edited.jpg');
       final slow = photo('slow.jpg');
       File(SidecarService.sidecarPath(slow)).writeAsStringSync('{"version": 1, "params": {}}');
@@ -297,14 +297,14 @@ void main() {
       hold.complete();
     });
 
-    test('只导出当前这一张：看到什么就导出什么', () async {
+    test('exporting only the current photo writes what is on screen', () async {
       c.read(selectShotProvider)(c.read(shotsNotifierProvider.notifier).shotByPath(broken)!);
       await pumpEventQueue();
       expect((await run())['broken.jpg']!.status, ExportJobStatus.done);
     });
   });
 
-  group('选区数据缺失', () {
+  group('missing selection data', () {
     const snapId = NodeId('h_s');
 
     /// A local adjustment with a gradient and a component whose selection data is missing.
@@ -350,7 +350,7 @@ void main() {
       snapshots: {snapId: HistorySnapshot(label: 's', at: DateTime.utc(2026), fromRevision: 1, locals: [local()])},
     );
 
-    test('只算真会起作用的：局部调整开着、数量不是 0、有效果，组件开着、强度不是 0；用到的快照里的也算', () {
+    test('counts only what has an effect: the local adjustment is on, its amount is not 0 and it changes something, the component is on and its opacity is not 0; includes snapshots in use', () {
       expect(DocGraphBuilder.selectionDataMissing(const EditDocument(source: _grid)), isFalse);
       expect(DocGraphBuilder.selectionDataMissing(doc(local())), isTrue);
       expect(DocGraphBuilder.selectionDataMissing(doc(local(on: false))), isFalse);
@@ -358,12 +358,12 @@ void main() {
       expect(DocGraphBuilder.selectionDataMissing(doc(local(neutral: true))), isFalse);
       expect(DocGraphBuilder.selectionDataMissing(doc(local(part: false))), isFalse);
       expect(DocGraphBuilder.selectionDataMissing(doc(local(opacity: 0))), isFalse);
-      expect(DocGraphBuilder.selectionDataMissing(doc(local(missing: false))), isFalse, reason: '别的读不懂的组件不是这一种');
+      expect(DocGraphBuilder.selectionDataMissing(doc(local(missing: false))), isFalse, reason: 'other unreadable components are a different kind');
       expect(DocGraphBuilder.selectionDataMissing(inSnapshot(used: true)), isTrue);
       expect(DocGraphBuilder.selectionDataMissing(inSnapshot(used: false)), isFalse);
     });
 
-    group('导出', () {
+    group('export', () {
       late ProviderContainer c;
       late List<(String, String)> shown;
       late List<(EditNoticeKind, int, String?)> notices;
@@ -410,7 +410,7 @@ void main() {
         return {for (final j in c.read(exportQueueProvider)) j.displayName: j};
       }
 
-      test('一张：照常导出，完成之后另说一条，带文件名', () async {
+      test('one photo: exported as usual, then a second message with the file name', () async {
         final jobs = await run({'a.jpg': doc(local())});
         expect(jobs['a.jpg']!.status, ExportJobStatus.done);
         expect(jobs['a.jpg']!.selectionMissing, isTrue);
@@ -419,7 +419,7 @@ void main() {
         expect(notices, [(EditNoticeKind.exportSelectionMissing, 1, 'a.jpg')]);
       });
 
-      test('一批：说有几张，队列里标着是哪几张；不起作用的、没有缺的不算', () async {
+      test('a batch: gives the number, and the queue marks which ones; photos where it has no effect or nothing is missing do not count', () async {
         final jobs = await run({
           'a.jpg': doc(local()),
           'b.jpg': null,
@@ -433,7 +433,7 @@ void main() {
         expect(notices, [(EditNoticeKind.exportSelectionMissing, 2, null)]);
       });
 
-      test('没有缺的：不多说', () async {
+      test('nothing missing: no extra message', () async {
         await run({'a.jpg': doc(local(missing: false)), 'b.jpg': null});
         expect(shown, [('批量导出完成', '已导出 2 张')]);
         expect(notices, isEmpty);
@@ -473,9 +473,9 @@ void main() {
     for (final (where, doc) in [
       ('A', const EditDocument(source: _grid, develop: missing)),
       ('B', const EditDocument(source: _grid, develop: DevelopParams(lutNameB: gone))),
-      ('快照里', inSnapshot()),
+      ('in a snapshot', inSnapshot()),
     ]) {
-      test('找不到（$where）：报错，写着它的名字，没有输出，渲染都放掉了', () async {
+      test('missing ($where): fails with the name of the LUT, writes nothing and releases all renders', () async {
         final live = DocRenderExecutor.debugLiveRuns;
         final error = await export(doc).then<Object?>((_) => null, onError: (Object e) => e);
         expect(error, isA<LutMissingException>().having((e) => e.name, 'name', gone));
@@ -485,13 +485,13 @@ void main() {
       });
     }
 
-    test('强度是 0 的、找得到的：照常导出', () async {
+    test('a missing LUT with strength 0 and a LUT that is found export normally', () async {
       await export(const EditDocument(source: _grid, develop: DevelopParams(lutNameA: gone, lutIntensityA: 0)));
       await export(EditDocument(source: _grid, develop: DevelopParams(lutNameA: lut.name)));
       expect(written(), ['a.jpg', 'a_1.jpg']);
     });
 
-    test('预览、缩略图：缺了就当没有', () async {
+    test('preview and thumbnail ignore a missing LUT', () async {
       final image = await photoLikeSource(24, 16);
       addTearDown(image.dispose);
       final source = CanonicalSource(image, sourceOf(24, 16));
@@ -509,7 +509,7 @@ void main() {
       }
     });
 
-    test('导入读不出的 .cube：不进库，好的照常', () async {
+    test('importing an unreadable .cube keeps it out of the library, good ones are imported', () async {
       final c = ProviderContainer();
       addTearDown(c.dispose);
       String cube(String name, List<String> lines) =>

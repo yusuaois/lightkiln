@@ -146,14 +146,14 @@ void main() {
               builder: (context) => TextButton(
                 onPressed: () =>
                     Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const FeedbackScreen())),
-                child: const Text('打开那一页'),
+                child: const Text('open the page'),
               ),
             ),
           ),
         ),
       ),
     );
-    await tester.tap(find.text('打开那一页'));
+    await tester.tap(find.text('open the page'));
     await settle(tester);
     expect(find.byType(FeedbackScreen), findsOneWidget);
   }
@@ -172,7 +172,7 @@ void main() {
   const linux = TargetPlatformVariant({TargetPlatform.linux});
   const android = TargetPlatformVariant({TargetPlatform.android});
 
-  testWidgets('打开 GitHub：标题是第一行，正文是两个框里的字，也复制了一份', (tester) async {
+  testWidgets('open GitHub: the title is the first line, the body is the text of both fields, and a copy goes to the clipboard', (tester) async {
     await open(tester);
     expect(textIn(tester, infoField), startsWith('e4pix 3.0.0 (99)\n'));
     await tester.enterText(whatField, '导出以后是黑的\n选了 TIFF');
@@ -185,7 +185,7 @@ void main() {
     expect(find.text('内容已复制，如页面为空请粘贴'), findsOneWidget);
   }, variant: windows);
 
-  testWidgets('什么都没写：说先写一句，不打开', (tester) async {
+  testWidgets('nothing written: asks for a sentence first and opens nothing', (tester) async {
     await open(tester);
     await press(tester, '打开');
     expect(opened, isEmpty);
@@ -195,7 +195,7 @@ void main() {
     expect(find.text('请填写问题描述'), findsNothing);
   });
 
-  testWidgets('太长：网页里请他粘贴，全文在剪贴板里', (tester) async {
+  testWidgets('too long: the web page asks to paste it, and the full text is in the clipboard', (tester) async {
     await open(tester);
     final long = '很长的一段。' * 400;
     await tester.enterText(whatField, long);
@@ -205,7 +205,7 @@ void main() {
     expect(find.text('内容过长，已复制到剪贴板，请粘贴到正文框'), findsOneWidget);
   }, variant: windows);
 
-  testWidgets('浏览器打不开：写着地址，留在那里；下一次打开了就收起', (tester) async {
+  testWidgets('browser does not open: shows the address and stays there; closes the message the next time it opens', (tester) async {
     await open(tester);
     await tester.enterText(whatField, '打不开照片');
     final message = find.text('无法打开浏览器，内容已复制。请手动访问 ${FeedbackReport.issuesDisplay}');
@@ -220,33 +220,33 @@ void main() {
     expect(message, findsNothing);
   });
 
-  testWidgets('写到一半离开：下次打开、下次启动都还在', (tester) async {
+  testWidgets('left while writing: still there the next time it is opened and after a restart', (tester) async {
     await open(tester);
-    await tester.enterText(whatField, '写到一半');
+    await tester.enterText(whatField, 'half written');
     await tester.pageBack();
     await settle(tester);
     expect(find.byType(FeedbackScreen), findsNothing);
-    expect(container.read(feedbackDraftProvider), '写到一半');
-    expect((await SharedPreferences.getInstance()).getString('feedback_draft'), '写到一半');
-    await tester.tap(find.text('打开那一页'));
+    expect(container.read(feedbackDraftProvider), 'half written');
+    expect((await SharedPreferences.getInstance()).getString('feedback_draft'), 'half written');
+    await tester.tap(find.text('open the page'));
     await settle(tester);
-    expect(textIn(tester, whatField), '写到一半');
+    expect(textIn(tester, whatField), 'half written');
   });
 
-  testWidgets('应用转到后台：马上存', (tester) async {
+  testWidgets('app goes to the background: saves at once', (tester) async {
     await open(tester);
-    await tester.enterText(whatField, '写到一半');
+    await tester.enterText(whatField, 'half written');
     expect(container.read(feedbackDraftProvider), '');
     for (final state in [AppLifecycleState.inactive, AppLifecycleState.hidden]) {
       tester.binding.handleAppLifecycleStateChanged(state);
     }
-    expect(container.read(feedbackDraftProvider), '写到一半');
+    expect(container.read(feedbackDraftProvider), 'half written');
     for (final state in [AppLifecycleState.inactive, AppLifecycleState.resumed]) {
       tester.binding.handleAppLifecycleStateChanged(state);
     }
   });
 
-  testWidgets('清空：写了才有，能撤销', (tester) async {
+  testWidgets('clear: available only once something is written, and can be undone', (tester) async {
     await open(tester);
     expect(find.text('清空'), findsNothing);
     await tester.enterText(whatField, '写错了');
@@ -261,7 +261,7 @@ void main() {
     expect(container.read(feedbackDraftProvider), '写错了');
   });
 
-  testWidgets('清空之后离开这一页，提示还在：撤销照样把字放回去', (tester) async {
+  testWidgets('cleared, then the page left while the message is still there: undo puts the text back', (tester) async {
     await open(tester);
     await tester.enterText(whatField, '写错了');
     await tester.pump();
@@ -272,12 +272,12 @@ void main() {
     await tester.tap(find.text('撤销'));
     await settle(tester);
     expect(container.read(feedbackDraftProvider), '写错了');
-    await tester.tap(find.text('打开那一页'));
+    await tester.tap(find.text('open the page'));
     await settle(tester);
     expect(textIn(tester, whatField), '写错了');
   });
 
-  testWidgets('不附日志：存日志那一步没有了，后面的往前编号', (tester) async {
+  testWidgets('without the log: the step to save the log is gone and the later ones move up', (tester) async {
     await open(tester);
     List<String> steps() => [
       for (final e in find.textContaining(RegExp(r'^[1-9]$')).evaluate()) (e.widget as Text).data!,
@@ -292,7 +292,7 @@ void main() {
     expect(find.text('可将截图拖入正文框，然后点击绿色的 Create 按钮'), findsOneWidget);
   }, variant: windows);
 
-  testWidgets('存日志：进「下载」，和看到的一字不差；再存一次不盖掉前一个', (tester) async {
+  testWidgets('save the log: goes to the downloads folder, exactly as shown; saving again does not overwrite the previous one', (tester) async {
     await open(tester);
     await tester.enterText(whatField, '闪退');
     await tester.enterText(infoField, 'e4pix 3.0.0');
@@ -320,7 +320,7 @@ void main() {
     expect(opened, hasLength(2));
   }, variant: linux);
 
-  testWidgets('电脑上都存进「下载」，再指给用户看', (tester) async {
+  testWidgets('on a desktop all of it goes to the downloads folder, which is then shown to the user', (tester) async {
     String? shown;
     final path = await tester.runAsync(() => saveFeedbackLog('x', reveal: (path) async => shown = path));
     expect(p.dirname(path!), p.join(dir.path, 'Downloads'));
@@ -329,7 +329,7 @@ void main() {
     expect(picker.saved, isEmpty);
   }, variant: TargetPlatformVariant.desktop());
 
-  testWidgets('「下载」写不了：存到文档里，写着在哪里', (tester) async {
+  testWidgets('downloads folder not writable: saves to the documents folder and says where', (tester) async {
     Directory(p.join(dir.path, 'Downloads')).deleteSync();
     await open(tester);
     await press(tester, '保存');
@@ -338,7 +338,7 @@ void main() {
     expect(find.textContaining('已保存：${documents.path}'), findsOneWidget);
   }, variant: linux);
 
-  testWidgets('手机上：用系统的保存框；取消时什么都不说，出错时说', (tester) async {
+  testWidgets('on a phone: uses the save dialog of the system; says nothing on cancel and reports an error', (tester) async {
     await open(tester);
     await press(tester, '保存');
     expect(picker.saved.single.$1, matches(r'^e4pix-log-\d{8}-\d{4}\.txt$'));
@@ -354,20 +354,20 @@ void main() {
     expect(find.text('点击正文框下方的回形针图标添加日志和截图，然后点击绿色的 Create 按钮'), findsOneWidget);
   }, variant: android);
 
-  testWidgets('调试日志关着：有那个开关，打开之后还在；本来就开着：没有', (tester) async {
+  testWidgets('debug log off: has the switch, which stays after switching it on; already on: no switch', (tester) async {
     await open(tester);
     await press(tester, '调试模式');
     expect(log.enabled, isTrue);
     expect(find.text('调试模式'), findsOneWidget);
     await tester.pageBack();
     await settle(tester);
-    await tester.tap(find.text('打开那一页'));
+    await tester.tap(find.text('open the page'));
     await settle(tester);
     expect(find.text('附带日志'), findsOneWidget);
     expect(find.text('调试模式'), findsNothing);
   });
 
-  testWidgets('「关于」里有一行，点它打开', (tester) async {
+  testWidgets('the about section has a row that opens it', (tester) async {
     await tester.pumpWidget(
       UncontrolledProviderScope(
         container: container,
@@ -384,7 +384,7 @@ void main() {
   for (final lang in ['zh-CN', 'en-US']) {
     for (final size in const [Size(320, 640), Size(412, 915), Size(915, 412), Size(1400, 900)]) {
       for (final scale in [1.0, 2.0]) {
-        testWidgets('$lang ${size.width.toInt()} 宽，字 $scale 倍：不溢出', (tester) async {
+        testWidgets('$lang, ${size.width.toInt()} wide, font scale $scale: no overflow', (tester) async {
           loadTranslations(lang);
           browser = () => false;
           await open(tester, size: size, scale: scale);

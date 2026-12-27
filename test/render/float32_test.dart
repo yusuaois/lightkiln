@@ -27,7 +27,7 @@ double _divRef(double a, double b) {
 }
 
 void main() {
-  test('f32 / f32Div / f32Mul：先舍入成 float32，再做精确舍入的运算', () {
+  test('f32 / f32Div / f32Mul round to float32 first, then compute with correct rounding', () {
     final rnd = math.Random(5);
     for (var i = 0; i < 20000; i++) {
       final a = (rnd.nextDouble() - 0.5) * math.pow(10, rnd.nextInt(9) - 3);
@@ -38,7 +38,7 @@ void main() {
       _r[2] = _r[0] * _r[1];
       expect(f32Mul(a, b), _r[2]);
     }
-    expect(f32(0.1), isNot(0.1), reason: '0.1 不是 float32 的数');
+    expect(f32(0.1), isNot(0.1), reason: '0.1 is not a float32 number');
     expect(f32(0.5), 0.5);
     // For these divisors a·rcp(b) (correctly rounded reciprocal, then multiplied) differs from the
     // correctly rounded quotient.
@@ -50,10 +50,10 @@ void main() {
     for (var w = 1; w <= 16384; w++) {
       if (f32Mul(w.toDouble(), f32Div(1, w.toDouble())) != 1.0) off++;
     }
-    expect(off / 16384, closeTo(0.145, 0.01), reason: '约 15% 的宽度上 w·(1 / w) ≠ 1');
+    expect(off / 16384, closeTo(0.145, 0.01), reason: 'w·(1 / w) ≠ 1 for about 15% of the widths');
   });
 
-  test('降噪的 1 / (2σ²)：与 shader 原来的算式（σ 下限 1e-4，(2·σ)·σ，取倒数）逐步相同', () {
+  test("1 / (2σ²) of denoise follows the shader's steps: σ at least 1e-4, (2·σ)·σ, reciprocal", () {
     double ref(double sigma) {
       _r[0] = sigma;
       _r[1] = 1e-4;
@@ -72,12 +72,12 @@ void main() {
       final sigma = rnd.nextDouble() * math.pow(10, rnd.nextInt(5) - 4);
       expect(f32Inv2Sigma2(sigma), ref(sigma));
     }
-    expect(f32Inv2Sigma2(0), ref(0), reason: 'σ = 0：按下限 1e-4 算，不是无穷大');
+    expect(f32Inv2Sigma2(0), ref(0), reason: 'σ = 0 uses the minimum 1e-4 and is not infinite');
     expect(f32Inv2Sigma2(0).isFinite, isTrue);
     expect(f32Inv2Sigma2(0.5), 2.0);
   });
 
-  test('取样点的间距 1 / n 在 shader 里是常数，不是除法（warp：n = 1、2；颗粒：n = 2、3、4）', () {
+  test('the sample spacing 1 / n is a constant in the shader, not a division (warp: n = 1, 2; grain: n = 2, 3, 4)', () {
     // Dividing by 1, 2 and 4 is bit-identical to multiplying by 1, 0.5 and 0.25, which are powers
     // of 2. n = 3 only occurs when the scale of a LOD is not a power of 2.
     for (final x in const [0.5, 1.5, 2.5, 3.5]) {
@@ -95,7 +95,7 @@ void main() {
     expect(develop, contains('+ 0.5) * tapStep - 0.5;'));
   });
 
-  test('局部参数：饱和度、自然饱和度写进 uniform 的是滑块 ÷ 100，其余原样', () {
+  test('local parameters: saturation and vibrance are written as slider ÷ 100, all others unchanged', () {
     final divisors = {
       for (final d in localParamDefs)
         if (d.uniformName != null) d.key: d.uniformDivisor,
@@ -115,7 +115,7 @@ void main() {
       expect(f32DivByConst(v, 100), _r[2], reason: '$v');
     }
     expect(f32DivByConst(0, 100), 0.0);
-    expect(f32DivByConst(30, 100), isNot(f32Div(30, 100)), reason: '30 ÷ 100：乘以倒数与精确的商差一个末位');
+    expect(f32DivByConst(30, 100), isNot(f32Div(30, 100)), reason: '30 ÷ 100: multiplying by the reciprocal is one ulp off the exact quotient');
     // Values without a division are rounded to float32, as writing a uniform does anyway.
     expect(f32DivByConst(0.8, 1), f32(0.8));
     expect(f32DivByConst(-3, 1), -3.0);

@@ -14,7 +14,7 @@ import '../helpers/translations.dart';
 void main() {
   setUp(() => loadTranslations('zh-CN'));
 
-  testWidgets('915×412 填水印的自定义文字：键盘多高都不超出，输入框整个在键盘上面；键盘收起直方图回来，还在原来那一页', (tester) async {
+  testWidgets('915×412, custom text of the watermark: nothing overflows at any keyboard height, and the whole field is above the keyboard; without the keyboard the histogram is back on the same page', (tester) async {
     if (!await loadRoboto(tester)) return;
     const window = Size(915, 412);
     final h = await DevelopHarness.pump(tester, size: window, textScale: 1);
@@ -42,7 +42,7 @@ void main() {
       tester.view.viewInsets = FakeViewPadding(bottom: keyboard * tester.view.devicePixelRatio);
       await h.settle();
       await tester.pump(const Duration(seconds: 1));
-      final reason = '键盘 $keyboard';
+      final reason = 'keyboard $keyboard';
       expect(tester.takeException(), isNull, reason: reason);
       final at = tester.getRect(field);
       expect(at.bottom, lessThanOrEqualTo(window.height - keyboard), reason: reason);

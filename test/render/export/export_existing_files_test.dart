@@ -49,7 +49,7 @@ void main() {
 
   List<String> names() => [for (final e in dir.listSync()) p.basename(e.path)]..sort();
 
-  test('模板 {name}、存回原图的文件夹：原图不变，结果加序号，再导出一次接着往下排', () async {
+  test('template {name} into the folder of the original: the original stays, the result gets a number, and the next export continues the numbering', () async {
     // Same extension as the export. On Windows IMG_0001.jpg is the original itself.
     photo = photo.renameSync(p.join(dir.path, 'IMG_0001.jpg'));
     expect(p.basename((await export()).path), 'IMG_0001_1.jpg');
@@ -59,14 +59,14 @@ void main() {
     expect(names(), ['IMG_0001.jpg', 'IMG_0001_1.jpg', 'IMG_0001_2.jpg']);
   });
 
-  test('文件夹里有相机的同名 JPG（只差大小写）：它不变', () async {
+  test('a JPG from the camera whose name differs only in case is left alone', () async {
     final out = Directory(p.join(dir.path, 'out'))..createSync();
     final camera = File(p.join(out.path, 'IMG_0001.JPG'))..writeAsBytesSync([1, 2, 3]);
     expect(p.basename((await export(outputDir: out.path)).path), 'IMG_0001_1.jpg');
     expect(camera.readAsBytesSync(), [1, 2, 3]);
-  }, skip: Platform.isWindows ? false : '只有不分大小写的文件系统才会撞上');
+  }, skip: Platform.isWindows ? false : 'only a case-insensitive file system has this collision');
 
-  test('编码之后取消：没有留下文件', () async {
+  test('cancelling after encoding leaves no file', () async {
     // Count back from the last checkpoint: run once without cancelling to find how many checks
     // there are.
     var checks = 0;

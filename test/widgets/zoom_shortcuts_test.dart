@@ -59,7 +59,7 @@ void main() {
   /// The dodge brush is in hand.
   void brush(DevelopHarness h) => h.c.read(developToolProvider.notifier).set(DevelopTool.dodgeBurn);
 
-  testWidgets('画笔在手：Ctrl + 1 是 100 %、对齐物理像素、正中不动；Ctrl + 0 适应窗口；Z 来回切换', (tester) async {
+  testWidgets('brush in hand: Ctrl + 1 is 100%, aligned to physical pixels, with the center unchanged; Ctrl + 0 is fit; Z toggles between them', (tester) async {
     final h = await DevelopHarness.pump(tester);
     brush(h);
     await h.settle();
@@ -69,7 +69,7 @@ void main() {
     expect((seen(h, h.rect.center) - at).distance, lessThan(1.5));
     expect(aligned(h), isTrue);
     expect(h.c.read(viewportTransformProvider), h.transform);
-    expect(h.c.read(activeShotProvider)?.rating, 0, reason: '不是评分');
+    expect(h.c.read(activeShotProvider)?.rating, 0, reason: 'not a rating');
     await press(h, LogicalKeyboardKey.digit0, held: [ctrl]);
     expect(h.transform, Matrix4.identity());
     await press(h, LogicalKeyboardKey.keyZ);
@@ -79,7 +79,7 @@ void main() {
     await h.settle();
   });
 
-  testWidgets('Z 以指针为中心；指针不在预览上时是正中', (tester) async {
+  testWidgets('Z zooms around the pointer, or around the center when the pointer is not over the preview', (tester) async {
     final h = await DevelopHarness.pump(tester);
     final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
     addTearDown(mouse.removePointer);
@@ -111,12 +111,12 @@ void main() {
   final Matcher still = lessThan(1 / dpr + 1e-6);
 
   for (final (name, source, at) in [
-    ('竖的照片，左边', const SourceInfo(3000, 9000), (Rect v, Rect p) => Offset((v.left + p.left) / 2, v.center.dy - 90)),
-    ('竖的照片，右边', const SourceInfo(3000, 9000), (Rect v, Rect p) => Offset((v.right + p.right) / 2, v.center.dy)),
-    ('横的照片，上边', const SourceInfo(9000, 2000), (Rect v, Rect p) => Offset(v.center.dx + 70, (v.top + p.top) / 2)),
-    ('横的照片，下边', const SourceInfo(9000, 2000), (Rect v, Rect p) => Offset(v.center.dx, (v.bottom + p.bottom) / 2)),
+    ('portrait photo, left', const SourceInfo(3000, 9000), (Rect v, Rect p) => Offset((v.left + p.left) / 2, v.center.dy - 90)),
+    ('portrait photo, right', const SourceInfo(3000, 9000), (Rect v, Rect p) => Offset((v.right + p.right) / 2, v.center.dy)),
+    ('landscape photo, top', const SourceInfo(9000, 2000), (Rect v, Rect p) => Offset(v.center.dx + 70, (v.top + p.top) / 2)),
+    ('landscape photo, bottom', const SourceInfo(9000, 2000), (Rect v, Rect p) => Offset(v.center.dx, (v.bottom + p.bottom) / 2)),
   ]) {
-    testWidgets('指针在照片外面的黑边上按 Z：离它最近的那条边留在原处（$name）', (tester) async {
+    testWidgets('Z with the pointer on the black bar outside the photo: the nearest edge stays in place ($name)', (tester) async {
       final h = await DevelopHarness.pump(tester, source: source);
       final before = picture(h), pointer = at(h.rect, before);
       expect(before.contains(pointer), isFalse);
@@ -131,7 +131,7 @@ void main() {
       await press(h, LogicalKeyboardKey.keyZ);
       expect(percent(h), closeTo(100, 1e-6));
       expect(aligned(h), isTrue);
-      expect((seen(h, on) - point).distance, lessThan(1.5), reason: '沿着边的方向也不动');
+      expect((seen(h, on) - point).distance, lessThan(1.5), reason: 'does not move along the edge either');
       final after = picture(h);
       if (pointer.dx < before.left) expect((after.left - before.left).abs(), still);
       if (pointer.dx > before.right) expect((after.right - before.right).abs(), still);
@@ -141,7 +141,7 @@ void main() {
     });
   }
 
-  testWidgets('放大后拖到正中是黑边：再放大、缩小一档，照片朝着正中的那条边都留在原处', (tester) async {
+  testWidgets('zoomed in and dragged so that a black bar is in the center: zooming one step in or out keeps the edge of the photo that faces the center in place', (tester) async {
     final h = await DevelopHarness.pump(tester, source: const SourceInfo(3000, 9000));
     await press(h, LogicalKeyboardKey.digit1, held: [ctrl]);
     // Drags the left edge of the photo to a little right of the center. The first small part only
@@ -169,7 +169,7 @@ void main() {
     await h.settle();
   });
 
-  testWidgets('一档一档：各种加号、减号、小键盘、按着 Shift、⌘；Alt 一起按着时不认', (tester) async {
+  testWidgets('step by step: all kinds of plus and minus keys, the numeric keypad, with Shift, ⌘; not with Alt held too', (tester) async {
     final h = await DevelopHarness.pump(tester);
     await press(h, LogicalKeyboardKey.numpad1, held: [ctrl]);
     expect(percent(h), closeTo(100, 1e-6));
@@ -202,7 +202,7 @@ void main() {
     await h.settle();
   });
 
-  testWidgets('小图：Ctrl + 1 不动，Z 在适应窗口和 2 倍之间切换', (tester) async {
+  testWidgets('small image: Ctrl + 1 does nothing, and Z toggles between fit and 2×', (tester) async {
     final h = await DevelopHarness.pump(tester, source: const SourceInfo(800, 600));
     await press(h, LogicalKeyboardKey.digit1, held: [ctrl]);
     expect(h.transform, Matrix4.identity());
@@ -213,13 +213,13 @@ void main() {
     await h.settle();
   });
 
-  testWidgets('按住不放：只算一次；按 Ctrl + Z 先松开 Ctrl，后面重复的 Z 不切换缩放', (tester) async {
+  testWidgets('held key: counts once; with Ctrl + Z where Ctrl is released first, the repeated Z does not toggle the zoom', (tester) async {
     final h = await DevelopHarness.pump(tester);
     await tester.sendKeyDownEvent(LogicalKeyboardKey.keyZ);
     final once = h.transform.clone();
     expect(percent(h), closeTo(100, 1e-6));
     for (var i = 0; i < 3; i++) {
-      expect(await tester.sendKeyRepeatEvent(LogicalKeyboardKey.keyZ), isTrue, reason: '重复的算处理了');
+      expect(await tester.sendKeyRepeatEvent(LogicalKeyboardKey.keyZ), isTrue, reason: 'repeats count as handled');
       expect(h.transform, once);
     }
     await tester.sendKeyUpEvent(LogicalKeyboardKey.keyZ);
@@ -233,14 +233,14 @@ void main() {
     await h.settle();
   });
 
-  testWidgets('一笔正在画：这些键不动画面，抬起之后才行', (tester) async {
+  testWidgets('during a stroke: these keys do not move the picture, only after the release', (tester) async {
     final h = await DevelopHarness.pump(tester);
     brush(h);
     await h.settle();
     final g = await tester.startGesture(h.rect.center, kind: PointerDeviceKind.mouse);
     await g.moveBy(const Offset(20, 5));
     await tester.pump();
-    expect(h.c.read(renderSchedulerProvider).interacting, isTrue, reason: '在画');
+    expect(h.c.read(renderSchedulerProvider).interacting, isTrue, reason: 'painting');
     await press(h, LogicalKeyboardKey.digit1, held: [ctrl]);
     await press(h, LogicalKeyboardKey.keyZ);
     await press(h, LogicalKeyboardKey.equal, held: [ctrl]);
@@ -252,7 +252,7 @@ void main() {
     await h.settle();
   });
 
-  testWidgets('松手之后画面还在滑：按 Ctrl + 1 停在 100 %、正中那一点不变；之后照常拖得动', (tester) async {
+  testWidgets('picture still moving after the release: Ctrl + 1 stops at 100% with the center unchanged, and dragging works as usual afterwards', (tester) async {
     final h = await DevelopHarness.pump(tester);
     await press(h, LogicalKeyboardKey.equal, held: [ctrl]);
     for (var i = 0; i < 5; i++) {
@@ -272,7 +272,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 16));
     final a = h.transform.clone();
     await tester.pump(const Duration(milliseconds: 32));
-    expect(h.transform, isNot(a), reason: '在滑');
+    expect(h.transform, isNot(a), reason: 'moving');
     final at = seen(h, h.rect.center);
     await press(h, LogicalKeyboardKey.digit1, held: [ctrl]);
     final m = h.transform.clone();
@@ -280,7 +280,7 @@ void main() {
     expect((seen(h, h.rect.center) - at).distance, lessThan(1.5));
     for (var i = 0; i < 60; i++) {
       await tester.pump(const Duration(milliseconds: 16));
-      expect(h.transform, m, reason: '第 $i 帧');
+      expect(h.transform, m, reason: 'frame $i');
     }
     await fling();
     await h.settle();
@@ -294,7 +294,7 @@ void main() {
     expect(h.transform, Matrix4.identity());
   });
 
-  testWidgets('裁剪编辑、水印预览里不处理', (tester) async {
+  testWidgets('not handled while cropping or in the watermark preview', (tester) async {
     final h = await DevelopHarness.pump(tester);
     h.c.read(cropEditModeProvider.notifier).set(true);
     await h.settle();
@@ -319,11 +319,11 @@ void main() {
     expect(await ctrl1(), isFalse);
     h.c.read(developToolProvider.notifier).set(DevelopTool.light);
     await h.settle();
-    expect(await ctrl1(), isTrue, reason: '开着水印，但不在水印页上');
+    expect(await ctrl1(), isTrue, reason: 'the watermark is on, but this is not the watermark page');
     await h.settle();
   });
 
-  testWidgets('全屏里：缩放的键照常，全屏键退得出，别的键不认', (tester) async {
+  testWidgets('full screen: zoom keys work as usual, the full screen key leaves it, and other keys are not used', (tester) async {
     final h = await DevelopHarness.pump(tester);
     await press(h, LogicalKeyboardKey.f11);
     await h.settle();
@@ -344,11 +344,11 @@ void main() {
     await h.settle();
     expect(h.c.read(fullscreenPreviewProvider), isFalse);
     await press(h, LogicalKeyboardKey.keyZ);
-    expect(percent(h), closeTo(100, 1e-6), reason: '认的是现在挂着的预览');
+    expect(percent(h), closeTo(100, 1e-6), reason: 'uses the preview that is attached now');
     await h.settle();
   });
 
-  group('绑定', () {
+  group('key bindings', () {
     Future<Map<AppAction, LogicalKeyboardKey?>> load(Map<String, Object> prefs) async {
       SharedPreferences.setMockInitialValues(prefs);
       final c = ProviderContainer();
@@ -358,24 +358,24 @@ void main() {
       return c.read(keybindingServiceProvider).bindings;
     }
 
-    test('存过「裁剪 = Z」：新动作是空的，裁剪照旧；没有存过这个键的用默认键', () async {
+    test('"crop = Z" stored earlier: the new action is empty and the crop keeps its key; without a stored Z it uses the default', () async {
       final z = LogicalKeyboardKey.keyZ.keyId, l = LogicalKeyboardKey.keyL.keyId;
       final b = await load({'keybindings_v1': '{"enterCrop": $z, "flagPick": null, "rate0": $l}'});
       expect(b[AppAction.enterCrop], LogicalKeyboardKey.keyZ);
       expect(b.containsKey(AppAction.zoomToggle), isTrue);
       expect(b[AppAction.zoomToggle], isNull);
-      expect(b[AppAction.flagPick], isNull, reason: '清掉的照旧是空的');
+      expect(b[AppAction.flagPick], isNull, reason: 'a cleared binding stays empty');
       expect(b[AppAction.rate0], LogicalKeyboardKey.keyL);
       expect(b[AppAction.toggleMaskOverlay], LogicalKeyboardKey.keyO);
       expect(b[AppAction.rate1], LogicalKeyboardKey.digit1);
     });
 
-    test('存过别的：新动作是 Z', () async {
+    test('something else stored: the new action is Z', () async {
       final b = await load({'keybindings_v1': '{"enterCrop": ${LogicalKeyboardKey.keyC.keyId}}'});
       expect(b[AppAction.zoomToggle], LogicalKeyboardKey.keyZ);
     });
 
-    testWidgets('每个动作在设置页里都有一行', (tester) async {
+    testWidgets('every action has a row on the settings page', (tester) async {
       SharedPreferences.setMockInitialValues({});
       tester.view.physicalSize = const Size(900, 4000);
       addTearDown(tester.view.resetPhysicalSize);

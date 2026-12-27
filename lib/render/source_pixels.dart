@@ -66,7 +66,7 @@ final class SourcePixels implements Finalizable {
     required Pointer<NativeFinalizerFunction> free,
     bool wide = false,
   }) {
-    if (width <= 0 || height <= 0 || address == 0) throw ArgumentError('无效的源图像素：$width×$height @ $address');
+    if (width <= 0 || height <= 0 || address == 0) throw ArgumentError('invalid source pixels: $width×$height @ $address');
     return SourcePixels._(Pointer<Uint8>.fromAddress(address), width, height, free, wide);
   }
 
@@ -74,7 +74,7 @@ final class SourcePixels implements Finalizable {
   /// images.
   factory SourcePixels.copyOf(Uint8List rgba, int width, int height, {bool wide = false}) {
     if (rgba.length != width * height * (wide ? 8 : 4)) {
-      throw ArgumentError('像素数 ${rgba.length} 与 $width×$height 不符');
+      throw ArgumentError('${rgba.length} bytes do not match $width×$height');
     }
     final ptr = malloc<Uint8>(rgba.length);
     if (ptr == nullptr) throw const OutOfMemoryError();
@@ -109,13 +109,13 @@ final class SourcePixels implements Finalizable {
 
   /// The pixels as a direct view of the native memory. Do not use after the release.
   Uint8List get bytes {
-    if (_freed) throw StateError('SourcePixels 已释放');
+    if (_freed) throw StateError('SourcePixels has been released');
     return _ptr.asTypedList(lengthInBytes);
   }
 
   /// Adds a user, such as a render, which must call [release] when done.
   void retain() {
-    if (_freed) throw StateError('SourcePixels 已释放');
+    if (_freed) throw StateError('SourcePixels has been released');
     _refs++;
   }
 
@@ -137,7 +137,7 @@ final class SourcePixels implements Finalizable {
   /// The caller disposes it. Throws [TextureTooLarge] above the texture size limit.
   Future<ui.Image> upload(TileRect rect) async {
     if (rect.isEmpty || rect.left < 0 || rect.top < 0 || rect.right > width || rect.bottom > height) {
-      throw ArgumentError('$rect 不在 $width×$height 之内');
+      throw ArgumentError('$rect is outside $width×$height');
     }
     final rowBytes = rect.width * _pixelBytes;
     final texels = rowBytes ~/ 4;
@@ -153,7 +153,7 @@ final class SourcePixels implements Finalizable {
     for (var y0 = 0; y0 < rect.height; y0 += rowsPerSlice) {
       if (y0 > 0) {
         await Future<void>.delayed(Duration.zero);
-        if (_freed) throw StateError('SourcePixels 在上传途中被释放了');
+        if (_freed) throw StateError('SourcePixels was released during an upload');
       }
       final src = bytes;
       final y1 = math.min(rect.height, y0 + rowsPerSlice);

@@ -72,7 +72,7 @@ void main() {
     return r.top >= all.top - 0.5 && r.bottom <= all.bottom + 0.5;
   }
 
-  testWidgets('点「颜色」：新的一行在面板顶上，「取样」看得见；点第一项、撤销、重做都不滚', (tester) async {
+  testWidgets('new color adjustment: its row is at the top of the panel and the sampling button is visible; tapping the first item, undo and redo do not scroll', (tester) async {
     await open(tester, height: 340);
     await tester.tap(find.text('颜色'));
     await tester.pumpAndSettle();
@@ -96,7 +96,7 @@ void main() {
     expect(scroll(tester).pixels, 0);
   });
 
-  testWidgets('点「颜色」，面板放不下新的一行到「取样」：「取样」看得见', (tester) async {
+  testWidgets('new color adjustment in a panel too low for everything from the new row to the sampling button: the sampling button is visible', (tester) async {
     await open(tester, height: 240);
     await tester.tap(find.text('颜色'));
     await tester.pumpAndSettle();
@@ -105,7 +105,7 @@ void main() {
   });
 
   for (final name in ['线性', '径向', '画笔']) {
-    testWidgets('点「$name」也一样', (tester) async {
+    testWidgets('the same for a new "$name" adjustment', (tester) async {
       await open(tester);
       await tester.tap(find.text(name));
       await tester.pumpAndSettle();
@@ -113,7 +113,7 @@ void main() {
     });
   }
 
-  testWidgets('到蒙版组件都看得见：不动，下面还有滑块也不动', (tester) async {
+  testWidgets('everything down to the mask components is visible: does not move, even with sliders below', (tester) async {
     await open(tester, count: 0, height: 500);
     await tester.tap(find.text('颜色'));
     await tester.pumpAndSettle();
@@ -121,7 +121,7 @@ void main() {
     expect(scroll(tester).pixels, 0);
   });
 
-  testWidgets('系统关了动画：直接到位', (tester) async {
+  testWidgets('animations switched off in the system: jumps there directly', (tester) async {
     await open(tester, still: true);
     await tester.tap(find.text('画笔'));
     await tester.pump();

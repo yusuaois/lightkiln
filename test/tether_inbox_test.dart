@@ -52,7 +52,7 @@ void main() {
     await inbox.sweep();
   }
 
-  test('没有同名的：原名搬过去；关掉时收件夹没了', () async {
+  test('no file of that name: moved with its name, and closing removes the inbox', () async {
     final inbox = await open();
     expect(p.basename(inbox.path), 'e4pix-in-20260304-050607');
     put(inbox.path, 'IMG_1.CR3', 'one');
@@ -64,14 +64,14 @@ void main() {
     expect(errors, isEmpty);
   });
 
-  test('同一秒里又开了一次：各用各的收件夹', () async {
+  test('opened twice within one second: each has its own inbox', () async {
     final a = await open(), b = await open();
     expect(p.basename(b.path), 'e4pix-in-20260304-050608');
     await a.close();
     await b.close();
   });
 
-  test('同名、内容不同：换名字，原来的不变', () async {
+  test('same name, other content: gets another name, and the existing file is unchanged', () async {
     put(saves.path, 'IMG_1.JPG', 'old');
     final inbox = await open();
     put(inbox.path, 'IMG_1.JPG', 'new');
@@ -82,7 +82,7 @@ void main() {
     await inbox.close();
   });
 
-  test('同名、内容也一样：丢掉收件夹里的，没有多出文件', () async {
+  test('same name and content: the one in the inbox is dropped, without an extra file', () async {
     put(saves.path, 'IMG_1.JPG', 'same');
     final inbox = await open();
     put(inbox.path, 'IMG_1.JPG', 'same');
@@ -92,7 +92,7 @@ void main() {
     expect(saved, isEmpty);
   });
 
-  test('一样长、只有最后一个字节不同的大文件：是另一张', () async {
+  test('large files of equal length that differ only in the last byte are different photos', () async {
     final bytes = List.filled((1 << 20) + 5, 7);
     File(p.join(saves.path, 'a.ARW')).writeAsBytesSync(bytes);
     final inbox = await open();
@@ -102,7 +102,7 @@ void main() {
     await inbox.close();
   });
 
-  test('照片不在了、编辑文件还在：换名字，不套上别的照片的编辑', () async {
+  test('the photo is gone but its edit file remains: gets another name, so that it does not take the edits of another photo', () async {
     put(saves.path, 'IMG_1.JPG.e4pix.json', '{}');
     final inbox = await open();
     put(inbox.path, 'IMG_1.JPG', 'new');
@@ -111,7 +111,7 @@ void main() {
     await inbox.close();
   });
 
-  test('没有扩展名：末尾不加点', () async {
+  test('without an extension: no dot at the end', () async {
     final inbox = await open();
     put(inbox.path, 'capt0000', 'x');
     await sweepTwice(inbox);
@@ -119,7 +119,7 @@ void main() {
     await inbox.close();
   });
 
-  test('没传完的不搬，关掉时删掉；大小还在变的等它不变', () async {
+  test('an incomplete transfer is not moved, and closing deletes it; one whose size still changes waits until it stops', () async {
     final inbox = await open();
     put(inbox.path, 'tmpfileAb12Cd', 'half');
     final growing = put(inbox.path, 'IMG_2.JPG', '1');
@@ -134,7 +134,7 @@ void main() {
     expect(names(saves.path), ['IMG_2.JPG']);
   });
 
-  test('关掉时剩下的不用等第二遍', () async {
+  test('closing moves the rest without waiting for a second look', () async {
     final inbox = await open();
     put(inbox.path, 'IMG_3.JPG', 'x');
     await inbox.close();
@@ -142,7 +142,7 @@ void main() {
     expect(names(saves.path), ['IMG_3.JPG']);
   });
 
-  test('保存的文件夹没了：留在收件夹里，只报一次；回来之后搬过去，再没了再报', () async {
+  test('the save folder is gone: photos stay in the inbox, reported once; they move when it is back, and another loss is reported again', () async {
     final inbox = apart();
     put(inbox.path, 'IMG_1.JPG', 'one');
     put(inbox.path, 'IMG_2.JPG', 'two');
@@ -163,10 +163,10 @@ void main() {
     await sweepTwice(inbox);
     expect(errors, hasLength(2));
     await inbox.close();
-    expect(names(inbox.path), ['IMG_3.JPG'], reason: '还有没搬走的：收件夹留着');
+    expect(names(inbox.path), ['IMG_3.JPG'], reason: 'something is still waiting to move, so the inbox stays');
   });
 
-  test('改名失败：收件夹里的还在，没有留下占位的空文件', () async {
+  test('a failed rename: the file stays in the inbox, and no empty placeholder remains', () async {
     final inbox = apart();
     final file = put(inbox.path, 'IMG_1.JPG', 'one');
     await inbox.sweep();
@@ -179,7 +179,7 @@ void main() {
     expect(read('IMG_1.JPG'), 'one');
   });
 
-  test('几次一起看：不会搬两遍', () async {
+  test('several looks at once do not move a photo twice', () async {
     final inbox = await open();
     put(inbox.path, 'IMG_1.JPG', 'one');
     await inbox.sweep();
@@ -189,7 +189,7 @@ void main() {
     expect(names(saves.path), ['IMG_1.JPG']);
   });
 
-  test('以前留下的收件夹：传完的搬出来；一天没有动过的删掉，刚动过的留着；不碰别的文件夹', () async {
+  test('inboxes left by earlier runs: complete photos are moved out; those untouched for a day are deleted, recent ones stay, and other folders are not touched', () async {
     final time = DateTime.now();
     Directory leave(String name) => Directory(p.join(saves.path, name))..createSync();
     final mine = await open(at: time);
@@ -215,7 +215,7 @@ void main() {
     await mine.close();
   });
 
-  test('监听着保存的文件夹：同一张只进来一次', () async {
+  test('while the save folder is watched, a photo comes in only once', () async {
     final watcher = TetherWatcher(saves.path);
     await watcher.start();
     final shots = <String>[];
@@ -224,7 +224,7 @@ void main() {
     final inbox = await open();
     put(inbox.path, 'IMG_1.JPG', 'new');
     await Future<void>.delayed(const Duration(milliseconds: 1500));
-    expect(shots, ['IMG_1.JPG'], reason: '收件夹里的不算');
+    expect(shots, ['IMG_1.JPG'], reason: 'files in the inbox do not count');
     await sweepTwice(inbox);
     await Future<void>.delayed(const Duration(milliseconds: 2500));
     expect(shots, ['IMG_1.JPG', 'IMG_1_1.JPG']);
@@ -233,7 +233,7 @@ void main() {
     await inbox.close();
   });
 
-  test('认得出收件夹里的文件', () {
+  test('recognizes files in the inbox', () {
     final root = p.join('a', 'b');
     expect(TetherInbox.contains(root, p.join(root, 'e4pix-in-20260304-050607', 'x.jpg')), isTrue);
     expect(TetherInbox.contains(root, p.join(root, 'e4pix-in-20260304-050607')), isFalse);

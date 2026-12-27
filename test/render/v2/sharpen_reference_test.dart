@@ -233,7 +233,7 @@ void main() {
   }
 
   for (final radius in [2.0, 2.6]) {
-    test('①② 半径 $radius：两个 pass 逐步对 Dart 的参照；执行器的结果与直接绑定的逐位相同', () async {
+    test('radius $radius: both passes match the Dart reference step by step; the executor matches the passes bound here bit for bit', () async {
       const w = 168, h = 120;
       final px = colourSource(w, h);
       final src = await _toImage(px, w, h);
@@ -257,8 +257,8 @@ void main() {
         worst = math.max(worst, d);
       }
       // ignore: avoid_print
-      print('① 半径 $radius：水平模糊 ${w * h} 个像素，与参照不同的 $off1 个，最多差 $worst 个码（65535 分之一）');
-      expect(worst, lessThanOrEqualTo(1), reason: '水平模糊对参照最多只应差在取整边界上');
+      print('radius $radius: horizontal blur of ${w * h} pixels, $off1 differ from the reference, by at most $worst codes (1/65535)');
+      expect(worst, lessThanOrEqualTo(1), reason: 'the horizontal blur may differ from the reference only on rounding boundaries');
       expect(off1, lessThan(w * h * 0.02));
 
       // Sharpen, with the reference computed from the codes read back from the blur.
@@ -275,7 +275,7 @@ void main() {
             if (gotC != (v + 0.5).floor()) pixelOff = true;
             final d = (gotC - v).abs();
             if (d > farthest) farthest = d;
-            if (d > 0.5 + _unormSlack) first ??= '($x, $y) 通道 $c：输出 $gotC，参照 ${v.toStringAsFixed(3)}';
+            if (d > 0.5 + _unormSlack) first ??= '($x, $y) channel $c: output $gotC, reference ${v.toStringAsFixed(3)}';
             if (gotC != px[(y * w + x) * 4 + c]) changed++;
           }
           if (pixelOff) d1++;
@@ -283,11 +283,11 @@ void main() {
       }
       // ignore: avoid_print
       print(
-        '② 半径 $radius：锐化与取整后的参照不同的像素 $d1 个（共 ${w * h}）；输出离取整之前的参照最远 '
-        '${farthest.toStringAsFixed(3)} 级（精确取整 ≤ 0.5）；被锐化改动的通道值 $changed 个',
+        'radius $radius: $d1 of ${w * h} sharpened pixels differ from the rounded reference; largest distance from the unrounded one'
+        ' ${farthest.toStringAsFixed(3)} levels (exact rounding ≤ 0.5); $changed channel values changed by sharpen',
       );
-      expect(changed, greaterThan(w * h), reason: '锐化应当改动大部分像素（否则这一条什么都没有量）');
-      expect(first, isNull, reason: '锐化的输出只应在 8 位取整的边界附近与参照差 1 级：$first');
+      expect(changed, greaterThan(w * h), reason: 'sharpen should change most pixels, otherwise this measures nothing');
+      expect(first, isNull, reason: 'the output of sharpen may differ from the reference by 1 level only near 8-bit rounding boundaries: $first');
 
       // The product path (executor) matches the passes bound here.
       const info = SourceInfo(w, h);
@@ -307,7 +307,7 @@ void main() {
         for (var i = 0; i < viaExecutor.length; i++) {
           if (viaExecutor[i] != got.out[i]) diff++;
         }
-        expect(diff, 0, reason: '执行器渲染的锐化与直接绑定 uniform 画的应当逐位相同');
+        expect(diff, 0, reason: 'sharpen from the executor should match the directly bound passes bit for bit');
       } finally {
         r.dispose();
         src.dispose();
@@ -315,7 +315,7 @@ void main() {
     });
   }
 
-  test('③ 3×3 晕边限制的循环：被限制的像素恰好等于邻域的整数最大 / 最小值，九个位置都起作用', () async {
+  test('loop of the 3×3 halo limit: limited pixels equal the integer maximum / minimum of the neighborhood, and all nine positions matter', () async {
     const w = 168, h = 120;
     final rnd = math.Random(7);
     final px = Uint8List(w * h * 4);
@@ -368,14 +368,14 @@ void main() {
         final o = (y * w + x) * 4;
         final g = got.out[o];
         expect(got.out[o + 1], g);
-        expect(got.out[o + 2], g, reason: '灰度图锐化后仍是灰度');
+        expect(got.out[o + 2], g, reason: 'a gray image stays gray after sharpen');
         // The limit is continuous: when ys is right at the edge of the range it rounds to the same
         // level with and without the limit, so the classification needs no extra margin.
         if (ys >= mx / 255.0 - 1e-5) {
           hi++;
           if (g != mx) {
             wrong++;
-            first ??= '($x, $y)：输出 $g，3×3 的最大值 $mx';
+            first ??= '($x, $y): output $g, 3×3 maximum $mx';
           } else if (nMax == 1) {
             decidesMax[atMax]++;
           }
@@ -383,7 +383,7 @@ void main() {
           lo++;
           if (g != mn) {
             wrong++;
-            first ??= '($x, $y)：输出 $g，3×3 的最小值 $mn';
+            first ??= '($x, $y): output $g, 3×3 minimum $mn';
           } else if (nMin == 1) {
             decidesMin[atMin]++;
           }
@@ -395,16 +395,16 @@ void main() {
     }
     // ignore: avoid_print
     print(
-      '③ ${w * h} 个像素：限制到最大值 $hi、最小值 $lo、没被限制 $between（对参照最多差 $worstBetween 级）；'
-      '不等于整数最大 / 最小值的 $wrong 个${first == null ? '' : '，第一个 $first'}；'
-      '各位置唯一决定最大值的像素数 $decidesMax，最小值 $decidesMin',
+      '${w * h} pixels: $hi limited to the maximum, $lo to the minimum, $between not limited (at most $worstBetween levels from the reference);'
+      ' $wrong not equal to the integer maximum / minimum${first == null ? '' : ', first $first'};'
+      ' pixels whose maximum is decided by each position alone $decidesMax, minimum $decidesMin',
     );
-    expect(wrong, 0, reason: '3×3 的循环算出的范围与整数的最大 / 最小值不符：$first');
+    expect(wrong, 0, reason: 'the range of the 3×3 loop does not match the integer maximum / minimum: $first');
     expect(worstBetween, lessThanOrEqualTo(1));
-    expect(hi + lo, greaterThan(w * h * 0.9), reason: '这一条靠被限制的像素来量，应当占绝大多数');
+    expect(hi + lo, greaterThan(w * h * 0.9), reason: 'this measures limited pixels, which should be the vast majority');
     for (var k = 0; k < 9; k++) {
-      expect(decidesMax[k], greaterThan(300), reason: '位置 $k 很少决定最大值：这一次迭代没有被量到');
-      expect(decidesMin[k], greaterThan(300), reason: '位置 $k 很少决定最小值：这一次迭代没有被量到');
+      expect(decidesMax[k], greaterThan(300), reason: 'position $k rarely decides the maximum: this iteration is not measured');
+      expect(decidesMin[k], greaterThan(300), reason: 'position $k rarely decides the minimum: this iteration is not measured');
     }
 
     // This data detects a missing iteration: leaving any neighbor out of the reference changes
@@ -420,7 +420,7 @@ void main() {
           if (mn0 != mn1 || mx0 != mx1) moved++;
         }
       }
-      expect(moved, greaterThan(1000), reason: '去掉位置 $k 之后范围变了的像素太少');
+      expect(moved, greaterThan(1000), reason: 'too few pixels change their range without position $k');
     }
   });
 }

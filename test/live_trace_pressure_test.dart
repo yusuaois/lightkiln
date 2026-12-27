@@ -45,7 +45,7 @@ void main() {
   final line = [for (var i = 0; i <= 90; i++) Offset(30.0 + 2 * i, 50)];
   final ramp = [for (var i = 0; i <= 90; i++) 0.2 + 0.8 * i / 90];
 
-  test('① 从轻到重的直线：每一处的宽度 = 直径 × 倍率，两头是圆的', () async {
+  test('a line from light to heavy: width = diameter × factor everywhere, with round ends', () async {
     final px = await _paint(LiveTrace(line, 40, scale: ramp));
     for (final i in [0, 15, 30, 45, 60, 75, 90]) {
       final x = 30 + 2 * i;
@@ -60,11 +60,11 @@ void main() {
     expect(_height(px, 120), lessThan(40));
   });
 
-  test('② 一次填充：中线上没有洞，自己和自己交叉的地方不比别处深', () async {
+  test('filled once: no holes on the center line, and crossings are no darker than the rest', () async {
     final px = await _paint(LiveTrace(line, 40, scale: ramp));
     final a = kTraceColor.a * 255;
     for (var x = 30; x <= 210; x++) {
-      expect(_alpha(px, x, 50), closeTo(a, 1.5), reason: '中线 x = $x');
+      expect(_alpha(px, x, 50), closeTo(a, 1.5), reason: 'center line x = $x');
     }
     // Back and forth, then diagonally across.
     final pts = [
@@ -80,11 +80,11 @@ void main() {
     }
     expect(max, closeTo(a, 1.5));
     for (final p in pts) {
-      expect(_alpha(crossed, p.dx.round(), p.dy.round()), closeTo(a, 1.5), reason: '点 $p 上没有洞');
+      expect(_alpha(crossed, p.dx.round(), p.dy.round()), closeTo(a, 1.5), reason: 'no hole at $p');
     }
   });
 
-  test('③ 修饰工具的笔迹外缘有一圈更实的边；擦除只有轮廓', () async {
+  test('traces of retouch tools have a more solid rim, and an erasing trace is only an outline', () async {
     const color = Color.fromARGB(64, 40, 120, 230);
     final px = await _paint(LiveTrace(line, 40, scale: ramp, color: color));
     // At the widest place (x = 200, radius 19.1) the center line has the light fill. The top row
@@ -95,12 +95,12 @@ void main() {
     expect(_alpha(px, 200, 50 - r - 3), 0);
 
     final erased = await _paint(LiveTrace(line, 40, scale: ramp, erase: true));
-    expect(_alpha(erased, 200, 50), 0, reason: '擦除：中间是空的');
+    expect(_alpha(erased, 200, 50), 0, reason: 'erase: empty inside');
     expect(_alpha(erased, 200, 50 - r), greaterThan(150));
     expect(_alpha(erased, 60, 50 - 12), 0);
   });
 
-  test('④ scaleOf：只有压力控制大小的笔画有倍率，等于映射在各点压力处的值', () {
+  test('scaleOf: only strokes with size pressure have factors, equal to the mapping at the pressure of each point', () {
     final pts = [for (var i = 0; i < 12; i++) Vec2(10.0 * i, 5)];
     final pressure = [for (var i = 0; i < 12; i++) i / 11];
     Stroke s(PressureMapping m) =>
@@ -123,7 +123,7 @@ void main() {
     }
   });
 
-  test('⑤ 没有倍率的笔迹照旧：等宽的折线', () async {
+  test('a trace without factors is a polyline of constant width', () async {
     final px = await _paint(LiveTrace(line, 40));
     for (final x in [40, 120, 200]) {
       expect(_height(px, x), closeTo(40, 2.5));

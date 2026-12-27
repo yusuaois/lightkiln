@@ -127,28 +127,28 @@ void main() {
     job.progress.removeListener(check);
   }
 
-  group('开始之前', () {
-    test('尺寸不一样：不解码', () async {
+  group('before the start', () {
+    test('different sizes: nothing is decoded', () async {
       SourceProbe.debugOverride = (path) async => SourceInfo(p.basename(path) == 'b.jpg' ? 9 : _w, _h);
       await expectLater(job(['a.jpg', 'b.jpg', 'c.jpg']).run(), throwsA(isA<HdrSizeMismatchException>()));
       expect(decoder.started, isEmpty);
       expect(files(), isEmpty);
     });
 
-    test('尺寸早就知道的（打开过的照片）：只抛这一次，不另外冒出没有接住的错误', () async {
+    test('sizes known already (photos opened before): only this error, and no second one left unhandled', () async {
       SourceProbe.remember(at('a.jpg'), const SourceInfo(_w, _h));
       SourceProbe.remember(at('b.jpg'), const SourceInfo(_h, _w));
       await expectLater(job(['a.jpg', 'b.jpg']).run(), throwsA(isA<HdrSizeMismatchException>()));
       await pumpEventQueue();
     });
 
-    test('探测不出尺寸：解出来不一样时也用同一个说明', () async {
+    test('sizes that cannot be probed: the same message when they differ after decoding', () async {
       decoder.sizes['b.jpg'] = (_h, _w);
       await expectLater(job(['a.jpg', 'b.jpg', 'c.jpg']).run(), throwsA(isA<HdrSizeMismatchException>()));
       expect(decoder.started, ['a.jpg', 'b.jpg']);
     });
 
-    test('内存不够：不解码，说清楚要多少', () async {
+    test('not enough memory: nothing is decoded, and the message says how much is needed', () async {
       SourceProbe.debugOverride = (_) async => const SourceInfo(6000, 4000);
       const pixels = 6000 * 4000;
       for (final names in [
@@ -160,16 +160,16 @@ void main() {
           job(names, availableMemory: () => need + SrService.kSrMemoryReserveDesktop - 1).run(),
           throwsA(
             isA<HdrNotEnoughMemoryException>()
-                .having((e) => e.requiredBytes, '要的', need)
-                .having((e) => e.reserveBytes, '留着的', SrService.kSrMemoryReserveDesktop)
-                .having((e) => e.availableBytes, '现在有的', need + SrService.kSrMemoryReserveDesktop - 1),
+                .having((e) => e.requiredBytes, 'required', need)
+                .having((e) => e.reserveBytes, 'reserve', SrService.kSrMemoryReserveDesktop)
+                .having((e) => e.availableBytes, 'available', need + SrService.kSrMemoryReserveDesktop - 1),
           ),
         );
         expect(decoder.started, isEmpty);
       }
     });
 
-    test('探测不出尺寸：第一张解出来就查内存', () async {
+    test('size that cannot be probed: memory is checked after the first photo is decoded', () async {
       await expectLater(
         job(['a.jpg', 'b.jpg'], availableMemory: () => SrService.kSrMemoryReserveDesktop).run(),
         throwsA(isA<HdrNotEnoughMemoryException>()),
@@ -177,7 +177,7 @@ void main() {
       expect(decoder.started, ['a.jpg']);
     });
 
-    test('刚好够：照常合成', () async {
+    test('exactly enough memory merges as usual', () async {
       SourceProbe.debugOverride = (_) async => const SourceInfo(_w, _h);
       final need = HdrMergeJob.estimateBytes(_w * _h, 2) + SrService.kSrMemoryReserveDesktop;
       final file = await job(['a.jpg', 'b.jpg'], availableMemory: () => need).run();
@@ -186,8 +186,8 @@ void main() {
     });
   });
 
-  group('取消', () {
-    test('探测尺寸的时候', () async {
+  group('cancel', () {
+    test('while probing sizes', () async {
       final gate = Completer<SourceInfo?>();
       SourceProbe.debugOverride = (_) => gate.future;
       final merge = job(['a.jpg', 'b.jpg']);
@@ -198,7 +198,7 @@ void main() {
       expect(decoder.started, isEmpty);
     });
 
-    test('正在解码：叫停这一张，解完了也丢掉，不接着解', () async {
+    test('while decoding: the current photo is told to stop, its result is dropped and the next one is not started', () async {
       for (final fails in [false, true]) {
         decoder = _Decoder()..held['b.jpg'] = Completer<void>();
         if (fails) decoder.fails['b.jpg'] = const RawDecodeCancelled();
@@ -215,7 +215,7 @@ void main() {
       }
     });
 
-    test('正在合成：isolate 停掉', () async {
+    test('while merging: the isolate is stopped', () async {
       final merge = job(['a.jpg', 'b.jpg'], entry: _forever);
       final run = merge.run();
       await until(merge, (progress) => progress.value > 0.305);
@@ -225,7 +225,7 @@ void main() {
       expect(files(), isEmpty);
     });
 
-    test('正在开 isolate：开出来就停掉', () async {
+    test('while starting the isolate: it is stopped once it has started', () async {
       final merge = job(['a.jpg', 'b.jpg'], entry: _forever);
       final run = merge.run();
       await until(merge, (progress) => progress.value == 0.3);
@@ -234,7 +234,7 @@ void main() {
       await merge.workerExited;
     });
 
-    test('开始存了：取消不了，照常存完', () async {
+    test('once saving has begun it cannot be canceled and finishes', () async {
       final merge = job(['a.jpg', 'b.jpg']);
       final run = merge.run();
       await until(merge, (progress) => !progress.cancellable);
@@ -244,8 +244,8 @@ void main() {
     });
   });
 
-  group('有没能对齐的：停下来问', () {
-    test('继续：照原样接着融合。等的时间不算在里面', () async {
+  group('unaligned photos: stops to ask', () {
+    test('continue: fuses them as they are, and the wait does not count toward the timeout', () async {
       final merge = job(['a.jpg', 'b.jpg', 'c.jpg'], entry: _asks, timeout: const Duration(seconds: 2));
       final run = merge.run();
       await until(merge, (progress) => progress.asks);
@@ -261,7 +261,7 @@ void main() {
       expect(p.basename((await run)!.path), 'a_HDR.jpg');
     });
 
-    test('不继续：不留文件，isolate 停掉；之后再点继续也没有用', () async {
+    test('do not continue: no file, the isolate is stopped, and a later tap on continue does nothing', () async {
       final merge = job(['a.jpg', 'b.jpg'], entry: _asks);
       final run = merge.run();
       await until(merge, (progress) => progress.asks);
@@ -272,7 +272,7 @@ void main() {
       expect(files(), isEmpty);
     });
 
-    test('继续之后还是太久：照样报失败', () async {
+    test('taking too long after continuing still fails', () async {
       final merge = job(['a.jpg', 'b.jpg'], entry: _asksForever, timeout: const Duration(milliseconds: 300));
       final run = merge.run();
       await until(merge, (progress) => progress.asks);
@@ -282,15 +282,15 @@ void main() {
     });
   });
 
-  group('失败', () {
-    test('太久没有合成完：报失败，isolate 停掉', () async {
+  group('failures', () {
+    test('a merge that takes too long fails and the isolate is stopped', () async {
       final merge = job(['a.jpg', 'b.jpg'], entry: _forever, timeout: const Duration(milliseconds: 300));
       await expectLater(merge.run(), throwsA(isA<TimeoutException>()));
       await merge.workerExited;
       expect(files(), isEmpty);
     });
 
-    test('合成里出错、没有接住的错、没给结果就退出', () async {
+    test('an error in the merge, an uncaught error, an exit without a result', () async {
       for (final (entry, says) in [(_reportsError, 'fusion broke'), (_throws, 'boom'), (_silent, 'without a result')]) {
         final merge = job(['a.jpg', 'b.jpg'], entry: entry);
         await expectLater(merge.run(), throwsA(predicate((e) => '$e'.contains(says), says)));
@@ -299,15 +299,15 @@ void main() {
       expect(files(), isEmpty);
     });
 
-    test('有一张解不了：带着是哪一张', () async {
+    test('a photo that cannot be decoded is named', () async {
       final reason = RawUnsupportedCompressionException('JPEG XL');
       decoder.fails['b.arw'] = reason;
       await expectLater(
         job(['a.arw', 'b.arw', 'c.arw']).run(),
         throwsA(
           isA<HdrDecodeException>()
-              .having((e) => p.basename(e.path), '哪一张', 'b.arw')
-              .having((e) => e.cause, '原因', same(reason)),
+              .having((e) => p.basename(e.path), 'which photo', 'b.arw')
+              .having((e) => e.cause, 'cause', same(reason)),
         ),
       );
       expect(decoder.started, ['a.arw', 'b.arw']);
@@ -341,7 +341,7 @@ void main() {
 
     HdrMergeJob raws() => HdrMergeJob([at('a.arw'), at('b.arw')], entry: _echo, availableMemory: () => null);
 
-    test('跑完：像素拷出来就放掉', () async {
+    test('finished: freed once the pixels are copied out', () async {
       decodesNative();
       final file = await raws().run();
       expect(p.basename(file!.path), 'a_HDR.png');
@@ -349,13 +349,13 @@ void main() {
       expect(SourcePixels.debugLiveCount, live);
     });
 
-    test('后一张失败', () async {
+    test('the second photo fails', () async {
       decodesNative(fails: true);
       await expectLater(raws().run(), throwsA(isA<HdrDecodeException>()));
       expect(SourcePixels.debugLiveCount, live);
     });
 
-    test('解着后一张时取消', () async {
+    test('canceled while decoding the second photo', () async {
       final held = Completer<void>();
       decodesNative(held: held);
       final merge = raws();
@@ -369,7 +369,7 @@ void main() {
     });
   });
 
-  group('真的合成', () {
+  group('real merge', () {
     /// A texture of random small squares: [w]×[h] from ([dx], [dy]), brightness multiplied by
     /// [gain].
     Uint8List texture(int w, int h, {int dx = 0, int dy = 0, double gain = 1}) {
@@ -408,7 +408,7 @@ void main() {
       return img.decodePng(file.readAsBytesSync())!;
     }
 
-    test('和直接对齐、融合得到的一样', () async {
+    test('the same as calling alignment and fusion directly', () async {
       const w = 64, h = 48;
       final images = [for (final gain in [1.0, 0.5, 1.5]) texture(w, h, gain: gain)];
       final aligned = ImageAlignmentService.align(images: [...images], width: w, height: h);
@@ -418,7 +418,7 @@ void main() {
       expect(result.getBytes(order: img.ChannelOrder.rgba), expected);
     });
 
-    test('手持拍的一组，对齐之后裁小了：照裁过的尺寸存', () async {
+    test('handheld shots are saved at the size left after the crop', () async {
       const w = 640, h = 480;
       final result = await merged(
         write([

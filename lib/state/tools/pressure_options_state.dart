@@ -119,7 +119,7 @@ class PressureOptionsNotifier extends Notifier<PressureOptions> {
         minFlow: unit(_kMinFlow, d.minFlow, 0),
       );
     } catch (e) {
-      debugPrint('[Settings] 读取压感的选项失败，按默认值：$e');
+      debugPrint('[Settings] failed to load the pressure options, using the defaults: $e');
     }
   }
 
@@ -142,7 +142,7 @@ class PressureOptionsNotifier extends Notifier<PressureOptions> {
       await p.setDouble(_kMinSize, s.minSize);
       await p.setDouble(_kMinFlow, s.minFlow);
     } catch (e) {
-      debugPrint('[Settings] 保存压感的选项失败：$e');
+      debugPrint('[Settings] failed to save the pressure options: $e');
     }
   }
 }
@@ -169,7 +169,7 @@ class PenSeenNotifier extends Notifier<bool> {
       final p = await SharedPreferences.getInstance();
       if ((p.getBool(_key) ?? false) && ref.mounted) state = true;
     } catch (e) {
-      debugPrint('[Settings] 读取「收到过笔」失败，按没有：$e');
+      debugPrint('[Settings] failed to load whether a stylus was seen, assuming not: $e');
     }
   }
 
@@ -181,7 +181,7 @@ class PenSeenNotifier extends Notifier<bool> {
       final p = await SharedPreferences.getInstance();
       await p.setBool(_key, true);
     } catch (e) {
-      debugPrint('[Settings] 保存「收到过笔」失败：$e');
+      debugPrint('[Settings] failed to save that a stylus was seen: $e');
     }
   }
 }

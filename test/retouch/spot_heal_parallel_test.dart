@@ -100,8 +100,8 @@ List<_Case> _randomCases(_Img img, int n, int seed) {
       pts.add(Vec2(x, y));
     }
     final stroke = strokeOf('s$i', pts, radius: r / scale);
-    final name = '${img.name} #$i：半径 ${r / scale} C（frame ${scale == 1 ? '全尺寸' : '缩小一倍'}），'
-        '${['点一下', '折线', '长笔'][kind]} ${pts.length} 点${edge ? '，贴边' : ''}';
+    final name = '${img.name} #$i: radius ${r / scale} C (frame ${scale == 1 ? 'full size' : 'half size'}),'
+        ' ${['click', 'polyline', 'long stroke'][kind]}, ${pts.length} points${edge ? ', at the edge' : ''}';
     out.add(_Case(name, img, frame, stroke, rnd.nextDouble() < 0.75));
   }
   return out;
@@ -122,21 +122,21 @@ List<_Case> _randomCases(_Img img, int n, int seed) {
 
 void _expectSame(String what, (Vec2?, List<SpotCandidate>) ref, SpotHealScore got) {
   final (offset, top) = ref;
-  expect(got.coarseTop.length, top.length, reason: '$what：前 5 名的个数\n参照 ${_fmt(top)}\n现在 ${_fmt(got.coarseTop)}');
+  expect(got.coarseTop.length, top.length, reason: '$what: number of top candidates\nreference ${_fmt(top)}\nnow ${_fmt(got.coarseTop)}');
   for (var i = 0; i < top.length; i++) {
     final (s, dx, dy) = top[i];
     final (gs, gdx, gdy) = got.coarseTop[i];
     expect(
       (_bits(gs), gdx, gdy),
       (_bits(s), dx, dy),
-      reason: '$what：粗搜第 ${i + 1} 名不同\n参照 ${_fmt(top)}\n现在 ${_fmt(got.coarseTop)}',
+      reason: '$what: place ${i + 1} of the coarse search differs\nreference ${_fmt(top)}\nnow ${_fmt(got.coarseTop)}',
     );
   }
   if (offset == null) {
     expect(got.offset, isNull, reason: what);
   } else {
     expect(got.offset, isNotNull, reason: what);
-    expect((_bits(got.offset!.x), _bits(got.offset!.y)), (_bits(offset.x), _bits(offset.y)), reason: '$what：偏移 ${got.offset} ≠ $offset');
+    expect((_bits(got.offset!.x), _bits(got.offset!.y)), (_bits(offset.x), _bits(offset.y)), reason: '$what: offset ${got.offset} ≠ $offset');
   }
 }
 
@@ -146,7 +146,7 @@ void main() {
   _Img? photo;
 
   setUpAll(() async {
-    for (final (name, seed, noise) in [('像照片 a', 21, 3.0), ('像照片 b', 5, 0.0)]) {
+    for (final (name, seed, noise) in [('photo-like a', 21, 3.0), ('photo-like b', 5, 0.0)]) {
       final img = await photoLikeSource(1100, 800, seed: seed, sensorNoise: noise);
       images.add(_Img(name, await _bytesOf(img), img.width, img.height));
       img.dispose();
@@ -161,7 +161,7 @@ void main() {
         ..[i + 2] = 90
         ..[i + 3] = 255;
     }
-    images.add(_Img('平坦', flat, 700, 500));
+    images.add(_Img('flat', flat, 700, 500));
     // Half flat: the left half is flat, the right half photo-like, so ties are mixed with textured
     // candidates.
     final half = Uint8List.fromList(images.first.rgba);
@@ -174,12 +174,12 @@ void main() {
           ..[o + 2] = 100;
       }
     }
-    images.add(_Img('半平坦', half, 1100, 800));
+    images.add(_Img('half flat', half, 1100, 800));
     final f = File(_photoPath);
     if (f.existsSync()) {
       final codec = await ui.instantiateImageCodec(f.readAsBytesSync());
       final img = (await codec.getNextFrame()).image;
-      photo = _Img('照片', await _bytesOf(img), img.width, img.height);
+      photo = _Img('photo', await _bytesOf(img), img.width, img.height);
       img.dispose();
     }
   });
@@ -191,13 +191,13 @@ void main() {
     return (_crop(c.img.rgba, c.img.w, win), win);
   }
 
-  test('① 1、2、3、4、7 份粗搜（就地算；按行交错、随机分）≡ 6da6d55：偏移、粗搜前 5 名逐位相同，与各份交来的先后无关', () {
+  test('coarse search in 1, 2, 3, 4 and 7 parts (in place; rows interleaved or random) is bit-identical to the reference in offset and top 5, whatever the order of the parts', () {
     final cases = [
-      for (final (i, img) in images.indexed) ..._randomCases(img, img.name == '平坦' ? 10 : 16, 100 + i),
+      for (final (i, img) in images.indexed) ..._randomCases(img, img.name == 'flat' ? 10 : 16, 100 + i),
       // A few fixed strokes: tiny, huge, in a corner, long.
-      _Case('点一下，半径 1', images[0], RasterFrame.covering(1100, 800, 1100, 800), strokeOf('p1', const [Vec2(500, 400)], radius: 1), true),
-      _Case('半径 40，贴左上角', images[0], RasterFrame.covering(1100, 800, 1100, 800), strokeOf('p2', const [Vec2(3, 2), Vec2(40, 30)], radius: 40), true),
-      _Case('平坦，贴右下角', images[2], RasterFrame.covering(700, 500, 700, 500), strokeOf('p3', const [Vec2(699, 499)], radius: 6), false),
+      _Case('click, radius 1', images[0], RasterFrame.covering(1100, 800, 1100, 800), strokeOf('p1', const [Vec2(500, 400)], radius: 1), true),
+      _Case('radius 40, in the top left corner', images[0], RasterFrame.covering(1100, 800, 1100, 800), strokeOf('p2', const [Vec2(3, 2), Vec2(40, 30)], radius: 40), true),
+      _Case('flat, in the bottom right corner', images[2], RasterFrame.covering(700, 500, 700, 500), strokeOf('p3', const [Vec2(699, 499)], radius: 6), false),
     ];
     final rnd = math.Random(7);
     final sw = Stopwatch()..start();
@@ -209,21 +209,21 @@ void main() {
       for (final parts in const [1, 2, 3, 4, 7]) {
         final order = [for (var p = 0; p < parts; p++) p]..shuffle(rnd);
         final got = spotHealScore(rgba: rgba, frame: c.frame, stroke: c.stroke, window: win, parts: parts, mergeOrder: order);
-        _expectSame('${c.name}；$parts 份按行交错（合并的先后 $order）', ref, got);
+        _expectSame('${c.name}; $parts parts with interleaved rows (merge order $order)', ref, got);
         // Rows are assigned to parts at random, and each part computes its rows in order. Handing
         // out rows dynamically to isolates gives such an assignment.
         final seed = rnd.nextInt(1 << 30);
         final rand = spotHealScore(rgba: rgba, frame: c.frame, stroke: c.stroke, window: win, parts: parts, assignSeed: seed);
-        _expectSame('${c.name}；$parts 份、行随机分（种子 $seed）', ref, rand);
+        _expectSame('${c.name}; $parts parts with random rows (seed $seed)', ref, rand);
         compared += 2;
       }
     }
     // ignore: avoid_print
-    print('① ${cases.length} 笔 × 5 种份数 × 2 种分法 = $compared 次对照，${sw.elapsedMilliseconds} ms（参照没有搜到的 $nullOffsets 笔）');
-    expect(nullOffsets, lessThan(cases.length ~/ 4), reason: '大部分用例要搜到东西，否则对照不出什么');
+    print('${cases.length} strokes × 5 part counts × 2 assignments = $compared comparisons, ${sw.elapsedMilliseconds} ms (the reference found nothing for $nullOffsets strokes)');
+    expect(nullOffsets, lessThan(cases.length ~/ 4), reason: 'most cases must find something, otherwise nothing is compared');
   }, timeout: const Timeout(Duration(minutes: 2)));
 
-  test('② 照片上的几块（本机有那张照片时）', () {
+  test('blocks of a photo (when it exists on this machine)', () {
     final img = photo!;
     // 6 blocks of the photo, each as a frame of its own, with 4 random strokes each.
     final rnd = math.Random(3);
@@ -231,7 +231,7 @@ void main() {
     for (var b = 0; b < 6; b++) {
       const bw = 1200, bh = 900;
       final l = rnd.nextInt(img.w - bw), t = rnd.nextInt(img.h - bh);
-      final block = _Img('照片块 $b（$l, $t）', _crop(img.rgba, img.w, TileRect(l, t, l + bw, t + bh)), bw, bh);
+      final block = _Img('photo block $b ($l, $t)', _crop(img.rgba, img.w, TileRect(l, t, l + bw, t + bh)), bw, bh);
       cases.addAll(_randomCases(block, 4, 300 + b));
     }
     for (final c in cases) {
@@ -239,12 +239,12 @@ void main() {
       final ref = _reference(c, rgba, win);
       for (final parts in const [1, 2, 3, 4, 7]) {
         final got = spotHealScore(rgba: rgba, frame: c.frame, stroke: c.stroke, window: win, parts: parts);
-        _expectSame('${c.name}；$parts 份', ref, got);
+        _expectSame('${c.name}; $parts parts', ref, got);
       }
     }
-  }, skip: File(_photoPath).existsSync() ? false : '本机没有 $_photoPath', timeout: const Timeout(Duration(minutes: 2)));
+  }, skip: File(_photoPath).existsSync() ? false : '$_photoPath does not exist on this machine', timeout: const Timeout(Duration(minutes: 2)));
 
-  test('③ 真的 isolate：1–4 个 worker ≡ 6da6d55（细节图在原生内存里，worker 按地址读；行动态发给先来要的 worker）', () async {
+  test('real isolates: 1–4 workers are bit-identical to the reference (the detail map is in native memory, read by address, and rows go to the next worker that asks)', () async {
     final cases = [
       ..._randomCases(images[0], 3, 900),
       ..._randomCases(images[2], 2, 901),
@@ -255,19 +255,19 @@ void main() {
       final ref = _reference(c, rgba, win);
       for (final workers in const [1, 2, 3, 4]) {
         final got = await spotHealScoreInIsolates(rgba: rgba, frame: c.frame, stroke: c.stroke, window: win, workers: workers);
-        _expectSame('${c.name}；$workers 个 worker（isolate）', ref, got);
+        _expectSame('${c.name}; $workers workers (isolates)', ref, got);
         expect(got.stats['workers'], workers);
       }
     }
   }, timeout: const Timeout(Duration(minutes: 2)));
 
-  test('⑤ 细节图按行带分开算（积分图只在带里）≡ 整幅算，逐位', () {
+  test('computing the detail map in bands of rows, with integral images only inside a band, is bit-identical to computing it at once', () {
     // A photo-like image, and a noise image of 255 and random values, which has the largest values
     // in the integral images.
     final rnd = math.Random(4);
     final noise = Uint8List.fromList([for (var i = 0; i < 300 * 257 * 4; i++) i % 4 == 3 ? 255 : (i % 7 == 0 ? 255 : rnd.nextInt(256))]);
     final photoLike = images.first;
-    for (final (name, rgba, w, h) in [('像照片', photoLike.rgba, photoLike.w, photoLike.h), ('噪声', noise, 300, 257)]) {
+    for (final (name, rgba, w, h) in [('photo-like', photoLike.rgba, photoLike.w, photoLike.h), ('noise', noise, 300, 257)]) {
       for (final k in const [1, 3, 8, 20, 40]) {
         final whole = spotDetailForTest(rgba, w, h, k);
         for (final band in [1, 5, 16, 77, h]) {
@@ -276,13 +276,13 @@ void main() {
           for (var i = 0; i < whole.length; i++) {
             if (_bits(whole[i]) != _bits(banded[i])) diff++;
           }
-          expect(diff, 0, reason: '$name，k = $k，每带 $band 行：$diff 个像素的细节不同');
+          expect(diff, 0, reason: '$name, k = $k, $band rows per band: the detail of $diff pixels differs');
         }
       }
     }
   });
 
-  test('④ 默认的 worker 数：留出 4 个核，最多 3 个', () {
+  test('default number of workers: leaves 4 cores free, at most 3', () {
     expect([for (final n in [1, 2, 4, 5, 6, 8, 12, 16, 32]) spotScoreWorkersFor(n)], [1, 1, 1, 1, 2, 3, 3, 3, 3]);
   });
 }

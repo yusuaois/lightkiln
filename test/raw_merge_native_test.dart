@@ -32,7 +32,7 @@ void main() {
   final lib = env('E4PIX_RAW_LIB', const String.fromEnvironment('E4PIX_RAW_LIB'));
   final samples = env('E4PIX_MERGE_SAMPLES', const String.fromEnvironment('E4PIX_MERGE_SAMPLES'));
   final keep = env('E4PIX_MERGE_KEEP', const String.fromEnvironment('E4PIX_MERGE_KEEP'));
-  final skip = lib == null || samples == null ? '设置 E4PIX_RAW_LIB 和 E4PIX_MERGE_SAMPLES 才运行（需要原生库和一组照片）' : null;
+  final skip = lib == null || samples == null ? 'runs only with E4PIX_RAW_LIB and E4PIX_MERGE_SAMPLES set (needs the native library and a set of photos)' : null;
 
   const rawExt = {'.rw2', '.arw', '.cr2', '.cr3', '.nef', '.dng', '.orf', '.raf', '.rwl', '.pef'};
   late Directory dir;
@@ -65,13 +65,13 @@ void main() {
     tempDir: () async => Directory(p.join(dir.path, 'tmp')),
   );
 
-  test('结构体的大小和库里的一样', () {
+  test('struct sizes are the same as in the library', () {
     // The constructor throws when they differ.
     RawMergeBindings(DynamicLibrary.open(lib!));
   }, skip: skip);
 
   test(
-    '合成一组：结果在第一张旁边，临时文件都删了',
+    'merging a set: the result is next to the first photo, and the temp files are gone',
     () async {
       expect(paths.length, inInclusiveRange(2, kRawMergeMaxFrames));
       final native = RawMergeFfi(libraryPath: lib);
@@ -136,7 +136,7 @@ void main() {
     timeout: const Timeout(Duration(minutes: 10)),
   );
 
-  test('一开始就取消：什么都不留', () async {
+  test('canceled right at the start: nothing is left', () async {
     final j = job();
     final result = j.run();
     expect(j.cancel(), isTrue);

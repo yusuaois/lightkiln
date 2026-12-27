@@ -92,7 +92,7 @@ void main() {
 
   const ctrl = LogicalKeyboardKey.controlLeft, shift = LogicalKeyboardKey.shiftLeft, z = LogicalKeyboardKey.keyZ;
 
-  testWidgets('撤掉的是选中的那一项：抬起之后这一笔结束，什么都不提交，键有反应', (tester) async {
+  testWidgets('undo removes the selected item: the stroke ends at the release and commits nothing, and keys work', (tester) async {
     final h = await open(tester);
     final vp = FakeViewport.of(h.c);
     late DocumentState undone;
@@ -105,10 +105,10 @@ void main() {
     });
     expect(h.c.read(renderSchedulerProvider).interacting, isFalse);
     final live = vp.strokes.single;
-    expect(live.cancelled || live.rejected, isTrue, reason: '实时的画面撤掉');
+    expect(live.cancelled || live.rejected, isTrue, reason: 'the live picture is taken back');
     final s = h.c.read(documentProvider);
     expect(s.doc!.locals, isEmpty);
-    expect((s.index, s.history.length), (undone.index, undone.history.length), reason: '没有多一步，还能重做');
+    expect((s.index, s.history.length), (undone.index, undone.history.length), reason: 'no additional step, and a redo is still possible');
     final before = h.zoom;
     expect(await keys(h, const [ctrl], LogicalKeyboardKey.digit1), isTrue);
     await h.settle();
@@ -116,7 +116,7 @@ void main() {
     await h.finish();
   });
 
-  testWidgets('撤掉的是同一项里的上一笔：这一笔照常提交', (tester) async {
+  testWidgets('undo removes the previous stroke of the same item: this stroke commits as usual', (tester) async {
     final h = await open(tester, painted: true);
     await paint(h, () async {
       h.c.read(documentProvider.notifier).undo();
@@ -129,7 +129,7 @@ void main() {
     await h.finish();
   });
 
-  testWidgets('画到一半智能选区开始算、算完：这一笔照常画完', (tester) async {
+  testWidgets('smart selection starts and ends computing during a stroke: the stroke ends as usual', (tester) async {
     final h = await open(tester);
     await paint(h, () async {
       h.c.read(brushSettingsProvider.notifier).setWandBusy(true);
@@ -141,7 +141,7 @@ void main() {
     await h.finish();
   });
 
-  testWidgets('全屏里也能撤销、重做；画到一半同样不做', (tester) async {
+  testWidgets('undo and redo also work in full screen, and do nothing during a stroke there either', (tester) async {
     final h = await open(tester, painted: true);
     h.c.read(fullscreenPreviewProvider.notifier).set(true);
     await h.settle();
@@ -161,7 +161,7 @@ void main() {
     await h.finish();
   });
 
-  testWidgets('画到一半按 Ctrl + Z、Ctrl + Shift + Z：算处理了，文档不变', (tester) async {
+  testWidgets('Ctrl + Z and Ctrl + Shift + Z during a stroke: count as handled, and the document does not change', (tester) async {
     final h = await open(tester, painted: true);
     await paint(h, () async {
       final before = h.c.read(documentProvider);
@@ -172,7 +172,7 @@ void main() {
     });
     expect(strokes(h), hasLength(2));
     expect(await keys(h, const [ctrl], z), isTrue);
-    expect(strokes(h), hasLength(1), reason: '抬起之后照常撤销');
+    expect(strokes(h), hasLength(1), reason: 'undoes as usual after the release');
     await h.finish();
   });
 }

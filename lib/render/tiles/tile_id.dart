@@ -143,7 +143,7 @@ final class TileLayer {
 
   /// Returns the pixels of [id], clipped to the layer.
   TileRect rectOf(TileId id) {
-    assert(id.space == space && id.lod == lod, '$id 不属于这一层');
+    assert(id.space == space && id.lod == lod, '$id does not belong to this layer');
     if (isSingle) {
       assert(id.ix == 0 && id.iy == 0);
       return bounds;

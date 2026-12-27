@@ -28,7 +28,7 @@ void main() {
       ('', 'c', null, null),
       ('abcde', 'x', null, null),
     ]) {
-      test('看得见 [$visible]，当前 $active', () {
+      test('visible [$visible], active $active', () {
         expect(stepVisible(all, only(visible), active, 1), next);
         expect(stepVisible(all, only(visible), active, -1), prev);
       });
@@ -45,7 +45,7 @@ void main() {
       ('', 'c', null),
       ('abcde', 'x', null),
     ]) {
-      test('看得见 [$visible]，当前 $active', () => expect(nearestVisible(all, only(visible), active), to));
+      test('visible [$visible], active $active', () => expect(nearestVisible(all, only(visible), active), to));
     }
   });
 }

@@ -54,7 +54,7 @@ void main() {
 
   final gray = encodePerceptual(0.18);
 
-  test('正常的：中位数到中灰，亮处刚好不过曝，暗处不动', () {
+  test('normal scene: the median goes to middle gray, the brights just avoid clipping, and the darks stay', () {
     final h = _scene([(1, -3, 1.3)]);
     final d = auto(h);
     expect(_shown(_at(h, 0.5), d), closeTo(gray, 0.02));
@@ -63,13 +63,13 @@ void main() {
     expect(d.shadows, 0);
   });
 
-  test('反差小、亮度合适的：几乎不动', () {
+  test('low contrast at a suitable brightness: hardly any change', () {
     final d = auto(_scene([(1, -2.5, 0.3)]));
     expect(d.exposure.abs(), lessThan(0.1));
     expect((d.highlights, d.shadows), (0, 0));
   });
 
-  test('逆光：主体提亮，天空压到底，暗处提一点', () {
+  test('backlight: the subject is lifted, the sky goes all the way down, and the darks rise a little', () {
     final h = _scene([(0.6, -6, 1.2), (0.4, 1.5, 0.8)]);
     final d = auto(h);
     expect(d.exposure, 1.5);
@@ -80,14 +80,14 @@ void main() {
     expect(_shown(1.5, d), lessThan(1));
   });
 
-  test('夜景：只提亮到头，还是夜里的样子', () {
+  test('night scene: lifted only up to the limit, so it still looks like night', () {
     final h = _scene([(0.97, -8, 1.5), (0.03, 1, 1.5)]);
     final d = auto(h);
     expect((d.exposure, d.highlights, d.shadows), (1.5, -100, 60));
     expect(_shown(_at(h, 0.5), d), lessThan(gray / 2));
   });
 
-  test('雪地：不压成灰的', () {
+  test('snow: not turned gray', () {
     final h = _scene([(0.85, -0.7, 0.4), (0.15, -4, 1)]);
     final d = auto(h);
     expect(d.exposure, inExclusiveRange(-1, 0));
@@ -96,13 +96,13 @@ void main() {
     expect(auto(_scene([(1, -1.2, 0.2)])).exposure, 0);
   });
 
-  test('室内开着一盏灯：不为了灯把白墙压灰', () {
+  test('a lamp in a room: the white wall is not turned gray for the sake of the lamp', () {
     const wall = (1.0, -1.5, 0.5);
     final d = auto(_scene([wall, (0.008, 3.5, 0.3)]));
     expect(d.highlights, closeTo(auto(_scene([wall])).highlights, 10));
   });
 
-  test('几乎全黑、全黑、全白、空的：有结果，不出怪数', () {
+  test('nearly black, all black, all white, empty: there is a result, without odd numbers', () {
     final black = auto(_scene([(1, -14, 1)]));
     expect((black.exposure, black.highlights, black.shadows), (1.5, 0, 60));
     List<int> only(int i) => List.filled(194, 0)..[i] = 1000;
@@ -112,14 +112,14 @@ void main() {
     expect(auto(List.filled(194, 0)), DevelopParams.neutral);
   });
 
-  test('第一眼比直方图亮的那一截算进去，存之前除掉的 2ⁿ 不算', () {
+  test('the part by which the first look is brighter than the histogram counts, the 2ⁿ divided out before saving does not', () {
     final h = _scene([(1, -3, 1.3)]);
     final plain = auto(h).exposure;
     expect(auto(h, baselineExposure: 2).exposure, plain);
     expect(auto(h, baselineExposure: 2.4).exposure, closeTo(plain - 0.4, 0.051));
   });
 
-  test('越亮的画面，曝光调得越低', () {
+  test('the brighter the picture, the lower the exposure', () {
     double exposure(double center) => auto(_scene([(1, center, 1.5)])).exposure;
     var last = double.infinity;
     for (var center = -10.0; center <= 4; center += 0.25) {

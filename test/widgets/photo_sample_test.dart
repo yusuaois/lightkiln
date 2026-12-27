@@ -113,7 +113,7 @@ void main() {
   /// A point on screen in L0 output space.
   Offset l0(DevelopHarness h, Offset screen) => (screen - photo(h).topLeft) * (h.source.width / photo(h).width);
   void expectAsked(DevelopHarness h, Offset asked, Offset screen) =>
-      expect((asked - l0(h, screen)).distance, lessThan(0.5), reason: '问的是 $asked，抬起处是 ${l0(h, screen)}');
+      expect((asked - l0(h, screen)).distance, lessThan(0.5), reason: 'asked for $asked, released at ${l0(h, screen)}');
 
   LocalMaskOverlayPainter painter(WidgetTester tester) => tester
       .widgetList<CustomPaint>(find.descendant(of: find.byType(LocalMaskOverlay), matching: find.byType(CustomPaint)))
@@ -165,8 +165,8 @@ void main() {
     return pending;
   }
 
-  group('取到的数写成什么', () {
-    test('两端是亮度 ± 0.10（收在 0–1），羽化 0.10，都是 0.01 的整数倍', () {
+  group('how the sampled value is written', () {
+    test('the ends are the luminance ± 0.10 (clamped to 0–1) and the feather is 0.10, all multiples of 0.01', () {
       expect(sampledLumRange(0.03), const LumCustomCurve(lo: 0, hi: 0.13, feather: 0.10));
       expect(sampledLumRange(0.437), const LumCustomCurve(lo: 0.34, hi: 0.54, feather: 0.10));
       expect(sampledLumRange(1), const LumCustomCurve(lo: 0.9, hi: 1, feather: 0.10));
@@ -184,7 +184,7 @@ void main() {
       }
     });
 
-    test('亮度按 0.2126 / 0.7152 / 0.0722 加权；原来是哪一档、羽化是多少都不管', () {
+    test('the luminance is weighted by 0.2126 / 0.7152 / 0.0722; the previous zone and feather do not matter', () {
       const custom = LumCustomCurve(lo: 0.2, hi: 0.9, feather: 0.5);
       for (final before in <LumCurve>[_mid, const LumPresetCurve(LumPreset.shadows), custom]) {
         final c = applySampledColor(_range(before), _gray(0.437)) as LuminanceRangeComponent;
@@ -197,14 +197,14 @@ void main() {
       expect(of((r: 0, g: 0, b: 1)), const LumCustomCurve(lo: 0, hi: 0.17, feather: 0.10));
     });
 
-    test('不能取样的组件原样', () {
+    test('components that cannot take a sample are unchanged', () {
       const brush = BrushComponent(id: _brushId);
       expect(applySampledColor(brush, _gray(0.5)), same(brush));
       expect(applySampledColor(_gradient, _gray(0.5)), same(_gradient));
     });
   });
 
-  testWidgets('点「取样」：按钮亮、说明换了字、光标是十字；点一下照片就写进去，一条历史，然后回到画笔', (tester) async {
+  testWidgets('tapping the sampling button: it lights up, the note changes and the cursor is a cross; a tap on the photo writes the value with one history step and returns to the brush', (tester) async {
     final h = await open(tester, [_painted()]);
     expect(lit(tester), isFalse);
     expect(find.text('点击照片选取亮度', skipOffstage: false), findsNothing);
@@ -214,8 +214,8 @@ void main() {
     expect(sampling(h), _target);
     expect(lit(tester), isTrue);
     expect(find.text('点击照片选取亮度', skipOffstage: false), findsOneWidget);
-    expect(viewport(h).armed, isNull, reason: '开着时不备画笔的会话');
-    expect(h.c.read(activeBrushProvider).current, isNull, reason: '开着时画面上算没有画笔');
+    expect(viewport(h).armed, isNull, reason: 'no brush session is prepared while it is on');
+    expect(h.c.read(activeBrushProvider).current, isNull, reason: 'the picture counts as having no brush while it is on');
 
     final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse, pointer: 9);
     await mouse.addPointer(location: on(h, 0.3, 0.3));
@@ -240,8 +240,8 @@ void main() {
     expect(sampling(h), isNull);
     expect(lit(tester), isFalse);
     expect(find.text('点击照片选取亮度', skipOffstage: false), findsNothing);
-    expect(painted(h), 1, reason: '没有多出笔画');
-    expect(starts(h), 0, reason: '预览区没有收到落笔');
+    expect(painted(h), 1, reason: 'no stroke was added');
+    expect(starts(h), 0, reason: 'the preview area got no pointer down');
     expect(h.c.read(fullscreenPreviewProvider), isFalse);
     // Back to the brush: a ring, and the next press is a stroke.
     expect(painter(tester).cursorStyle, LocalCursorStyle.brushRing);
@@ -258,7 +258,7 @@ void main() {
     await h.finish();
   });
 
-  testWidgets('再点一下「取样」就关：照片上照常画', (tester) async {
+  testWidgets('tapping the button again switches sampling off: painting on the photo works as usual', (tester) async {
     final h = await open(tester, [_painted()]);
     await tapChip(h);
     expect(sampling(h), _target);
@@ -272,7 +272,7 @@ void main() {
     await h.finish();
   });
 
-  testWidgets('画笔停在智能选区、主体：取样时不去算选区', (tester) async {
+  testWidgets('brush set to smart selection or subject: no selection is computed while sampling', (tester) async {
     for (final mode in [BrushMode.wand, BrushMode.subject]) {
       final h = await open(tester, [_painted()]);
       h.c.read(brushSettingsProvider.notifier).setMode(mode);
@@ -293,7 +293,7 @@ void main() {
     }
   });
 
-  testWidgets('没有画笔的局部调整：有十字；取样时选中的还在、渐变没有动；关了之后点空处才取消选中', (tester) async {
+  testWidgets('local adjustment without a brush: shows a cross; while sampling, the selection stays and the gradient does not move; only after it is off does a tap on an empty spot deselect', (tester) async {
     final h = await open(tester, [_graded()]);
     await tapChip(h);
     final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse, pointer: 9);
@@ -315,7 +315,7 @@ void main() {
       await mouse.moveTo(Offset.lerp(on(h, 0.25, 0.5), end, i / 8)!);
       await tester.pump(const Duration(milliseconds: 16));
     }
-    expect(painter(tester).cursor, isNotNull, reason: '拖着的时候十字跟着走');
+    expect(painter(tester).cursor, isNotNull, reason: 'the cross follows during the drag');
     await mouse.up();
     await h.settle();
     expectAsked(h, viewport(h).samples.single, end);
@@ -337,7 +337,7 @@ void main() {
     expect(viewport(h).samples, hasLength(1));
   });
 
-  testWidgets('没有画笔的局部调整：开着时点空处不取消选中（读不到也一样）', (tester) async {
+  testWidgets('local adjustment without a brush: while sampling is on, a tap on an empty spot does not deselect, even when there is no readout', (tester) async {
     final h = await open(tester, [_graded()]);
     await tapChip(h);
     viewport(h).sampleAnswer = (_) async => null;
@@ -347,18 +347,18 @@ void main() {
     expect(h.c.read(selectedLocalIdProvider), _id);
     expect(curveOf(h), _mid);
     expect(st(h).history, hasLength(before));
-    expect(sampling(h), _target, reason: '读不到：还开着，可以再点');
+    expect(sampling(h), _target, reason: 'no readout: still on, so another tap is possible');
     expect(h.c.read(fullscreenPreviewProvider), isFalse);
   });
 
-  testWidgets('手指按下拖一段再抬起：取在抬起的地方', (tester) async {
+  testWidgets('finger pressed, dragged and released: the sample is taken at the release', (tester) async {
     final h = await open(tester, [_painted()]);
     await tapChip(h);
     viewport(h).sampleColor = _gray(1);
     final from = on(h, 0.3, 0.5);
     final g = await press(h, from, steps: 8);
     expect(painter(tester).cursorStyle, LocalCursorStyle.crosshair);
-    expect(viewport(h).samples, isEmpty, reason: '抬起才取');
+    expect(viewport(h).samples, isEmpty, reason: 'taken only on release');
     await g.up();
     await h.settle();
     expectAsked(h, viewport(h).samples.single, from + const Offset(96, 0));
@@ -366,10 +366,10 @@ void main() {
     expect(painted(h), 1);
     expect(starts(h), 0);
     expect(sampling(h), isNull);
-    expect(painter(tester).cursor, isNull, reason: '手指抬起之后没有十字');
+    expect(painter(tester).cursor, isNull, reason: 'no cross after the finger is lifted');
   });
 
-  testWidgets('刚按下就落第二根手指：让给缩放，不取，还开着', (tester) async {
+  testWidgets('second finger right after the first: gives way to the zoom, takes no sample, and stays on', (tester) async {
     final h = await open(tester, [_painted()]);
     await tapChip(h);
     final a = await press(h, on(h, 0.4, 0.5));
@@ -390,7 +390,7 @@ void main() {
     expect(painter(tester).cursor, isNull);
   });
 
-  testWidgets('指针被系统取消、拖到照片外面抬起：不取，还开着；之后点一下照常取', (tester) async {
+  testWidgets('pointer canceled by the system, or released outside the photo: takes no sample and stays on; a later tap samples as usual', (tester) async {
     final h = await open(tester, [_painted()]);
     await tapChip(h);
     final g = await press(h, on(h, 0.4, 0.5), steps: 5);
@@ -422,7 +422,7 @@ void main() {
     expect(sampling(h), isNull);
   });
 
-  testWidgets('按着的时候应用切走：不取，还开着；回来之后这根手指抬起也不取', (tester) async {
+  testWidgets('app left while pressed: takes no sample and stays on; the release of that finger after coming back takes none either', (tester) async {
     addTearDown(() => tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed));
     final h = await open(tester, [_painted()]);
     await tapChip(h);
@@ -456,7 +456,7 @@ void main() {
     expect(sampling(h), isNull);
   });
 
-  testWidgets('触控笔模式：手指点一下不取，也不进全屏；笔点一下取', (tester) async {
+  testWidgets('pen mode: a finger tap takes no sample and does not enter full screen; a pen tap samples', (tester) async {
     final h = await open(tester, [_painted()]);
     await h.c.read(stylusModeProvider.notifier).set(true);
     await h.settle();
@@ -473,7 +473,7 @@ void main() {
     expect(painted(h), 1);
   });
 
-  testWidgets('读数没回来：按钮还亮着，照片上不能落笔；又点一处，只写后一处的，一条历史', (tester) async {
+  testWidgets('readout pending: the button stays lit and strokes on the photo are not possible; after a tap elsewhere, only the later one is written, with one history step', (tester) async {
     final h = await open(tester, [_painted()]);
     final before = st(h).history.length;
 
@@ -487,11 +487,11 @@ void main() {
     expect(viewport(h).armed, isNull);
     await click(h, on(h, 0.7, 0.7));
     expect(pending, hasLength(2));
-    expect(painted(h), 1, reason: '等读数的时候点照片不是一笔');
+    expect(painted(h), 1, reason: 'a tap on the photo while waiting for the readout is not a stroke');
     expect(starts(h), 0);
     pending[0].complete(_gray(0.1));
     await h.settle();
-    expect(curveOf(h), _mid, reason: '前一处的作废');
+    expect(curveOf(h), _mid, reason: 'the earlier one is dropped');
     expect(sampling(h), _target);
     pending[1].complete(_gray(0.8));
     await h.settle();
@@ -515,7 +515,7 @@ void main() {
     expect(painted(h), 1);
   });
 
-  testWidgets('等读数的时候又按下了：前一次的作废，哪怕它在抬起之前就回来', (tester) async {
+  testWidgets('pressed again while waiting for the readout: the earlier one is dropped, even if it returns before the release', (tester) async {
     final h = await open(tester, [_painted()]);
     final before = st(h).history.length;
     await tapChip(h);
@@ -538,7 +538,7 @@ void main() {
     expect(painted(h), 1);
   });
 
-  testWidgets('读数没回来时关掉、关了又开：回来的不写', (tester) async {
+  testWidgets('switched off, or off and on again, before the readout returns: the readout is not written', (tester) async {
     final h = await open(tester, [_painted()]);
     final before = st(h).history.length;
     await tapChip(h);
@@ -552,10 +552,10 @@ void main() {
     await h.settle();
     expect(curveOf(h), _mid);
     expect(st(h).history, hasLength(before));
-    expect(sampling(h), _target, reason: '新开的这一次还开着');
+    expect(sampling(h), _target, reason: 'the new sampling is still on');
   });
 
-  testWidgets('读数回来之前换了照片（新的一张里有同样 id 的局部调整和组件）、删了组件：文档不变，不抛错', (tester) async {
+  testWidgets('before the readout returns, the photo changes (the new one has a local adjustment and component with the same ids) or the component is deleted: the document does not change and nothing is thrown', (tester) async {
     final h = await open(tester, [_painted()]);
     await tapChip(h);
     var pending = hold(h);
@@ -593,7 +593,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  group('自己关掉', () {
+  group('switches itself off', () {
     Future<DevelopHarness> opened(WidgetTester tester, {List<LocalAdjustment>? locals}) async {
       final h = await open(tester, locals ?? [_painted(), _painted(_mid, _other)]);
       await tapChip(h);
@@ -601,7 +601,7 @@ void main() {
       return h;
     }
 
-    testWidgets('换照片', (tester) async {
+    testWidgets('photo change', (tester) async {
       final h = await opened(tester);
       h.c.read(selectShotProvider)(h.c.read(shotsNotifierProvider.notifier).shotByPath(h.b)!);
       await h.settle();
@@ -611,7 +611,7 @@ void main() {
       expect(sampling(h), isNull);
     });
 
-    testWidgets('换选中的局部调整，再换回来', (tester) async {
+    testWidgets('another local adjustment selected, and back again', (tester) async {
       final h = await opened(tester);
       h.c.read(selectedLocalIdProvider.notifier).set(_other);
       await h.settle();
@@ -623,7 +623,7 @@ void main() {
       expect(lit(tester), isFalse);
     });
 
-    testWidgets('换选中的组件，再换回来', (tester) async {
+    testWidgets('another component selected, and back again', (tester) async {
       final h = await opened(tester);
       h.c.read(selectedComponentIdProvider.notifier).set(_brushId);
       await h.settle();
@@ -634,18 +634,18 @@ void main() {
       expect(lit(tester), isFalse);
       await click(h, on(h, 0.5, 0.5));
       expect(viewport(h).samples, isEmpty);
-      expect(painted(h), 2, reason: '照片上是画笔');
+      expect(painted(h), 2, reason: 'the photo shows the brush');
       await h.finish();
     });
 
-    testWidgets('组件删掉了', (tester) async {
+    testWidgets('component deleted', (tester) async {
       final h = await opened(tester);
       h.c.read(documentProvider.notifier).apply((d) => d.updateLocal(_id, (l) => l.removeComponent(_lum)));
       await h.settle();
       expect(sampling(h), isNull);
     });
 
-    testWidgets('撤销掉了加上组件的那一步；重做回来也不会又开着', (tester) async {
+    testWidgets('undo of the step that added the component; a redo does not switch it on again', (tester) async {
       final h = await open(tester, [_painted()]);
       const added = NodeId('c_new');
       h.c
@@ -664,7 +664,7 @@ void main() {
       expect(sampling(h), isNull);
     });
 
-    testWidgets('文档成了只读', (tester) async {
+    testWidgets('document becomes read-only', (tester) async {
       final h = await opened(tester);
       h.c
           .read(documentProvider.notifier)
@@ -674,7 +674,7 @@ void main() {
       expect(sampling(h), isNull);
     });
 
-    testWidgets('离开局部调整页，再回来', (tester) async {
+    testWidgets('local adjustments page left, and back again', (tester) async {
       final h = await opened(tester);
       h.c.read(developToolProvider.notifier).set(DevelopTool.light);
       await h.settle();
@@ -687,7 +687,7 @@ void main() {
       expect(lit(tester), isFalse);
     });
 
-    testWidgets('进裁剪', (tester) async {
+    testWidgets('crop entered', (tester) async {
       final h = await opened(tester);
       h.c.read(cropEditModeProvider.notifier).set(true);
       await h.settle();
@@ -697,13 +697,13 @@ void main() {
       expect(sampling(h), isNull);
     });
 
-    testWidgets('按 Esc；全屏里 Esc 是退出全屏，取样不动', (tester) async {
+    testWidgets('Esc; in full screen, Esc leaves full screen and sampling stays on', (tester) async {
       final h = await opened(tester);
       expect(await tester.sendKeyDownEvent(LogicalKeyboardKey.escape), isTrue);
       await tester.sendKeyUpEvent(LogicalKeyboardKey.escape);
       await h.settle();
       expect(sampling(h), isNull);
-      expect(h.c.read(selectedLocalIdProvider), _id, reason: '一次只收一样');
+      expect(h.c.read(selectedLocalIdProvider), _id, reason: 'closes one thing at a time');
 
       sampler(h).toggle(_id, _lum);
       h.c.read(fullscreenPreviewProvider.notifier).set(true);
@@ -715,17 +715,17 @@ void main() {
       expect(sampling(h), _target);
     });
 
-    testWidgets('按安卓的返回键：只收起取样', (tester) async {
+    testWidgets('back button on Android: closes only the sampling', (tester) async {
       final h = await opened(tester);
       await tester.binding.handlePopRoute();
       await h.settle();
       expect(sampling(h), isNull);
       expect(h.c.read(selectedLocalIdProvider), _id);
       expect(h.c.read(developToolProvider), DevelopTool.local);
-      expect(find.byType(LocalMaskOverlay), findsOneWidget, reason: '还在开发页');
+      expect(find.byType(LocalMaskOverlay), findsOneWidget, reason: 'still on the develop screen');
     });
 
-    testWidgets('顶栏的取色器：开一个关一个', (tester) async {
+    testWidgets('color picker in the top bar: switching one on switches the other off', (tester) async {
       final h = await opened(tester);
       h.c.read(colorPickerModeProvider.notifier).set(true);
       await h.settle();
@@ -737,7 +737,7 @@ void main() {
     });
   });
 
-  testWidgets('开着时改画笔大小的键、Alt 加右键拖都不做事；关了之后照常', (tester) async {
+  testWidgets('while it is on, the brush size keys and Alt + right-drag do nothing; they work as usual once it is off', (tester) async {
     final h = await open(tester, [_painted()]);
     double radius() => h.c.read(brushSettingsProvider).radius;
     final r = radius();
@@ -776,11 +776,11 @@ void main() {
     expect(radius(), r);
     await tester.sendKeyDownEvent(LogicalKeyboardKey.altLeft);
     await tester.pump();
-    expect(painter(tester).cursorStyle, LocalCursorStyle.crosshair, reason: '还是十字（减号只画在圈上）');
+    expect(painter(tester).cursorStyle, LocalCursorStyle.crosshair, reason: 'still a cross (the minus sign is drawn only in a ring)');
     await tester.sendKeyUpEvent(LogicalKeyboardKey.altLeft);
     await altDrag();
     expect(radius(), r);
-    expect(viewport(h).samples, isEmpty, reason: '右键不取样');
+    expect(viewport(h).samples, isEmpty, reason: 'the right button takes no sample');
     expect(sampling(h), _target);
     expect(painted(h), 1);
 
@@ -797,14 +797,14 @@ void main() {
     await h.finish();
   }, variant: const TargetPlatformVariant({TargetPlatform.windows}));
 
-  testWidgets('一根手指还拖着渐变的手柄时点了「取样」：这一次拖动照常做完，一条历史，之后才是十字', (tester) async {
+  testWidgets('sampling button tapped while a finger drags the gradient handle: that drag ends as usual with one history step, and the cross comes after it', (tester) async {
     final h = await open(tester, [_graded()]);
     final before = st(h).history.length;
     // The end of the gradient.
     final from = on(h, 0.75, 0.5);
     final g = await press(h, from, steps: 5, step: const Offset(0, 12));
     final moved = (local(h).componentById(_gradId)! as LinearGradientComponent).end;
-    expect(moved.y, greaterThan(2000 + 100), reason: '手柄在跟着走');
+    expect(moved.y, greaterThan(2000 + 100), reason: 'the handle follows');
     // During the drag, the other hand selects the luminance range again and taps the sampling
     // button.
     h.c.read(selectedComponentIdProvider.notifier).set(_lum);
@@ -819,10 +819,10 @@ void main() {
     await g.up();
     await h.settle();
     final end = (local(h).componentById(_gradId)! as LinearGradientComponent).end;
-    expect(end.y, greaterThan(moved.y + 100), reason: '点了「取样」之后这一次拖动还在继续');
+    expect(end.y, greaterThan(moved.y + 100), reason: 'the drag goes on after the sampling button was tapped');
     expect(end.x, closeTo(4500, 1));
     expect(st(h).history, hasLength(before + 1));
-    expect(viewport(h).samples, isEmpty, reason: '这一下抬起不是取样');
+    expect(viewport(h).samples, isEmpty, reason: 'this release is not a sample');
     expect(sampling(h), _target);
     expect(curveOf(h), _mid);
 
@@ -839,13 +839,13 @@ void main() {
     expect(sampling(h), isNull);
   });
 
-  testWidgets('一笔还在画的时候开了取样：这一笔照常画完，之后才是十字', (tester) async {
+  testWidgets('sampling switched on during a stroke: the stroke ends as usual, and the cross comes after it', (tester) async {
     final h = await open(tester, [_painted()]);
     final g = await press(h, on(h, 0.3, 0.5), steps: 5);
     expect(starts(h), 1);
     sampler(h).toggle(_id, _lum);
     await h.settle();
-    expect(painter(tester).cursorStyle, LocalCursorStyle.brushRing, reason: '画着的时候不换');
+    expect(painter(tester).cursorStyle, LocalCursorStyle.brushRing, reason: 'does not change during the stroke');
     for (var i = 0; i < 4; i++) {
       await g.moveBy(const Offset(12, 0));
       await tester.pump(const Duration(milliseconds: 16));
@@ -863,7 +863,7 @@ void main() {
     await h.finish();
   });
 
-  testWidgets('按下之后让给了缩放、按着的时候画布没有了：取样关掉之后是画笔的圈，不是十字', (tester) async {
+  testWidgets('gives way to the zoom after the press, or the canvas goes away while pressed: once sampling is off, the cursor is the ring of the brush and not a cross', (tester) async {
     final h = await open(tester, [_painted(), _graded(_mid, _other)]);
     await tapChip(h);
     final a = await press(h, on(h, 0.4, 0.5));
@@ -889,8 +889,8 @@ void main() {
     expect(painter(tester).cursor, isNull);
   });
 
-  for (final how in ['Esc', '安卓的返回键', '另一根手指再点一下「取样」']) {
-    testWidgets('没有画笔的局部调整：按着照片的时候取样关掉了（$how），照片上不留光标，之后的每一笔都在', (tester) async {
+  for (final how in ['Esc', 'back button on Android', 'sampling button tapped with another finger']) {
+    testWidgets('local adjustment without a brush: sampling switched off while the photo is pressed ($how): no cursor stays on the photo, and all later strokes are there', (tester) async {
       final h = await open(tester, [_graded(), _painted(_mid, _other)]);
       await tapChip(h);
       final g = await press(h, on(h, 0.6, 0.6), steps: 4);
@@ -898,7 +898,7 @@ void main() {
       switch (how) {
         case 'Esc':
           await tester.sendKeyEvent(LogicalKeyboardKey.escape);
-        case '安卓的返回键':
+        case 'back button on Android':
           await tester.binding.handlePopRoute();
         default:
           await tester.tap(chip(), pointer: 7);
@@ -924,7 +924,7 @@ void main() {
     });
   }
 
-  testWidgets('减淡、加深页没有取样；在那里画不受上一页开过取样的影响', (tester) async {
+  testWidgets('the dodge and burn page has no sampling, and painting there is not affected by sampling opened on the previous page', (tester) async {
     final h = await open(tester, [_painted()]);
     await tapChip(h);
     h.c.read(developToolProvider.notifier).set(DevelopTool.dodgeBurn);

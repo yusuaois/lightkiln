@@ -118,7 +118,7 @@ void main() {
   }
 
   for (final size in const [Size(1400, 900), Size(420, 900)]) {
-    testWidgets('三档显示的就是各自的两端和羽化（${size.width.round()} 宽）', variant: _desktop, (tester) async {
+    testWidgets('each of the three zones shows its own ends and feather (${size.width.round()} wide)', variant: _desktop, (tester) async {
       final h = await open(tester, const LumPresetCurve(LumPreset.shadows), size: size);
       expect((rangeText(tester), featherShown(tester)), ('0', 75));
       expect(lit(tester), {LumPreset.shadows});
@@ -141,7 +141,7 @@ void main() {
     });
   }
 
-  testWidgets('从「中间调」拖右边的把手：变成自己定的，没拖的数照旧，一条历史，撤销回到「中间调」', variant: _desktop, (tester) async {
+  testWidgets('dragging the right handle from the midtones: becomes custom, values not dragged stay, one history step, and an undo returns to the midtones', variant: _desktop, (tester) async {
     final h = await open(tester, const LumPresetCurve(LumPreset.midtones));
     await show(h);
     final before = st(h).history.length;
@@ -163,7 +163,7 @@ void main() {
     await h.finish();
   });
 
-  testWidgets('动哪个把手：重合时看往哪边拖；隔开之后各拖各的，能拖到重合；靠得近也抓得住右边的；点轨道', variant: _desktop, (tester) async {
+  testWidgets('which handle moves: on top of each other, the drag direction decides; apart, each moves on its own until they meet; close together, the right one can still be caught; a click on the track', variant: _desktop, (tester) async {
     final h = await open(tester, const LumCustomCurve(lo: 0.5, hi: 0.5, feather: 0.1));
     await show(h);
     final w = trackWidth(tester);
@@ -182,7 +182,7 @@ void main() {
     expect(c().lo, closeTo(0.5, 0.011));
     expect(c().hi, 0.7);
     await drag(h, at(tester, 0.7), -0.4 * w);
-    expect(c().hi, c().lo, reason: '右边的拖到左边的那里为止');
+    expect(c().hi, c().lo, reason: 'the right one goes no further than the left one');
     expect(c().lo, closeTo(0.5, 0.011));
 
     // With the handles only some ten pixels apart, dragging the right one to the left moves the
@@ -209,7 +209,7 @@ void main() {
     await h.finish();
   });
 
-  testWidgets('拖完松手，焦点还在开发页，把手没有拿到焦点；接着按 Z 照常缩放', variant: _desktop, (tester) async {
+  testWidgets('after the drag the focus is still on the develop screen and not on a handle; pressing Z zooms as usual', variant: _desktop, (tester) async {
     final h = await open(tester, const LumCustomCurve(lo: 0.3, hi: 0.7, feather: 0.1));
     await show(h);
     final focus = FocusManager.instance.primaryFocus;
@@ -229,7 +229,7 @@ void main() {
     await h.finish();
   });
 
-  testWidgets('文档里的数越界、颠倒：面板照样显示，不碰就不改文档', variant: _desktop, (tester) async {
+  testWidgets('values out of range or in reverse order in the document: the panel shows them all the same, and the document does not change until they are touched', variant: _desktop, (tester) async {
     const wild = LumCustomCurve(lo: -0.2, hi: 1.3, feather: 2);
     final h = await open(tester, wild);
     expect(tester.takeException(), isNull);
@@ -249,7 +249,7 @@ void main() {
     await h.finish();
   });
 
-  testWidgets('拖羽化：从「高光」开始也变成自己定的，两端照旧，一条历史', variant: _desktop, (tester) async {
+  testWidgets('dragging the feather from the highlights also makes it custom and keeps both ends; one history step', variant: _desktop, (tester) async {
     final h = await open(tester, const LumPresetCurve(LumPreset.highlights));
     await tester.ensureVisible(featherRow());
     await h.settle();
@@ -267,7 +267,7 @@ void main() {
     await h.finish();
   });
 
-  testWidgets('触屏：点一下、按着停一下再放开都不动；横着拖才动，重合时看往哪边拖', variant: _touch, (tester) async {
+  testWidgets('touch: a tap, or press, wait and release, moves nothing; only a sideways drag does, and its direction decides when the handles are on top of each other', variant: _touch, (tester) async {
     final h = await open(tester, const LumCustomCurve(lo: 0.3, hi: 0.5, feather: 0.1));
     await show(h);
     final w = trackWidth(tester);
@@ -312,13 +312,13 @@ void main() {
     await h.finish();
   });
 
-  testWidgets('触屏：按着「范围」停一下再往上滚，面板滚了，数没动', variant: _touch, (tester) async {
+  testWidgets('touch: pressing on the range, waiting and then scrolling up scrolls the panel without changing the values', variant: _touch, (tester) async {
     final h = await open(tester, const LumCustomCurve(lo: 0.3, hi: 0.5, feather: 0.1), size: const Size(1400, 420));
     await show(h);
     final doc = st(h).doc;
     final scroll = tester.state<ScrollableState>(find.ancestor(of: range(), matching: find.byType(Scrollable)).first);
     final from = scroll.position.pixels;
-    expect(scroll.position.maxScrollExtent - from, greaterThan(40), reason: '面板要还能往下滚');
+    expect(scroll.position.maxScrollExtent - from, greaterThan(40), reason: 'the panel must have room to scroll further');
     final g = await tester.startGesture(at(tester, 0.5));
     await tester.pump(const Duration(milliseconds: 600));
     for (var i = 0; i < 6; i++) {
@@ -332,14 +332,14 @@ void main() {
     await h.finish();
   });
 
-  testWidgets('减淡页：选中项的范围是自己定的时候三档都不亮；点一档变回那一档；没有选中项时亮着新建用的那一档', variant: _desktop, (tester) async {
+  testWidgets('dodge page: none of the three zones is lit while the selected item has a custom range; tapping a zone returns to it; without a selected item, the zone for new items is lit', variant: _desktop, (tester) async {
     const custom = LumCustomCurve(lo: 0.2, hi: 0.6, feather: 0.1);
     final h = await open(tester, custom, tool: DevelopTool.dodgeBurn, preset: BrushToolPreset.dodgeId, select: false);
     expect(lit(tester), {LumPreset.midtones});
     h.c.read(selectedLocalIdProvider.notifier).set(_id);
     await h.settle();
     expect(lit(tester), isEmpty);
-    expect(find.byType(RangeSlider, skipOffstage: false), findsNothing, reason: '这一页不放两端的滑块');
+    expect(find.byType(RangeSlider, skipOffstage: false), findsNothing, reason: 'this page has no slider for the ends');
 
     final before = st(h).history.length;
     final highlights = find.text('高光', skipOffstage: false);
@@ -358,7 +358,7 @@ void main() {
     await h.finish();
   });
 
-  group('轨道上画出羽化', () {
+  group('the track shows the feather', () {
     const key = ValueKey('range');
 
     /// Draws a slider [w] wide to an image and returns, for each pixel on the center line of the
@@ -398,13 +398,13 @@ void main() {
       final track = AppColors.outline, full = AppColors.instrumentFill;
       final from = [track.r, track.g, track.b], to = [full.r, full.g, full.b];
       final ch = [0, 1, 2].reduce((a, b) => (to[a] - from[a]).abs() >= (to[b] - from[b]).abs() ? a : b);
-      expect((to[ch] - from[ch]).abs(), greaterThan(0.2), reason: '填充色和底色要分得开');
+      expect((to[ch] - from[ch]).abs(), greaterThan(0.2), reason: 'fill color and track color must be distinguishable');
       final y = height ~/ 2;
       return [for (var x = 0; x < width; x++) (px[(y * width + x) * 4 + ch] / 255 - from[ch]) / (to[ch] - from[ch])];
     }
 
     // The track goes from 16 to 316, and a handle has a radius of 7.
-    testWidgets('两个把手重合在中间、羽化 0.5：从把手往两边淡出去，到轨道两头正好没有', variant: _desktop, (tester) async {
+    testWidgets('both handles on top of each other in the middle, feather 0.5: fades out from the handles and reaches zero exactly at the ends of the track', variant: _desktop, (tester) async {
       final f = await fill(tester, 0.5, 0.5, 0.5);
       for (final side in [-1, 1]) {
         double at(int d) => f[166 + side * d];
@@ -415,12 +415,12 @@ void main() {
         expect(at(145), lessThan(0.05));
         for (var d = 12; d < 148; d++) {
           // Drawn colors are rounded to 8 bits, so variations within two levels do not count.
-          expect(at(d + 1), lessThanOrEqualTo(at(d) + 0.021), reason: '离把手 ${side * d}');
+          expect(at(d + 1), lessThanOrEqualTo(at(d) + 0.021), reason: '${side * d} from the handle');
         }
       }
     });
 
-    testWidgets('0–100、羽化 0：整条是满的；30–70、羽化 0：只有中间一段', variant: _desktop, (tester) async {
+    testWidgets('0–100 with feather 0: completely filled; 30–70 with feather 0: only the part in the middle', variant: _desktop, (tester) async {
       var f = await fill(tester, 0, 1, 0);
       for (var x = 26; x < 306; x++) {
         expect(f[x], greaterThan(0.95), reason: '$x');
@@ -432,7 +432,7 @@ void main() {
       }
     });
 
-    testWidgets('羽化伸到轨道外面的截掉：「高光」左边淡出去，右边什么都没有', variant: _desktop, (tester) async {
+    testWidgets('a feather beyond the track is cut off: the highlights fade out on the left and have nothing on the right', variant: _desktop, (tester) async {
       final f = await fill(tester, 1, 1, 0.75);
       expect(f[300], greaterThan(0.9));
       expect(f[204], closeTo(0.5, 0.06));
@@ -441,7 +441,7 @@ void main() {
     });
   });
 
-  test('动哪个把手', () {
+  test('which handle moves', () {
     const thumb = Size(14, 14), box = Size(232, 24); // The track is 200 wide.
     Thumb? pick(double lo, double hi, double tap, double dx, {bool slideOnly = false, TextDirection dir = TextDirection.ltr}) =>
         selectRangeThumb(dir, RangeValues(lo, hi), tap, thumb, box, dx, slideOnly: slideOnly);

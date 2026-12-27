@@ -167,12 +167,12 @@ void main() {
   Future<void> until(bool Function() done) async {
     final waited = Stopwatch()..start();
     while (!done()) {
-      if (waited.elapsed > const Duration(seconds: 20)) fail('等不到');
+      if (waited.elapsed > const Duration(seconds: 20)) fail('timed out');
       await Future<void>.delayed(const Duration(milliseconds: 2));
     }
   }
 
-  test('只有曲线的预设：缩略图里纯黑的地方抬起来了', () async {
+  test('a preset with only curves: pure black is lifted in the thumbnail', () async {
     await open(await _photo('a.jpg', 0));
     renderer.request('lifted', (_) => _lifted);
     await until(() => thumbs().containsKey('preset:lifted'));
@@ -182,7 +182,7 @@ void main() {
     }
   });
 
-  test('预设的带着曲线，LUT 的不带；锐化、降噪都不画', () {
+  test('those of presets include the curves, those of LUTs do not; sharpening and noise reduction are never drawn', () {
     final develop = _lifted.copyWith(contrast: 20, sharpenAmount: 40, denoiseLuma: 30, denoiseColor: 30).toDevelop();
     const source = SourceInfo(_w, _h);
     final preset = ThumbnailRenderer.swatchDocument(source, develop).develop;
@@ -195,7 +195,7 @@ void main() {
     }
   });
 
-  test('一批 20 个：同一时刻最多一张在画；换了照片，旧的一批不再往下画，新的一批画齐', () async {
+  test('a batch of 20: at most one is drawn at a time; after a photo change the old batch stops and the new one is completed', () async {
     var drawing = 0, most = 0, steps = 0;
     DocRenderExecutor.debugStepDelay = () async {
       steps++;
@@ -228,12 +228,12 @@ void main() {
     await until(() => thumbs().length == 20);
     expect(most, 1);
     for (final image in thumbs().values) {
-      expect((await readback(image)).px[0], greaterThan(128), reason: '画的是换过来的那一张');
+      expect((await readback(image)).px[0], greaterThan(128), reason: 'drew the new photo');
     }
     expect(c.read(thumbnailRendererProvider).rendering, isEmpty);
   });
 
-  test('预设没写的曝光、白平衡，缩略图带着照片的；写了的用预设的', () async {
+  test('exposure and white balance the preset does not set come from the photo, those it sets from the preset', () async {
     await open(await _photo('a.jpg', 60));
     document.show(AdjustmentParams.neutral);
     ask(_plain);
@@ -249,12 +249,12 @@ void main() {
     await quiet();
     expect(drawn, ['preset:plain', 'preset:fixed', 'preset:plain']);
     final kept = await pixel(_plain);
-    expect(kept[1], greaterThan(flat[1] + 30), reason: '带着照片的曝光');
-    expect(kept[0], greaterThan(kept[2] + 10), reason: '带着照片的白平衡');
+    expect(kept[1], greaterThan(flat[1] + 30), reason: 'has the exposure of the photo');
+    expect(kept[0], greaterThan(kept[2] + 10), reason: 'has the white balance of the photo');
     expect(await pixel(_fixed), flat);
   });
 
-  test('宽照片：曝光压下来，比白亮的地方分得出层次', () async {
+  test('wide-range photo: with exposure lowered, areas brighter than white show detail', () async {
     final image = await wideShown(
       shaders,
       wideBytes(_w, _h, (x, y) => x < _w ~/ 2 ? (2, 2, 2) : (1.3, 1.3, 1.3)),
@@ -273,7 +273,7 @@ void main() {
     expect(out.px[0], greaterThan(out.px[(out.w - 1) * 4] + 40));
   });
 
-  test('照片还没有文档时照预设自己的画；文档来了、调色一样，不重画', () async {
+  test('before the photo has a document, the preset is drawn alone; when the document arrives with the same adjustments, nothing is redrawn', () async {
     await open(await _photo('a.jpg', 60));
     ask(_plain);
     await until(() => thumbs().length == 1);
@@ -283,7 +283,7 @@ void main() {
     expect(drawn, ['preset:plain']);
   });
 
-  test('再要一遍：照片的调色没变不重画，只变了缩略图里看不出的不重画，拖动中不画，松手之后才画', () async {
+  test('asked again: not redrawn when the adjustments are the same or the change is invisible in a thumbnail; not drawn during a drag, only after the release', () async {
     await open(await _photo('a.jpg', 60));
     document.show(AdjustmentParams.neutral);
     ask(_plain);
@@ -314,7 +314,7 @@ void main() {
     expect(c.read(thumbnailRendererProvider).rendering, isEmpty);
   });
 
-  test('一批还没画完，照片的曝光变了：没画的只画新的一份，还是一张接一张', () async {
+  test('exposure changes before a batch is done: the rest is drawn only with the new values, still one after another', () async {
     var drawing = 0, most = 0;
     DocRenderExecutor.debugStepDelay = () async {
       most = math.max(most, ++drawing);
@@ -338,11 +338,11 @@ void main() {
     // most once more.
     expect(drawn.length, inInclusiveRange(20 + early, 21 + early));
     for (final preset in presets) {
-      expect((await pixel(preset))[1], greaterThan(flat + 30), reason: '${preset.id} 带着改过的曝光');
+      expect((await pixel(preset))[1], greaterThan(flat + 30), reason: '${preset.id} has the changed exposure');
     }
   });
 
-  test('预设的缩略图整个清掉之后再要：重画', () async {
+  test('asked again after all preset thumbnails were cleared: redrawn', () async {
     await open(await _photo('a.jpg', 60));
     ask(_plain);
     await until(() => thumbs().length == 1);
@@ -352,7 +352,7 @@ void main() {
     await until(() => thumbs().length == 1);
   });
 
-  test('文档已经换成下一张的、图还是上一张：不画；图到了再要才画，带着这一张的曝光', () async {
+  test('the document is already the next photo while the image is the previous one: not drawn; drawn when asked again after the image arrives, with the exposure of the new photo', () async {
     await open(await _photo('a.jpg', 60));
     document.show(AdjustmentParams.neutral);
     ask(_plain);
@@ -372,7 +372,7 @@ void main() {
     expect((await pixel(_plain))[1], greaterThan(flat[1] + 30));
   });
 
-  test('源图已经释放：这一批放掉，不卡住；换了照片照样画', () async {
+  test('the source image is already disposed: the batch is dropped without hanging, and drawing works after a photo change', () async {
     final shown = await _photo('a.jpg', 60);
     await open(_decoded('a.jpg', shown.uiImage.clone()..dispose()));
     document.show(AdjustmentParams.neutral);
@@ -390,7 +390,7 @@ void main() {
     expect(c.read(thumbnailRendererProvider).rendering, isEmpty);
   });
 
-  testWidgets('预设页开着：照片的调色在松手之后变了、图换了，每个预设再要一遍；拖动中每动一下不再要', (tester) async {
+  testWidgets("preset page open: every preset is requested again when the photo's adjustments changed (after the release) or the image did, but not for each move of a drag", (tester) async {
     final renderer = _Asked();
     final document = _Doc();
     final photo = _Photo((await tester.runAsync(() => _photo('a.jpg', 60)))!);

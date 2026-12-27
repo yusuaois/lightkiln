@@ -83,7 +83,7 @@ void main() {
   Future<void> down(DevelopHarness h, [LogicalKeyboardKey k = _alt]) async => h.tester.sendKeyDownEvent(k);
   Future<void> up(DevelopHarness h, [LogicalKeyboardKey k = _alt]) async => h.tester.sendKeyUpEvent(k);
 
-  testWidgets('按着 Alt 画的一笔是擦除，涂抹中交出去的每一版也是；松开之后是涂抹，面板的开关没动', (tester) async {
+  testWidgets('a stroke painted with Alt erases, and so does every version sent while painting; after Alt is released it paints, and the switch in the panel does not change', (tester) async {
     final h = await open(tester, DevelopTool.local, locals: [_item()], selected: _local);
     await down(h);
     await paint(h);
@@ -99,7 +99,7 @@ void main() {
     expect(viewport(h).strokes.last.updates.map((s) => s.mode).toSet(), {StrokeMode.paint});
   });
 
-  testWidgets('画到一半按下、松开 Alt：这一笔不变', (tester) async {
+  testWidgets('Alt pressed or released in the middle of a stroke: the stroke does not change', (tester) async {
     final h = await open(tester, DevelopTool.local, locals: [_item()], selected: _local);
     await paint(h, midway: () => down(h));
     await paint(h, midway: () => up(h));
@@ -109,7 +109,7 @@ void main() {
     }
   });
 
-  testWidgets('面板选着擦除：按不按 Alt 都是擦除；Ctrl + Alt 是普通的一笔', (tester) async {
+  testWidgets('erase chosen in the panel: erases with and without Alt; Ctrl + Alt is a normal stroke', (tester) async {
     final h = await open(tester, DevelopTool.local, locals: [_item()], selected: _local);
     h.c.read(brushSettingsProvider.notifier).setErase(true);
     await paint(h);
@@ -125,7 +125,7 @@ void main() {
     await up(h, _ctrl);
   });
 
-  testWidgets('减淡、海绵、恢复历史画面：在选中的项上同样；污点修复按着 Alt 照常画', (tester) async {
+  testWidgets('dodge, sponge, history restore: the same on the selected item; spot heal with Alt paints as usual', (tester) async {
     final h = await open(tester, DevelopTool.dodgeBurn);
     for (final tool in [DevelopTool.dodgeBurn, DevelopTool.sponge]) {
       h.c.read(developToolProvider.notifier).set(tool);
@@ -165,7 +165,7 @@ void main() {
     await h.finish();
   });
 
-  testWidgets('对话框开着时按下 Alt，关掉之后画：擦除', (tester) async {
+  testWidgets('Alt pressed while a dialog is open, painting after it closes: erases', (tester) async {
     final h = await open(tester, DevelopTool.local, locals: [_item()], selected: _local);
     final context = tester.element(find.byType(Scaffold).first);
     showDialog<void>(
@@ -181,7 +181,7 @@ void main() {
     expect(modes(h), [StrokeMode.erase]);
   });
 
-  group('要新建一项的擦除什么都不做', () {
+  group('erasing does nothing when it would create a new item', () {
     /// One stroke with Alt and one with erase chosen in the panel: document, history and selection
     /// are unchanged, and there is no trace. Painting works after Alt is released.
     Future<void> expectNothing(DevelopHarness h, {required int locals}) async {
@@ -190,7 +190,7 @@ void main() {
         expect(doc(h).doc, before.doc, reason: why);
         expect((doc(h).history.length, doc(h).index), (before.history.length, before.index), reason: why);
         expect(h.c.read(selectedLocalIdProvider), selected, reason: why);
-        expect(viewport(h).strokes.length, strokes, reason: '$why：没有笔迹');
+        expect(viewport(h).strokes.length, strokes, reason: '$why: no trace');
         expect(h.c.read(renderSchedulerProvider).interacting, isFalse);
       }
 
@@ -201,18 +201,18 @@ void main() {
       h.c.read(brushSettingsProvider.notifier).setErase(true);
       await paint(h);
       h.c.read(brushSettingsProvider.notifier).setErase(false);
-      same('面板');
+      same('panel');
       await paint(h);
       expect(doc(h).doc!.locals, hasLength(locals + 1));
       expect(modes(h, h.c.read(selectedLocalIdProvider)!), [StrokeMode.paint]);
     }
 
-    testWidgets('减淡页没有选中项', (tester) async {
+    testWidgets('dodge page without a selected item', (tester) async {
       final h = await open(tester, DevelopTool.dodgeBurn);
       await expectNothing(h, locals: 0);
     });
 
-    testWidgets('减淡页选中的是海绵画的那一项', (tester) async {
+    testWidgets('dodge page with an item painted by the sponge selected', (tester) async {
       final h = await open(tester, DevelopTool.sponge);
       await paint(h);
       expect(h.c.read(selectedLocalIdProvider), isNotNull);
@@ -221,7 +221,7 @@ void main() {
       await expectNothing(h, locals: 1);
     });
 
-    testWidgets('恢复历史画面选中的项快照不能用，有源', (tester) async {
+    testWidgets('history restore whose selected item has an unusable snapshot, with a source', (tester) async {
       final h = await open(
         tester,
         DevelopTool.historyRestore,
@@ -238,17 +238,17 @@ void main() {
     });
   });
 
-  group('在选中的项上，要落的画笔组件里一笔都没有：擦除什么都不做', () {
+  group('the brush component of the selected item that would take the stroke is empty: erasing does nothing', () {
     const empty = BrushComponent(id: NodeId('c_a'));
     const gradient = LinearGradientComponent(id: NodeId('c_g'), start: Vec2(100, 100), end: Vec2(900, 100));
     final painted = BrushComponent(id: const NodeId('c_b'), strokes: [_old]);
     for (final (name, components, selected, erases) in [
-      ('空的画笔组件', <MaskComponent>[empty], null, false),
-      ('一个组件都没有', <MaskComponent>[], null, false),
-      ('选中的画笔组件是空的，别的有笔画', <MaskComponent>[empty, painted], 'c_a', false),
-      ('选中的是渐变，落到有笔画的画笔组件', <MaskComponent>[painted, gradient], 'c_g', true),
+      ('empty brush component', <MaskComponent>[empty], null, false),
+      ('no component at all', <MaskComponent>[], null, false),
+      ('the selected brush component is empty, another one has strokes', <MaskComponent>[empty, painted], 'c_a', false),
+      ('a gradient is selected, so it goes to the brush component with strokes', <MaskComponent>[painted, gradient], 'c_g', true),
     ]) {
-      testWidgets('$name：${erases ? '照常擦除' : '不收'}', (tester) async {
+      testWidgets('$name: ${erases ? 'erases as usual' : 'refused'}', (tester) async {
         final h = await open(tester, DevelopTool.local, locals: [_item().copyWith(components: components)], selected: _local);
         h.c.read(selectedComponentIdProvider.notifier).set(selected == null ? null : NodeId(selected));
         await h.settle();
@@ -261,17 +261,17 @@ void main() {
         } else {
           expect(doc(h).doc, before.doc);
           expect((doc(h).history.length, doc(h).index), (before.history.length, before.index));
-          expect(viewport(h).strokes.length, live, reason: '没有笔迹');
+          expect(viewport(h).strokes.length, live, reason: 'no trace');
         }
         expect(h.c.read(renderSchedulerProvider).interacting, isFalse);
         await paint(h);
-        expect(modes(h).last, StrokeMode.paint, reason: '涂抹照常');
+        expect(modes(h).last, StrokeMode.paint, reason: 'painting works as usual');
         await h.finish();
       });
     }
   });
 
-  testWidgets('光标上的减号：不动鼠标，按下 Alt 就出来，松开就没；这一笔画着时跟着这一笔', (tester) async {
+  testWidgets('minus sign on the cursor: appears when Alt is pressed without moving the mouse and goes when it is released; follows the stroke while one is being painted', (tester) async {
     final h = await open(tester, DevelopTool.local, locals: [_item()], selected: _local);
     bool minus() => tester
         .widgetList<CustomPaint>(find.descendant(of: find.byType(LocalMaskOverlay), matching: find.byType(CustomPaint)))
@@ -292,13 +292,13 @@ void main() {
     await up(h);
     await mouse.moveBy(const Offset(30, 0));
     await tester.pump();
-    expect(minus(), isTrue, reason: '这一笔还是擦除');
+    expect(minus(), isTrue, reason: 'this stroke still erases');
     await mouse.up();
     await tester.pump();
     expect(minus(), isFalse);
     h.c.read(brushSettingsProvider.notifier).setErase(true);
     await tester.pump();
-    expect(minus(), isTrue, reason: '面板上选了擦除');
+    expect(minus(), isTrue, reason: 'erase chosen in the panel');
     await mouse.removePointer();
     await h.settle();
   });

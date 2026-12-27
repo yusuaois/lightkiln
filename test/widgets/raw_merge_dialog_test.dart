@@ -67,7 +67,7 @@ void main() {
   RawMergeOptions stored() =>
       (dng: c.read(rawMergeDngProvider), deghost: c.read(rawMergeDeghostProvider), auto: c.read(rawMergeAutoProvider));
 
-  testWidgets('窄的是底部面板，宽的是对话框；一开始是 DNG、中、不自动', (tester) async {
+  testWidgets('bottom sheet when narrow, dialog when wide; starts with DNG, medium and no auto settings', (tester) async {
     for (final size in [_phone, _desktop]) {
       await open(tester, size: size);
       expect(find.byType(BottomSheet), size == _phone ? findsOneWidget : findsNothing);
@@ -81,7 +81,7 @@ void main() {
     }
   });
 
-  testWidgets('选了什么回什么，下次打开就是上次的；取消的不记', (tester) async {
+  testWidgets('returns what was chosen, which is there again the next time it opens; a canceled choice is not stored', (tester) async {
     await open(tester);
     await tap(tester, 'qualityHigh');
     await tap(tester, 'rawMergeAuto');
@@ -105,7 +105,7 @@ void main() {
     expect(selected<RawMergeDeghost>(tester), RawMergeDeghost.high);
   });
 
-  testWidgets('点得到的够高：触屏 48，指针 32', (tester) async {
+  testWidgets('tap targets are high enough: 48 for touch, 32 for a pointer', (tester) async {
     final platform = defaultTargetPlatform;
     await open(tester, size: platform == TargetPlatform.android ? _phone : _desktop);
     for (final target in [
@@ -119,7 +119,7 @@ void main() {
     }
   }, variant: const TargetPlatformVariant({TargetPlatform.android, TargetPlatform.windows}));
 
-  testWidgets('点旁边关掉的也是取消', (tester) async {
+  testWidgets('closing with a tap beside it is a cancel too', (tester) async {
     for (final size in [_phone, _desktop]) {
       await open(tester, size: size);
       await tester.tapAt(const Offset(5, 5));
@@ -128,7 +128,7 @@ void main() {
     }
   });
 
-  testWidgets('存成 PNG：别的选项收起来，记住这个，不动另外两样', (tester) async {
+  testWidgets('save as PNG: the other options collapse, and this is stored without changing the other two', (tester) async {
     await open(tester, prefs: {'raw_merge_deghost': 'low', 'raw_merge_auto': true});
     await tap(tester, 'rawMergePng');
     expect(find.byType(SwitchListTile), findsNothing);
@@ -144,7 +144,7 @@ void main() {
     expect(auto(tester), isTrue);
   });
 
-  testWidgets('超过 9 张：只能存成 PNG，说明为什么，不改记住的', (tester) async {
+  testWidgets('more than 9 photos: only PNG is possible, with the reason, and the stored choice does not change', (tester) async {
     await open(tester, count: 9);
     expect(find.text('rawMergeTooMany'), findsNothing);
     await open(tester, count: 10);
@@ -158,7 +158,7 @@ void main() {
   });
 
   for (final lang in ['zh-CN', 'en-US']) {
-    testWidgets('$lang：窄的、矮的、大字号都摆得下，按钮点得到', (tester) async {
+    testWidgets('$lang: fits when narrow, when low and with a large font, and the buttons can be tapped', (tester) async {
       if (!await loadRoboto(tester)) return;
       loadTranslations(lang);
       final start = lang == 'zh-CN' ? '合成' : 'Merge';
@@ -174,7 +174,7 @@ void main() {
             final box = tester.getRect(finder), top = box.top + 4, bottom = box.bottom - 4;
             for (final label in find.descendant(of: finder, matching: find.byType(Text)).evaluate()) {
               final rect = tester.getRect(find.byWidget(label.widget));
-              final reason = '${(label.widget as Text).data}：$size × $scale，$rect 不在 $box 里';
+              final reason = '${(label.widget as Text).data}: $size × $scale, $rect is not inside $box';
               expect(rect.top >= top && rect.bottom <= bottom, isTrue, reason: reason);
               expect(rect.left >= box.left && rect.right <= box.right, isTrue, reason: reason);
             }

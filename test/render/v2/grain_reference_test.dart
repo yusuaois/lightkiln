@@ -82,7 +82,7 @@ void main() {
   }
 
   for (final k in [1, 2]) {
-    test('LOD $k（每轴 ${k == 1 ? 2 : 4} 个点）≡ 同一台设备上 L0 的结果在足迹里的平均', () async {
+    test('LOD $k (${k == 1 ? 2 : 4} points per axis) matches the mean over the footprint of the L0 result on the same device', () async {
       final l0 = await renderAt(0);
       final lk = await renderAt(k);
       final s = 1 << k, kw = w >> k, kh = h >> k;
@@ -90,7 +90,7 @@ void main() {
       for (var i = 0; i < l0.length; i += 4) {
         if (l0[i + 1] != gray) grained++;
       }
-      expect(grained, greaterThan(w * h ~/ 2), reason: 'L0 上应当大半的像素有颗粒');
+      expect(grained, greaterThan(w * h ~/ 2), reason: 'more than half of the pixels at L0 should have grain');
 
       var farthest = 0.0, values = 0, clipped = 0, apart = 0;
       String? first;
@@ -114,7 +114,7 @@ void main() {
             final got = lk[(y * kw + x) * 4 + c];
             final d = (got - mean).abs();
             if (d > farthest) farthest = d;
-            if (d > 1 + _eps) first ??= '($x, $y) 通道 $c：输出 $got，L0 足迹的平均 ${mean.toStringAsFixed(3)}';
+            if (d > 1 + _eps) first ??= '($x, $y) channel $c: output $got, mean of the L0 footprint ${mean.toStringAsFixed(3)}';
             if ((l0[((y * s) * w + x * s) * 4 + c] - mean).abs() > 2) apart++;
           }
         }
@@ -128,12 +128,12 @@ void main() {
         'onePointApart': apart,
       })}');
       expect(clipped, lessThan(values ~/ 100));
-      expect(apart, greaterThan(values ~/ 4), reason: '只取一个点的参照应当与真参照差得开（否则这一条量不出循环的错）');
-      expect(first, isNull, reason: 'LOD $k 与 L0 足迹的平均差超过 ${(1 + _eps).toStringAsFixed(2)} 级：$first');
+      expect(apart, greaterThan(values ~/ 4), reason: 'the reference with one point should be clearly different, otherwise this cannot detect errors in the loop');
+      expect(first, isNull, reason: 'LOD $k differs from the mean of the L0 footprint by more than ${(1 + _eps).toStringAsFixed(2)} levels: $first');
     });
   }
 
-  group('饱和度 −100：', () {
+  group('saturation −100:', () {
     // Six horizontal bands of 32 rows, luma 0–255 from left to right: gray, very light warm gray
     // (channels differ by 1–3 levels), red, green, blue, orange.
     late ui.Image bands;
@@ -181,7 +181,7 @@ void main() {
 
     for (final withGrain in [true, false]) {
       for (final dither in [true, false]) {
-        test('${withGrain ? '加颗粒' : '不加颗粒'}、抖动${dither ? '开' : '关'}：每个像素 R = G = B', () async {
+        test('${withGrain ? 'with grain' : 'without grain'}, dither ${dither ? 'on' : 'off'}: every pixel has R = G = B', () async {
           debugDisableDither = !dither;
           // Develop does not dither when no local adjustment follows. Make it dither, as it would
           // before one.
@@ -192,13 +192,13 @@ void main() {
             for (var i = 0; i < out.length; i += 4) {
               if (out[i] != out[i + 1] || out[i + 1] != out[i + 2]) tinted++;
             }
-            expect(tinted, 0, reason: 'LOD $lod：${out.length ~/ 4} 个像素里三个通道不一样的');
+            expect(tinted, 0, reason: 'LOD $lod: pixels out of ${out.length ~/ 4} whose channels differ');
           }
         });
       }
     }
 
-    test('颗粒的强弱和不减饱和度时的亮度一样', () async {
+    test('the grain is as strong as its luma without desaturation', () async {
       final color = await render(saturation: 0, grain: grain);
       final mono = await render(saturation: -100, grain: grain);
       final plain = await render(saturation: -100);
@@ -221,8 +221,8 @@ void main() {
         'compared': compared,
         'farthest': double.parse(farthest.toStringAsFixed(4)),
       })}');
-      expect(tinted, greaterThan(w * 32 ~/ 4), reason: '不减饱和度时，颗粒在灰的地方应当是彩色的');
-      expect(grained, greaterThan(w * h ~/ 2), reason: '减到全灰之后应当还有颗粒');
+      expect(tinted, greaterThan(w * 32 ~/ 4), reason: 'without desaturation, grain on gray should be colored');
+      expect(grained, greaterThan(w * h ~/ 2), reason: 'after full desaturation there should still be grain');
       expect(compared, greaterThan(w * 32 ~/ 2));
       expect(farthest, lessThanOrEqualTo(1 + _eps));
     });

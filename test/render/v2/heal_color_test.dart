@@ -95,7 +95,7 @@ void main() {
     }
   }
 
-  test('① 彩色纹理带过来（以前只带亮度，颜色被压平）', () async {
+  test('colored texture is transferred, not only its luma', () async {
     // Vertical stripes alternating red / green, with equal luma and chroma of ±5 (within k = 0.03 ≈
     // 7.6 / 255).
     final image = await _image((x, y) => x.isEven ? [125, 117, 112] : [115, 122, 113]);
@@ -109,10 +109,10 @@ void main() {
       n++;
     }
     // R − G of adjacent source columns differs by |8 − (−7)| = 15.
-    expect(sum / n, greaterThan(10), reason: '相邻两列 R − G 的平均差 ${sum / n}');
+    expect(sum / n, greaterThan(10), reason: 'mean difference of R − G between adjacent columns ${sum / n}');
   });
 
-  test('② 色度偏移不超过 k，亮度差照样带过来', () async {
+  test('the chroma shift is at most k, the luma difference is transferred', () async {
     // Gray-green in the right half with a large bright red area in the middle, inside the source
     // window.
     final image = await _image(
@@ -134,13 +134,13 @@ void main() {
         lumShift = math.max(lumShift, (l - tl).abs());
       }
     }
-    expect(worstChroma, lessThanOrEqualTo(kHealChromaLimit * 255 + 3), reason: '色度偏移 $worstChroma');
+    expect(worstChroma, lessThanOrEqualTo(kHealChromaLimit * 255 + 3), reason: 'chroma shift $worstChroma');
     // The red area is about 48 darker than gray-green. This luma difference is texture of the
     // source and must be transferred.
-    expect(lumShift, greaterThan(25), reason: '亮度差 $lumShift');
+    expect(lumShift, greaterThan(25), reason: 'luma difference $lumShift');
   });
 
-  test('③ 笔画边缘无缝：外一圈不变，靠近边缘处与目标很接近', () async {
+  test('the edge of the stroke is seamless: the surrounding ring is unchanged, pixels near the edge are close to the target', () async {
     final image = await _image((x, y) => [(150 + 40 * math.sin(x / 7)).round(), 90, (60 + 30 * math.cos(y / 5)).round()]);
     addTearDown(image.dispose);
     final px = await heal(image);
@@ -160,7 +160,7 @@ void main() {
         }
       }
     }
-    expect(outside, lessThanOrEqualTo(1), reason: '笔画外');
-    expect(nearEdge / n, lessThan(6), reason: '边缘附近与目标的平均差');
+    expect(outside, lessThanOrEqualTo(1), reason: 'outside the stroke');
+    expect(nearEdge / n, lessThan(6), reason: 'mean difference from the target near the edge');
   });
 }

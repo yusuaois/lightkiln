@@ -121,7 +121,7 @@ void main() {
   }
 
   for (final zoomed in [false, true]) {
-    testWidgets('${zoomed ? '放大 3 倍' : '适应窗口'}：向右拖 38，屏幕上圈的半径多 30；上下拖 48，硬度变 20 %', (tester) async {
+    testWidgets('${zoomed ? 'zoomed in 3×' : 'fit'}: dragging right by 38 makes the ring 30 larger in radius on screen; dragging up or down by 48 changes the hardness by 20%', (tester) async {
       final h = await openLocal(tester);
       if (zoomed) {
         final viewer = tester.widget<InteractiveViewer>(find.byType(InteractiveViewer));
@@ -139,9 +139,9 @@ void main() {
         final r0 = ring(h), at = cursor(h)!.at;
         await move(h, g, const Offset(38, 0));
         expect(ring(h), closeTo(r0 + 30, 1e-6));
-        expect(cursor(h)!.at, offsetMoreOrLessEquals(at), reason: '圈钉在按下的地方');
+        expect(cursor(h)!.at, offsetMoreOrLessEquals(at), reason: 'the ring stays where the button went down');
         await move(h, g, const Offset(-60, 0), steps: 4);
-        expect(ring(h), closeTo(r0 - 30, 1e-6), reason: '左边变小');
+        expect(ring(h), closeTo(r0 - 30, 1e-6), reason: 'left makes it smaller');
         expect(brush(h).hardness, 0.5);
         await g.up();
       });
@@ -150,19 +150,19 @@ void main() {
         final r = brush(h).radius;
         await drag(h, (g) async {
           await move(h, g, Offset(0, dy), steps: 6);
-          expect(brush(h).hardness, closeTo(want, 1e-9), reason: '上软下硬');
+          expect(brush(h).hardness, closeTo(want, 1e-9), reason: 'up is softer, down is harder');
           await g.up();
         });
         expect(brush(h).hardness, closeTo(want, 1e-9));
         expect(brush(h).radius, r);
       }
-      expect(h.transform, transform, reason: '画面不动');
+      expect(h.transform, transform, reason: 'the picture does not move');
       expectNoEdit(h, before);
       await h.finish();
     }, variant: _desktop);
   }
 
-  testWidgets('先走满 8 个的方向说了算，中途不换；走满的那一刻数不变；没走满就松开什么都不变', (tester) async {
+  testWidgets('the direction that moves 8 pixels first decides and does not change midway; the value does not jump at that moment; released before that, nothing changes', (tester) async {
     final h = await openLocal(tester);
     brushes(h).setRadius(0.05);
     brushes(h).setHardness(0.5);
@@ -175,9 +175,9 @@ void main() {
     await drag(h, (g) async {
       await move(h, g, const Offset(5, 3));
       await move(h, g, const Offset(3, 2));
-      expect((brush(h).radius, brush(h).hardness), (0.05, 0.5), reason: '走满的那一刻');
+      expect((brush(h).radius, brush(h).hardness), (0.05, 0.5), reason: 'at the moment it reaches 8 pixels');
       await move(h, g, const Offset(2, 90), steps: 5);
-      expect(brush(h).hardness, 0.5, reason: '先走满的是左右');
+      expect(brush(h).hardness, 0.5, reason: 'sideways came first');
       expect(brush(h).radius, greaterThan(0.05));
       await g.up();
     });
@@ -192,7 +192,7 @@ void main() {
     await h.finish();
   }, variant: _desktop);
 
-  testWidgets('两端收住；中途松开 Alt 接着变；松开右键之后圈回到指针那里', (tester) async {
+  testWidgets('stops at both ends; goes on after Alt is released midway; the ring returns to the pointer after the right button is released', (tester) async {
     final h = await openLocal(tester);
     brushes(h).setRadius(0.05);
     await drag(h, (g) async {
@@ -213,7 +213,7 @@ void main() {
     await h.finish();
   }, variant: _desktop);
 
-  testWidgets('中途按下左键、松开右键：停在那里，也不画', (tester) async {
+  testWidgets('left button pressed and right button released midway: stops there and does not paint', (tester) async {
     final h = await openLocal(tester);
     final before = h.c.read(documentProvider);
     brushes(h).setRadius(0.05);
@@ -240,7 +240,7 @@ void main() {
     await h.finish();
   }, variant: _desktop);
 
-  testWidgets('拖出预览区、被取消、应用离开：值都留着，之后普通的左键照常画', (tester) async {
+  testWidgets('dragged out of the preview area, canceled, or the app is left: the value stays, and a normal left button paints afterwards', (tester) async {
     final h = await openLocal(tester);
     Future<void> paints() async {
       final n = h.c.read(documentProvider).history.length;
@@ -259,7 +259,7 @@ void main() {
       await g.moveTo(out);
       await tester.pump();
       expect(brush(h).radius, kBrushRadiusMax);
-      expect(cursor(h)!.at, offsetMoreOrLessEquals(at), reason: '拖出去时圈还在');
+      expect(cursor(h)!.at, offsetMoreOrLessEquals(at), reason: 'the ring is still there while dragging outside');
       await g.moveTo(at + const Offset(28, 0));
       await tester.pump();
       await g.cancel();
@@ -268,7 +268,7 @@ void main() {
     final kept = brush(h).radius;
     expect(kept, greaterThan(0.05));
     expect(kept, lessThan(kBrushRadiusMax));
-    expect(cursor(h), isNull, reason: '指针没了');
+    expect(cursor(h), isNull, reason: 'the pointer is gone');
     await paints();
     expect(brush(h).radius, kept);
 
@@ -279,7 +279,7 @@ void main() {
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       await move(h, g, const Offset(-10, 0));
-      expect(brush(h).radius, left, reason: '离开过之后不再跟');
+      expect(brush(h).radius, left, reason: 'does not follow after the app was left');
       await g.up();
     });
     expect(brush(h).radius, left);
@@ -287,7 +287,7 @@ void main() {
     await h.finish();
   }, variant: _desktop);
 
-  testWidgets('在预览区外面松开：圈收起来', (tester) async {
+  testWidgets('released outside the preview area: the ring goes away', (tester) async {
     final h = await openLocal(tester);
     await drag(h, (g) async {
       await g.moveTo(h.rect.centerRight + const Offset(60, 0));
@@ -300,7 +300,7 @@ void main() {
   }, variant: _desktop);
 
   for (final tool in [DevelopTool.local, DevelopTool.dodgeBurn, DevelopTool.sponge, DevelopTool.historyRestore]) {
-    testWidgets('${tool.name}：拖着的时候圈里没有减号；松开时还按着 Alt，减号回来', (tester) async {
+    testWidgets('${tool.name}: no minus sign in the ring during the drag; it comes back if Alt is still held at the release', (tester) async {
       final h = await open(
         tester,
         tool,
@@ -315,19 +315,19 @@ void main() {
       expect(cursor(h)!.minus, isTrue);
       await g.down(h.rect.center);
       await tester.pump();
-      expect(cursor(h)!.minus, isFalse, reason: '刚按下');
+      expect(cursor(h)!.minus, isFalse, reason: 'just pressed');
       await move(h, g, const Offset(20, 0));
       expect(cursor(h)!.minus, isFalse);
       await g.up();
       await tester.pump();
-      expect(cursor(h)!.minus, isTrue, reason: '松开之后');
+      expect(cursor(h)!.minus, isTrue, reason: 'after the release');
       await tester.sendKeyUpEvent(_alt);
       await g.removePointer();
       await h.finish();
     }, variant: _desktop);
   }
 
-  testWidgets('不按 Alt 的右键、Alt + 中键、按着空格的 Alt + 右键都不改大小', (tester) async {
+  testWidgets('the right button without Alt, Alt + middle button, and Alt + right button with the space bar held do not change the size', (tester) async {
     final h = await openLocal(tester);
     final r = brush(h).radius;
     await drag(h, (g) async {
@@ -349,7 +349,7 @@ void main() {
     await h.finish();
   }, variant: _desktop);
 
-  testWidgets('触控笔模式开着、放大着：画面不动', (tester) async {
+  testWidgets('pen mode on and zoomed in: the picture does not move', (tester) async {
     final h = await openLocal(tester, prefs: {'stylus_mode': true, 'stylus_mode_prompted': true});
     expect(h.c.read(stylusModeProvider).enabled, isTrue);
     final viewer = tester.widget<InteractiveViewer>(find.byType(InteractiveViewer));
@@ -368,11 +368,11 @@ void main() {
       await move(h, g, const Offset(60, 20), steps: 6);
       await g.up();
     }, alt: false);
-    expect(h.transform, isNot(m), reason: '不按 Alt 的右键照旧是平移');
+    expect(h.transform, isNot(m), reason: 'the right button without Alt still pans');
     await h.finish();
   }, variant: _desktop);
 
-  testWidgets('安卓上不做事', (tester) async {
+  testWidgets('does nothing on Android', (tester) async {
     expect(defaultTargetPlatform, TargetPlatform.android);
     final h = await openLocal(tester);
     final r = brush(h).radius;
@@ -384,7 +384,7 @@ void main() {
     await h.finish();
   });
 
-  testWidgets('四个修饰工具各改各的，没有取样、没有源时也行；拖到一半换工具就停', (tester) async {
+  testWidgets('each of the four retouch tools changes its own brush, also without a sample or source; changing the tool midway stops it', (tester) async {
     final h = await open(tester, DevelopTool.spotRemove);
     final before = h.c.read(documentProvider);
     RetouchBrush of(RetouchToolKind k) => h.c.read(retouchToolProvider).brushOf(k);
@@ -404,7 +404,7 @@ void main() {
         await g.up();
       });
       expect(of(k).hardness, closeTo(was.hardness - 0.1, 1e-9), reason: k.name);
-      expect(h.c.read(retouchToolProvider).source, isNull, reason: '没有当成取样');
+      expect(h.c.read(retouchToolProvider).source, isNull, reason: 'not taken as a sample');
       for (final MapEntry(key: o, value: r) in others.entries) {
         expect(of(o).radius, r);
       }
@@ -424,7 +424,7 @@ void main() {
     await h.finish();
   }, variant: _desktop);
 
-  testWidgets('设置页的画笔一组：说明里有右键拖动，安卓上没有', (tester) async {
+  testWidgets('brush group on the settings page: the note mentions the drag with the right button, but not on Android', (tester) async {
     loadTranslations('zh-CN');
     SharedPreferences.setMockInitialValues({});
     tester.view.physicalSize = const Size(900, 4000);

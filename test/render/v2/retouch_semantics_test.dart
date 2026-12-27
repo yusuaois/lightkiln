@@ -93,7 +93,7 @@ void main() {
   Uint8List at(Uint8List px, int x, int y) =>
       Uint8List.sublistView(px, (y * kW + x) * 4, (y * kW + x) * 4 + 4);
 
-  test('Q6：同一层里后面的笔画取样前面笔画的结果（A → B，再 B → C，C = A）', () async {
+  test('a later stroke of a layer samples the result of earlier ones (A → B, then B → C, C = A)', () async {
     const a = Vec2(200, 200), b = Vec2(500, 300), c = Vec2(800, 500);
     final doc = EditDocument(
       source: src,
@@ -117,13 +117,13 @@ void main() {
         }
       }
     }
-    expect(worst, lessThanOrEqualTo(1), reason: 'C 的内容应当等于 A：最大差 $worst');
+    expect(worst, lessThanOrEqualTo(1), reason: 'C should equal A: largest difference $worst');
     // The strokes depend on each other: two segments.
     final g = DocGraphBuilder.build(doc);
     expect(g.nodes.whereType<RetouchSegmentNode>().length, 2);
   });
 
-  test('分段规则：读取区域与同段更早笔画的目标相交才开新段', () {
+  test('a new segment starts only when the stroke reads the target of an earlier stroke of the same segment', () {
     final s1 = clone('s1', [const Vec2(100, 100)], const Vec2(300, 0));
     final s2 = clone('s2', [const Vec2(100, 400)], const Vec2(300, 0)); // Reads (400, 400), away from s1.
     final s3 = clone('s3', [const Vec2(700, 100)], const Vec2(-600, 0)); // Reads (100, 100), the target of s1.
@@ -139,7 +139,7 @@ void main() {
     ]);
   });
 
-  test('依赖分段 ≡ 逐笔严格执行（笔画跨过 x = 512，tile 边界）', () async {
+  test('dependency segments match strict order (strokes across the tile edge x = 512)', () async {
     final strokes = <RetouchItem>[
       clone('s1', [const Vec2(480, 200), const Vec2(560, 230)], const Vec2(-300, 150)),
       heal('s2', [const Vec2(500, 400), const Vec2(530, 380)], const Vec2(200, -40)),
@@ -156,12 +156,12 @@ void main() {
     final grouped = EditDocument(source: src, retouch: layers([strokes]));
     final strict = EditDocument(source: src, retouch: layers([for (final s in strokes) [s]]));
     final segs = DocGraphBuilder.build(grouped).nodes.whereType<RetouchSegmentNode>().length;
-    expect(segs, lessThan(strokes.length), reason: '应当有笔画被合进同一段');
+    expect(segs, lessThan(strokes.length), reason: 'some strokes should share a segment');
     final a = await retouched(grouped), b = await retouched(strict);
     expect(maxDiff(a, b), lessThanOrEqualTo(1));
   }, timeout: const Timeout(Duration(minutes: 3)));
 
-  test('H1：历史修饰画笔恢复快照时刻的修饰内容；快照缺失时不生效', () async {
+  test('the history brush restores the retouched content of its snapshot; a missing snapshot has no effect', () async {
     const t = Vec2(400, 300);
     final cloneStroke = clone('s_c', [t], const Vec2(250, 100), r: 30, h: 1);
     final snapAt = DateTime.utc(2026, 11, 1);
@@ -179,7 +179,7 @@ void main() {
         retouch: layers([
           [cloneStroke, history('h_snap')],
         ]),
-        snapshots: {const NodeId('h_snap'): HistorySnapshot(label: '仿制之前', at: snapAt, fromRevision: 1)},
+        snapshots: {const NodeId('h_snap'): HistorySnapshot(label: 'before the clone', at: snapAt, fromRevision: 1)},
       ),
     );
     final missing = await retouched(
@@ -190,10 +190,10 @@ void main() {
     expect(maxDiff(at(restored, 400, 300), at(orig, 400, 300)), lessThanOrEqualTo(1));
     expect(maxDiff(at(restored, 400, 300), at(cloned, 400, 300)), greaterThan(4));
     expect(maxDiff(at(restored, 400, 324), at(cloned, 400, 324)), lessThanOrEqualTo(1));
-    expect(maxDiff(missing, cloned), lessThanOrEqualTo(1), reason: '快照缺失：历史画笔不生效');
+    expect(maxDiff(missing, cloned), lessThanOrEqualTo(1), reason: 'missing snapshot: the history brush has no effect');
   });
 
-  test('层的不透明度：mix(层输入, 层结果, opacity)；读不懂的工具跳过', () async {
+  test('layer opacity: mix(layer input, layer result, opacity); unreadable tools are skipped', () async {
     final s = clone('s_o', [const Vec2(300, 300)], const Vec2(300, 0), r: 30, h: 1);
     final orig = await retouched(EditDocument(source: src));
     final full = await retouched(EditDocument(source: src, retouch: layers([[s]])));
@@ -207,7 +207,7 @@ void main() {
     expect(maxDiff(withUnknown, full), lessThanOrEqualTo(1));
   });
 
-  test('污点修复的待定源点：选源确定，各用途一致，源区域不与目标重叠', () async {
+  test('spot heal without a source: the choice is deterministic, the same for every purpose, and the source does not overlap the target', () async {
     final spot = RetouchStroke(
       stroke: strokeOf('s_spot', [const Vec2(600, 300)], radius: 14, hardness: 0.8),
       toolId: 'spotHeal',
@@ -219,8 +219,8 @@ void main() {
     // Before it is resolved the graph does not have it, as renders never search, so the picture is
     // the same as without the stroke.
     final graphDoc = DocGraphBuilder.build(pending);
-    expect(graphDoc.nodes.whereType<RetouchSegmentNode>(), isEmpty, reason: '没解析之前图里不会有它');
-    expect(maxDiff(await retouched(pending), orig), 0, reason: '没有源点的一笔等于不在');
+    expect(graphDoc.nodes.whereType<RetouchSegmentNode>(), isEmpty, reason: 'not in the graph before it is resolved');
+    expect(maxDiff(await retouched(pending), orig), 0, reason: 'a stroke without a source counts as absent');
     // Search the source, as SpotHealResolver does in the UI (writing it back to the document) and
     // export does itself. Two searches find the same one, and every purpose then draws the same
     // stroke.
@@ -228,11 +228,11 @@ void main() {
     final res = await DocRenderExecutor(shaders).resolvePendingSpotHeals(pending, source);
     final again = await DocRenderExecutor(shaders).resolvePendingSpotHeals(pending, source);
     expect(res.notFound, isEmpty);
-    expect(res.document, again.document, reason: '选源确定');
+    expect(res.document, again.document, reason: 'the choice is deterministic');
     final doc = res.document;
     final a = await retouched(doc);
     final b = await retouched(doc, p: DocPurpose.export);
     expect(maxDiff(a, b), lessThanOrEqualTo(1));
-    expect(maxDiff(at(a, 600, 300), at(orig, 600, 300)), greaterThan(0), reason: '应当生效');
+    expect(maxDiff(at(a, 600, 300), at(orig, 600, 300)), greaterThan(0), reason: 'should have an effect');
   });
 }

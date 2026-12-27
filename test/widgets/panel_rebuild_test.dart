@@ -20,7 +20,7 @@ import 'package:e4pix/widgets/develop/vertical_adjustment_panel.dart';
 import '../helpers/develop_harness.dart';
 import '../helpers/translations.dart';
 
-const _layouts = {'竖向': Size(420, 900), '横向': Size(1400, 900)};
+const _layouts = {'portrait': Size(420, 900), 'landscape': Size(1400, 900)};
 const _a = NodeId('l_a'), _b = NodeId('l_b'), _snap = NodeId('h_a');
 
 LocalAdjustment _local(NodeId id, {String name = '', String? preset, double exposure = 1, List<MaskComponent>? components}) =>
@@ -93,7 +93,7 @@ void main() {
 
   for (final MapEntry(key: layout, value: size) in _layouts.entries) {
     group(layout, () {
-      testWidgets('局部调整页：在选中的项上画，只有笔画数和「清除笔画」变', (tester) async {
+      testWidgets('local adjustments page: painting on the selected item changes only the stroke count and the clear button', (tester) async {
         final h = await open(tester, size, DevelopTool.local, locals: [_local(_a), _local(_b)], selected: _a);
         expect(find.byType(TrackedSlider, skipOffstage: false).evaluate().length, greaterThan(8));
         expect(text('笔画：0'), findsOneWidget);
@@ -117,7 +117,7 @@ void main() {
         await h.finish();
       });
 
-      testWidgets('减淡页：在选中的项上画，没有滑块重建；新建的那一笔多一行', (tester) async {
+      testWidgets('dodge page: painting on the selected item rebuilds no slider; the stroke that creates an item adds a row', (tester) async {
         final h = await open(
           tester,
           size,
@@ -138,7 +138,7 @@ void main() {
         await h.finish();
       });
 
-      testWidgets('恢复历史画面页：在选中的项上画，没有滑块重建', (tester) async {
+      testWidgets('history restore page: painting on the selected item rebuilds no slider', (tester) async {
         final h = await open(
           tester,
           size,
@@ -168,7 +168,7 @@ void main() {
         await h.finish();
       });
 
-      testWidgets('仿制页：画的时候面板不重建；画过之后有「清除全部」', (tester) async {
+      testWidgets('clone page: the panel is not rebuilt while painting; the button that clears everything appears after a stroke', (tester) async {
         final h = await open(tester, size, DevelopTool.spotRemove);
         await tester.sendKeyDownEvent(LogicalKeyboardKey.altLeft);
         await tester.tapAt(h.rect.center - const Offset(60, 40), kind: PointerDeviceKind.mouse);
@@ -184,7 +184,7 @@ void main() {
         await h.finish();
       });
 
-      testWidgets('面板停着不动画了三笔之后拖「曝光」：三笔都在，数值对', (tester) async {
+      testWidgets('three strokes painted with the panel untouched, then the exposure dragged: all three are there and the value is right', (tester) async {
         final h = await open(tester, size, DevelopTool.local, locals: [_local(_a)], selected: _a);
         for (var n = 0; n < 3; n++) {
           await paint(h, dy: n * 10);
@@ -203,12 +203,12 @@ void main() {
         expect(strokes(h, _a), hasLength(3));
         h.c.read(documentProvider.notifier).undo();
         await h.settle();
-        expect(slider(tester, '曝光'), 1, reason: '撤销一次参数的修改');
+        expect(slider(tester, '曝光'), 1, reason: 'undo of one parameter change');
         expect(strokes(h, _a), hasLength(3));
         await h.finish();
       });
 
-      testWidgets('换选中的项、改名、开关、换照片：整页都对', (tester) async {
+      testWidgets('selecting another item, renaming, switching off and changing the photo: the whole page is right', (tester) async {
         final h = await open(
           tester,
           size,
@@ -231,9 +231,9 @@ void main() {
         await h.settle();
         expect(slider(tester, '曝光'), -2);
         expect(find.byType(BrushControls, skipOffstage: false), findsNothing);
-        edit.apply((d) => d.updateLocal(_a, (l) => l.copyWith(name: '脸')), labelKeys: const ['rename']);
+        edit.apply((d) => d.updateLocal(_a, (l) => l.copyWith(name: 'face')), labelKeys: const ['rename']);
         await h.settle();
-        expect(text('脸'), findsOneWidget);
+        expect(text('face'), findsOneWidget);
         expect(text('天空'), findsOneWidget);
         expect(find.byIcon(Icons.visibility_off_outlined, skipOffstage: false), findsNothing);
         edit.apply((d) => d.updateLocal(_a, (l) => l.copyWith(enabled: false)), labelKeys: const ['local']);
@@ -243,7 +243,7 @@ void main() {
         edit.applyLoaded(EditDocument(source: h.source, locals: [_local(_b, exposure: 0.5)]));
         await h.settle();
         expect(find.byType(LocalRow, skipOffstage: false), findsOneWidget);
-        expect(text('脸'), findsNothing);
+        expect(text('face'), findsNothing);
         expect(find.byType(LocalMaskControls, skipOffstage: false), findsNothing);
         h.c.read(selectedLocalIdProvider.notifier).set(_b);
         await h.settle();
@@ -252,7 +252,7 @@ void main() {
         await h.finish();
       });
 
-      testWidgets('组件删光之后画一笔：组件列表多一行；再加的组件和它相交', (tester) async {
+      testWidgets('painting after all components were deleted: one more row in the component list; a component added later intersects with it', (tester) async {
         final h = await open(tester, size, DevelopTool.local, locals: [_local(_a, components: const [])], selected: _a);
         expect(find.byType(DropdownButton<MaskOp>, skipOffstage: false), findsNothing);
         await paint(h);

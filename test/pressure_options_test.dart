@@ -64,13 +64,13 @@ Future<void> _penHover(WidgetTester tester) async {
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
-  test('① 一笔的映射', () {
+  test('mapping of a stroke', () {
     const off = PressureOptions();
     expect(off.mappingFor(pen: true), PressureMapping.none);
     expect(off.mappingFor(pen: false), PressureMapping.none);
 
     const both = PressureOptions(size: true, flow: true, gamma: 0.5, minSize: 0.3, minFlow: 0.15);
-    expect(both.mappingFor(pen: false), PressureMapping.none, reason: '手指、鼠标的笔画不写选项');
+    expect(both.mappingFor(pen: false), PressureMapping.none, reason: 'finger and mouse strokes record no options');
     expect(
       both.mappingFor(pen: true),
       const PressureMapping(size: true, flow: true, curve: 'gamma:0.5', minSize: 0.3, minFlow: 0.15),
@@ -78,12 +78,12 @@ void main() {
     expect(
       both.mappingFor(pen: true, allowFlow: false),
       const PressureMapping(size: true, curve: 'gamma:0.5', minSize: 0.3),
-      reason: '不用流量的笔画：流量关着，最小流量不记',
+      reason: 'a stroke without flow: flow is off and the minimum flow is not recorded',
     );
     expect(
       both.copyWith(size: false).mappingFor(pen: true),
       const PressureMapping(flow: true, curve: 'gamma:0.5', minFlow: 0.15),
-      reason: '大小关着：最小大小留缺省',
+      reason: 'size off: the minimum size stays at its default',
     );
     expect(both.copyWith(size: false).mappingFor(pen: true, allowFlow: false), PressureMapping.none);
     expect(both.copyWith(gamma: 1).mappingFor(pen: true).curve, 'linear');
@@ -91,7 +91,7 @@ void main() {
     expect((off.size, off.flow, off.gamma, off.minSize, off.minFlow), (false, false, 0.5, 0.2, 0.1));
   });
 
-  test('② 灵敏度滑块 ↔ γ', () {
+  test('sensitivity slider ↔ γ', () {
     expect(pressureGammaFromSlider(0), 1.0);
     expect(pressureGammaFromSlider(0.5), 0.5);
     expect(pressureGammaFromSlider(1), 0.25);
@@ -106,7 +106,7 @@ void main() {
     expect(pressureGammaToSlider(0.001), 1.0);
   });
 
-  test('③ 选项写进偏好，重新读回来一样；读回来之前改过的不被旧值盖掉；坏值钳住', () async {
+  test('options are saved and read back the same, changes made before reading are not overwritten, and bad values are clamped', () async {
     final c = ProviderContainer();
     addTearDown(c.dispose);
     final n = c.read(pressureOptionsProvider.notifier);
@@ -150,7 +150,7 @@ void main() {
     expect(bad.read(pressureOptionsProvider), const PressureOptions(size: true, gamma: 0.5, minSize: 1.0, minFlow: 0.0));
   });
 
-  testWidgets('④「收到过笔」：第一次收到笔的事件时记；触控笔模式提示过的设备同样记；手指、鼠标不算', (tester) async {
+  testWidgets('"pen seen" is recorded at the first pen event, also on a device where the stylus mode notice was shown; fingers and the mouse do not count', (tester) async {
     // Someone without a pen who used the stylus mode switch: the notice counts as shown, but no pen
     // was seen.
     SharedPreferences.setMockInitialValues({'stylus_mode': false, 'stylus_mode_prompted': true});
@@ -167,7 +167,7 @@ void main() {
     await mouse.moveTo(const Offset(310, 300));
     await mouse.removePointer();
     await _settle(tester);
-    expect(c.read(penSeenProvider), isFalse, reason: '手指、鼠标不算');
+    expect(c.read(penSeenProvider), isFalse, reason: 'fingers and the mouse do not count');
     expect((await SharedPreferences.getInstance()).getBool('pen_seen'), isNull);
 
     await _penHover(tester);
@@ -185,7 +185,7 @@ void main() {
     expect(next.read(penSeenProvider), isTrue);
   });
 
-  testWidgets('⑤ 第一次用笔的提示条带着「压感的选项在画笔设置里」', (tester) async {
+  testWidgets('the notice at the first use of a pen says that the pressure options are in the brush settings', (tester) async {
     final c = ProviderContainer();
     addTearDown(c.dispose);
     await tester.pumpWidget(_panel(c, const BrushStrokeSettings()));
@@ -200,12 +200,12 @@ void main() {
     await tester.pumpAndSettle();
   });
 
-  testWidgets('⑥ 画笔面板里的控件：收到过笔才显示；开着哪一项才有灵敏度和它的最小值', (tester) async {
+  testWidgets('controls in the brush panel: shown only after a pen was seen; sensitivity and a minimum appear only when their item is on', (tester) async {
     final c = ProviderContainer();
     addTearDown(c.dispose);
     await tester.pumpWidget(_panel(c, const BrushStrokeSettings()));
     await _settle(tester);
-    expect(_controls, findsNothing, reason: '没收到过笔：不显示');
+    expect(_controls, findsNothing, reason: 'no pen seen: hidden');
     expect(find.byType(PressureControls), findsOneWidget);
 
     await _penHover(tester);
@@ -216,9 +216,9 @@ void main() {
     expect(_flowSwitch, findsOneWidget);
     expect(tester.widget<Switch>(_sizeSwitch).value, isFalse);
     expect(tester.widget<Switch>(_flowSwitch).value, isFalse);
-    expect(_sensitivity, findsNothing, reason: '两个开关都关');
-    expect(_minSize, findsNothing, reason: '两个开关都关');
-    expect(_minFlow, findsNothing, reason: '两个开关都关');
+    expect(_sensitivity, findsNothing, reason: 'both switches off');
+    expect(_minSize, findsNothing, reason: 'both switches off');
+    expect(_minFlow, findsNothing, reason: 'both switches off');
 
     await tester.ensureVisible(_sizeSwitch);
     await tester.tap(_sizeSwitch);
@@ -227,7 +227,7 @@ void main() {
     expect(_sensitivity, findsOneWidget);
     expect(_minSize, findsOneWidget);
     expect(_minFlow, findsNothing);
-    expect(find.descendant(of: _sensitivity, matching: find.text('+50')), findsOneWidget, reason: '默认 γ = 0.5');
+    expect(find.descendant(of: _sensitivity, matching: find.text('+50')), findsOneWidget, reason: 'default γ = 0.5');
     expect(find.descendant(of: _minSize, matching: find.text('20')), findsOneWidget);
 
     await tester.ensureVisible(_flowSwitch);
@@ -248,13 +248,13 @@ void main() {
     expect((await SharedPreferences.getInstance()).getBool('pressure_flow'), isTrue);
   });
 
-  testWidgets('⑥ 补：不用流量的工具没有流量那两项', (tester) async {
+  testWidgets('tools without flow lack the two flow items', (tester) async {
     SharedPreferences.setMockInitialValues({'pen_seen': true, 'pressure_size': true, 'pressure_flow': true});
     final c = ProviderContainer();
     addTearDown(c.dispose);
     await tester.pumpWidget(_panel(c, const PressureControls(flow: false)));
     await _settle(tester);
-    expect(_controls, findsOneWidget, reason: '偏好里记着收到过笔：这次运行不用再碰一下笔');
+    expect(_controls, findsOneWidget, reason: 'the preferences record that a pen was seen, so this run needs no pen event');
     expect(_sizeSwitch, findsOneWidget);
     expect(_flowSwitch, findsNothing);
     expect(_sensitivity, findsOneWidget);
@@ -262,7 +262,7 @@ void main() {
     expect(_minFlow, findsNothing);
   });
 
-  testWidgets('⑦ 局部画笔的面板、修饰工具的面板都有这一组控件，改的是同一套选项', (tester) async {
+  testWidgets('the panels of the local brush and of the retouch tools have the same controls and change the same options', (tester) async {
     SharedPreferences.setMockInitialValues({'pen_seen': true});
     final c = ProviderContainer();
     addTearDown(c.dispose);
@@ -289,8 +289,8 @@ void main() {
 
     which.value = 1;
     await _settle(tester);
-    expect(_controls, findsOneWidget, reason: '仿制的面板');
-    expect(tester.widget<Switch>(_flowSwitch).value, isTrue, reason: '同一套选项');
+    expect(_controls, findsOneWidget, reason: 'clone panel');
+    expect(tester.widget<Switch>(_flowSwitch).value, isTrue, reason: 'the same options');
     expect(_minFlow, findsOneWidget);
     await tester.ensureVisible(_sizeSwitch);
     await tester.tap(_sizeSwitch);
@@ -299,15 +299,15 @@ void main() {
 
     which.value = 2;
     await _settle(tester);
-    expect(_controls, findsOneWidget, reason: '污点修复的面板');
+    expect(_controls, findsOneWidget, reason: 'spot heal panel');
     expect(tester.widget<Switch>(_sizeSwitch).value, isTrue);
-    expect(_flowSwitch, findsNothing, reason: '污点修复只用大小');
-    expect(_minFlow, findsNothing, reason: '污点修复只用大小');
+    expect(_flowSwitch, findsNothing, reason: 'spot heal uses only the size');
+    expect(_minFlow, findsNothing, reason: 'spot heal uses only the size');
     expect(_sensitivity, findsOneWidget);
     expect(_minSize, findsOneWidget);
   });
 
-  testWidgets('⑧ 修复、污点修复的面板只有大小那一组，仿制、历史画笔有流量', (tester) async {
+  testWidgets('the heal and spot heal panels have only the size group; clone and the history brush have flow', (tester) async {
     SharedPreferences.setMockInitialValues({'pen_seen': true, 'pressure_size': true, 'pressure_flow': true});
     final c = ProviderContainer();
     addTearDown(c.dispose);

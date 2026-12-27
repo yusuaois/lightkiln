@@ -17,12 +17,12 @@ Set<String> _keys(String lang) =>
 void main() {
   final zh = _keys('zh-CN'), en = _keys('en-US');
 
-  test('两份翻译的键一样', () {
-    expect(zh.difference(en), isEmpty, reason: '英文里没有');
-    expect(en.difference(zh), isEmpty, reason: '中文里没有');
+  test('both translations have the same keys', () {
+    expect(zh.difference(en), isEmpty, reason: 'missing in English');
+    expect(en.difference(zh), isEmpty, reason: 'missing in Chinese');
   });
 
-  test("lib/ 里 tr('…') 用到的键都有", () {
+  test("every key used in tr('…') in lib/ exists", () {
     // Not preceded by part of a name. Keys with $ in the quotes are composed and are not checked.
     final call = RegExp(r'''(?<![\w$])tr\(\s*(['"])([^'"$]+)\1''');
     final missing = <String>[];
@@ -32,16 +32,16 @@ void main() {
       for (final m in call.allMatches(f.readAsStringSync())) {
         found++;
         final key = m[2]!;
-        if (!zh.contains(key) || !en.contains(key)) missing.add('${p.basename(f.path)}：$key');
+        if (!zh.contains(key) || !en.contains(key)) missing.add('${p.basename(f.path)}: $key');
       }
     }
-    expect(found, greaterThan(300), reason: '扫到的太少：写法变了');
+    expect(found, greaterThan(300), reason: 'too few found: the way of writing it has changed');
     expect(missing, isEmpty);
   });
 
   // These two use enum names as keys, which the case above cannot find.
   for (final lang in ['zh-CN', 'en-US']) {
-    test('工具和 HSL 各色的名字都有翻译：$lang', () {
+    test('the names of the tools and of the HSL colors are translated: $lang', () {
       loadTranslations(lang);
       for (final t in kDevelopToolOrder) {
         expect(developToolTitle(t), isNot(t.name));

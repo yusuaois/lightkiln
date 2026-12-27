@@ -39,7 +39,7 @@ final class V1ToV2 extends SidecarMigration {
   Map<String, dynamic> migrate(Map<String, dynamic> json, MigrationContext ctx) {
     final source = ctx.source;
     if (source == null) {
-      throw StateError('v1 → v2 迁移需要源图尺寸（SourceInfo）');
+      throw StateError('the v1 → v2 migration needs the size of the source image (SourceInfo)');
     }
     final file = toModel(json, source, ctx.assetPixels);
     return SidecarV2Codec.encodeEmbedded(file);
@@ -132,7 +132,7 @@ final class _Migrator {
     _ids = _Ids(jsonEncode(json));
     final pRaw = json['params'];
     if (pRaw != null && pRaw is! Map<String, dynamic>) {
-      throw FormatException('params 应为对象：${pRaw.runtimeType}');
+      throw FormatException('params should be an object: ${pRaw.runtimeType}');
     }
     final p = (pRaw as Map<String, dynamic>?) ?? const <String, dynamic>{};
     for (final e in p.entries) {
@@ -277,7 +277,7 @@ final class _Migrator {
 
   List<LocalAdjustment> _locals(Object? raw) {
     if (raw == null) return const [];
-    if (raw is! List) throw FormatException('locals 应为列表：${raw.runtimeType}');
+    if (raw is! List) throw FormatException('locals should be a list: ${raw.runtimeType}');
     final out = <LocalAdjustment>[];
     for (var i = 0; i < raw.length; i++) {
       final item = raw[i];
@@ -372,7 +372,7 @@ final class _Migrator {
         'linear' => [_linear(mask)],
         'radial' => [_radial(mask)],
         'brush' => _brush(mask),
-        final t => throw FormatException('v1 未知的蒙版类型：$t'),
+        final t => throw FormatException('unknown v1 mask type: $t'),
       };
     } catch (e) {
       return [
@@ -397,7 +397,7 @@ final class _Migrator {
 
   Vec2 _toC(Vec2 outPx) =>
       _chain.toCanonical(outPx) ??
-      (throw FormatException('输出点 $outPx 落在几何定义域外'));
+      (throw FormatException('output point $outPx is outside the domain of the geometry'));
 
   /// Converts a v1 linear gradient.
   ///
@@ -467,7 +467,7 @@ final class _Migrator {
 
     final center = _toC(_outPx(cx, cy));
     final sim = _chain.similarityAt(center) ??
-        (throw FormatException('径向渐变中心 $center 处没有雅可比'));
+        (throw FormatException('no Jacobian at the center $center of the radial gradient'));
     // Direction in canonical space: Qᵀ·u_θ'. Q is orthogonal, so Qᵀ = Q⁻¹, also with a reflection.
     final qt = Mat2(sim.q.a, sim.q.c, sim.q.b, sim.q.d);
     final dirC = qt.transform(Vec2(cp, sp));
@@ -571,7 +571,7 @@ final class _Migrator {
     final pts = [for (final p in s.points) _toC(_outPx(p.x, p.y))];
     final mid = pts[pts.length ~/ 2];
     final sim = _chain.similarityAt(mid) ??
-        (throw FormatException('笔画中点 $mid 处没有雅可比'));
+        (throw FormatException('no Jacobian at the middle point $mid of the stroke'));
     final (rOut, hardness) = blurred
         ? _blurredTip(s.radius * _outW, s.hardness)
         : (s.radius * _outW, s.hardness);
@@ -599,18 +599,18 @@ final class _Migrator {
     );
     // As in the v1 BrushMask.resolveBase: a reference with unreadable fields is kept verbatim
     // without effect.
-    if (b is! Map) return v1Base('base 不是对象');
+    if (b is! Map) return v1Base('base is not an object');
     final id = b['asset'], w = b['w'], h = b['h'];
     if (id is! String || w is! int || h is! int || w <= 0 || h <= 0) {
-      return v1Base('base 字段不对');
+      return v1Base('base has wrong fields');
     }
     final rawSpace = b['guideSpace'];
     if (rawSpace != null && rawSpace != 'source' && rawSpace != 'lensCorrected') {
-      return v1Base('未知的 guideSpace：$rawSpace');
+      return v1Base('unknown guideSpace: $rawSpace');
     }
     final ext = b['extent'];
     if (ext != null && (ext is! List || ext.length != 4 || ext.any((v) => v is! int))) {
-      return v1Base('extent 不对');
+      return v1Base('wrong extent');
     }
     // The extent is a pixel rectangle of the guide image (full-size source, lens-corrected or not),
     // in the same unit as canonical space.
@@ -622,7 +622,7 @@ final class _Migrator {
             (ext[2] as int).toDouble(),
             (ext[3] as int).toDouble(),
           );
-    if (!(extent.width > 0 && extent.height > 0)) return v1Base('extent 为空');
+    if (!(extent.width > 0 && extent.height > 0)) return v1Base('extent is empty');
     final lensSpace = rawSpace == 'lensCorrected' && !_chain.lens.isIdentity;
     final pixels = assetPixels[id];
     final cid = _ids.next(NodeId.component);
@@ -707,12 +707,12 @@ final class _Migrator {
   /// and sponge.
   (RetouchStack, List<LocalAdjustment>) _brushMarks(Object? raw) {
     if (raw == null) return (RetouchStack.empty, const []);
-    if (raw is! Map) throw FormatException('brushMarks 应为对象：$raw');
+    if (raw is! Map) throw FormatException('brushMarks should be an object: $raw');
     final strokes = <_V1Stroke>[];
     for (final entry in raw.entries) {
       final id = entry.key as String;
       final list = entry.value;
-      if (list is! List) throw FormatException('brushMarks.$id 应为列表');
+      if (list is! List) throw FormatException('brushMarks.$id should be a list');
       if (list.isEmpty) continue;
       final rank = _v1Brushes.indexOf(id);
       if (rank < 0) {
@@ -822,7 +822,7 @@ final class _Migrator {
       final v = j[k];
       if (v == null) return fallback;
       if (v is String && values.contains(v)) return v;
-      throw FormatException('未知的 $k：$v');
+      throw FormatException('unknown $k: $v');
     }
 
     switch (brush) {
@@ -853,7 +853,7 @@ final class _Migrator {
           'flow': flow,
         });
     }
-    throw StateError('不是 v1 画笔：$brush');
+    throw StateError('not a v1 brush: $brush');
   }
 
   /// Like the v1 `StampMark.parseCreatedAt`: missing sorts first, an unreadable value makes the
@@ -861,7 +861,7 @@ final class _Migrator {
   static DateTime _createdAt(Map<String, dynamic> j) {
     final raw = j['createdAt'];
     if (raw == null) return _missingCreatedAt;
-    if (raw is! String) throw FormatException('createdAt 不是字符串：$raw');
+    if (raw is! String) throw FormatException('createdAt is not a string: $raw');
     return DateTime.parse(raw).toUtc();
   }
 
@@ -1065,7 +1065,7 @@ final class _V1BrushStroke {
       for (final e in j['points'] as List)
         Vec2(((e as List)[0] as num).toDouble(), (e[1] as num).toDouble()),
     ];
-    if (pts.isEmpty) throw const FormatException('v1 笔画没有点');
+    if (pts.isEmpty) throw const FormatException('v1 stroke has no points');
     return _V1BrushStroke(
       pts,
       (j['radius'] as num).toDouble(),

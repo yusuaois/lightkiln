@@ -106,17 +106,17 @@ Future<void> _drag(WidgetTester tester, TestGesture g, Offset total, {int steps 
 }
 
 void main() {
-  testWidgets('① 手指：点从落下那一刻起，起点是落点；路程过阈值（16）才认定；外层不动', (tester) async {
+  testWidgets('finger: the stroke starts at pointer down where the finger landed, is confirmed once its path exceeds 16, and the outer layer stays still', (tester) async {
     final log = _Log();
     await tester.pumpWidget(_app(log));
     final g = await tester.startGesture(const Offset(200, 300), kind: PointerDeviceKind.touch);
-    expect(log.events, ['start'], reason: '落下那一刻就开始（待定）');
+    expect(log.events, ['start'], reason: 'starts at pointer down, unconfirmed');
     expect(log.starts.single, const Offset(200, 300));
     // 3 px per step: at step 5 the path is 15 and not confirmed, at step 6 it is 18 > 16 and
     // confirmed.
     await _drag(tester, g, const Offset(15, 0), steps: 5);
     expect(log.count('confirmed'), 0);
-    expect(log.count('point'), 5, reason: '没认定的时候点也照常交出来');
+    expect(log.count('point'), 5, reason: 'points are delivered before the confirmation too');
     await _drag(tester, g, const Offset(3, 0), steps: 1);
     expect(log.count('confirmed'), 1);
     // The point of the confirming event is delivered first, then the confirmation.
@@ -124,16 +124,16 @@ void main() {
     await _drag(tester, g, const Offset(42, 0), steps: 14);
     await g.up();
     await tester.pump();
-    expect(log.count('point'), 20, reason: '每个移动事件一个点，一个不少');
+    expect(log.count('point'), 20, reason: 'one point per move event, none missing');
     expect(log.points.first, const Offset(203, 300));
     expect(log.points.last, const Offset(260, 300));
     expect(log.events.last, 'end');
     expect(log.lastTap, isFalse);
     expect(log.count('giveUp'), 0);
-    expect(log.viewerStart, 0, reason: '外层没有拿到这个指针');
+    expect(log.viewerStart, 0, reason: 'the outer layer did not get this pointer');
   });
 
-  testWidgets('① 补：阈值跟着设备的手势设置走：默认 36，Android（touch slop 8）16——与外层同一个值，里层先到', (tester) async {
+  testWidgets("the threshold follows the gesture settings of the device: 36 by default, 16 on Android (touch slop 8), the same as the outer layer's, and the inner layer gets there first", (tester) async {
     for (final (settings, slop) in [
       // Platforms without the setting (Windows) use the default: touch slop 18, pan threshold 36.
       (const DeviceGestureSettings(touchSlop: kTouchSlop), 36.0),
@@ -146,10 +146,10 @@ void main() {
       // pixel does.
       await g.moveBy(Offset(slop, 0));
       await tester.pump();
-      expect(log.count('confirmed'), 0, reason: '阈值 $slop');
+      expect(log.count('confirmed'), 0, reason: 'threshold $slop');
       await g.moveBy(const Offset(1, 0));
       await tester.pump();
-      expect(log.count('confirmed'), 1, reason: '阈值 $slop');
+      expect(log.count('confirmed'), 1, reason: 'threshold $slop');
       expect(log.viewerStart, 0);
       await g.up();
       await tester.pump();
@@ -157,7 +157,7 @@ void main() {
     }
   });
 
-  testWidgets('① 补：路程按走过的长度算，来回画（净位移小）也认定', (tester) async {
+  testWidgets('the path length counts, so scribbling back and forth with little net movement is confirmed too', (tester) async {
     final log = _Log();
     await tester.pumpWidget(_app(log));
     final g = await tester.startGesture(const Offset(200, 300), kind: PointerDeviceKind.touch);
@@ -171,21 +171,21 @@ void main() {
     await g.up();
     await tester.pump();
     expect(log.events.last, 'end');
-    expect(log.lastTap, isFalse, reason: '路程过了阈值，不是点一下');
+    expect(log.lastTap, isFalse, reason: 'the path exceeds the threshold, so it is not a tap');
   });
 
-  testWidgets('② 笔：落下即认定，没有阈值；笔和手指都能画', (tester) async {
+  testWidgets('pen: confirmed on down without a threshold; pen and finger can both draw', (tester) async {
     final log = _Log();
     await tester.pumpWidget(_app(log));
     final pen = await tester.startGesture(const Offset(200, 300), kind: PointerDeviceKind.stylus);
-    expect(log.events, ['start', 'confirmed'], reason: '落下的那一个事件里就认定');
+    expect(log.events, ['start', 'confirmed'], reason: 'confirmed in the down event itself');
     expect(log.kinds.single, PointerDeviceKind.stylus);
     await _drag(tester, pen, const Offset(60, 0));
     await pen.up();
     await tester.pump();
     expect(log.count('point'), 20);
     expect(log.events.last, 'end');
-    expect(log.viewerStart, 0, reason: '笔不平移画面');
+    expect(log.viewerStart, 0, reason: 'the pen does not pan the picture');
 
     // The eraser end counts as a pen.
     final eraser = await tester.startGesture(
@@ -207,7 +207,7 @@ void main() {
     expect(log.viewerStart, 0);
   });
 
-  testWidgets('② 只有笔能画：笔落下即归里层；手指不进里层的竞技场，外层马上开始', (tester) async {
+  testWidgets('pen only: the pen is accepted on down, while fingers stay out of the inner arena and the outer layer starts at once', (tester) async {
     final log = _Log();
     await tester.pumpWidget(_app(log, penOnly: true));
     final pen = await tester.startGesture(const Offset(200, 300), kind: PointerDeviceKind.stylus);
@@ -220,8 +220,8 @@ void main() {
     final finger = await tester.startGesture(const Offset(200, 300), kind: PointerDeviceKind.touch, pointer: 5);
     await tester.pump();
     await _drag(tester, finger, const Offset(60, 0));
-    expect(log.events.length, n, reason: '手指不画');
-    expect(log.viewerStart, 1, reason: '外层拿到手指');
+    expect(log.events.length, n, reason: 'a finger does not draw');
+    expect(log.viewerStart, 1, reason: 'the outer layer gets the finger');
     await finger.up();
     await tester.pump();
 
@@ -230,7 +230,7 @@ void main() {
     await _drag(tester, pen2, const Offset(20, 0), steps: 5);
     final palm = await tester.startGesture(const Offset(500, 400), kind: PointerDeviceKind.touch, pointer: 7);
     await _drag(tester, palm, const Offset(40, 10));
-    expect(log.viewerStart, 1, reason: '笔在画的时候手掌不平移画面');
+    expect(log.viewerStart, 1, reason: 'the palm does not pan the picture while the pen draws');
     await _drag(tester, pen2, const Offset(20, 0), steps: 5);
     await palm.up();
     await pen2.up();
@@ -239,7 +239,7 @@ void main() {
     expect(log.count('giveUp'), 0);
   });
 
-  testWidgets('③ 认定之前第二根手指落下：放弃，外层拿到两根手指能缩放，不留笔画', (tester) async {
+  testWidgets('a second finger before the confirmation: the stroke is given up without a trace, and the outer layer gets both fingers and can zoom', (tester) async {
     final log = _Log();
     await tester.pumpWidget(_app(log));
     final g = await tester.startGesture(const Offset(300, 300), kind: PointerDeviceKind.touch, pointer: 4);
@@ -254,9 +254,9 @@ void main() {
       await h.moveBy(const Offset(4, 0));
       await tester.pump(const Duration(milliseconds: 8));
     }
-    expect(log.events.length, n, reason: '放弃之后这两个指针的事件都不再交给画笔');
+    expect(log.events.length, n, reason: 'after giving up, no event of either pointer reaches the brush');
     expect(log.count('confirmed'), 0);
-    expect(log.count('end'), 0, reason: '捏合没有留下笔画');
+    expect(log.count('end'), 0, reason: 'the pinch left no stroke');
     expect(log.viewerStart, 1);
     expect(log.viewerScale, greaterThan(1.5));
     await g.up();
@@ -272,7 +272,7 @@ void main() {
     expect(log.events.last, 'end');
   });
 
-  testWidgets('③ 认定之后落下的手指被吃掉：这一笔继续，外层不动，半笔不提交', (tester) async {
+  testWidgets('a finger that lands after the confirmation is swallowed: the stroke goes on, the outer layer stays still, and no half stroke is committed', (tester) async {
     final log = _Log();
     await tester.pumpWidget(_app(log));
     final g = await tester.startGesture(const Offset(200, 300), kind: PointerDeviceKind.touch, pointer: 1);
@@ -280,10 +280,10 @@ void main() {
     expect(log.count('confirmed'), 1);
     final g2 = await tester.startGesture(const Offset(400, 300), kind: PointerDeviceKind.touch, pointer: 2);
     await _drag(tester, g2, const Offset(80, 0));
-    expect(log.viewerStart, 0, reason: '画着的时候别的手指被吃掉');
+    expect(log.viewerStart, 0, reason: 'other fingers are swallowed while painting');
     expect(log.count('giveUp'), 0);
-    expect(log.count('end'), 0, reason: '第二根手指落下不结束这一笔（原来是把半笔提交）');
-    expect(log.count('point'), 12, reason: '第二根手指的移动不是这一笔的点');
+    expect(log.count('end'), 0, reason: 'a second finger does not end the stroke');
+    expect(log.count('point'), 12, reason: 'moves of the second finger are not points of this stroke');
     // The stroke goes on.
     await _drag(tester, g, const Offset(24, 0), steps: 12);
     expect(log.count('point'), 24);
@@ -297,7 +297,7 @@ void main() {
     expect(log.viewerStart, 0);
   });
 
-  testWidgets('④ 点一下：抬起时认定，是一笔（只有落点）', (tester) async {
+  testWidgets('a tap is confirmed on release and is a stroke with one point', (tester) async {
     final log = _Log();
     await tester.pumpWidget(_app(log));
     final g = await tester.startGesture(const Offset(100, 100), kind: PointerDeviceKind.touch, pointer: 3);
@@ -307,7 +307,7 @@ void main() {
     await tester.pump();
     expect(log.events, ['start', 'confirmed', 'end']);
     expect(log.lastTap, isTrue);
-    expect(log.count('point'), 0, reason: '抬起的事件不是一个点');
+    expect(log.count('point'), 0, reason: 'the up event is not a point');
     expect(log.viewerStart, 0);
 
     // The same after holding still for long: there is no long-press timeout.
@@ -320,7 +320,7 @@ void main() {
     expect(log2.events, ['start', 'confirmed', 'end']);
   });
 
-  testWidgets('⑤ 指针被取消：待定的、认定了的一笔都不作数', (tester) async {
+  testWidgets('a canceled pointer discards its stroke, confirmed or not', (tester) async {
     final log = _Log();
     await tester.pumpWidget(_app(log));
     var g = await tester.startGesture(const Offset(200, 300), kind: PointerDeviceKind.touch, pointer: 1);
@@ -358,7 +358,7 @@ void main() {
     expect(log.events.sublist(log.events.length - 3), ['start', 'confirmed', 'end']);
   });
 
-  testWidgets('⑥ 鼠标：阈值 2 逻辑像素；只认左键', (tester) async {
+  testWidgets('mouse: a threshold of 2 logical pixels, left button only', (tester) async {
     final log = _Log();
     await tester.pumpWidget(_app(log));
     final g = await tester.startGesture(const Offset(200, 300), kind: PointerDeviceKind.mouse, pointer: 1);
@@ -390,7 +390,7 @@ void main() {
     expect(log.events.length, n);
   });
 
-  testWidgets('⑦ 手掌先落（还没认定），笔后到：手掌的那一笔放弃，笔的这一笔开始', (tester) async {
+  testWidgets("a pen that lands after an unconfirmed palm: the palm's stroke is given up and the pen's starts", (tester) async {
     final log = _Log();
     await tester.pumpWidget(_app(log));
     final palm = await tester.startGesture(const Offset(500, 400), kind: PointerDeviceKind.touch, pointer: 1);
@@ -401,7 +401,7 @@ void main() {
     expect(log.starts.last, const Offset(200, 300));
     final pointsBefore = log.count('point');
     await _drag(tester, palm, const Offset(10, 5), steps: 5);
-    expect(log.count('point'), pointsBefore, reason: '手掌的移动不进笔的这一笔');
+    expect(log.count('point'), pointsBefore, reason: "moves of the palm do not enter the pen's stroke");
     await _drag(tester, pen, const Offset(40, 0), steps: 10);
     expect(log.count('point'), pointsBefore + 10);
     await palm.up();
@@ -414,11 +414,11 @@ void main() {
     // The palm's pointer is swallowed, not released to the outer layer. There the scale recognizer
     // would accept the pen's pointer and be rejected at once, and its next update would have a
     // scale of 0: InteractiveViewer asserts in debug builds and zooms out fully in release builds.
-    expect(log.viewerStart, 0, reason: '手掌没有平移 / 缩放画面');
+    expect(log.viewerStart, 0, reason: 'the palm did not pan or zoom the picture');
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('⑦ 补：手指的一笔已经认定之后落下的笔被吃掉（一次只有一笔）', (tester) async {
+  testWidgets('a pen that lands after a finger stroke is confirmed is swallowed, since there is one stroke at a time', (tester) async {
     final log = _Log();
     await tester.pumpWidget(_app(log));
     final finger = await tester.startGesture(const Offset(200, 300), kind: PointerDeviceKind.touch, pointer: 1);
@@ -435,7 +435,7 @@ void main() {
     expect(log.viewerStart, 0);
   });
 
-  testWidgets('⑧ 一笔中途控件被卸载：不回调，不抛异常；指针之后的事件没有去处', (tester) async {
+  testWidgets('unmounting during a stroke: no callback, no error, and later pointer events go nowhere', (tester) async {
     for (final kind in [PointerDeviceKind.touch, PointerDeviceKind.stylus]) {
       for (final confirm in [false, true]) {
         final log = _Log();
@@ -449,12 +449,12 @@ void main() {
         await g.up();
         await tester.pump();
         expect(tester.takeException(), isNull);
-        expect(log.events.length, n, reason: '$kind confirm=$confirm：卸载之后没有回调（调用方在自己的 dispose 里收尾）');
+        expect(log.events.length, n, reason: '$kind confirm=$confirm: no callback after unmounting (the caller cleans up in its own dispose)');
       }
     }
   });
 
-  testWidgets('⑨ 没有外层（竞技场里只有自己）：落下之后马上认定', (tester) async {
+  testWidgets('without an outer layer (alone in the arena) a stroke is confirmed right after pointer down', (tester) async {
     final log = _Log();
     await tester.pumpWidget(_app(log, viewer: false));
     final g = await tester.startGesture(const Offset(200, 300), kind: PointerDeviceKind.touch);
@@ -464,17 +464,17 @@ void main() {
     await g.up();
     await tester.pump();
     expect(log.events, ['start', 'confirmed', 'point', 'end']);
-    expect(log.lastTap, isTrue, reason: '路程没过阈值仍然算点一下');
+    expect(log.lastTap, isTrue, reason: 'a path below the threshold still counts as a tap');
   });
 
-  testWidgets('⑨ 外层有点击 / 双击（预览区的结构）：点一下归画笔，马上结束，不等双击的超时', (tester) async {
+  testWidgets('with tap and double tap on the outer layer, as in the preview area, a tap goes to the brush and ends at once without waiting for a double tap', (tester) async {
     final log = _Log();
     await tester.pumpWidget(_app(log, outerTaps: true, panEnabled: false));
     var g = await tester.startGesture(const Offset(100, 100), kind: PointerDeviceKind.touch, pointer: 1);
     await tester.pump(const Duration(milliseconds: 30));
     await g.up();
     await tester.pump();
-    expect(log.events, ['start', 'confirmed', 'end'], reason: '抬起时就是一笔，不等 300 ms');
+    expect(log.events, ['start', 'confirmed', 'end'], reason: 'a stroke as soon as it is released, without waiting 300 ms');
     // Another tap soon after is a second stroke, not a double tap.
     await tester.pump(const Duration(milliseconds: 60));
     g = await tester.startGesture(const Offset(102, 100), kind: PointerDeviceKind.touch, pointer: 2);
@@ -495,7 +495,7 @@ void main() {
     expect(log.viewerPan, Offset.zero);
   });
 
-  testWidgets('⑩ 触控笔模式：手指单指拖动、双指捏合交给外层（平移、缩放），都不画；笔落下即画；鼠标照常画', (tester) async {
+  testWidgets('stylus mode: one-finger drags and pinches go to the outer layer (pan, zoom) and do not draw; the pen draws on down and the mouse as usual', (tester) async {
     final log = _Log();
     // In stylus mode the preview area pans with one finger as usual (panEnabled is true).
     await tester.pumpWidget(_app(log, penOnly: true));
@@ -504,8 +504,8 @@ void main() {
     await _drag(tester, f, const Offset(60, 20));
     await f.up();
     await tester.pump();
-    expect(log.events, isEmpty, reason: '手指不画');
-    expect(log.viewerStart, 1, reason: '单指拖动交给外层平移');
+    expect(log.events, isEmpty, reason: 'a finger does not draw');
+    expect(log.viewerStart, 1, reason: 'a one-finger drag pans the outer layer');
     expect(log.viewerPan.dx, greaterThan(50));
 
     final a = await tester.startGesture(const Offset(300, 300), kind: PointerDeviceKind.touch, pointer: 2);
@@ -519,7 +519,7 @@ void main() {
     await a.up();
     await b.up();
     await tester.pump();
-    expect(log.events, isEmpty, reason: '捏合不画');
+    expect(log.events, isEmpty, reason: 'a pinch does not draw');
     expect(log.viewerStart, greaterThan(1));
     expect(log.viewerScale, greaterThan(1.5));
     final starts = log.viewerStart;
@@ -544,18 +544,18 @@ void main() {
     await m.up();
     await tester.pump();
     expect(log.events.last, 'end');
-    expect(log.viewerStart, starts, reason: '笔、鼠标的笔画没有交给外层');
+    expect(log.viewerStart, starts, reason: 'strokes of the pen and the mouse did not reach the outer layer');
   });
 
-  testWidgets('⑩ 补：触控笔模式、外层有点击 / 双击：手指双击、点一下落到外层，不画；笔点一下是一笔', (tester) async {
+  testWidgets('stylus mode with tap and double tap on the outer layer: finger taps and double taps go there without drawing, a pen tap is a stroke', (tester) async {
     final log = _Log();
     await tester.pumpWidget(_app(log, penOnly: true, outerTaps: true));
     await tester.tapAt(const Offset(200, 300));
     await tester.pump(const Duration(milliseconds: 60));
     await tester.tapAt(const Offset(202, 300));
     await tester.pump(const Duration(milliseconds: 500));
-    expect(log.outerDoubleTap, 1, reason: '双击落到外层（预览区：放大时复位）');
-    expect(log.events, isEmpty, reason: '不留点');
+    expect(log.outerDoubleTap, 1, reason: 'the double tap reaches the outer layer (in the preview area it resets the zoom)');
+    expect(log.events, isEmpty, reason: 'no point left behind');
     await tester.tapAt(const Offset(100, 100));
     await tester.pump(const Duration(milliseconds: 500));
     expect(log.outerTap, 1);
@@ -566,18 +566,18 @@ void main() {
     await tester.pump(const Duration(milliseconds: 500));
     expect(log.events, ['start', 'confirmed', 'end']);
     expect(log.lastTap, isTrue);
-    expect(log.outerTap, 1, reason: '笔点一下归画笔');
+    expect(log.outerTap, 1, reason: 'a pen tap goes to the brush');
     expect(log.outerDoubleTap, 1);
   });
 
-  group('⑪ 离开应用', () {
+  group('leaving the app', () {
     /// Leaves or returns to the app. Tests end in resumed.
     Future<void> lifecycle(WidgetTester tester, AppLifecycleState state) async {
       tester.binding.handleAppLifecycleStateChanged(state);
       await tester.pump();
     }
 
-    testWidgets('离开：认定了的一笔马上按已有的点结束（onEnd，补的抬起在最后一个点上）；之后这个指针的事件都不算', (tester) async {
+    testWidgets('leaving ends a confirmed stroke at once with the points it has (onEnd, with an up event at the last point), and later events of that pointer are ignored', (tester) async {
       addTearDown(() => tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed));
       final log = _Log();
       await tester.pumpWidget(_app(log));
@@ -587,7 +587,7 @@ void main() {
       await lifecycle(tester, AppLifecycleState.inactive);
       expect(log.events.last, 'end');
       expect(log.lastTap, isFalse);
-      expect(log.endAt, const Offset(240, 300), reason: '抬起补在最后一个点上，不是新的点');
+      expect(log.endAt, const Offset(240, 300), reason: 'the up event is placed on the last point and is not a new point');
       expect(log.count('point'), 10);
       // As with the notification shade: after returning, the pointer still sends move and up, which
       // are ignored.
@@ -596,8 +596,8 @@ void main() {
       await _drag(tester, g, const Offset(30, 0), steps: 5);
       await g.up();
       await tester.pump();
-      expect(log.events.length, n, reason: '离开之后这个指针的事件不再交给画笔');
-      expect(log.viewerStart, 0, reason: '外层也没有拿到它');
+      expect(log.events.length, n, reason: 'after leaving, no event of this pointer reaches the brush');
+      expect(log.viewerStart, 0, reason: 'the outer layer did not get it either');
       // The next pointer down works as usual.
       final h = await tester.startGesture(const Offset(100, 100), kind: PointerDeviceKind.touch, pointer: 2);
       await _drag(tester, h, const Offset(40, 0), steps: 10);
@@ -609,7 +609,7 @@ void main() {
       expect(log.endAt, const Offset(140, 100));
     });
 
-    testWidgets('离开：没认定的一笔（手指路程没过阈值）和抬起一样，这时认定、按点一下结束；笔的一笔同样', (tester) async {
+    testWidgets('leaving confirms an unconfirmed finger stroke like a release and ends it as a tap, and the same goes for a pen stroke', (tester) async {
       addTearDown(() => tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed));
       final log = _Log();
       await tester.pumpWidget(_app(log));
@@ -622,7 +622,7 @@ void main() {
       await _drag(tester, g, const Offset(40, 0), steps: 10);
       await g.up();
       await tester.pump();
-      expect(log.viewerStart, 0, reason: '这个指针归了画笔：外层的平移拿不到它');
+      expect(log.viewerStart, 0, reason: 'the pointer belongs to the brush, so the outer layer cannot pan with it');
       expect(log.count('point'), 3);
 
       await lifecycle(tester, AppLifecycleState.resumed);
@@ -636,7 +636,7 @@ void main() {
       expect(log.count('end'), 1);
     });
 
-    testWidgets('取消（没有离开）：等 leaveWait，期间什么都不回调，之后放弃', (tester) async {
+    testWidgets('a cancel without leaving the app waits for leaveWait without any callback, then gives the stroke up', (tester) async {
       final log = _Log();
       await tester.pumpWidget(_app(log));
       final g = await tester.startGesture(const Offset(200, 300), kind: PointerDeviceKind.touch, pointer: 1);
@@ -644,13 +644,13 @@ void main() {
       final n = log.events.length;
       await g.cancel();
       await tester.pump(StrokeOwnership.leaveWait - const Duration(milliseconds: 10));
-      expect(log.events.length, n, reason: '还在等：画面不动');
+      expect(log.events.length, n, reason: 'still waiting, the picture stays still');
       await tester.pump(const Duration(milliseconds: 10));
       expect(log.events.last, 'giveUp');
       expect(log.count('end'), 0);
     });
 
-    testWidgets('先取消后离开（在 leaveWait 之内）：按已有的点结束；取消之后过了 leaveWait 才离开：已经放弃', (tester) async {
+    testWidgets('leaving within leaveWait after a cancel ends the stroke with the points it has; leaving later finds it given up', (tester) async {
       addTearDown(() => tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed));
       for (final kind in [PointerDeviceKind.touch, PointerDeviceKind.stylus]) {
         final log = _Log();
@@ -664,7 +664,7 @@ void main() {
         expect(log.count('giveUp'), 0);
         expect(log.count('point'), 10);
         await tester.pump(const Duration(seconds: 1));
-        expect(log.count('giveUp'), 0, reason: '$kind：等的计时已经撤掉');
+        expect(log.count('giveUp'), 0, reason: '$kind: the wait timer has been canceled');
         await lifecycle(tester, AppLifecycleState.resumed);
         await tester.pumpWidget(const SizedBox());
       }
@@ -691,7 +691,7 @@ void main() {
       expect(log.count('end'), 0);
     });
 
-    testWidgets('取消之后又有落下：那一笔马上放弃，新的一笔照常（笔模式下手指落下不进竞技场也算）', (tester) async {
+    testWidgets('a pointer down after a cancel gives that stroke up at once and starts a new one as usual, also when it is a finger outside the arena in stylus mode', (tester) async {
       for (final penOnly in [false, true]) {
         final log = _Log();
         await tester.pumpWidget(_app(log, penOnly: penOnly));
@@ -701,7 +701,7 @@ void main() {
         await tester.pump(const Duration(milliseconds: 20));
         final n = log.events.length;
         final finger = await tester.startGesture(const Offset(100, 100), kind: PointerDeviceKind.touch, pointer: 2);
-        expect(log.events[n], 'giveUp', reason: 'penOnly=$penOnly：落下的那一刻就放弃');
+        expect(log.events[n], 'giveUp', reason: 'penOnly=$penOnly: given up at that pointer down');
         expect(log.events.sublist(n + 1), penOnly ? isEmpty : ['start'], reason: 'penOnly=$penOnly');
         await finger.up();
         await tester.pump(const Duration(seconds: 1));
@@ -710,7 +710,7 @@ void main() {
       }
     });
 
-    testWidgets('取消之后控件被卸载：不再回调；离开时没有正在画的笔：什么都不发生', (tester) async {
+    testWidgets('unmounting after a cancel does not call back, and leaving the app without a stroke in progress does nothing', (tester) async {
       addTearDown(() => tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed));
       final log = _Log();
       await tester.pumpWidget(_app(log));

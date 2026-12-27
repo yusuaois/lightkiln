@@ -88,15 +88,15 @@ void main() {
     for (var x = 0; x < w; x++) [for (var y = 0; y < h; y++) a[y * w + x]].fold<int>(0, (p, q) => p + q) / 255,
   ];
 
-  group('曲线和逐点的值', () {
-    test('① curve(0) = 0、curve(1) = 1、单调不减；gamma:1、不认识的名字是 linear', () {
+  group('curves and values per point', () {
+    test('curve(0) = 0, curve(1) = 1, not decreasing; gamma:1 and unknown names are linear', () {
       for (final g in _gammas.values) {
         expect(PressureMapping.curveValue(0, g), 0);
         expect(PressureMapping.curveValue(1, g), 1);
         var prev = 0.0;
         for (var k = 0; k <= 255; k++) {
           final c = PressureMapping.curveValue(k / 255, g);
-          expect(c, greaterThanOrEqualTo(prev), reason: 'γ = $g，p = $k / 255');
+          expect(c, greaterThanOrEqualTo(prev), reason: 'γ = $g, p = $k / 255');
           expect(c, closeTo(math.pow(k / 255, g), 1e-15));
           prev = c;
         }
@@ -116,7 +116,7 @@ void main() {
     });
 
     for (final e in _gammas.entries) {
-      test('② ${e.key}：每个点的半径 = radius · mix(minSize, 1, c)，流量 = flow · mix(minFlow, 1, c)，单调不减', () {
+      test('${e.key}: radius of every point = radius · mix(minSize, 1, c), flow = flow · mix(minFlow, 1, c), not decreasing', () {
         const minSize = 0.2, minFlow = 0.1, radius = 20.0, flow = 0.6;
         final map = PressureMapping(size: true, flow: true, curve: e.key, minSize: minSize, minFlow: minFlow);
         // 256 points, so that every pressure 0..255 occurs once.
@@ -125,10 +125,10 @@ void main() {
         expect(line.length, 256);
         for (var i = 0; i < 256; i++) {
           final c = math.pow(i / 255, e.value).toDouble();
-          expect(line.r[i], closeTo(radius * (minSize + (1 - minSize) * c), 1e-12), reason: '点 $i 的半径');
+          expect(line.r[i], closeTo(radius * (minSize + (1 - minSize) * c), 1e-12), reason: 'radius of point $i');
           expect(line.r[i], lessThanOrEqualTo(radius));
           final f = flow * (minFlow + (1 - minFlow) * c);
-          expect(line.logFlow[i], closeTo(math.log(1 - f), 1e-12), reason: '点 $i 的流量');
+          expect(line.logFlow[i], closeTo(math.log(1 - f), 1e-12), reason: 'flow of point $i');
           if (i > 0) {
             expect(line.r[i], greaterThanOrEqualTo(line.r[i - 1]));
             expect(line.logFlow[i], lessThanOrEqualTo(line.logFlow[i - 1]));
@@ -146,7 +146,7 @@ void main() {
       });
     }
 
-    test('② 补：最小值超出 [0, 1] 的映射按钳过的算（逐点半径不超过 radius）', () {
+    test('minimum values outside [0, 1] are clamped (the radius of a point never exceeds radius)', () {
       const wild = PressureMapping(size: true, flow: true, minSize: 1.7, minFlow: -3);
       final line = StrokePolyline.of(_ramp(wild, radius: 20, flow: 0.6, n: 256), _frame);
       expect(line.r.toSet(), {20.0});
@@ -155,17 +155,17 @@ void main() {
     });
   });
 
-  group('画出来的', () {
-    test('③ 压力控制大小：沿线的宽度不减，最轻处 = 最小大小 × 最重处', () async {
+  group('drawn strokes', () {
+    test('pressure controls size: the width along the line does not decrease, and the lightest is minSize × the heaviest', () async {
       for (final curve in _gammas.keys) {
         final map = PressureMapping(size: true, curve: curve, minSize: 0.2);
         final cols = columns(await alpha(_frame, [_ramp(map)]), _w, _h);
         // In the middle part, more than a diameter from both ends, compare every 10 columns (the
         // sums have quantization noise).
         for (var x = 40; x + 10 <= 200; x += 10) {
-          expect(cols[x + 10], greaterThanOrEqualTo(cols[x] - 0.05), reason: '$curve：x = $x → ${x + 10}');
+          expect(cols[x + 10], greaterThanOrEqualTo(cols[x] - 0.05), reason: '$curve: x = $x → ${x + 10}');
         }
-        expect(cols[200], greaterThan(cols[40] * 1.5), reason: '$curve：重的一端明显更宽');
+        expect(cols[200], greaterThan(cols[40] * 1.5), reason: '$curve: the heavy end is clearly wider');
       }
       // Whole strokes with pressure 0 and pressure 1: the ratio of their areas is minSize.
       const map = PressureMapping(size: true, minSize: 0.2);
@@ -174,15 +174,15 @@ void main() {
       expect(light[120] / heavy[120], closeTo(0.2, 0.01));
     });
 
-    test('③ 压力控制流量：中线的覆盖率不减；压力满时与不开压力的同一笔相同', () async {
+    test('pressure controls flow: the coverage on the center line does not decrease; at full pressure it equals the stroke without pressure', () async {
       for (final curve in _gammas.keys) {
         final map = PressureMapping(flow: true, curve: curve, minFlow: 0.1);
         final a = await alpha(_frame, [_ramp(map, flow: 0.5)]);
         int at(int x) => a[60 * _w + x];
         for (var x = 40; x + 10 <= 200; x += 10) {
-          expect(at(x + 10), greaterThanOrEqualTo(at(x) - 1), reason: '$curve：x = $x → ${x + 10}');
+          expect(at(x + 10), greaterThanOrEqualTo(at(x) - 1), reason: '$curve: x = $x → ${x + 10}');
         }
-        expect(at(200), greaterThan(at(40) + 20), reason: '$curve：重的一端明显更深');
+        expect(at(200), greaterThan(at(40) + 20), reason: '$curve: the heavy end is clearly darker');
       }
       const map = PressureMapping(flow: true, curve: 'gamma:0.5', minFlow: 0.1);
       final full = await alpha(_frame, [_ramp(map, flow: 0.5, pressure: (_) => 1)]);
@@ -190,7 +190,7 @@ void main() {
       expect(full, plain);
     });
 
-    test('④ 压力为 0 的整笔：最小流量 > 0 时看得见，为 0 时什么都没有', () async {
+    test('a stroke with pressure 0 is visible with a minimum flow > 0 and empty with 0', () async {
       final seen = await alpha(_frame, [_ramp(const PressureMapping(flow: true, minFlow: 0.1), pressure: (_) => 0)]);
       expect(seen.reduce(math.max), greaterThan(40));
       final none = await alpha(_frame, [_ramp(const PressureMapping(flow: true), pressure: (_) => 0)]);
@@ -202,7 +202,7 @@ void main() {
       expect(both.reduce(math.max), greaterThan(40));
     });
 
-    test('⑤ 映射是 none 的笔画（手指、鼠标）：点里的压力是多少都一样', () async {
+    test('strokes with the mapping none (finger, mouse) ignore the pressure of their points', () async {
       final one = await alpha(_frame, [_ramp(PressureMapping.none, flow: 0.4, pressure: (_) => 1)]);
       final any = await alpha(_frame, [_ramp(PressureMapping.none, flow: 0.4)]);
       expect(any, one);
@@ -213,7 +213,7 @@ void main() {
       expect(off, one);
     });
 
-    test('⑥ 不认识的曲线名、gamma:1 画出来与 linear 逐位相同', () async {
+    test('unknown curve names and gamma:1 are bit-identical to linear', () async {
       PressureMapping m(String curve) => PressureMapping(size: true, flow: true, curve: curve, minSize: 0.2, minFlow: 0.1);
       final linear = await alpha(_frame, [_ramp(m('linear'), flow: 0.5)]);
       for (final name in ['smooth', 'gamma:1', 'gamma:abc', 'gamma:-2']) {
@@ -223,7 +223,7 @@ void main() {
     });
   });
 
-  group('⑦ 带压力的笔画：三条等价', () {
+  group('equivalences for strokes with pressure', () {
     const w = 768, h = 512;
     late ui.Image image;
     late CanonicalSource source;
@@ -333,7 +333,7 @@ void main() {
       }
     }
 
-    test('这些笔画走的是累积和逐点半径', () {
+    test('these strokes accumulate and have a radius per point', () {
       for (final s in brush()) {
         final line = StrokePolyline.of(s, RasterFrame(ui.Rect.fromLTWH(0, 0, w.toDouble(), h.toDouble()), w, h));
         expect(line.needsAccum, isTrue, reason: s.id.value);
@@ -341,7 +341,7 @@ void main() {
       }
     });
 
-    test('tile ≡ 整图（L0、L1；效果和蒙版显示）', () async {
+    test('tiles match the whole image (L0, L1; effect and mask view)', () async {
       final d = doc();
       for (final lod in [0, 1]) {
         for (final purpose in [DocPurpose.viewport, DocPurpose.maskView]) {
@@ -362,32 +362,32 @@ void main() {
                 final a = ((rect.top + y) * ww + rect.left + x) * 4, b = (y * rect.width + x) * 4;
                 if (wb[a] != e.value[b] || wb[a + 1] != e.value[b + 1] || wb[a + 2] != e.value[b + 2] || wb[a + 3] != e.value[b + 3]) {
                   differing++;
-                  first ??= '${e.key} 层里 (${rect.left + x}, ${rect.top + y})';
+                  first ??= '${e.key} at (${rect.left + x}, ${rect.top + y}) of the layer';
                 }
               }
             }
           }
-          expect(differing, 0, reason: 'L$lod ${purpose.name}：$differing 个像素不同，第一处 $first');
+          expect(differing, 0, reason: 'L$lod ${purpose.name}: $differing pixels differ, first $first');
         }
       }
     }, timeout: const Timeout(Duration(minutes: 3)));
 
-    test('带缓存 ≡ 冷渲染（同一份文档再渲染一次、再加一笔带压力的）', () async {
+    test('cached matches cold (render the same document again, add another stroke with pressure)', () async {
       final ex = DocRenderExecutor(shaders, cache: TileCache());
       final d1 = doc(), d2 = doc(more: true);
       for (final lod in [0, 1]) {
-        for (final (step, d) in [('第一次', d1), ('再一次', d1), ('加一笔', d2)]) {
+        for (final (step, d) in [('first', d1), ('again', d1), ('add a stroke', d2)]) {
           final warm = await tiles(ex, d, DocPurpose.viewport, lod);
           final cold = await tiles(DocRenderExecutor(shaders), d, DocPurpose.viewport, lod);
           expect(warm.keys.toSet(), cold.keys.toSet());
           for (final id in cold.keys) {
-            expect(warm[id], cold[id], reason: 'L$lod $step：$id 带缓存与冷渲染不同');
+            expect(warm[id], cold[id], reason: 'L$lod $step: $id differs between cached and cold');
           }
         }
       }
     }, timeout: const Timeout(Duration(minutes: 3)));
 
-    test('导出 ≡ 预览（同一 LOD，逐块导出对整图预览）', () async {
+    test('export matches preview (same LOD, export blocks against the whole preview)', () async {
       final d = doc();
       for (final lod in [1, 2]) {
         Exporter.debugBlockEdge = 150 >> (lod - 1);
@@ -403,7 +403,7 @@ void main() {
           for (var i = 0; i < vb.length; i++) {
             if (vb[i] != eb[i]) differing++;
           }
-          expect(differing, 0, reason: 'LOD $lod：导出与预览有 $differing 个字节不同');
+          expect(differing, 0, reason: 'LOD $lod: export and preview differ in $differing bytes');
         } finally {
           e.pixels.dispose();
         }
@@ -411,7 +411,7 @@ void main() {
     }, timeout: const Timeout(Duration(minutes: 3)));
   });
 
-  test('⑧ 逐点半径 0.1 → 2 → 0.1 个层像素、流量 0.3：回头压过自己 / 不回头，L2 直接画对 L0 缩小', () async {
+  test('radii 0.1 → 2 → 0.1 layer pixels, flow 0.3: returning over itself or not, drawn at L2 against L0 and downsampling', () async {
     const w = 960, h = 240;
     final l0 = RasterFrame(ui.Rect.fromLTWH(0, 0, w.toDouble(), h.toDouble()), w, h);
     final l2 = RasterFrame(ui.Rect.fromLTWH(0, 0, w.toDouble(), h.toDouble()), w ~/ 4, h ~/ 4);
@@ -472,8 +472,8 @@ void main() {
       }
       // ignore: avoid_print
       print(
-        '⑧ ${back ? '回头压过自己' : '不回头'}：L2 直接画 ÷ L0 缩小的面积 ${(sumDirect / sumDown).toStringAsFixed(4)}；'
-        '逐像素最大差 ${maxDiff.toStringAsFixed(1)} 级（直接画偏淡最多 ${maxLighter.toStringAsFixed(1)}、偏深最多 ${maxDarker.toStringAsFixed(1)}）',
+        '${back ? 'returning over itself' : 'not returning'}: area at L2 ÷ downsampled from L0 ${(sumDirect / sumDown).toStringAsFixed(4)};'
+        ' largest difference per pixel ${maxDiff.toStringAsFixed(1)} levels (drawn at L2: lighter by at most ${maxLighter.toStringAsFixed(1)}, darker by at most ${maxDarker.toStringAsFixed(1)})',
       );
       expect(sumDown, greaterThan(0));
       panels.add((back ? 'back' : 'fwd', down, direct));
@@ -501,7 +501,7 @@ void main() {
     File('$dir/pressure_thin_over.png').writeAsBytesSync(img_pkg.encodePng(fig));
   });
 
-  test('对比图（E4PIX_PRESSURE_FIGURE）：只开大小 / 只开流量 / 两者 × 两档最小值（行），γ = 0.5 / 1 / 2（列）', () async {
+  test('figures (E4PIX_PRESSURE_FIGURE): size only / flow only / both × two minimums (rows), γ = 0.5 / 1 / 2 (columns)', () async {
     final dir = Platform.environment['E4PIX_PRESSURE_FIGURE'];
     if (dir == null) return;
     // Cells of 300 × 110 C pixels with a straight line above and a curve below, pressure 0 → 1 from

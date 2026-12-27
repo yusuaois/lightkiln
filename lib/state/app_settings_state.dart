@@ -136,7 +136,7 @@ class StylusModeNotifier extends Notifier<StylusModeState> {
         state = StylusModeState(enabled: enabled ?? false, prompted: prompted ?? false);
       }
     } catch (e) {
-      debugPrint('[Settings] 读取「触控笔模式」失败，按默认值「关」：$e');
+      debugPrint('[Settings] failed to load stylus mode, defaulting to off: $e');
     }
   }
 
@@ -162,7 +162,7 @@ class StylusModeNotifier extends Notifier<StylusModeState> {
       await p.setBool(_kEnabled, s.enabled);
       await p.setBool(_kPrompted, s.prompted);
     } catch (e) {
-      debugPrint('[Settings] 保存「触控笔模式」失败：$e');
+      debugPrint('[Settings] failed to save stylus mode: $e');
     }
   }
 }

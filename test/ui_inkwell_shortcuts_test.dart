@@ -64,7 +64,7 @@ void main() {
 
   final windows = TargetPlatformVariant.only(TargetPlatform.windows);
 
-  testWidgets('开关行（整行可点）', (tester) async {
+  testWidgets('switch row (the whole row can be tapped)', (tester) async {
     var on = false;
     await tester.pumpWidget(
       app(
@@ -79,7 +79,7 @@ void main() {
     expect(FocusManager.instance.primaryFocus, screenNode);
   }, variant: windows);
 
-  testWidgets('分区标题的文字按钮、图标按钮', (tester) async {
+  testWidgets('text and icon buttons in section titles', (tester) async {
     var n = 0;
     await tester.pumpWidget(
       app(
@@ -102,7 +102,7 @@ void main() {
     expect(n, 2);
   }, variant: windows);
 
-  testWidgets('滑块行：点标签、双击数值', (tester) async {
+  testWidgets('slider row: tap the label, double-tap the value', (tester) async {
     var v = 10.0;
     await tester.pumpWidget(
       app(
@@ -113,19 +113,19 @@ void main() {
       ),
     );
     await clickThenKeys(tester, find.text('exposure'));
-    expect(v, 10, reason: '点标签不改数值');
+    expect(v, 10, reason: 'tapping the label does not change the value');
     expect(got, want);
     final value = find.text('+10');
     await tester.tap(value, kind: PointerDeviceKind.mouse);
     await tester.pump(const Duration(milliseconds: 50));
     await tester.tap(value, kind: PointerDeviceKind.mouse);
     await tester.pumpAndSettle();
-    expect(v, 0, reason: '双击数值回中性');
+    expect(v, 0, reason: 'a double tap on the value returns it to neutral');
     await clickThenKeys(tester, find.text('0'));
     expect(got, want);
   }, variant: windows);
 
-  testWidgets('取样的胶囊按钮（PillChip）', (tester) async {
+  testWidgets('rounded button for sampling (PillChip)', (tester) async {
     var n = 0;
     await tester.pumpWidget(
       app(PillChip(icon: Icons.colorize_outlined, label: 'sample', isActive: false, onTap: () => n++)),
@@ -136,7 +136,7 @@ void main() {
     expect(FocusManager.instance.primaryFocus, screenNode);
   }, variant: windows);
 
-  testWidgets('Material + InkWell 的按钮（预设卡片、分段按钮的写法）', (tester) async {
+  testWidgets('buttons made of Material + InkWell (as in preset cards and segmented buttons)', (tester) async {
     var n = 0;
     await tester.pumpWidget(
       app(

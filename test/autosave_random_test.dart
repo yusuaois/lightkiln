@@ -67,7 +67,7 @@ void main() {
   });
 
   for (var group = 0; group < _groups; group++) {
-    test('随机地走：第 ${group + 1} 组种子', () async {
+    test('random walk, seed group ${group + 1}', () async {
       for (var seed = group; seed < _seeds; seed += _groups) {
         await _Walk(_base + seed).run();
       }
@@ -238,62 +238,62 @@ class _Walk {
     switch (random.nextInt(100)) {
       case < 10:
         final path = pick(paths);
-        what = '选 ${p.basename(path)}';
+        what = 'select ${p.basename(path)}';
         c.read(selectShotProvider)(shots.shotByPath(path)!);
       case < 30:
-        what = '改一下';
+        what = 'edit';
         if (current != null) touched.add(current);
         docs.apply(_changed);
       case < 36:
-        what = '撤销';
+        what = 'undo';
         if (current != null) touched.add(current);
         docs.undo();
       case < 39:
-        what = '重做';
+        what = 'redo';
         if (current != null) touched.add(current);
         docs.redo();
       case < 43:
-        what = '重置';
+        what = 'reset';
         if (current != null) touched.add(current);
         docs.apply((d) => EditDocument.original(d.source));
       case < 48:
         final path = pick(paths), rating = random.nextInt(4);
-        what = '${p.basename(path)} $rating 星';
+        what = '${p.basename(path)} rated $rating';
         touched.add(path);
         shots.updateRating(path, rating);
       case < 51:
         final path = pick(paths), flag = pick(ShotFlag.values);
-        what = '${p.basename(path)} 旗标 ${flag.name}';
+        what = '${p.basename(path)} flagged ${flag.name}';
         touched.add(path);
         shots.updateFlag(path, flag);
       case < 56:
-        what = '过一会儿';
+        what = 'wait';
         await Future<void>.delayed(const Duration(milliseconds: 4));
       case < 63:
-        what = '都写完';
+        what = 'write everything';
         await sidecar.settle();
       case < 70:
         final saved = await sidecar.flushAll();
-        what = '进后台，${saved ? '都存上了' : '有没存上的'}';
+        what = 'go to the background, ${saved ? 'everything saved' : 'something not saved'}';
         if (saved && autosave) {
           for (final path in before.keys) {
             final now = sidecar.statusOf(path);
-            if (now is SidecarNotLoaded) _fail('④ 说都存上了，${p.basename(path)} 还没有读');
+            if (now is SidecarNotLoaded) _fail('everything reported as saved, but ${p.basename(path)} has not been read');
             if (now is SidecarConflict && status[path] is! SidecarConflict) {
-              _fail('④ 说都存上了，${p.basename(path)} 刚发现对不上');
+              _fail('everything reported as saved, but ${p.basename(path)} has a newly found conflict');
             }
           }
-          await _checkSaved('④ 说都存上了', before.keys, retrying: true);
+          await _checkSaved('everything reported as saved', before.keys, retrying: true);
         }
       case < 77:
         final out = !gone;
-        what = '${out ? '盘断开' : '盘接回来'}${_plug(out) ? '' : '（没成）'}';
+        what = '${out ? 'unplug the drive' : 'reconnect the drive'}${_plug(out) ? '' : ' (failed)'}';
       case < 83:
         final path = pick(paths);
         await sidecar.settle();
         foreign.add(path);
         if (chance(30)) {
-          what = '别的程序删 ${p.basename(path)}';
+          what = 'another program deletes ${p.basename(path)}';
           try {
             _sidecarOf(path).deleteSync();
             unseen.add(path);
@@ -301,7 +301,7 @@ class _Walk {
             // There was none, or the app is reading it and Windows cannot delete it.
           }
         } else {
-          what = '别的程序改 ${p.basename(path)}';
+          what = 'another program changes ${p.basename(path)}';
           _writeForeign(path, broken: chance(20));
         }
         _noteRead(c.read(sidecarSyncProvider));
@@ -311,10 +311,10 @@ class _Walk {
           await c.read(sidecarEnabledProvider.notifier).set(!autosave);
           if (times > 1) await Future<void>.delayed(Duration(milliseconds: random.nextInt(4)));
         }
-        what = '自动保存 $autosave';
+        what = 'auto-save $autosave';
         if (chance(60)) {
           await sidecar.settle();
-          if (autosave) await _checkSaved('⑥ 打开自动保存', before.keys);
+          if (autosave) await _checkSaved('auto-save switched on', before.keys);
         }
       case < 94:
         // The UI offers a reload only for an unreadable or changed file. By the time it is tapped,
@@ -322,10 +322,10 @@ class _Walk {
         final read = paths.where((x) => sidecar.statusOf(x) is! SidecarNotLoaded).toList();
         final blocked = read.where((x) => sidecar.statusOf(x).blocked).toList();
         if (read.isEmpty) {
-          what = '没有能重新读取的';
+          what = 'nothing to reload';
         } else {
           final path = pick(blocked.isNotEmpty && chance(80) ? blocked : read);
-          what = '重新读取 ${p.basename(path)}';
+          what = 'reload ${p.basename(path)}';
           final reading = sidecar.reload(path);
           if (chance(30)) await sidecar.flushAll();
           await reading;
@@ -333,25 +333,25 @@ class _Walk {
             touched.add(path);
             final onDisk = await _onDisk(path);
             if (inMemory(path) != onDisk) {
-              _fail('⑤ 重新读取了 ${p.basename(path)}，磁盘上是 ${_show(onDisk)}，内存里是 ${_show(inMemory(path))}');
+              _fail('reloaded ${p.basename(path)}: on disk ${_show(onDisk)}, in memory ${_show(inMemory(path))}');
             }
           }
         }
       case < 95:
         final path = pick(paths);
-        what = '放弃读不出的 ${p.basename(path)}';
+        what = 'discard unreadable ${p.basename(path)}';
         foreign.add(path);
         await sidecar.discardCorrupt(path);
         if (status[path] is SidecarLoadFailed && sidecar.statusOf(path) is SidecarAbsent) {
           await sidecar.settle();
-          await _checkSaved('⑥ 放弃了读不出的', [path]);
+          await _checkSaved('unreadable file discarded', [path]);
         }
       case < 98:
         final targets = {
           for (final path in paths)
             if (chance(50)) path,
         };
-        what = '批量同步 ${targets.map(p.basename)}';
+        what = 'batch sync ${targets.map(p.basename)}';
         docs.commit();
         final source = c.read(documentProvider).doc;
         if (source != null) {
@@ -362,32 +362,32 @@ class _Walk {
         if (_names < 8) {
           final from = _names, import = _import(1 + random.nextInt(3));
           importing.add(import);
-          what = '导入 p${from + 1} 到 p$_names';
+          what = 'import p${from + 1} to p$_names';
           if (chance(50)) await import;
         } else {
-          what = '不导入';
+          what = 'no import';
         }
     }
     await pumpEventQueue(times: 4);
-    log.add('$what；当前 ${p.basename(c.read(activeShotPathProvider) ?? '')}');
+    log.add('$what; active ${p.basename(c.read(activeShotPathProvider) ?? '')}');
     _check(before, status, disk, guarded, touched, foreign);
   }
 
   // ---- Checks ----
 
   Never _fail(String what) => fail(
-    '种子 $seed：$what\n  ${log.join('\n  ')}\n'
-    '${[
+    'seed $seed: $what\n  ${log.join('\n  ')}\n'
+    "${[
       for (final x in paths)
-        '  ${p.basename(x)} ${sidecar.statusOf(x).runtimeType} 内存 ${_show(inMemory(x))}${unseen.contains(x) ? '，磁盘上是别的程序写的' : ''}',
-    ].join('\n')}',
+        '  ${p.basename(x)} ${sidecar.statusOf(x).runtimeType} memory ${_show(inMemory(x))}${unseen.contains(x) ? ', file written by another program' : ''}',
+    ].join('\n')}",
   );
 
   static String _show(_Edits? e) => switch (e) {
-    null => '读不出',
-    _none => '没有',
+    null => 'unreadable',
+    _none => 'none',
     (final develop, final rating, final flag) =>
-      '曝光 ${develop.exposure} 对比度 ${develop.contrast} $rating 星 ${flag.name}',
+      'exposure ${develop.exposure} contrast ${develop.contrast} rating $rating ${flag.name}',
   };
 
   void _check(
@@ -405,7 +405,7 @@ class _Walk {
         // A file read after auto-save is switched on replaces only a photo without edits.
         final caughtUp = old is SidecarNotLoaded && now is! SidecarNotLoaded;
         if (!caughtUp || before[path] != _none) {
-          _fail('① $name 内存里的变了：${_show(before[path])} → ${_show(inMemory(path))}');
+          _fail('$name changed in memory: ${_show(before[path])} → ${_show(inMemory(path))}');
         }
       }
       // A file that was read earlier in this step and then edited by the user may be written.
@@ -414,13 +414,13 @@ class _Walk {
           !foreign.contains(path) &&
           !readThenEdited &&
           !listEquals(disk[path], _bytes(path))) {
-        _fail('② $name：磁盘上的被动了');
+        _fail('$name: the file on disk was touched');
       }
       if (now is SidecarConflict && old is! SidecarConflict) {
         final real = now.kind == SidecarConflictKind.editedWhileOff
             ? inMemory(path) != _none && (disk[path] ?? _bytes(path)) != null
             : unseen.contains(path);
-        if (!real) _fail('③ $name：没有别的程序动过，说对不上（${now.kind.name}）');
+        if (!real) _fail('$name: reported as changed (${now.kind.name}), but no other program touched it');
       }
     }
   }
@@ -435,7 +435,7 @@ class _Walk {
       if (sidecar.statusOf(path).expected == null || unseen.contains(path)) continue;
       final onDisk = await _onDisk(path);
       if (onDisk != inMemory(path)) {
-        _fail('$why，${p.basename(path)} 磁盘上是 ${_show(onDisk)}，内存里是 ${_show(inMemory(path))}');
+        _fail('$why, but ${p.basename(path)} is ${_show(onDisk)} on disk and ${_show(inMemory(path))} in memory');
       }
     }
   }
@@ -448,12 +448,12 @@ class _Walk {
     // find new conflicts.
     await sidecar.flushAll();
     await sidecar.flushAll();
-    if (!await sidecar.flushAll()) _fail('⑦ 盘好好的，还说没存上');
+    if (!await sidecar.flushAll()) _fail('the drive is present, but something is reported as not saved');
     await Future<void>.delayed(SidecarSyncNotifier.retryDelays.last * 3);
-    if (sidecar.debugRetryScheduled) _fail('⑦ 都存上了还在重试');
+    if (sidecar.debugRetryScheduled) _fail('everything is saved, but a retry is scheduled');
     for (final path in paths) {
-      if (sidecar.statusOf(path) is SidecarNotLoaded) _fail('⑦ ${p.basename(path)} 一直没有读，改了也不会存');
+      if (sidecar.statusOf(path) is SidecarNotLoaded) _fail('${p.basename(path)} was never read, so its edits would not be saved');
     }
-    await _checkSaved('⑦ 走完了', paths);
+    await _checkSaved('end of the walk', paths);
   }
 }

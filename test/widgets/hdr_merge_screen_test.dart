@@ -45,7 +45,7 @@ void main() {
 
   Set<String> listed(DevelopHarness h) => {for (final s in h.c.read(shotsNotifierProvider)) p.basename(s.path)};
 
-  testWidgets('合成好的加进列表；有对不上的先问，不继续就什么都不留', (tester) async {
+  testWidgets('the merged photo is added to the list; when one does not match it asks first, and nothing is left if the user stops', (tester) async {
     const w = 160, h0 = 120;
     final h = await DevelopHarness.pump(tester);
     final dir = p.dirname(h.a);
@@ -81,7 +81,7 @@ void main() {
     await h.finish();
   });
 
-  testWidgets('导入模式是「仅 RAW」：合成出来的照样加进列表', (tester) async {
+  testWidgets('import mode "RAW only": the merged photo is added to the list all the same', (tester) async {
     const w = 160, h0 = 120;
     final h = await DevelopHarness.pump(tester);
     final dir = p.dirname(h.a);
@@ -95,14 +95,14 @@ void main() {
       await h.c.read(importModeProvider.notifier).set(ImportMode.rawOnly);
       await h.c.read(shotsNotifierProvider.notifier).addFiles([p.join(dir, 'c.jpg')]);
     });
-    expect(listed(h), {'a.jpg', 'b.jpg', 'x.png', 'x2.png'}, reason: '导入的照旧筛');
+    expect(listed(h), {'a.jpg', 'b.jpg', 'x.png', 'x2.png'}, reason: 'imports are filtered as before');
     await merge(tester, h, paths, 'hdrMergeComplete');
     await h.until(() => listed(h).contains('x_HDR.png'));
     await tester.pump(const Duration(seconds: 5));
     await h.finish();
   });
 
-  testWidgets('尺寸不一样、解不了：说明原因，列表不变', (tester) async {
+  testWidgets('different sizes, or cannot be decoded: gives the reason, and the list does not change', (tester) async {
     final h = await DevelopHarness.pump(tester);
     for (final (bSize, notice) in [
       (const SourceInfo(40, 60), 'hdrMergeSizeMismatch'),

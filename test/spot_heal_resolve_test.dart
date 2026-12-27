@@ -171,7 +171,7 @@ void main() {
   Future<void> until(bool Function() done, {int seconds = 30, String? what}) async {
     final sw = Stopwatch()..start();
     while (!done()) {
-      if (sw.elapsed.inSeconds >= seconds) fail('等了 $seconds 秒：${what ?? '条件没有成立'}');
+      if (sw.elapsed.inSeconds >= seconds) fail('waited $seconds s: ${what ?? 'the condition was not met'}');
       await Future<void>.delayed(const Duration(milliseconds: 5));
     }
   }
@@ -191,12 +191,12 @@ void main() {
 
   void draw(RetouchStroke s) => docs().apply((d) => d.appendRetouchStroke(s), labelKeys: const ['spotHealTitle']);
 
-  test('画一笔 → 搜到源点、写进当前文档和加它的那一条历史；不多一条历史', () async {
+  test('one stroke: finds the source and writes it to the current document and to the history entry that added it, without another entry', () async {
     await open('a.jpg');
     draw(_spot('s_1', const [Vec2(240, 180), Vec2(250, 186)]));
     expect(dataOf(doc(), 's_1').isPending, isTrue);
     final entries = st().history.length;
-    await until(() => resolved('s_1'), what: '源点写回');
+    await until(() => resolved('s_1'), what: 'source written back');
     expect(searched, hasLength(1));
     expect(dataOf(doc(), 's_1').offset, searched.single.$2);
     expect(st().history.length, entries);
@@ -213,9 +213,9 @@ void main() {
     expect(searched, hasLength(1));
   });
 
-  group('① 搜索回来时不能写', () {
-    for (final end in ['提交', '放弃']) {
-      test('事务开着（拖着滑块）→ 事务$end之后源点写进文档', () async {
+  group('the document cannot be written when the search returns', () {
+    for (final end in ['commit', 'discard']) {
+      test('transaction open (slider being dragged): the source is written after the $end', () async {
         await open('a.jpg');
         gate = Completer<void>();
         draw(_spot('s_1', const [Vec2(240, 180)]));
@@ -223,27 +223,27 @@ void main() {
         docs().begin(labelKeys: const ['exposure']);
         docs().preview(_exposure(0.7));
         gate!.complete();
-        await until(() => searched.isNotEmpty, what: '搜索回来');
+        await until(() => searched.isNotEmpty, what: 'search returned');
         await settle();
         expect(searched.single.$2, isNotNull);
         expect(st().inTransaction, isTrue);
-        expect(dataOf(doc(), 's_1').isPending, isTrue, reason: '事务开着：还不能写');
-        expect(rs().waiting, 1, reason: '结果留着');
-        end == '提交' ? docs().commit() : docs().cancel();
+        expect(dataOf(doc(), 's_1').isPending, isTrue, reason: 'transaction open: not writable yet');
+        expect(rs().waiting, 1, reason: 'the result is kept');
+        end == 'commit' ? docs().commit() : docs().cancel();
         await settle();
-        expect(resolved('s_1'), isTrue, reason: '事务结束之后写进去');
+        expect(resolved('s_1'), isTrue, reason: 'written after the transaction ended');
         expect(dataOf(doc(), 's_1').offset, searched.single.$2);
-        expect(doc().develop.exposure, end == '提交' ? 0.7 : 0.0);
+        expect(doc().develop.exposure, end == 'commit' ? 0.7 : 0.0);
         expect(rs().idle, isTrue);
         // Every history entry with this stroke has the source.
         for (final e in st().history) {
           if (has(e.doc, 's_1')) expect(dataOf(e.doc, 's_1').isPending, isFalse);
         }
-        expect(searched, hasLength(1), reason: '只搜了一次');
+        expect(searched, hasLength(1), reason: 'searched only once');
       });
     }
 
-    test('只读（记的网格与这张图对不上）→ 解除之后写进去', () async {
+    test('read-only (the recorded grid does not match this photo): written once that ends', () async {
       await open('a.jpg');
       gate = Completer<void>();
       draw(_spot('s_1', const [Vec2(240, 180)]));
@@ -252,9 +252,9 @@ void main() {
       await settle();
       expect(st().readOnly, isTrue);
       gate!.complete();
-      await until(() => searched.isNotEmpty, what: '搜索回来');
+      await until(() => searched.isNotEmpty, what: 'search returned');
       await settle();
-      expect(dataOf(doc(), 's_1').isPending, isTrue, reason: '只读：还不能写');
+      expect(dataOf(doc(), 's_1').isPending, isTrue, reason: 'read-only: not writable yet');
       expect(rs().waiting, 1);
       c.read(_gridProvider.notifier).set(sourceOf(_w, _h));
       await settle();
@@ -264,7 +264,7 @@ void main() {
     });
   });
 
-  test('② 搜索途中这一笔被撤销 → 结果丢掉，文档不变；重做之后重新解析', () async {
+  test('the stroke is undone during the search: the result is dropped and the document unchanged; after a redo it is resolved again', () async {
     await open('a.jpg');
     gate = Completer<void>();
     draw(_spot('s_1', const [Vec2(240, 180)]));
@@ -273,18 +273,18 @@ void main() {
     final undone = doc();
     expect(has(undone, 's_1'), isFalse);
     gate!.complete();
-    await until(() => searched.isNotEmpty, what: '搜索回来');
+    await until(() => searched.isNotEmpty, what: 'search returned');
     await settle();
-    expect(identical(doc(), undone), isTrue, reason: '撤销之后文档不变');
-    expect(rs().idle, isTrue, reason: '结果丢掉了');
+    expect(identical(doc(), undone), isTrue, reason: 'document unchanged after the undo');
+    expect(rs().idle, isTrue, reason: 'the result was dropped');
     expect(dataOf(st().history.last.doc, 's_1').isPending, isTrue);
     docs().redo();
-    await until(() => resolved('s_1'), what: '重做之后重新解析');
+    await until(() => resolved('s_1'), what: 'resolved again after the redo');
     expect(searched, hasLength(2));
     expect(searched[1].$2, searched[0].$2);
   });
 
-  test('③ 带着没有源点的笔画的文档存盘、再打开 → 自动解析、写回、存盘', () async {
+  test('a document with an unresolved stroke is saved and opened again: it is resolved, written back and saved', () async {
     c.dispose();
     c = container(sidecar: true);
     await c.read(shaderRegistryProvider.future);
@@ -305,15 +305,15 @@ void main() {
     await c.read(shotsNotifierProvider.notifier).addFiles([path]);
     c.read(selectShotProvider)(c.read(shotsNotifierProvider.notifier).shotByPath(path)!);
     c.read(_imageProvider.notifier).set(image);
-    await until(() => st().doc != null && has(doc(), 's_1'), what: '读回 sidecar');
-    await until(() => resolved('s_1'), what: '打开之后自动解析');
+    await until(() => st().doc != null && has(doc(), 's_1'), what: 'sidecar read back');
+    await until(() => resolved('s_1'), what: 'resolved after opening');
     expect(searched, hasLength(1));
     await c.read(sidecarSyncProvider.notifier).settle();
     expect(sidecar.readAsStringSync(), isNot(contains('"pending"')));
     expect(sidecar.readAsStringSync(), contains('"resolved"'));
   });
 
-  test('④ 导出带着没有源点的笔画的文档 ≡ 解析之后的文档的导出，逐位', () async {
+  test('exporting a document with unresolved strokes is bit-identical to exporting the resolved document', () async {
     final src = sourceOf(_w, _h);
     final pendingDoc = EditDocument(
       source: src,
@@ -351,8 +351,8 @@ void main() {
         if (pa[i] != pb[i]) diff++;
         if (pa[i] != pn[i]) effect++;
       }
-      expect(diff, 0, reason: '导出带着没有源点的笔画的文档，与解析之后的文档的导出有 $diff 个字节不同');
-      expect(effect, greaterThan(100), reason: '这几笔没有被跳过');
+      expect(diff, 0, reason: 'the exports of the unresolved and the resolved document differ in $diff bytes');
+      expect(effect, greaterThan(100), reason: 'these strokes were not skipped');
     } finally {
       a.pixels.dispose();
       b.pixels.dispose();
@@ -360,7 +360,7 @@ void main() {
     }
   });
 
-  test('⑤ 搜不到合适的源点 → 提示一次，这一笔从文档和每一条历史里去掉，期间的另一次编辑还在', () async {
+  test('no suitable source: one notice, the stroke is removed from the document and every history entry, and another edit made meanwhile stays', () async {
     // A spot heal stroke that nearly fills a tiny image: no candidate position fits.
     SourceProbe.debugOverride = (_) async => sourceOf(64, 48);
     c.read(_gridProvider.notifier).set(sourceOf(64, 48));
@@ -386,7 +386,7 @@ void main() {
     );
     final before = st().history.length;
     gate!.complete();
-    await until(() => searched.isNotEmpty, what: '搜索回来');
+    await until(() => searched.isNotEmpty, what: 'search returned');
     expect(searched.single.$2, isNull);
     await settle();
     expect(notices, [EditNoticeKind.spotHealNoSource]);
@@ -394,9 +394,9 @@ void main() {
     expect(has(doc(), 's_c1'), isTrue);
     expect(doc().develop.exposure, 0.9);
     for (final e in st().history) {
-      expect(has(e.doc, 's_1'), isFalse, reason: '历史里不留这条无效的笔画');
+      expect(has(e.doc, 's_1'), isFalse, reason: 'the invalid stroke does not stay in the history');
     }
-    expect(st().history.length, before - 1, reason: '加这一笔的那一条历史没有了');
+    expect(st().history.length, before - 1, reason: 'the history entry that added the stroke is gone');
     expect(st().index, st().history.length - 1);
     // The other edits can be undone and redone: clone ← exposure 0.9 ← exposure 0.2 ← opening.
     docs().undo();
@@ -404,7 +404,7 @@ void main() {
     expect(doc().develop.exposure, 0.9);
     docs().undo();
     expect(doc().develop.exposure, 0.2);
-    expect(doc().retouch.layers, isEmpty, reason: '连同这一笔一起建的那一层也回去了');
+    expect(doc().retouch.layers, isEmpty, reason: 'the layer created with the stroke is gone too');
     docs().undo();
     expect(doc().develop.exposure, 0.0);
     docs().redo();
@@ -413,18 +413,18 @@ void main() {
     expect(has(doc(), 's_c1'), isTrue);
     expect(doc().develop.exposure, 0.9);
     await settle();
-    expect(notices, hasLength(1), reason: '只提示一次');
+    expect(notices, hasLength(1), reason: 'only one notice');
     expect(rs().idle, isTrue);
   });
 
-  test('⑥ 连着画三笔：各自解析，按画的顺序；后面的一笔在前面的结果之上搜', () async {
+  test('three strokes in a row are resolved in painting order, each searching on top of the earlier results', () async {
     await open('a.jpg');
     gate = Completer<void>();
     draw(_spot('s_1', const [Vec2(200, 150), Vec2(212, 160)]));
     draw(_spot('s_2', const [Vec2(206, 156)], radius: 9));
     draw(_spot('s_3', const [Vec2(330, 240)], radius: 4));
     gate!.complete();
-    await until(() => resolved('s_1') && resolved('s_2') && resolved('s_3'), what: '三笔都解析');
+    await until(() => resolved('s_1') && resolved('s_2') && resolved('s_3'), what: 'all three resolved');
     expect([for (final s in searched) s.$1.value], ['s_1', 's_2', 's_3']);
     // The same result as resolving them one by one in document order.
     final pendingDoc = doc().copyWith(
@@ -455,7 +455,7 @@ void main() {
     }
   });
 
-  test('⑦ 搜索途中切到别的照片再切回来：不丢', () async {
+  test('changing to another photo during the search and back loses nothing', () async {
     final a = await open('a.jpg');
     gate = Completer<void>();
     draw(_spot('s_1', const [Vec2(240, 180)]));
@@ -471,10 +471,10 @@ void main() {
     await settle();
     expect(st().path, a);
     expect(has(doc(), 's_1'), isTrue);
-    await until(() => resolved('s_1'), what: '切回来之后解析');
+    await until(() => resolved('s_1'), what: 'resolved after changing back');
   });
 
-  test('切走再切回来，图还是前一张的：不拿它搜；这一张的图到了才搜', () async {
+  test('away and back while the image is still the previous one: it is not searched, only the image of this photo is', () async {
     final a = await open('a.jpg', img: small);
     final b = await open('b.jpg');
     final sources = <ui.Image?>[];
@@ -496,11 +496,11 @@ void main() {
 
     c.read(_gridProvider.notifier).set(sourceOf(_w, _h));
     c.read(_imageProvider.notifier).set(image);
-    await until(() => resolved('s_1'), what: '源点写回');
+    await until(() => resolved('s_1'), what: 'source written back');
     expect(sources, [same(image)]);
   });
 
-  test('宽照片切走又马上切回来：手里的图已经放掉了像素，重新解码完再搜', () async {
+  test('wide-range photo, away and right back: the image at hand has released its pixels, so the search waits until it is decoded again', () async {
     SourceProbe.debugOverride = (_) async => wideSourceOf(_w, _h);
     c.read(_gridProvider.notifier).set(wideSourceOf(_w, _h));
     final bytes = widened(await bytesOf(image), _w, _h);
@@ -509,13 +509,13 @@ void main() {
     await open('a.dng', img: old);
     gate = Completer<void>();
     draw(_spot('s_1', const [Vec2(240, 180)]));
-    await until(() => rs().searching != null, what: '开始搜');
+    await until(() => rs().searching != null, what: 'search starts');
     gate!.complete();
-    await until(() => rs().searching == null, seconds: 5, what: '没有像素：这一次不搜了');
+    await until(() => rs().searching == null, seconds: 5, what: 'no pixels: this search is dropped');
     expect(dataOf(doc(), 's_1').isPending, isTrue);
     final decoded = await wideShown(shaders, bytes, _w, _h);
     c.read(_imageProvider.notifier).set(decoded);
-    await until(() => resolved('s_1'), seconds: 10, what: '源点写回');
+    await until(() => resolved('s_1'), seconds: 10, what: 'source written back');
     expect(searched.single.$2, isNotNull);
     c.read(_imageProvider.notifier).set(null);
     SourcePixels.of(decoded)!.release();
@@ -523,7 +523,7 @@ void main() {
     decoded.dispose();
   });
 
-  test('⑨ 搜索停在检查点上时，同一个缓存上改了曝光的渲染照常做完；放开之后搜索做完，选到的相同', () async {
+  test('while the search is paused at a checkpoint, a render with another exposure on the same cache finishes; the search then goes on and chooses the same source', () async {
     final src = sourceOf(_w, _h);
     final spot = _spot('s_1', const [Vec2(240, 180), Vec2(252, 186)]);
     final d = EditDocument(
@@ -547,18 +547,18 @@ void main() {
         return gate.future;
       },
     )..then((_) => searchDone = true);
-    await until(() => paused > 0, what: '搜索停在检查点上');
+    await until(() => paused > 0, what: 'search paused at a checkpoint');
     final graded = d.copyWith(develop: d.develop.copyWith(exposure: 0.6));
     final r = await ex.render(
       DocRenderRequest(document: graded, purpose: DocPurpose.viewport, source: source, outputLod: 0),
     );
     r.dispose();
-    expect(searchDone, isFalse, reason: '渲染做完时搜索还停在检查点上');
+    expect(searchDone, isFalse, reason: 'the search is still paused when the render is done');
     gate.complete();
-    expect(await search, want, reason: '被打断过的搜索选到的不同');
+    expect(await search, want, reason: 'the interrupted search chose another source');
   });
 
-  test('⑧ 渲染：没有源点的一笔等于不在；解析之后带缓存 ≡ 从头渲染（基层和 tile）', () async {
+  test('rendering: an unresolved stroke counts as absent; after resolving, rendering with the cache equals a cold render (base layer and tiles)', () async {
     await open('a.jpg');
     gate = Completer<void>();
     docs().apply(_exposure(0.4), labelKeys: const ['exposure']);
@@ -593,13 +593,13 @@ void main() {
     expect(await render(cold, pendingDoc), await render(cold, without));
 
     gate!.complete();
-    await until(() => resolved('s_1'), what: '源点写回');
+    await until(() => resolved('s_1'), what: 'source written back');
     final resolvedDoc = doc();
     final cached = DocRenderExecutor(shaders, cache: c.read(renderCacheProvider));
     final base = await render(cached, resolvedDoc);
     final ref = await render(DocRenderExecutor(shaders), resolvedDoc);
-    expect(base, ref, reason: '解析之后带着搜索留下的缓存渲染，与从头渲染不同');
-    expect(base, isNot(await render(cold, without)), reason: '这一笔画出来了');
+    expect(base, ref, reason: 'after resolving, rendering with the cache left by the search differs from a cold render');
+    expect(base, isNot(await render(cold, without)), reason: 'the stroke is visible');
     final tc = await tiles(cached, resolvedDoc), tr = await tiles(DocRenderExecutor(shaders), resolvedDoc);
     expect(tc.keys.toSet(), tr.keys.toSet());
     for (final id in tr.keys) {

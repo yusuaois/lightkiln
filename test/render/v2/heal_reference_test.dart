@@ -91,7 +91,7 @@ void main() {
   }
 
   for (final (fw, fh) in const [(101, 77), (96, 64)]) {
-    test('推：上一层 $fw×$fh → ${(fw + 1) ~/ 2}×${(fh + 1) ~/ 2}', () async {
+    test('push: finer level $fw×$fh → ${(fw + 1) ~/ 2}×${(fh + 1) ~/ 2}', () async {
       final input = await _toImage(level(fw, fh, fw * 1000 + fh), fw, fh);
       late final Uint8List fine, got;
       final nw = (fw + 1) ~/ 2, nh = (fh + 1) ~/ 2;
@@ -132,7 +132,7 @@ void main() {
             values++;
             if (d > farthest) farthest = d;
             if (gv != (v + 0.5).floor()) offRounded++;
-            if (d > 0.5 + _unormSlack) first ??= '($x, $y) 通道 $c：输出 $gv，参照 ${v.toStringAsFixed(3)}';
+            if (d > 0.5 + _unormSlack) first ??= '($x, $y) channel $c: output $gv, reference ${v.toStringAsFixed(3)}';
             if ((alt[c] - want[c]).abs() * 255.0 > 2) apart++;
           }
         }
@@ -146,9 +146,9 @@ void main() {
         'farthest': double.parse(farthest.toStringAsFixed(4)),
         'onePointApart': apart,
       })}');
-      expect(empty, greaterThan(0), reason: '要有平均的权重为 0 的像素（输出 0 那一支）');
-      expect(apart, greaterThan(values ~/ 4), reason: '只取一个纹素的参照应当与真参照差得开（否则这一条量不出循环的错）');
-      expect(first, isNull, reason: '输出离取整之前的参照超过 ${(0.5 + _unormSlack).toStringAsFixed(2)} 级：$first');
+      expect(empty, greaterThan(0), reason: 'some pixels must have a mean weight of 0 (the branch that outputs 0)');
+      expect(apart, greaterThan(values ~/ 4), reason: 'the reference with one texel should be clearly different, otherwise this cannot detect errors in the loop');
+      expect(first, isNull, reason: 'the output is more than ${(0.5 + _unormSlack).toStringAsFixed(2)} levels from the unrounded reference: $first');
     });
   }
 }

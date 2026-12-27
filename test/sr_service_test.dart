@@ -158,7 +158,7 @@ void main() {
     isCancelled: isCancelled,
   );
 
-  test('运行中取消：kill isolate，之后再超分会真的执行', () async {
+  test('canceled while running: kills the isolate, and the next one really runs', () async {
     var cancel = false;
     Timer(const Duration(milliseconds: 300), () => cancel = true);
     final sw = Stopwatch()..start();
@@ -172,7 +172,7 @@ void main() {
     expect([out.width, out.height], [_quick * 2, 4]);
   });
 
-  test('取消：isolate 看到记号自己退出，不用等到 kill', () async {
+  test('cancel: the isolate sees the flag and exits on its own, without waiting for the kill', () async {
     // A very long grace period: a kill would take a minute.
     sr = SrService.forTesting(_fakeEntry, exitGrace: const Duration(minutes: 1));
     var cancel = false;
@@ -182,7 +182,7 @@ void main() {
     expect(sw.elapsed, lessThan(const Duration(seconds: 5)));
   });
 
-  test('前一个的 isolate 真的退出了，下一次才查内存、才开始', () async {
+  test('the next one checks the memory and starts only when the previous isolate has really exited', () async {
     final exited = calloc<Uint8>();
     addTearDown(() => calloc.free(exited));
     for (final behavior in [_stopsLate, _lingers]) {
@@ -211,19 +211,19 @@ void main() {
         expect((await first).width, behavior * 2);
       }
       expect((await next).width, _quick * 2);
-      expect(seen, [0, 1], reason: '行为 $behavior');
+      expect(seen, [0, 1], reason: 'behavior $behavior');
     }
   });
 
-  test('给了结果却一直不退出：过了等的时间 kill 掉，结果照用', () async {
+  test('returned a result but never exits: killed after the grace period, and the result is used', () async {
     expect((await run(_stays)).width, _stays * 2);
     expect((await run(_quick)).width, _quick * 2);
   });
 
-  test('算到几成一路说出来；量到推理一个像素要多久，半路取消的也算', () async {
+  test('reports progress along the way and measures the inference time per pixel, also for a run that is canceled halfway', () async {
     expect(sr.pace.value, isNull);
     await run(_quick);
-    expect(sr.pace.value, isNull, reason: '没有报过进度');
+    expect(sr.pace.value, isNull, reason: 'no progress was reported');
 
     final progress = <double>[];
     final rgba = Uint8List(_counts * 2 * 4);
@@ -233,7 +233,7 @@ void main() {
     final whole = sr.pace.value!;
     expect(whole, greaterThanOrEqualTo(195000 / (_counts * 2)));
     await run(_quick);
-    expect(sr.pace.value, whole, reason: '这一次没有报过进度，上一次量到的留着');
+    expect(sr.pace.value, whole, reason: 'this run reported no progress, so the earlier measurement stays');
 
     var cancel = false;
     Timer(const Duration(milliseconds: 600), () => cancel = true);
@@ -242,12 +242,12 @@ void main() {
     expect(sr.pace.value, greaterThanOrEqualTo(95000 / (_stopsHalf * 2 / 2)));
   });
 
-  test('加载模型的时间不算在里面', () async {
+  test('the time to load the model does not count', () async {
     await run(_loads);
     expect(sr.pace.value! * SrService.inferredPixels(_loads, 2), inInclusiveRange(45000, 900000));
   });
 
-  test('要推理的像素：一块以内就是图的大小，大图连重叠的部分', () {
+  test('pixels to infer: the image size within one tile, and including the overlaps for a large image', () {
     expect(SrService.inferredPixels(112, 112), 112 * 112);
     // 0–128, 104–130.
     expect(SrService.inferredPixels(130, 1), 128 + 26);
@@ -255,7 +255,7 @@ void main() {
     expect(ratio, closeTo((128 / 112) * (128 / 112), 0.01));
   });
 
-  test('要量的时候前面还有一张在算：用那一张量到的，不再量一块', () async {
+  test('another image is still running when the speed is needed: its measurement is used, and no tile is measured', () async {
     final photo = sr.upscaleFull(rgba: Uint8List(_counts * 2 * 4), width: _counts, height: 2);
     final measuring = sr.measure();
     await photo;
@@ -265,25 +265,25 @@ void main() {
     expect(sr.pace.value, pace);
   });
 
-  test('量一块：不成时不抛，之后照常', () async {
+  test('measuring a tile: a failure does not throw, and everything works afterwards', () async {
     final broken = SrService.forTesting(_fakeEntry, availableMemory: () => 0);
     await broken.measure();
     expect(broken.pace.value, isNull);
   });
 
-  test('推理出错、自己报告错误、isolate 意外退出：都报失败，之后照样执行', () async {
+  test('an inference error, an error it reports itself, an unexpected exit of the isolate: all are failures, and the next one runs as usual', () async {
     for (final behavior in [_throws, _reports, _dies]) {
       await expectLater(
         run(behavior),
         throwsA(isA<SrFailedException>()),
-        reason: '行为 $behavior',
+        reason: 'behavior $behavior',
       );
       final out = await run(_quick);
-      expect(out.width, _quick * 2, reason: '行为 $behavior 之后');
+      expect(out.width, _quick * 2, reason: 'after behavior $behavior');
     }
   });
 
-  test('有一个在跑时，新的请求排队等它结束，不会跳过', () async {
+  test('while one is running, a new request waits for its end and is not skipped', () async {
     final finished = <int>[];
     final slow = run(_slow).then((img) => finished.add(img.width));
     await Future<void>.delayed(const Duration(milliseconds: 50));
@@ -292,13 +292,13 @@ void main() {
     expect(finished, [_slow * 2, _quick * 2]);
   });
 
-  test('排队中取消：只结束自己，不影响正在跑的，后面的请求仍然排在正在跑的之后', () async {
+  test('canceled in the queue: ends only itself, does not affect the running one, and later requests still wait for the running one', () async {
     final finished = <String>[];
     final slow = run(_slow).then((_) => finished.add('slow'));
     await Future<void>.delayed(const Duration(milliseconds: 50));
     var cancel = false;
     final cancelled = run(_quick, isCancelled: () => cancel).then(
-      (_) => finished.add('cancelled 的请求不该完成'),
+      (_) => finished.add('a canceled request must not complete'),
       onError: (Object e) {
         expect(e, isA<SrCancelledException>());
         finished.add('cancelled');
@@ -310,7 +310,7 @@ void main() {
     expect(finished, ['cancelled', 'slow', 'after']);
   });
 
-  test('加载模型：同时要几次只加载一次；没加载成时不再试，要求重试才试', () async {
+  test('loading the model: several requests at once load it only once; a failed load is not repeated unless a retry is asked for', () async {
     final loads = <Completer<bool>>[];
     final sr = SrService.forTesting(_fakeEntry, load: () => (loads..add(Completer())).last.future);
     final both = [sr.ensureLoaded(), sr.ensureLoaded(retry: true)];
@@ -324,19 +324,19 @@ void main() {
     final again = [sr.ensureLoaded(retry: true), sr.ensureLoaded()];
     await pumpEventQueue();
     loads.last.complete(true);
-    expect(await Future.wait(again), [true, true], reason: '正在重试时来要的等这一次');
+    expect(await Future.wait(again), [true, true], reason: 'requests during a retry wait for it');
     expect(sr.available, isTrue);
     expect(await sr.ensureLoaded(retry: true), isTrue);
     expect(loads, hasLength(2));
   });
 
-  group('内存保护', () {
+  group('memory guard', () {
     const gb = 1 << 30;
 
     Future<SrIsolateResult> runOn(SrService service, int behavior) =>
         service.upscaleFull(rgba: Uint8List(behavior * 2 * 4), width: behavior, height: 2);
 
-    test('estimateFullBytes：与像素数成正比，2400 万像素约 3 GB、6100 万像素约 7 GB', () {
+    test('estimateFullBytes: proportional to the pixels, about 3 GB for 24 megapixels and 7 GB for 61 megapixels', () {
       expect(SrService.estimateFullBytes(0, 0), SrService.kSrFixedBytes);
       final mp24 = SrService.estimateFullBytes(6000, 4000);
       expect(mp24, 6000 * 4000 * SrService.kSrBytesPerInputPixel + SrService.kSrFixedBytes);
@@ -347,7 +347,7 @@ void main() {
       expect(SrService.kSrBytesPerInputPixel, 116);
     });
 
-    test('内存不够：抛 SrInsufficientMemoryException（也是 SrFailedException），不启动 isolate；够了之后照常执行', () async {
+    test('not enough memory: throws SrInsufficientMemoryException (also an SrFailedException) without starting an isolate, and runs as usual once there is enough', () async {
       var available = SrService.estimateFullBytes(_hang, 2) - 1;
       final service = SrService.forTesting(_fakeEntry, availableMemory: () => available);
       final sw = Stopwatch()..start();
@@ -357,10 +357,10 @@ void main() {
         runOn(service, _hang),
         throwsA(
           isA<SrInsufficientMemoryException>()
-              .having((e) => e, '也是 SrFailedException', isA<SrFailedException>())
+              .having((e) => e, 'is an SrFailedException too', isA<SrFailedException>())
               .having((e) => e.requiredBytes, 'requiredBytes', SrService.estimateFullBytes(_hang, 2))
               .having((e) => e.availableBytes, 'availableBytes', available)
-              .having((e) => e.toString(), '说明', contains('not enough memory')),
+              .having((e) => e.toString(), 'description', contains('not enough memory')),
         ),
       );
       expect(sw.elapsed, lessThan(const Duration(seconds: 3)));
@@ -370,7 +370,7 @@ void main() {
       expect([out.width, out.height], [_quick * 2, 4]);
     });
 
-    test('要留着的量算在里面：可用内存要 ≥ 估算 + 留着的量', () async {
+    test('the reserve counts: available memory must be at least the estimate plus the reserve', () async {
       var available = 0;
       final service = SrService.forTesting(_fakeEntry, availableMemory: () => available, memoryReserve: 2 * gb);
       final need = SrService.estimateFullBytes(_quick, 2);
@@ -383,20 +383,20 @@ void main() {
       expect((await runOn(service, _quick)).width, _quick * 2);
     });
 
-    test('读不到可用内存（没有实现的平台）：不拦', () async {
+    test('available memory is unknown (platform without support): not blocked', () async {
       final service = SrService.forTesting(_fakeEntry, availableMemory: () => null, memoryReserve: 2 * gb);
       expect((await runOn(service, _quick)).width, _quick * 2);
       service.ensureMemoryFor(100000, 100000);
     });
 
-    test('排队的请求轮到它时才检查：等待期间内存变得不够，就在轮到时失败，不影响正在跑的', () async {
+    test('a queued request is checked when its turn comes: if memory has run short by then it fails, without affecting the running one', () async {
       var available = 1 << 40;
       final service = SrService.forTesting(_fakeEntry, availableMemory: () => available);
       final finished = <String>[];
       final slow = runOn(service, _slow).then((_) => finished.add('slow'));
       await Future<void>.delayed(const Duration(milliseconds: 50));
       final queued = runOn(service, _never).then(
-        (_) => finished.add('排队的请求不该完成'),
+        (_) => finished.add('the queued request must not complete'),
         onError: (Object e) {
           expect(e, isA<SrInsufficientMemoryException>());
           finished.add('refused');
@@ -410,7 +410,7 @@ void main() {
     });
   });
 
-  group('导出', () {
+  group('export', () {
     late ShaderRegistry shaders;
     late Directory tmp;
 
@@ -452,7 +452,7 @@ void main() {
       return [out.width, out.height];
     }
 
-    test('超分中取消导出，再次导出时超分真的执行（输出是 2 倍尺寸）', () async {
+    test('export canceled during super-resolution: the next export really runs it (output is twice the size)', () async {
       var cancel = false;
       Timer(const Duration(milliseconds: 500), () => cancel = true);
       await expectLater(
@@ -462,12 +462,12 @@ void main() {
       expect(await export(_quick), [_quick * 2, 4]);
     });
 
-    test('超分失败时导出任务失败，不导出没有超分的图', () async {
+    test('when super-resolution fails the export job fails instead of saving an image without it', () async {
       await expectLater(export(_reports), throwsA(isA<SrFailedException>()));
       expect(File(p.join(tmp.path, 'out_$_reports.png')).existsSync(), isFalse);
     });
 
-    test('超分的内存不够：导出在解码之前就失败，不写文件', () async {
+    test('not enough memory for super-resolution: the export fails before decoding and writes no file', () async {
       sr = SrService.forTesting(_fakeEntry, availableMemory: () => 0);
       final before = ExportPixels.debugLiveCount;
       final stages = <String>[];
@@ -475,12 +475,12 @@ void main() {
         export(_never, onProgress: (_, stage) => stages.add(stage)),
         throwsA(isA<SrInsufficientMemoryException>()),
       );
-      expect(stages, isEmpty, reason: '还没有开始解码');
+      expect(stages, isEmpty, reason: 'decoding has not started');
       expect(File(p.join(tmp.path, 'out_$_never.png')).existsSync(), isFalse);
       expect(ExportPixels.debugLiveCount, before);
     });
 
-    test('解码前够、渲染完不够：导出失败，不导出没有超分的图，缓冲已释放', () async {
+    test('enough before decoding but not after rendering: the export fails instead of saving an image without super-resolution, and the buffers are released', () async {
       var checks = 0;
       sr = SrService.forTesting(_fakeEntry, availableMemory: () => ++checks == 1 ? 1 << 40 : 0);
       final before = ExportPixels.debugLiveCount;
@@ -489,13 +489,13 @@ void main() {
         export(_never, onProgress: (_, stage) => stages.add(stage)),
         throwsA(isA<SrInsufficientMemoryException>()),
       );
-      expect(checks, 2, reason: '解码之前查一次，超分开始之前再查一次');
-      expect(stages, contains('exportSuperRes'), reason: '走到了超分这一步');
+      expect(checks, 2, reason: 'checked once before decoding and again before super-resolution starts');
+      expect(stages, contains('exportSuperRes'), reason: 'reached the super-resolution step');
       expect(File(p.join(tmp.path, 'out_$_never.png')).existsSync(), isFalse);
       expect(ExportPixels.debugLiveCount, before);
     });
 
-    test('超分之后还要加边框：进度只往前走', () async {
+    test('adding a border after super-resolution: progress only goes forward', () async {
       final seen = <double>[];
       await export(
         _counts,
@@ -505,7 +505,7 @@ void main() {
       expect(seen, [...seen]..sort());
     });
 
-    test('开了超分、内存够：照常导出 2 倍的图', () async {
+    test('super-resolution on with enough memory: exports the image at twice the size', () async {
       var checks = 0;
       sr = SrService.forTesting(
         _fakeEntry,

@@ -144,7 +144,7 @@ void main() {
     await h.tester.pump();
   }
 
-  testWidgets('局部画笔：键、滑块都出提示，字和面板上的数一样；一秒多之后没了', (tester) async {
+  testWidgets('local brush: keys and sliders show the hint with the same number as the panel; gone after a bit more than a second', (tester) async {
     final h = await open(tester, DevelopTool.local);
     expect(text(h), isNull);
     await key(h, _larger);
@@ -155,7 +155,7 @@ void main() {
     await key(h, _smaller);
     expect(text(h), '大小 1.5');
     await tester.pump(const Duration(milliseconds: 900));
-    expect(text(h), '大小 1.5', reason: '从最后一次改动算起');
+    expect(text(h), '大小 1.5', reason: 'counts from the last change');
     await key(h, _larger, shift: true);
     expect(text(h), '硬度 80');
     await tester.pump(_gone);
@@ -171,7 +171,7 @@ void main() {
     await h.finish();
   });
 
-  testWidgets('修饰工具：写法照面板；右键拖动也出提示，跟着钉住的圈', (tester) async {
+  testWidgets('retouch tools: same notation as the panel; the drag with the right button shows the hint too, next to the fixed ring', (tester) async {
     final h = await open(tester, DevelopTool.spotHeal);
     h.c.read(retouchToolProvider.notifier).setBrush(RetouchToolKind.spotHeal, const RetouchBrush());
     await tester.pump();
@@ -191,7 +191,7 @@ void main() {
     await g.down(p);
     await g.moveBy(const Offset(6, 0));
     await tester.pump();
-    expect(text(h), isNull, reason: '还没有改');
+    expect(text(h), isNull, reason: 'not changed yet');
     await g.moveBy(const Offset(40, 0));
     await tester.pump();
     expect(text(h), size());
@@ -207,38 +207,38 @@ void main() {
     await h.finish();
   }, variant: _desktop);
 
-  testWidgets('落笔、换工具、换照片马上收起；只换工具、换照片、直接写设置不出', (tester) async {
+  testWidgets('goes away at once on a pointer down, a change of the tool or a change of the photo; changing only the tool or the photo, or writing the setting directly, does not show it', (tester) async {
     final h = await open(tester, DevelopTool.local);
     final g = await mouseAt(h, h.rect.center);
     await key(h, _larger);
     expect(text(h), isNotNull);
     await g.down(h.rect.center);
     await tester.pump();
-    expect(text(h), isNull, reason: '落笔');
+    expect(text(h), isNull, reason: 'pointer down');
     await g.up();
     await g.removePointer();
     await h.finish();
     await key(h, _larger);
     h.c.read(developToolProvider.notifier).set(DevelopTool.dodgeBurn);
     await tester.pump();
-    expect(text(h), isNull, reason: '换工具');
+    expect(text(h), isNull, reason: 'tool changed');
     await h.settle();
     expect(text(h), isNull);
     h.c.read(brushSettingsProvider.notifier).setRadius(0.1);
     h.c.read(brushSettingsProvider.notifier).setHardness(0.1);
     await tester.pump();
-    expect(text(h), isNull, reason: '直接写设置');
+    expect(text(h), isNull, reason: 'setting written directly');
     await key(h, _larger);
     expect(text(h), isNotNull);
     h.c.read(selectShotProvider)(h.c.read(shotsNotifierProvider.notifier).shotByPath(h.b)!);
     await tester.pump();
-    expect(text(h), isNull, reason: '换照片');
+    expect(text(h), isNull, reason: 'photo change');
     await h.finish();
     expect(text(h), isNull);
   });
 
-  group('画面上始终只有一个圈', () {
-    testWidgets('指针在照片上、鼠标画完一笔没有再动：圈在鼠标那里，提示只加数字', (tester) async {
+  group('only ever one ring on the picture', () {
+    testWidgets('pointer over the photo, or the mouse not moved after a stroke: the ring is at the mouse, and the hint only adds the number', (tester) async {
       final h = await open(tester, DevelopTool.local);
       final p = h.rect.center + const Offset(80, 40);
       final g = await mouseAt(h, p);
@@ -246,7 +246,7 @@ void main() {
       expect(rings(h).single.center, offsetMoreOrLessEquals(p, epsilon: 0.01));
       await paint(h, g, p);
       final end = p + const Offset(60, 0);
-      expect(rings(h).single.center, offsetMoreOrLessEquals(end, epsilon: 0.01), reason: '画完圈还在');
+      expect(rings(h).single.center, offsetMoreOrLessEquals(end, epsilon: 0.01), reason: 'the ring is still there after painting');
       await key(h, _larger);
       expect(rings(h).single.center, offsetMoreOrLessEquals(end, epsilon: 0.01));
       expect(label(h).center.dx, closeTo(end.dx, 0.6));
@@ -266,10 +266,10 @@ void main() {
     });
 
     for (final tool in [DevelopTool.local, DevelopTool.spotHeal]) {
-      testWidgets('${tool.name}：鼠标画到照片外面松开：圈不留在那里，提示的圈在预览区正中', (tester) async {
+      testWidgets('${tool.name}: a mouse stroke that ends outside the photo leaves no ring there, and the ring of the hint is in the center of the preview area', (tester) async {
         final h = await open(tester, tool, size: const Size(1100, 1000));
         final photo = tester.getRect(overlayOf());
-        expect(photo.top, greaterThan(h.rect.top + 60), reason: '这个窗口里照片上下有黑边');
+        expect(photo.top, greaterThan(h.rect.top + 60), reason: 'this window has black bars above and below the photo');
         final from = photo.topCenter + const Offset(0, 40);
         final g = await mouseAt(h, from);
         // Painted out and back, and released inside the photo: the ring stays.
@@ -297,7 +297,7 @@ void main() {
         await h.finish();
       });
 
-      testWidgets('${tool.name}：放大时鼠标拖到预览区外面松开：那里还在照片的范围里，圈一样不留', (tester) async {
+      testWidgets('${tool.name}: zoomed in and released outside the preview area, where the photo still extends: no ring stays there either', (tester) async {
         final h = await open(tester, tool);
         final v = h.rect.size;
         tester.widget<InteractiveViewer>(find.byType(InteractiveViewer)).transformationController!.value =
@@ -323,7 +323,7 @@ void main() {
       });
     }
 
-    testWidgets('手指在修饰工具里画过一笔之后拖滑块：圈还是留在最后一点的那一个', (tester) async {
+    testWidgets('dragging a slider after painting a stroke with a finger in a retouch tool: the ring is still the one at the last point', (tester) async {
       final h = await open(tester, DevelopTool.spotHeal);
       final g = await tester.createGesture();
       await paint(h, g, h.rect.center);
@@ -337,7 +337,7 @@ void main() {
       await h.finish();
     });
 
-    testWidgets('笔悬停过又离开之后手指拖滑块：圈在预览区正中', (tester) async {
+    testWidgets('dragging a slider with a finger after a pen hovered and left: the ring is in the center of the preview area', (tester) async {
       final h = await open(tester, DevelopTool.local);
       final pen = await tester.createGesture(kind: PointerDeviceKind.stylus);
       await pen.addPointer(location: h.rect.center + const Offset(100, 100));
@@ -357,24 +357,24 @@ void main() {
       await h.finish();
     });
 
-    testWidgets('仿制没有取样：圈在十字那里', (tester) async {
+    testWidgets('clone without a sample: the ring is at the cross', (tester) async {
       final h = await open(tester, DevelopTool.spotRemove);
       final p = h.rect.center - const Offset(70, 20);
       final g = await mouseAt(h, p);
-      expect(rings(h), isEmpty, reason: '十字');
+      expect(rings(h), isEmpty, reason: 'cross');
       await key(h, _larger);
       expect(rings(h), hasLength(1));
       expect(rings(h).single.center, offsetMoreOrLessEquals(p, epsilon: 0.01));
       expect(text(h), '大小 2.4');
       h.c.read(retouchToolProvider.notifier).setSource(const Vec2(3000, 2000));
       await key(h, _larger);
-      expect(rings(h), hasLength(1), reason: '取样之后是 overlay 自己的圈');
+      expect(rings(h), hasLength(1), reason: "the overlay's own ring after a sample is taken");
       await g.removePointer();
       await h.finish();
     });
   });
 
-  testWidgets('指针不在照片上：圈在预览区正中，放大、拖偏之后也是；正中是黑边时在照片的边上', (tester) async {
+  testWidgets('pointer not over the photo: the ring is in the center of the preview area, also after zooming in and panning; when a black bar is in the center, it is at the edge of the photo', (tester) async {
     final h = await open(tester, DevelopTool.local, size: const Size(1100, 1000));
     await key(h, _larger);
     expect(rings(h).single.center, offsetMoreOrLessEquals(h.rect.center, epsilon: 0.01));
@@ -385,20 +385,20 @@ void main() {
       ..scaleByDouble(3, 3, 1, 1);
     tc.value = at(-v.width * 0.7, -v.height * 1.2);
     await tester.pump();
-    expect(rings(h).single.center, offsetMoreOrLessEquals(h.rect.center, epsilon: 0.01), reason: '画面动了，圈还在正中');
+    expect(rings(h).single.center, offsetMoreOrLessEquals(h.rect.center, epsilon: 0.01), reason: 'the picture has moved, and the ring is still in the center');
     await key(h, _larger);
     expect(rings(h).single.center, offsetMoreOrLessEquals(h.rect.center, epsilon: 0.01));
     // Dragged to the top: the black bar above the photo is in the center.
     tc.value = at(-v.width, 0);
     await tester.pump();
     final photo = tester.getRect(overlayOf());
-    expect(photo.top, greaterThan(h.rect.center.dy), reason: '这个窗口里照片上下有黑边');
+    expect(photo.top, greaterThan(h.rect.center.dy), reason: 'this window has black bars above and below the photo');
     await key(h, _larger);
     expect(rings(h).single.center, offsetMoreOrLessEquals(Offset(h.rect.center.dx, photo.top), epsilon: 0.01));
     await h.finish();
   });
 
-  testWidgets('指针在四个角上：数字整个在预览区里；从提示上面落笔照常画', (tester) async {
+  testWidgets('pointer in each corner: the number is completely inside the preview area; a stroke that starts on the hint paints as usual', (tester) async {
     final h = await open(tester, DevelopTool.dodgeBurn);
     h.c.read(brushSettingsProvider.notifier).setRadius(0.08);
     await tester.pump();
@@ -420,7 +420,7 @@ void main() {
     await h.finish();
   });
 
-  testWidgets('值没有变的那些帧，提示下面的几层不重建、不重画', (tester) async {
+  testWidgets('frames without a change of the value neither rebuild nor repaint the layers below the hint', (tester) async {
     final h = await open(tester, DevelopTool.local);
     // Let the timers that were scheduled at the start run out first.
     await h.finish();
@@ -445,7 +445,7 @@ void main() {
         if (widgets.contains(e)) built.add(e);
       };
       await key(h, _larger);
-      expect(painted, isNotEmpty, reason: '值变的那一帧，光标与它们在同一层，数得到');
+      expect(painted, isNotEmpty, reason: 'in the frame that changes the value, the cursor is in the same layer as they are and is counted');
       painted.clear();
       built.clear();
       all.clear();
@@ -454,8 +454,8 @@ void main() {
       }
       debugOnProfilePaint = null;
       debugOnRebuildDirtyWidget = null;
-      expect(text(h), isNull, reason: '淡出完了');
-      expect(all, isNotEmpty, reason: '淡出时提示自己重画了');
+      expect(text(h), isNull, reason: 'faded out');
+      expect(all, isNotEmpty, reason: 'the hint repainted itself while fading out');
       expect(painted, isEmpty);
       expect(built, isEmpty);
       await g?.removePointer();
@@ -463,9 +463,9 @@ void main() {
     await h.finish();
   });
 
-  group('没有历史源', () {
+  group('no history source', () {
     for (final tool in [DevelopTool.historyBrush, DevelopTool.historyRestore]) {
-      testWidgets('${tool.name}：点一下、拖一下说一句，不画；变成双指缩放时不说；有源时不说', (tester) async {
+      testWidgets('${tool.name}: a click or a drag shows a message and does not paint; no message when it becomes a pinch zoom, nor with a source', (tester) async {
         final h = await open(tester, tool);
         final before = h.c.read(documentProvider);
         final p = h.rect.center + const Offset(60, 30);
@@ -479,7 +479,7 @@ void main() {
         await tester.pump();
         says(true);
         expect(label(h).center.dx, closeTo(p.dx, 0.6));
-        expect((label(h).center.dy - p.dy).abs(), lessThan(60), reason: '在落点');
+        expect((label(h).center.dy - p.dy).abs(), lessThan(60), reason: 'at the pointer down position');
         await tester.pump(const Duration(milliseconds: 1700));
         says(true);
         await tester.pump(const Duration(milliseconds: 600));

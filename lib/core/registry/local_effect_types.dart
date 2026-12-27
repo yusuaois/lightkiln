@@ -75,7 +75,7 @@ final class HistoryRestoreEffectType
   HistoryRestoreEffect decode(JsonReader r) {
     final id = NodeId(r.str('snapshot'));
     if (!id.isValid || id.prefix != NodeId.snapshot) {
-      throw FormatException('snapshot id 无效：${id.value}');
+      throw FormatException('invalid snapshot id: ${id.value}');
     }
     return HistoryRestoreEffect(id, extras: r.extras());
   }
@@ -100,5 +100,5 @@ LocalEffectType? effectTypeById(String typeId) {
 
 LocalEffectType effectTypeOf(LocalEffect e) => localEffectTypes.firstWhere(
   (t) => t.accepts(e),
-  orElse: () => throw ArgumentError('没有登记的局部效果类型：${e.runtimeType}'),
+  orElse: () => throw ArgumentError('local effect type is not registered: ${e.runtimeType}'),
 );

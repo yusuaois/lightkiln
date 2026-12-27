@@ -67,7 +67,7 @@ void main() {
   DocumentState shown() => c.read(documentProvider);
   (int, int)? size() => shown().doc == null ? null : (shown().doc!.source.width, shown().doc!.source.height);
 
-  test('切到宽高不同的一张：解码完之前没有文档、不能改，解码完是它自己的尺寸，能改', () async {
+  test('a photo of another size has no document and cannot be edited until it is decoded, then has its own size', () async {
     await decoded(wide, 600, 400);
     expect(size(), (600, 400));
 
@@ -84,7 +84,7 @@ void main() {
     expect((source['w'], source['h']), (400, 600));
   });
 
-  test('新的一张解码完之前切回来：前一张的结果还在，马上有文档', () async {
+  test('switching back before the new photo is decoded: the earlier image is still there, so the document is available at once', () async {
     await decoded(wide, 600, 400);
     select(tall);
     select(wide);
@@ -92,7 +92,7 @@ void main() {
   });
 
   for (final (width, height) in [(400, 600), (600, 400)]) {
-    test('切过去的那一刻它的解码结果已经在了（$width×$height）：马上有文档，尺寸记在它自己名下', () async {
+    test('a photo already decoded at the moment of the switch ($width×$height) has its document at once, with the size recorded for that photo', () async {
       await decoded(wide, 600, 400);
       await decoded(tall, width, height);
       select(tall);
@@ -101,7 +101,7 @@ void main() {
     });
   }
 
-  test('有编辑的一张：切过去马上是它存过的文档，不因为前一张的尺寸变成只读', () async {
+  test("a photo with edits shows its saved document at once and does not become read-only because of the previous photo's size", () async {
     await decoded(tall, 400, 600);
     select(tall);
     await pumpEventQueue();

@@ -78,7 +78,7 @@ void main() {
       for (final other in others) {
         final shot = shots.shotByPath(other)!;
         if (sync.statusOf(other) is! SidecarLoaded || shot.document?.develop.exposure != 0.5 || shot.rating != 2) {
-          return '别的照片没有照常打开：${sync.statusOf(other)}';
+          return 'the other photo did not open normally: ${sync.statusOf(other)}';
         }
       }
       final shown = shots.shotByPath(path)!;
@@ -92,13 +92,13 @@ void main() {
       for (final f in folder.listSync().whereType<File>()) {
         if (p.basename(f.path).startsWith('b.') && listEquals(f.readAsBytesSync(), bytes)) return null;
       }
-      if (!loaded) return '原来的字节没有了，状态是 ${sync.statusOf(path)}';
+      if (!loaded) return 'the original bytes are gone, status ${sync.statusOf(path)}';
       final json = jsonDecode(File(SidecarService.sidecarPath(path)).readAsStringSync()) as Map<String, Object?>;
       final saved = SidecarV2Codec.decode(json, pixels: AssetStore.loadEmbedded(json['assets']));
       final document = shown.document!;
       final edited = document.copyWith(develop: document.develop.copyWith(exposure: 0.77));
       final same = saved.document.sameContent(edited) && saved.rating == 4 && saved.flag == shown.flag;
-      return same ? null : '存下来的和改的不一样';
+      return same ? null : 'what was saved differs from the edit';
     } finally {
       c.dispose();
     }
@@ -112,14 +112,14 @@ void main() {
       final file = all[i % all.length];
       final bytes = random.nextBool() ? damaged(random, file) : utf8.encode(damagedText(random, utf8.decode(file)));
       final what = await open(bytes, files[file]!, i);
-      if (what != null) wrong.add('第 $i 个：$what');
+      if (what != null) wrong.add('file $i: $what');
       if (File(p.join(dir.path, '$i', 'b.jpg.e4pix.json')).existsSync()) readable++;
     }
     expect(wrong, isEmpty);
     expect(readable, greaterThan(0));
   }
 
-  test('现在的格式', () => check({utf8.encode(jsonEncode(SidecarV2Codec.encodeEmbedded(sampleFile()))): kSampleSource}));
+  test('current format', () => check({utf8.encode(jsonEncode(SidecarV2Codec.encodeEmbedded(sampleFile()))): kSampleSource}));
 
-  test('旧的格式', () => check({for (final name in v1FixtureNames()) v1FixtureBytes(name): kFixtureSource}));
+  test('old format', () => check({for (final name in v1FixtureNames()) v1FixtureBytes(name): kFixtureSource}));
 }

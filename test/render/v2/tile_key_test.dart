@@ -48,8 +48,8 @@ const int _lod = 5;
 ///
 /// These fields must also pass the render check of unchanged keys.
 const _inert = <String, String>{
-  'document.snapshots.h_snap2.': '没有被任何历史画笔引用的快照',
-  '.output.': '导出阶段的参数（超分、格式……），不进渲染图',
+  'document.snapshots.h_snap2.': 'a snapshot that no history brush refers to',
+  '.output.': 'export parameters (super resolution, format, …), not in the render graph',
 };
 
 String? _inertReason(List<Object> path) {
@@ -155,13 +155,13 @@ void main() {
     () => _activate(d).copyWith(geometry: identity),
   ];
 
-  group('① 字段审计', () {
+  group('field audit', () {
     // Turn on edge refinement, which is off in the app, so that both refine fields must be in the
     // key.
     setUp(() => DocGraphBuilder.debugEdgeRefine = true);
     tearDown(() => DocGraphBuilder.debugEdgeRefine = false);
 
-    test('每个字段：不影响渲染的不改键，其余的至少改一个键；键没变的 tile 渲染出来逐位相同', () async {
+    test('every field: those that do not affect the render change no key, the others change at least one; tiles with unchanged keys render bit-identical', () async {
       final base = auditDocument();
       // Keys of the original document by variant and group, computed on demand and kept.
       final baseVariants = variants(base);
@@ -223,17 +223,17 @@ void main() {
       for (final (path, kind, key, mutated) in mutations) {
         if (++done % 50 == 0) {
           // ignore: avoid_print
-          print('字段审计：$done / ${mutations.length}（${clock.elapsed.inSeconds} s，渲染核对 $rendered 个）');
+          print('field audit: $done / ${mutations.length} (${clock.elapsed.inSeconds} s, $rendered rendered)');
         }
-        final where = '${path.join('.')}（${kind.name}.$key）';
+        final where = '${path.join('.')} (${kind.name}.$key)';
         final irrelevant = renderIrrelevant[kind]?.contains(key) ?? false;
         final changed = keysChanged(mutated);
         final reason = _inertReason(path);
         if (irrelevant) {
-          if (changed) violations.add('$where：不影响渲染的字段，改它却改变了键（缓存会白白失效）');
+          if (changed) violations.add('$where: does not affect the render, but changing it changes a key (the cache is invalidated for nothing)');
         } else if (!changed) {
           if (reason == null) {
-            violations.add('$where：改它不改变任何键，也不在 _inert 里——这个参数没有进 TileKey');
+            violations.add('$where: changing it changes no key and it is not in _inert: this parameter is missing in TileKey');
           } else {
             inertSeen.add(reason);
           }
@@ -247,7 +247,7 @@ void main() {
             for (final e in vp.entries)
               if (e.key.startsWith('warped:') && baseVp[e.key] == e.value) e.key,
           ];
-          if (kept.isNotEmpty) violations.add('$where：改了几何，这些 tile 的 warp 键却没有变：$kept');
+          if (kept.isNotEmpty) violations.add('$where: the geometry changed, but the warp keys of these tiles did not: $kept');
         }
 
         // Tiles with unchanged keys must render bit-identical before and after. When the output
@@ -269,27 +269,27 @@ void main() {
         for (final t in same) {
           comparedTiles++;
           if (!listEquals(px[t], basePixels[t])) {
-            violations.add('$where：$t 的键没变，渲染出来的像素却变了');
+            violations.add('$where: the key of $t is unchanged, but its pixels are not');
             break;
           }
         }
       }
       // ignore: avoid_print
       print(
-        '字段审计：${mutations.length} 个改动；$keyOnly 个让全部 tile 的键都变了，'
-        '$rendered 个渲染出来核对了 $comparedTiles 个键没变的 tile；不进键的原因：${inertSeen.join('；')}',
+        'field audit: ${mutations.length} changes; $keyOnly change the keys of all tiles,'
+        ' $rendered rendered to check $comparedTiles tiles with unchanged keys; reasons for not being in a key: ${inertSeen.join('; ')}',
       );
       expect(violations, isEmpty, reason: violations.join('\n'));
-      expect(rendered, greaterThan(20), reason: '「键没变 ⇒ 像素没变」要真的比过');
+      expect(rendered, greaterThan(20), reason: 'unchanged keys should really be compared by pixels');
       expect(geometryFields, greaterThan(20));
     }, timeout: const Timeout(Duration(minutes: 30)));
   });
 
-  group('① 字段审计（自动蒙版的颜色门）', () {
+  group('field audit (color gate of Auto Mask)', () {
     // Fields that may leave all keys unchanged.
-    const inertWithGate = {'.refine.edgeStrength.': '颜色门不读强度（字段留着）'};
+    const inertWithGate = {'.refine.edgeStrength.': 'the color gate does not read the strength (the field stays)'};
 
-    test('画笔组件（refine、笔画）和修饰层的字段：不影响渲染的不改键，其余的至少改一个键；键没变的 tile 渲染出来逐位相同', () async {
+    test('fields of brush components (refine, strokes) and retouch layers: those that do not affect the render change no key, the others change at least one; tiles with unchanged keys render bit-identical', () async {
       final base = auditDocument();
       final baseVariants = variants(base);
       final baseBags = <(int, int), List<int>>{};
@@ -345,16 +345,16 @@ void main() {
       final inertSeen = <String>{};
       var rendered = 0, comparedTiles = 0;
       for (final (path, kind, key, mutated) in mutations) {
-        final where = '${path.join('.')}（${kind.name}.$key）';
+        final where = '${path.join('.')} (${kind.name}.$key)';
         final p = '${path.join('.')}.';
         final irrelevant = renderIrrelevant[kind]?.contains(key) ?? false;
         final changed = keysChanged(mutated);
         final reason = _inertReason(path) ?? inertWithGate.entries.where((e) => p.contains(e.key)).firstOrNull?.value;
         if (irrelevant) {
-          if (changed) violations.add('$where：不影响渲染的字段，改它却改变了键');
+          if (changed) violations.add('$where: does not affect the render, but changing it changes a key');
         } else if (!changed) {
           if (reason == null) {
-            violations.add('$where：改它不改变任何键，也不在不进键的表里');
+            violations.add('$where: changing it changes no key and it is not listed as inert');
           } else {
             inertSeen.add(reason);
           }
@@ -370,15 +370,15 @@ void main() {
         for (final t in same) {
           comparedTiles++;
           if (!listEquals(px[t], basePixels[t])) {
-            violations.add('$where：$t 的键没变，渲染出来的像素却变了');
+            violations.add('$where: the key of $t is unchanged, but its pixels are not');
             break;
           }
         }
       }
       // ignore: avoid_print
       print(
-        '字段审计（颜色门）：${mutations.length} 个改动，$rendered 个渲染出来核对了 $comparedTiles 个键没变的 tile；'
-        '不进键的原因：${inertSeen.join('；')}',
+        'field audit (color gate): ${mutations.length} changes, $rendered rendered to check $comparedTiles tiles with unchanged keys;'
+        ' reasons for not being in a key: ${inertSeen.join('; ')}',
       );
       expect(violations, isEmpty, reason: violations.join('\n'));
       expect(inertSeen, contains(inertWithGate.values.single));
@@ -386,7 +386,7 @@ void main() {
     }, timeout: const Timeout(Duration(minutes: 30)));
   });
 
-  group('② 局部性', () {
+  group('locality', () {
     const w = 768, h = 512;
     final docs = sampleDocs(w, h);
     late ui.Image image;
@@ -407,7 +407,7 @@ void main() {
     };
     Set<String> kind(Set<String> keys, String prefix) => {for (final k in keys) if (k.startsWith(prefix)) k};
 
-    test('同一层里各个 tile 的键互不相同（空文档也是）；不同 LOD、不同源图的键不同', () {
+    test('tiles of a layer have distinct keys, also for an empty document; another LOD or source gives other keys', () {
       final neutral = docs['neutral']!;
       final k0 = keysOf(neutral);
       final finals = [for (final e in k0.entries) if (e.key.startsWith('final:')) e.value];
@@ -417,7 +417,7 @@ void main() {
       expect(k1.values.toSet().intersection(k0.values.toSet()), isEmpty);
     });
 
-    test('源图身份：另一张图全部不同；同一张图的 clone 指明原图时相同', () async {
+    test('source identity: another image changes all keys; a clone of the same image that names its original keeps them', () async {
       final d = docs['everything']!;
       final other = await photoLikeSource(w, h, seed: 5);
       addTearDown(other.dispose);
@@ -426,13 +426,13 @@ void main() {
       final clone = image.clone();
       addTearDown(clone.dispose);
       expect(keysOf(d, src: clone, identityOf: image), a);
-      expect(diff(keysOf(d, src: clone), a), isNotEmpty, reason: '没有指明原图的另一个句柄算另一份源图');
+      expect(diff(keysOf(d, src: clone), a), isNotEmpty, reason: 'another handle that does not name its original counts as another source');
       // The demosaic quality is a part of the source identity (PPG → AHD).
       final ppg = d.copyWith(source: d.source.copyWith(decoder: d.source.decoder.withDemosaic(Demosaic.ppg)));
       expect(kind(diff(keysOf(ppg), a), 'final:').length, kind(a.keys.toSet(), 'final:').length);
     });
 
-    test('全局调色：最终结果全变；warp 之后的图不变；不读调色结果的蒙版不变', () {
+    test('global develop settings: every final result changes, images after warp do not, nor do masks that do not read the image after develop', () {
       final d = docs['everything']!;
       final a = keysOf(d);
       final b = keysOf(d.copyWith(develop: d.develop.copyWith(exposure: d.develop.exposure + 0.1)));
@@ -441,14 +441,14 @@ void main() {
       expect(kind(changed, 'warped:'), isEmpty);
       expect(kind(changed, 'mask:l_brush:'), isEmpty);
       expect(kind(changed, 'mask:l_grad:'), isEmpty);
-      expect(kind(changed, 'mask:l_sam:'), isNotEmpty, reason: '它有明亮度范围组件，读调色之后的图');
+      expect(kind(changed, 'mask:l_sam:'), isNotEmpty, reason: 'it has a luminance range component, which reads the image after develop');
       // Denoise runs in canonical space, so the images after warp change too.
       final dn = keysOf(d.copyWith(develop: d.develop.copyWith(denoiseLuma: 20)));
       expect(kind(diff(a, dn), 'warped:').length, kind(a.keys.toSet(), 'warped:').length);
       expect(kind(diff(a, dn), 'mask:l_brush:'), isEmpty);
     });
 
-    test('画笔笔画：只改变它碰到的 tile；别的局部调整的蒙版、warp 之后的图不变', () {
+    test('brush stroke: changes only the tiles it touches, not the masks of other local adjustments or the images after warp', () {
       final d = docs['locals']!; // Identity geometry: output pixels are canonical pixels.
       final layer = DocRenderExecutor.outputLayer(d, DocPurpose.viewport, 0);
       final a = keysOf(d);
@@ -472,15 +472,15 @@ void main() {
         // The center of the stroke lies in one of the tiles it touches.
         final home = layer.tilesCovering(TileRect.enclosing(ui.Rect.fromLTWH(x.clamp(0, w - 1), y.clamp(0, h - 1), 1, 1)));
         final changedFinal = {for (final t in layer.tiles) if (changed.contains('final:$t')) t};
-        expect(touching.containsAll(changedFinal), isTrue, reason: '笔画 $i：键变了的 tile $changedFinal 超出它碰到的 $touching');
-        expect(changedFinal.containsAll(home), isTrue, reason: '笔画 $i：它所在的 tile 的键没有变');
+        expect(touching.containsAll(changedFinal), isTrue, reason: 'stroke $i: tiles with changed keys $changedFinal go beyond those it touches $touching');
+        expect(changedFinal.containsAll(home), isTrue, reason: 'stroke $i: the key of its own tile did not change');
         expect(kind(changed, 'warped:'), isEmpty);
         expect(kind(changed, 'mask:l_grad:'), isEmpty);
         expect(kind(changed, 'mask:l_sam:'), isEmpty);
       }
     });
 
-    test('修饰笔画：只改变它写到的地方的 tile（以及读它的后面的笔画）', () {
+    test('retouch stroke: changes only the tiles it writes to, and those of later strokes that read it', () {
       final d = docs['neutral']!;
       final layer = DocRenderExecutor.outputLayer(d, DocPurpose.viewport, 0);
       final a = keysOf(d);
@@ -501,7 +501,7 @@ void main() {
         };
         final changedFinal = {for (final t in layer.tiles) if (changed.contains('final:$t')) t};
         expect(changedFinal, isNotEmpty);
-        expect(touching.containsAll(changedFinal), isTrue, reason: '仿制 $i：$changedFinal 超出 $touching（源在别处不算）');
+        expect(touching.containsAll(changedFinal), isTrue, reason: 'clone $i: $changedFinal goes beyond $touching (the source elsewhere does not count)');
       }
     });
   });

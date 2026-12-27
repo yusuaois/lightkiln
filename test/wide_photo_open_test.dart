@@ -80,7 +80,7 @@ void main() {
     SourceProbe.debugClear();
   });
 
-  test('打开：拿着的是 8 位图，宽的那一层和像素挂在上面；不进解码缓存、不再解一次更细的；换走时都释放', () async {
+  test('opening: holds the 8-bit image with the wide level and the pixels attached; does not enter the decode cache and does not decode a finer one; everything is released when the photo changes', () async {
     final c = ProviderContainer();
     addTearDown(c.dispose);
     c.listen(imageNotifierProvider, (_, _) {});
@@ -94,7 +94,7 @@ void main() {
       await c.read(activeFilePathProvider.notifier).set('C:/fake/$name.DNG');
       final sw = Stopwatch()..start();
       while (c.read(imageNotifierProvider).value?.path != 'C:/fake/$name.DNG') {
-        if (sw.elapsed > const Duration(seconds: 5)) fail('没有打开：${c.read(imageNotifierProvider)}');
+        if (sw.elapsed > const Duration(seconds: 5)) fail('not opened: ${c.read(imageNotifierProvider)}');
         await Future<void>.delayed(const Duration(milliseconds: 5));
       }
       return c.read(imageNotifierProvider).value!;
@@ -138,8 +138,8 @@ void main() {
     expect(SourcePixels.debugLiveCount, live);
   });
 
-  for (final (name, recorded) in [('', wideSourceOf(_w, _h)), ('（编辑记录里写的是别的解码器）', _otherDecoder)]) {
-    test('导出$name：从宽的像素渲染，白以上的内容压得回来', () async {
+  for (final (name, recorded) in [('', wideSourceOf(_w, _h)), (' (the edits name another decoder)', _otherDecoder)]) {
+    test('export$name renders from the wide pixels, and content above white can be recovered', () async {
       final shaders = await loadShaderRegistry();
       final dir = await Directory.systemTemp.createTemp('e4pix_wide_export_');
       addTearDown(() async {
@@ -171,7 +171,7 @@ void main() {
     });
   }
 
-  test('合成普通照片的 HDR 里混进一张：不开始，说出是哪一张', () async {
+  test('one among ordinary photos for an HDR merge: does not start, and names it', () async {
     SourceProbe.debugOverride = (path) async => path.contains('merged') ? wideSourceOf(_w, _h) : null;
     await expectLater(
       HdrMergeJob(const ['C:/fake/a.NEF', 'C:/fake/merged.DNG'], availableMemory: () => null).run(),

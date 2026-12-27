@@ -59,14 +59,14 @@ Future<ui.Image> pyramidDown(
 }) {
   final inR = inRect ?? layer ?? TileRect(0, 0, input.width, input.height);
   final prev = layer ?? inR;
-  assert(prev.left == 0 && prev.top == 0, '层的原点是 (0, 0)');
+  assert(prev.left == 0 && prev.top == 0, 'the origin of a layer is (0, 0)');
   assert(input.height == inR.height);
   final next = TileRect(0, 0, (prev.width + 1) ~/ 2, (prev.height + 1) ~/ 2);
   final out = outRect ?? next;
-  assert(next.contains(out), '$out 不在下一层 $next 之内');
+  assert(next.contains(out), '$out is outside the next level $next');
   assert(
     inR.contains(TileRect(out.left * 2, out.top * 2, out.right * 2, out.bottom * 2).intersect(prev)),
-    '输入 $inR 没有包住 $out 要读的纹素',
+    'input $inR does not contain the texels that $out reads',
   );
   final u = NamedUniforms.of(shaders, ShaderId.pyramidDown, wide: isWide(input, inR.width));
   u.vec4('uInRect', inR.left.toDouble(), inR.top.toDouble(), inR.width.toDouble(), inR.height.toDouble());
@@ -116,8 +116,8 @@ Future<ui.Image> scaleLevel(
 }) {
   final inR = inRect ?? layer, rect = out ?? size;
   assert(input.height == inR.height);
-  assert(size.contains(rect), '$rect 不在 $size 之内');
-  assert(inR.contains(scaleLevelReads(rect, layer: layer, size: size)), '输入 $inR 没有包住 $rect 要读的像素');
+  assert(size.contains(rect), '$rect is outside $size');
+  assert(inR.contains(scaleLevelReads(rect, layer: layer, size: size)), 'input $inR does not contain the pixels that $rect reads');
   final u = NamedUniforms.of(shaders, ShaderId.scaleLevel, wide: isWide(input, inR.width));
   u.vec4('uInRect', inR.left.toDouble(), inR.top.toDouble(), inR.width.toDouble(), inR.height.toDouble());
   u.vec4('uSizes', layer.width.toDouble(), layer.height.toDouble(), size.width.toDouble(), size.height.toDouble());
@@ -179,13 +179,13 @@ Future<ui.Image> pyramidLevelFromPixels(
 }) async {
   final size = pyramidLevelSize(px.width, px.height, m);
   final out = region ?? TileRect(0, 0, size.width, size.height);
-  assert(TileRect(0, 0, size.width, size.height).contains(out), '$out 不在第 $m 层之内');
+  assert(TileRect(0, 0, size.width, size.height).contains(out), '$out is outside level $m');
   if (px.wide) await shaders.loadWide();
   if (m <= 0 &&
       (!blockLevel0 || !(debugBlockLevel0 ?? detachIsFree) || (out.width <= block && out.height <= block))) {
     return px.upload(out);
   }
-  assert(block % (1 << math.max(0, m)) == 0, '块的边长要是 2^$m 的倍数（2×2 的格子不跨块）');
+  assert(block % (1 << math.max(0, m)) == 0, 'the block edge must be a multiple of 2^$m so that 2×2 groups do not cross blocks');
   // Matching full-size rectangle. Its edges are multiples of 2^m or image edges, so each halved
   // block is a whole-pixel rectangle of [out].
   final r0 = TileRect(

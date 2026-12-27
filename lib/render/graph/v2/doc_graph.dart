@@ -455,7 +455,7 @@ final class DocGraph {
     DocTapKind.mask => nodes.sublist(
       0,
       maskEnd[tap.local] ??
-          (throw ArgumentError('文档里没有生效的局部调整 ${tap.local?.value}')),
+          (throw ArgumentError('the document has no active local adjustment ${tap.local?.value}')),
     ),
     DocTapKind.localsApplied => nodes.sublist(0, localsEnd),
     DocTapKind.full => nodes,

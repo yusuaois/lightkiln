@@ -157,17 +157,17 @@ abstract final class SidecarV2Codec {
   }) {
     final r = JsonReader(json);
     final schema = r.str('schema');
-    if (schema != kSidecarSchema) throw FormatException('schema 不对：$schema');
+    if (schema != kSidecarSchema) throw FormatException('wrong schema: $schema');
     final version = r.integer('version');
     if (version != kSidecarV2Version) {
-      throw FormatException('应为 v$kSidecarV2Version：v$version');
+      throw FormatException('expected v$kSidecarV2Version, found v$version');
     }
     final writer = r.has('writer') ? RawJson(r.raw('writer')) : null;
     final source = sourceFrom(r.child('source'));
     final rating = r.integer('rating');
     final flagName = r.str('flag');
     final flag = ShotFlag.values.asNameMap()[flagName];
-    if (flag == null) unknowns?.add('flag: 不认识的值 $flagName');
+    if (flag == null) unknowns?.add('flag: unknown value $flagName');
     final dec = DocumentDecoder(pixelsOf: (id) => pixels[id]);
     final docJson = r.raw('document');
     final doc = dec.document(docJson, source);
@@ -216,7 +216,7 @@ abstract final class SidecarV2Codec {
 
   static SourceInfo sourceFrom(JsonReader r) {
     final w = r.integer('w'), h = r.integer('h');
-    if (w <= 0 || h <= 0) throw FormatException('source 尺寸无效：$w×$h');
+    if (w <= 0 || h <= 0) throw FormatException('invalid source size: $w×$h');
     final o = r.child('orientation');
     final d = r.child('decoder');
     return SourceInfo(

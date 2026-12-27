@@ -42,7 +42,7 @@ Uint8List _tiff({required int orientation, required int firstNext, required int 
 }
 
 void main() {
-  test('JPEG：读到 EXIF Orientation 原值 1–8', () {
+  test('JPEG: reads EXIF orientation 1–8 as stored', () {
     for (var o = 1; o <= 8; o++) {
       final meta = ImageLoader.readExif(_bytes('o$o.jpg'));
       expect(meta, isNotNull, reason: 'o$o');
@@ -51,13 +51,13 @@ void main() {
     }
   });
 
-  test('没有 EXIF 的 JPEG、PNG（eXIf）、WebP：不读（返回 null，调用方用空元数据）', () {
+  test('a JPEG without EXIF, PNG (eXIf) and WebP are not read (null, and the caller uses empty metadata)', () {
     expect(ImageLoader.readExif(_bytes('onone.jpg')), isNull);
     expect(ImageLoader.readExif(_bytes('o6.png')), isNull);
     expect(ImageLoader.readExif(_bytes('o6.webp')), isNull);
   });
 
-  test('EXIF 的目录连成圈：不绕着读，第一张照常读', () async {
+  test('a cycle of EXIF directories is not followed, and the first directory is read as usual', () async {
     for (final (firstNext, secondNext) in [(26, 8), (26, 26), (8, 0), (26, 0), (0, 0), (9999, 0)]) {
       final jpeg = _jpegWith(_tiff(orientation: 6, firstNext: firstNext, secondNext: secondNext));
       final meta = await inTime(const Duration(seconds: 5), () => ImageLoader.readExif(jpeg));
@@ -65,7 +65,7 @@ void main() {
     }
   });
 
-  test('EXIF 前面有别的段、多余的 0xFF、XMP 的 APP1：都找得到', () {
+  test('EXIF is found after other segments, extra 0xFF bytes and an XMP APP1', () {
     final tiff = _tiff(orientation: 3, firstNext: 0, secondNext: 0);
     for (final before in const [
       [0xFF, 0xE0, 0, 4, 1, 2],
@@ -77,7 +77,7 @@ void main() {
     }
   });
 
-  test('改坏的 JPEG：读 EXIF 不抛异常，读出来的数都是有限的', () async {
+  test('reading EXIF from a damaged JPEG does not throw and returns only finite numbers', () async {
     final seeds = [for (var o = 1; o <= 8; o++) _bytes('o$o.jpg')];
     await inTime(const Duration(seconds: 20), () {
       debugPrint = (_, {wrapWidth}) {};
@@ -92,7 +92,7 @@ void main() {
     });
   });
 
-  test('decodeFull：S0 = 解出的网格（JPEG 按方向摆正后的宽高），源图描述按 flutter-codec 约定', () async {
+  test('decodeFull: S0 is the decoded grid (upright size for a JPEG), and the source description follows the flutter-codec convention', () async {
     final dir = await Directory.systemTemp.createTemp('e4pix_exif_');
     addTearDown(() => dir.delete(recursive: true));
     final path = '${dir.path}${Platform.pathSeparator}o6.jpg';

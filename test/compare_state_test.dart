@@ -13,7 +13,7 @@ void main() {
     compare = c.read(compareViewModeProvider.notifier);
   });
 
-  test('收到两次长按开始：松手还是回到第一次之前', () {
+  test('after two long-press starts, releasing restores the state from before the first', () {
     compare.toggleSplit();
     compare.startHold();
     compare.startHold();
@@ -21,7 +21,7 @@ void main() {
     expect(mode(), CompareViewMode.split);
   });
 
-  test('没有按着时来的松手不动', () {
+  test('a release without a press changes nothing', () {
     compare.startHold();
     compare.endHold();
     compare.toggleSplit();

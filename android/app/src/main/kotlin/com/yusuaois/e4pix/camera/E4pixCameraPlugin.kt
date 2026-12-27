@@ -154,13 +154,13 @@ class E4pixCameraPlugin(
                     held = true
                 }
                 if (held) tether(id, port, saveFolder, reply)
-                else reply.error("E_BUSY", "上一次联机还没有结束，稍后再试")
+                else reply.error("E_BUSY", "the previous tethering session has not ended yet, try again later")
             } finally {
                 if (held) cameraInUse.unlock()
             }
         }
         // A session stopped before it opened, or before it ran at all, also needs a reply.
-        job.invokeOnCompletion { reply.error("E_STOPPED", "已停止") }
+        job.invokeOnCompletion { reply.error("E_STOPPED", "stopped") }
         session = job
     }
 
@@ -195,23 +195,23 @@ class E4pixCameraPlugin(
         File(saveFolder).mkdirs()
 
         val device = usb.findByPort(port)
-            ?: throw TetherException("E_NO_CAMERA", "未找到相机 ($port)")
+            ?: throw TetherException("E_NO_CAMERA", "camera not found ($port)")
 
         val (camPath, ioPath) = GPhoto2Native.prepareAssets(activity)
         Log.i(TAG, "Using camlibs path: $camPath")
 
-        if (!usb.requestPermission(device)) throw TetherException("E_PERM", "USB 权限被拒绝")
+        if (!usb.requestPermission(device)) throw TetherException("E_PERM", "USB permission denied")
 
         val fd = usb.openConnection(device)
-        if (fd < 0) throw TetherException("E_OPEN", "无法打开 USB 连接")
+        if (fd < 0) throw TetherException("E_OPEN", "cannot open the USB connection")
 
         val initRet = GPhoto2Native.nativeInit(camPath, ioPath)
-        if (initRet < 0) throw TetherException("E_INIT", "gphoto2 init 失败 ($initRet)")
+        if (initRet < 0) throw TetherException("E_INIT", "gphoto2 init failed ($initRet)")
 
         val openRet = GPhoto2Native.nativeOpenCamera(fd)
         if (openRet < 0) {
             throw TetherException("E_CAMERA",
-                "相机连接失败 ($openRet)。检查相机 USB 模式应为 PC(Tether)/PTP")
+                "cannot connect to the camera ($openRet). Its USB mode should be PC (Tether) / PTP")
         }
         return GPhoto2Native.nativeGetCameraSummary() ?: device.productName ?: "Unknown"
     }

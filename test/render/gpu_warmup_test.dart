@@ -58,14 +58,14 @@ void main() {
     return done;
   }
 
-  test('画面静止、没有新的帧时也一份一份做完，样图最后释放', () async {
+  test('runs every task on a still picture without new frames and releases the sample image last', () async {
     final sample = await _sample();
     expect(await run(['a', 'b', 'c'], sample: sample), ['a', 'b', 'c']);
     expect(sample.debugDisposed, isTrue);
-    expect(await run(['a']), isEmpty, reason: '整个进程只预热一次');
+    expect(await run(['a']), isEmpty, reason: 'warms up only once per process');
   });
 
-  test('有人在操作时等着，空下来接着做剩下的', () async {
+  test('waits while the user is busy and finishes the rest when idle', () async {
     var idle = true;
     final done = <String>[];
     // The user becomes busy when the first task is done.
@@ -83,11 +83,11 @@ void main() {
     expect(await all, ['a', 'b', 'c']);
   });
 
-  test('一份失败了接着做后面的', () async {
+  test('a failed task does not stop the later ones', () async {
     expect(await run(['a', 'b', 'c'], failing: {'b'}), ['a', 'b', 'c']);
   });
 
-  test('中途不在了就停下、样图释放；下一次从头做', () async {
+  test('stops and releases the sample image when it goes away midway, and starts over the next time', () async {
     var mounted = true;
     final sample = await _sample();
     expect(
@@ -98,7 +98,7 @@ void main() {
     expect(await run(['a', 'b']), ['a', 'b']);
   });
 
-  test('打开照片之后停着不动：各种节点都预热一遍', () async {
+  test('an opened photo that is left alone warms up every node type', () async {
     final lines = <String>[], print = debugPrint;
     debugPrint = (m, {wrapWidth}) => lines.add(m ?? '');
     addTearDown(() => debugPrint = print);
@@ -121,7 +121,7 @@ void main() {
     for (var i = 0; i < 1000 && !finished(); i++) {
       await Future<void>.delayed(const Duration(milliseconds: 20));
     }
-    expect(finished(), isTrue, reason: '停在半路：$lines');
+    expect(finished(), isTrue, reason: 'stopped midway: $lines');
     expect(lines.where((l) => l.contains('failed')), isEmpty);
   });
 }

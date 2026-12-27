@@ -83,7 +83,7 @@ void main() {
     for (final w in tester.widgetList<RawImage>(find.byType(RawImage, skipOffstage: false))) ?w.image,
   ];
 
-  testWidgets('滚过去的格子放掉图，滚回来再解', (tester) async {
+  testWidgets('cells scrolled away let go of their image and decode it again when scrolled back', (tester) async {
     final position = await open(tester, many);
     await waitFor(tester, loaded);
     final first = images(tester);
@@ -96,7 +96,7 @@ void main() {
       await waitFor(tester, loaded);
     }
     expect(find.text('079.jpg'), findsOneWidget);
-    expect(images(tester).length, lessThanOrEqualTo(first.length + 10), reason: '看过的不越攒越多');
+    expect(images(tester).length, lessThanOrEqualTo(first.length + 10), reason: 'seen images do not pile up');
     expect([for (final i in first) i.debugDisposed], everyElement(isTrue));
 
     position.jumpTo(0);
@@ -106,7 +106,7 @@ void main() {
     expect([for (final i in images(tester)) i.debugDisposed], everyElement(isFalse));
   });
 
-  testWidgets('没解完就滚过去的，解完也放掉', (tester) async {
+  testWidgets('images scrolled away before they are decoded are let go afterwards too', (tester) async {
     final decoded = <ui.Image>[];
     final release = Completer<void>();
     TetheredShot.debugThumbnailGate = (_, image) {
@@ -127,7 +127,7 @@ void main() {
     expect([for (final i in images(tester)) i.debugDisposed], everyElement(isFalse));
   });
 
-  testWidgets('不是 RAW 的标出格式', (tester) async {
+  testWidgets('files that are not RAW are labeled with their format', (tester) async {
     await open(tester, {'a.arw': [0, 1, 2, 3], 'b.JPG': photo, 'c.png': [0, 1, 2, 3], 'd.dng': [0, 1, 2, 3]});
     await waitFor(tester, loaded);
     final shown = {
@@ -161,7 +161,7 @@ void main() {
     (ImportMode.rawOnly, ['a.arw', 'b.arw'], '导入模式为「仅 RAW」，未列出 5 张照片'),
     (ImportMode.all, ['a.arw', 'a.jpg', 'b.arw', 'b.JPG', 'b.png', 'c.jpg', 'd.tif'], null),
   ]) {
-    testWidgets('${mode.name}：只列会导入的；全选了导入，多出来的就是按钮上的张数', (tester) async {
+    testWidgets('${mode.name}: lists only what would be imported; importing all of it adds the number of photos on the button', (tester) async {
       await open(tester, fake(folder), mode: mode);
       await waitFor(tester, loaded);
       expect(names(tester), listed);
@@ -182,11 +182,11 @@ void main() {
         await c.read(shotsNotifierProvider.notifier).addFiles(paths);
       });
       expect([for (final s in c.read(shotsNotifierProvider)) s.filename], listed);
-      expect(importSkips(paths, mode), isEmpty, reason: '页面上说过了，导入完不再说一遍');
+      expect(importSkips(paths, mode), isEmpty, reason: 'already said on the page, so not repeated after the import');
     });
   }
 
-  testWidgets('一张都不能导入：说没有，也说没列的有几张', (tester) async {
+  testWidgets('nothing can be imported: says so, and how many are not listed', (tester) async {
     await open(tester, fake(['a.jpg', 'b.png']), mode: ImportMode.rawOnly);
     expect(find.text('此文件夹中没有可导入的照片'), findsOneWidget);
     expect(find.text('导入模式为「仅 RAW」，未列出 2 张照片'), findsOneWidget);
@@ -200,7 +200,7 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
   }
 
-  testWidgets('下拉刷新：没有了的不再算在按钮里；文件夹一时读不到，读到了就恢复', (tester) async {
+  testWidgets('pull to refresh: files that are gone no longer count on the button; a folder that cannot be read for a moment recovers once it can', (tester) async {
     await open(tester, fake(['a.arw', 'b.arw', 'c.arw', 'c.jpg']), mode: ImportMode.rawPriority);
     await waitFor(tester, loaded);
     await tester.tap(find.text('全选'));
@@ -224,7 +224,7 @@ void main() {
     expect(find.text('未列出 1 张与 RAW 同名的照片'), findsOneWidget);
   });
 
-  testWidgets('下拉刷新之后多出一行说明：列表停在原来的地方', (tester) async {
+  testWidgets('one more line of notes after a pull to refresh: the list stays where it was', (tester) async {
     final position = await open(tester, many, mode: ImportMode.rawPriority);
     await waitFor(tester, loaded);
     expect(find.textContaining('同名'), findsNothing);

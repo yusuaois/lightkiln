@@ -117,7 +117,7 @@ void main() {
   int tempFiles() => temp.listSync(recursive: true).whereType<File>().length;
 
   for (final size in [const Size(1400, 900), const Size(400, 860)]) {
-    testWidgets('${size.width.round()} 宽：全是 RAW，问完合成，加进列表并打开', (tester) async {
+    testWidgets('${size.width.round()} wide, only RAW files: merges after the questions, adds the result to the list and opens it', (tester) async {
       final paths = await pump(tester, ['x.NEF', 'y.NEF', 'z.NEF'], size: size);
       final before = files();
       await choose(tester, paths);
@@ -141,7 +141,7 @@ void main() {
     });
   }
 
-  testWidgets('在选项里取消：什么都没有开始', (tester) async {
+  testWidgets('canceled in the options: nothing has started', (tester) async {
     final paths = await pump(tester, ['x.NEF', 'y.NEF']);
     final before = files();
     await choose(tester, paths);
@@ -154,7 +154,7 @@ void main() {
     await h.finish();
   });
 
-  testWidgets('合到一半取消：不留文件，也不出提示', (tester) async {
+  testWidgets('canceled during the merge: leaves no file and shows no message', (tester) async {
     final paths = await pump(tester, ['x.NEF', 'y.NEF']);
     final before = files();
     native.held['run x_HDR.part.dng deghost ${RawMergeDeghost.medium.index}'] = Completer();
@@ -177,7 +177,7 @@ void main() {
     await h.finish();
   });
 
-  testWidgets('曝光都一样、没能对齐：先问，不继续就什么都不留，继续就合', (tester) async {
+  testWidgets('equal exposures, or not aligned: asks first; stopping leaves nothing, and continuing merges', (tester) async {
     final paths = await pump(tester, ['x.NEF', 'y.NEF']);
     final before = files();
     for (final (question, answer) in [
@@ -212,7 +212,7 @@ void main() {
     await h.finish();
   });
 
-  testWidgets('做不了的：各说各的原因，列表和文件夹不变', (tester) async {
+  testWidgets('what cannot be merged: each gives its own reason, and the list and the folder do not change', (tester) async {
     final paths = await pump(tester, ['x.NEF', 'y.NEF']);
     final before = files();
     // On Windows the message names the drive.
@@ -252,7 +252,7 @@ void main() {
     await h.finish();
   });
 
-  testWidgets('画面差得太多、没有去重影的，合好之后多说一句', (tester) async {
+  testWidgets('frames that differ too much without ghost removal: one more sentence after the merge', (tester) async {
     final paths = await pump(tester, ['x.NEF', 'y.NEF']);
     native.deghostDropped = true;
     await choose(tester, paths);
@@ -261,7 +261,7 @@ void main() {
     await h.finish();
   });
 
-  testWidgets('自动设置：开着就写好编辑文件，关着没有；不自动存编辑时只在打开的照片上', (tester) async {
+  testWidgets('auto settings: on writes an edit file and off does not; when edits are not saved automatically, they are only on the open photo', (tester) async {
     for (final (auto, saves) in [(true, true), (true, false), (false, true)]) {
       final paths = await pump(tester, ['x.NEF', 'y.NEF'], prefs: {'sidecar_enabled': saves, 'raw_merge_auto': auto});
       await tester.runAsync(() => loadSettings(h.c));
@@ -288,7 +288,7 @@ void main() {
     }
   });
 
-  group('走融合的', () {
+  group('with the exposure fusion', () {
     /// The RAW files decode to two exposures of the same scene.
     void fakeDecode() {
       RawFullDecoder.debugDecode = (path, {required ahd}) => (
@@ -301,7 +301,7 @@ void main() {
       addTearDown(() => RawFullDecoder.debugDecode = null);
     }
 
-    testWidgets('全是 RAW、要存成 PNG 的；下次打开还是 PNG', (tester) async {
+    testWidgets('only RAW files, to be saved as PNG; the next time it opens it is still PNG', (tester) async {
       final paths = await pump(tester, ['x.NEF', 'y.NEF']);
       fakeDecode();
       await choose(tester, paths);
@@ -319,7 +319,7 @@ void main() {
       await h.finish();
     });
 
-    testWidgets('混着选的不问，合好多说一句；只选普通图片的不说', (tester) async {
+    testWidgets('a mixed selection asks nothing and adds a sentence after the merge; one with only ordinary images does not', (tester) async {
       final paths = await pump(tester, ['x.NEF', 'y.png', 'z.png']);
       fakeDecode();
       SourceProbe.debugClear();

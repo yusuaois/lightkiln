@@ -232,7 +232,7 @@ void main() {
   Future<void> until(bool Function() done, {int seconds = 30, String? what}) async {
     final sw = Stopwatch()..start();
     while (!done()) {
-      if (sw.elapsed.inSeconds >= seconds) fail('等了 $seconds 秒：${what ?? '条件没有成立'}');
+      if (sw.elapsed.inSeconds >= seconds) fail('waited $seconds s: ${what ?? 'the condition was not met'}');
       await Future<void>.delayed(const Duration(milliseconds: 5));
     }
   }
@@ -265,9 +265,9 @@ void main() {
       for (final e in d.snapshots.entries) {
         final got = _inSnap(d, e.key.value, id);
         if (expected == null) {
-          expect(got, isNull, reason: '$what：历史第 $i 条的快照 ${e.key.value} 里还有 $id');
+          expect(got, isNull, reason: '$what: history entry $i, snapshot ${e.key.value} still has $id');
         } else if (got != null) {
-          expect(got.offset, expected, reason: '$what：历史第 $i 条的快照 ${e.key.value} 里的 $id');
+          expect(got.offset, expected, reason: '$what: history entry $i, snapshot ${e.key.value}, $id');
         }
       }
     }
@@ -301,7 +301,7 @@ void main() {
     return n;
   }
 
-  test('① 拍快照时这一笔还在搜 → 搜回来之后快照里也有；用这个快照的历史画笔那一块看得见修好的', () async {
+  test('the search is running when the snapshot is taken: the snapshot gets the source, and a history brush stroke that uses it shows the healed area', () async {
     await open('a.jpg');
     gate = Completer<void>();
     draw(_spot('s_1', const [Vec2(240, 180), Vec2(252, 186)]));
@@ -310,12 +310,12 @@ void main() {
     drawHistory('h_1', _h1('s_h1a', const [Vec2(238, 179), Vec2(254, 187)], 'h_1'));
     expect(_inSnap(doc(), 'h_1', 's_1')!.isPending, isTrue);
     gate!.complete();
-    await until(() => resolved('s_1'), what: '源点写回');
+    await until(() => resolved('s_1'), what: 'source written back');
     await settle();
     expect(searched, hasLength(1));
     final o = dataOf(doc(), 's_1').offset!;
-    expect(_inSnap(doc(), 'h_1', 's_1')?.offset, o, reason: '快照里的那一笔也有了同一个源点');
-    expectEverySnapshot('s_1', o, '写回之后');
+    expect(_inSnap(doc(), 'h_1', 's_1')?.offset, o, reason: 'the stroke in the snapshot has the same source');
+    expectEverySnapshot('s_1', o, 'after the write-back');
     expect(_pendingAnywhere(doc()), isEmpty);
     expect(notices, isEmpty);
     // The area of the history brush is byte-identical to the document without the history brush
@@ -323,11 +323,11 @@ void main() {
     final now = await render(doc());
     final noBrush = await render(doc().removeRetouchStrokesWhere((s) => s.id == const NodeId('s_h1a')));
     final unfixed = await render(doc().removeRetouchStrokesWhere((s) => s.id == const NodeId('s_1') || s.id == const NodeId('s_h1a')));
-    expect(diffIn(now, noBrush, 236, 176, 257, 190), 0, reason: '历史画笔那一块是修好的样子');
-    expect(diffIn(noBrush, unfixed, 236, 176, 257, 190), greaterThan(50), reason: '这一笔确实改了那一块');
+    expect(diffIn(now, noBrush, 236, 176, 257, 190), 0, reason: 'the area of the history brush looks healed');
+    expect(diffIn(noBrush, unfixed, 236, 176, 257, 190), greaterThan(50), reason: 'the stroke does change that area');
   });
 
-  test('② 搜不到 → 快照里也撤掉，只提示一次', () async {
+  test('nothing found: also removed from the snapshot, with only one notice', () async {
     SourceProbe.debugOverride = (_) async => sourceOf(64, 48);
     c.read(_gridProvider.notifier).set(sourceOf(64, 48));
     await open('tiny.jpg', img: small);
@@ -336,22 +336,22 @@ void main() {
     drawHistory('h_1', _h1('s_h1a', const [Vec2(30, 24)], 'h_1', radius: 8));
     expect(_inSnap(doc(), 'h_1', 's_1')!.isPending, isTrue);
     gate!.complete();
-    await until(() => searched.isNotEmpty, what: '搜索回来');
+    await until(() => searched.isNotEmpty, what: 'search returned');
     expect(searched.single.$2, isNull);
     await settle();
     expect(notices, [EditNoticeKind.spotHealNoSource]);
     expect(has(doc(), 's_1'), isFalse);
     expect(has(doc(), 's_h1a'), isTrue);
-    expect(_occurrences(doc(), 's_1'), 0, reason: '快照里也撤掉了');
+    expect(_occurrences(doc(), 's_1'), 0, reason: 'removed from the snapshot too');
     for (final e in st().history) {
-      expect(_occurrences(e.doc, 's_1'), 0, reason: '历史里（连同快照）不留这一笔');
+      expect(_occurrences(e.doc, 's_1'), 0, reason: 'the history, snapshots included, does not keep the stroke');
     }
     await settle();
-    expect(notices, hasLength(1), reason: '只提示一次');
+    expect(notices, hasLength(1), reason: 'only one notice');
     expect(rs().idle, isTrue);
   });
 
-  test('③ 那一笔只剩在快照里（删了它所在的层；或者一开始就只在快照里）→ 在快照的状态上搜、写回快照', () async {
+  test('the stroke is only in a snapshot (its layer was deleted, or it was never elsewhere): searched on the state of the snapshot and written back to it', () async {
     await open('a.jpg');
     gate = Completer<void>();
     draw(_spot('s_1', const [Vec2(240, 180), Vec2(252, 186)]));
@@ -365,7 +365,7 @@ void main() {
     expect(has(doc(), 's_1'), isFalse);
     expect(_inSnap(doc(), 'h_1', 's_1')!.isPending, isTrue);
     gate!.complete();
-    await until(() => _inSnap(doc(), 'h_1', 's_1')?.isPending == false, what: '写回快照');
+    await until(() => _inSnap(doc(), 'h_1', 's_1')?.isPending == false, what: 'written back to the snapshot');
     await settle();
     expect(_inSnap(doc(), 'h_1', 's_1')!.offset, isNotNull);
     expect(notices, isEmpty);
@@ -389,7 +389,7 @@ void main() {
       (d) => d.withSnapshot(const NodeId('h_2'), snap).appendRetouchStroke(_h1('s_h1b', const [Vec2(124, 93)], 'h_2')),
       labelKeys: const ['historyBrushTitle'],
     );
-    await until(() => _inSnap(doc(), 'h_2', 's_2')?.isPending == false, what: '只在快照里的那一笔写回');
+    await until(() => _inSnap(doc(), 'h_2', 's_2')?.isPending == false, what: 'the stroke that is only in the snapshot is written back');
     expect(searched.map((e) => e.$1.value), ['s_2']);
     final o = _inSnap(doc(), 'h_2', 's_2')!.offset!;
     expect(o, searched.single.$2);
@@ -401,7 +401,7 @@ void main() {
     expect(_pendingAnywhere(doc()), isEmpty);
   });
 
-  test('④ 搜回来之前撤销、之后重做：重做回来的那一条的快照里也有源点；再撤销 / 重做不再搜', () async {
+  test('undone before the search returns and redone later: the snapshot in the redone entry has the source, and more undos and redos do not search again', () async {
     await open('a.jpg');
     gate = Completer<void>();
     draw(_spot('s_1', const [Vec2(240, 180), Vec2(252, 186)]));
@@ -410,12 +410,12 @@ void main() {
     expect(doc().snapshots, isEmpty);
     expect(dataOf(doc(), 's_1').isPending, isTrue);
     gate!.complete();
-    await until(() => resolved('s_1'), what: '源点写回');
+    await until(() => resolved('s_1'), what: 'source written back');
     await settle();
     final o = dataOf(doc(), 's_1').offset!;
     docs().redo();
     expect(has(doc(), 's_h1a'), isTrue);
-    expect(_inSnap(doc(), 'h_1', 's_1')?.offset, o, reason: '重做回来的那一条历史的快照里也有源点');
+    expect(_inSnap(doc(), 'h_1', 's_1')?.offset, o, reason: 'the snapshot in the redone history entry has the source too');
     expect(_pendingAnywhere(doc()), isEmpty);
     await settle();
     for (var i = 0; i < 3; i++) {
@@ -425,12 +425,12 @@ void main() {
       docs().redo();
     }
     await settle();
-    expect(searched, hasLength(1), reason: '不再搜');
+    expect(searched, hasLength(1), reason: 'no more searches');
     expect(_inSnap(doc(), 'h_1', 's_1')?.offset, o);
     expect(rs().idle, isTrue);
   });
 
-  test('⑤ 用这种快照的历史画笔、恢复历史画面：导出带着 pending 快照的文档 ≡ 解析之后的预览，逐位', () async {
+  test('history brush and history restore with such a snapshot: exporting the document with a pending snapshot is bit-identical to the preview after resolving', () async {
     await open('a.jpg');
     final src = sourceOf(_w, _h);
     final snap = HistorySnapshot(
@@ -472,11 +472,11 @@ void main() {
     // Resolving before the export fills in the snapshot too.
     final res = await DocRenderExecutor(shaders).resolvePendingSpotHeals(pendingDoc, source);
     expect(res.notFound, isEmpty);
-    expect(_pendingAnywhere(res.document), isEmpty, reason: '导出前的解析连快照里的也解析了');
+    expect(_pendingAnywhere(res.document), isEmpty, reason: 'resolving before the export covers the snapshots too');
     // In the UI the resolver writes it back.
     gate = null;
     docs().applyLoaded(pendingDoc);
-    await until(() => _pendingAnywhere(doc()).isEmpty, what: '解析器把快照里的写回');
+    await until(() => _pendingAnywhere(doc()).isEmpty, what: 'the resolver writes back the stroke in the snapshot');
     await settle();
     expect(_inSnap(doc(), 'h_1', 's_1')!.offset, _inSnap(res.document, 'h_1', 's_1')!.offset);
     expect(_inSnap(doc(), 'h_1', 's_2')!.offset, _inSnap(res.document, 'h_1', 's_2')!.offset);
@@ -492,9 +492,9 @@ void main() {
       for (var i = 0; i < e.length; i++) {
         if (e[i] != preview[i]) diff++;
       }
-      expect(diff, 0, reason: '导出带着 pending 快照的文档与解析之后的预览有 $diff 个字节不同');
-      expect(diffIn(preview, withoutFix, 196, 146, 216, 164), greaterThan(50), reason: '历史画笔那一块用上了快照里修好的那一笔');
-      expect(diffIn(preview, withoutFix, 332, 242, 349, 259), greaterThan(50), reason: '恢复历史画面那一块用上了快照里修好的 s_2');
+      expect(diff, 0, reason: 'the export with a pending snapshot and the preview after resolving differ in $diff bytes');
+      expect(diffIn(preview, withoutFix, 196, 146, 216, 164), greaterThan(50), reason: 'the history brush uses the healed stroke in the snapshot');
+      expect(diffIn(preview, withoutFix, 332, 242, 349, 259), greaterThan(50), reason: 'the history restore uses the healed s_2 in the snapshot');
     } finally {
       exported.pixels.dispose();
     }
@@ -510,13 +510,13 @@ void main() {
       source: source,
     );
     try {
-      expect(listEquals(out.pixels.bytes, after), isTrue, reason: '几何非恒等：导出 ≡ 解析之后的预览');
+      expect(listEquals(out.pixels.bytes, after), isTrue, reason: 'geometry other than the identity: the export equals the preview after resolving');
     } finally {
       out.pixels.dispose();
     }
   });
 
-  for (final (where, referenced) in [('源的快照里', false), ('源引用的快照里', true)]) {
+  for (final (where, referenced) in [('in the snapshot of the source', false), ('in a snapshot referenced by the source', true)]) {
     /// Paints a spot heal stroke and chooses the last history entry as source before the search
     /// returns. With [referenced], the layer of the stroke is replaced in that entry by a layer
     /// with the history brush stroke [history], so that the stroke is only in snapshot h_1
@@ -557,13 +557,13 @@ void main() {
         (d) => s.writeInto(d).appendRetouchStroke(_h1('s_new', pts, s.snapshotId.value, radius: radius)),
         labelKeys: const ['historyBrushTitle'],
       );
-      expect(_pendingAnywhere(doc()), isEmpty, reason: '写进文档的快照里没有还没源点的笔');
+      expect(_pendingAnywhere(doc()), isEmpty, reason: 'the snapshot written to the document has no unresolved strokes');
       await settle();
       await Future<void>.delayed(const Duration(milliseconds: 100));
       expect(rs().idle, isTrue);
     }
 
-    test('⑦ 搜回来之前设成源（这一笔在$where）：搜到之后源里也有源点，标记跟着那一条，用它画不再搜', () async {
+    test('chosen as source before the search returns (stroke $where): the source gets the offset too, the marker follows its entry, and painting with it does not search again', () async {
       await open('a.jpg');
       final before = drawAndSelect(
         _spot('s_1', const [Vec2(240, 180), Vec2(252, 186)]),
@@ -572,21 +572,21 @@ void main() {
       expect(inSource('s_1').map((d) => d.isPending), [true]);
       final entry = st().index;
       gate!.complete();
-      await until(() => _pendingAnywhere(doc()).isEmpty, what: '写回');
+      await until(() => _pendingAnywhere(doc()).isEmpty, what: 'written back');
       await settle();
       final o = searched.single.$2!;
-      expect(inSource('s_1').map((d) => d.offset), [o], reason: '源里那一笔有同一个源点');
+      expect(inSource('s_1').map((d) => d.offset), [o], reason: 'the stroke in the source has the same offset');
       final now = c.read(historyPanelProvider).brushSource!;
       expect(now.snapshotId, before.snapshotId);
-      expect(now.entryId, st().history[entry].id, reason: '指着那一条现在的 id');
+      expect(now.entryId, st().history[entry].id, reason: 'points to the current id of that entry');
       c.read(historyPanelProvider.notifier).selectBrushSource(entry);
-      expect(identical(c.read(historyPanelProvider).brushSource, now), isTrue, reason: '再选同一条：还是这个源');
+      expect(identical(c.read(historyPanelProvider).brushSource, now), isTrue, reason: 'choosing the same entry again gives the same source');
       await paintFromStart(const [Vec2(238, 179), Vec2(254, 187)]);
-      expect(searched, hasLength(1), reason: '不再搜');
+      expect(searched, hasLength(1), reason: 'no more searches');
       expect(notices, isEmpty);
     });
 
-    test('⑦ 搜回来之前设成源（这一笔在$where）：搜不到时源里也撤掉，标记指到留下的那一条，用它画不再搜、不再提示', () async {
+    test('chosen as source before the search returns (stroke $where), nothing found: the stroke is removed from the source too, the marker points to the remaining entry, and painting with it neither searches nor notifies again', () async {
       SourceProbe.debugOverride = (_) async => sourceOf(64, 48);
       c.read(_gridProvider.notifier).set(sourceOf(64, 48));
       await open('tiny.jpg', img: small);
@@ -597,22 +597,22 @@ void main() {
       expect(inSource('s_1').map((d) => d.isPending), [true]);
       final entries = st().history.length;
       gate!.complete();
-      await until(() => searched.isNotEmpty, what: '搜索回来');
+      await until(() => searched.isNotEmpty, what: 'search returned');
       expect(searched.single.$2, isNull);
       await settle();
-      expect(st().history.length, lessThan(entries), reason: '前提：画这一笔的那一条被去掉了');
+      expect(st().history.length, lessThan(entries), reason: 'precondition: the entry that painted the stroke was removed');
       expect(inSource('s_1'), isEmpty);
       final now = c.read(historyPanelProvider).brushSource!;
       expect(now.snapshotId, before.snapshotId);
-      expect(now.entryId, st().history.last.id, reason: '指着那一条现在的 id（被去掉了的话是前面内容相同的那一条）');
+      expect(now.entryId, st().history.last.id, reason: 'points to the current id of that entry, or of the earlier entry with the same content when it was removed');
       expect(now.snapshot.retouch, st().history.last.doc.retouch);
       await paintFromStart(const [Vec2(30, 24)], radius: 8);
-      expect(searched, hasLength(1), reason: '不再搜');
-      expect(notices, [EditNoticeKind.spotHealNoSource], reason: '一共提示一次');
+      expect(searched, hasLength(1), reason: 'no more searches');
+      expect(notices, [EditNoticeKind.spotHealNoSource], reason: 'one notice in total');
     });
   }
 
-  test('⑤ 补：导出前的解析——同一笔在当前修饰层里已经有源点、快照里还是 pending：直接用那个源点，不搜', () async {
+  test('resolving before the export: when the stroke has a source in the current retouch layers and is pending in the snapshot, that source is used without a search', () async {
     final src = sourceOf(_w, _h);
     final spot = _spot('s_1', const [Vec2(200, 150), Vec2(212, 160)]);
     const offset = Vec2(-40, 30);
@@ -636,21 +636,21 @@ void main() {
     );
     final before = DocRenderExecutor.debugSpotSearches.length;
     final res = await DocRenderExecutor(shaders).resolvePendingSpotHeals(d, CanonicalSource(image, src));
-    expect(DocRenderExecutor.debugSpotSearches.length, before, reason: '没有搜');
+    expect(DocRenderExecutor.debugSpotSearches.length, before, reason: 'no search');
     expect(_inSnap(res.document, 'h_1', 's_1')!.offset, offset);
     expect(_pendingAnywhere(res.document), isEmpty);
     // The same in the UI: opening such a document fills in the stroke in the snapshot without a
     // search.
     await open('a.jpg');
     docs().applyLoaded(d);
-    await until(() => _pendingAnywhere(doc()).isEmpty, what: '快照里的那一笔填上');
+    await until(() => _pendingAnywhere(doc()).isEmpty, what: 'the stroke in the snapshot is filled in');
     await settle();
     expect(searched, isEmpty);
     expect(_inSnap(doc(), 'h_1', 's_1')!.offset, offset);
     expect(notices, isEmpty);
   });
 
-  test('⑥ 快照里带着 pending 笔的文档存盘、再打开 → 自动解析、写回快照、存盘', () async {
+  test('a document with pending strokes in a snapshot is saved and opened again: resolved, written back to the snapshot and saved', () async {
     c.dispose();
     c = container(sidecar: true);
     await c.read(shaderRegistryProvider.future);
@@ -671,9 +671,9 @@ void main() {
     await c.read(shotsNotifierProvider.notifier).addFiles([path]);
     c.read(selectShotProvider)(c.read(shotsNotifierProvider.notifier).shotByPath(path)!);
     c.read(_imageProvider.notifier).set(image);
-    await until(() => st().doc != null && has(doc(), 's_1'), what: '读回 sidecar');
+    await until(() => st().doc != null && has(doc(), 's_1'), what: 'sidecar read back');
     expect(_inSnap(doc(), 'h_1', 's_1')!.isPending, isTrue);
-    await until(() => _pendingAnywhere(doc()).isEmpty, what: '打开之后连快照里的也解析');
+    await until(() => _pendingAnywhere(doc()).isEmpty, what: 'resolved after opening, snapshots included');
     expect(searched, hasLength(1));
     expect(_inSnap(doc(), 'h_1', 's_1')!.offset, dataOf(doc(), 's_1').offset);
     await c.read(sidecarSyncProvider.notifier).settle();

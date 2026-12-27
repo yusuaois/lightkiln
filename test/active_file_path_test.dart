@@ -64,7 +64,7 @@ void main() {
   String? shown() => c.read(activeFilePathProvider);
   ActiveFilePathNotifier file() => c.read(activeFilePathProvider.notifier);
 
-  test('读着前一张的 LUT 时点了后一张：停在后一张', () async {
+  test("tapping the second photo while the first one's LUT is loading ends on the second", () async {
     final first = file().set(slow), second = file().set(plain);
     await second;
     expect(shown(), plain);
@@ -73,7 +73,7 @@ void main() {
     expect(shown(), plain);
   });
 
-  test('读着的时候清掉了：还是没有', () async {
+  test('clearing the active photo while a LUT is loading leaves none active', () async {
     await file().set(plain);
     final first = file().set(slow);
     unawaited(file().set(null));
@@ -83,7 +83,7 @@ void main() {
     expect(shown(), isNull);
   });
 
-  test('点走又点回来：停在点回来的这一张', () async {
+  test('tapping away and back ends on the photo tapped last', () async {
     final requests = [file().set(slow), file().set(plain), file().set(slow)];
     await requests[1];
     gate.complete();
@@ -91,7 +91,7 @@ void main() {
     expect(shown(), slow);
   });
 
-  test('在照片条上连着点两张：画面、文档是同一张', () async {
+  test('tapping two photos in a row in the strip leaves the image and the document on the same photo', () async {
     final shots = c.read(shotsNotifierProvider.notifier);
     c.read(selectShotProvider)(shots.shotByPath(slow)!);
     c.read(selectShotProvider)(shots.shotByPath(plain)!);

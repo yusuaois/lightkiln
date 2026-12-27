@@ -127,7 +127,7 @@ void main() {
     expect(s.points.length, greaterThan(3));
   }
 
-  group('局部调整画笔', () {
+  group('local brush', () {
     const localId = NodeId('l_brush');
     final base = EditDocument(
       source: _grid,
@@ -144,7 +144,7 @@ void main() {
         (doc().localById(localId)!.components.single as BrushComponent).strokes;
 
     for (final hold in [0, 150]) {
-      testWithDir('落下后${hold == 0 ? '立即' : '停 $hold ms 再'}移动：一笔从落点开始', (tester) async {
+      testWithDir('moving ${hold == 0 ? 'at once' : 'after $hold ms'}: the stroke starts where the finger landed', (tester) async {
         await open(tester, base);
         c.read(selectedLocalIdProvider.notifier).set(localId);
         await tester.pumpWidget(_host(c, const LocalMaskOverlay(imageDisplaySize: _size)));
@@ -157,7 +157,7 @@ void main() {
       });
     }
 
-    testWithDir('点一下也是一笔（一个点）', (tester) async {
+    testWithDir('a tap is a stroke with one point', (tester) async {
       await open(tester, base);
       c.read(selectedLocalIdProvider.notifier).set(localId);
       await tester.pumpWidget(_host(c, const LocalMaskOverlay(imageDisplaySize: _size)));
@@ -169,7 +169,7 @@ void main() {
     });
   });
 
-  testWithDir('减淡：第一笔新建减淡局部调整并带着这一笔（一步撤销）；第二笔加到同一项', (tester) async {
+  testWithDir('dodge: the first stroke creates a dodge adjustment in one undo step, and the second goes into the same item', (tester) async {
     await open(tester, const EditDocument(source: _grid));
     await tester.pumpWidget(
       _host(
@@ -190,7 +190,7 @@ void main() {
     expect(l.components.whereType<LuminanceRangeComponent>(), hasLength(1));
     final brush = l.components.whereType<BrushComponent>().single;
     expectStartsAtDown(brush.strokes.single);
-    expect(c.read(documentProvider).history.length, before + 1, reason: '新建和第一笔是同一次编辑');
+    expect(c.read(documentProvider).history.length, before + 1, reason: 'creating it and adding the first stroke is one edit');
 
     await _touchStroke(tester, holdMs: 150);
     expect(doc().locals, hasLength(1));
@@ -198,8 +198,8 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
   });
 
-  group('仿制', () {
-    testWithDir('点击取样（onTapUp），之后快速拖动画一笔：偏移 = 源点 − 落点', (tester) async {
+  group('clone', () {
+    testWithDir('a tap samples (onTapUp), then a quick drag paints a stroke whose offset is source − first point', (tester) async {
       await open(tester, const EditDocument(source: _grid));
       await tester.pumpWidget(
         _host(c, const RetouchOverlay(imageDisplaySize: _size, tool: RetouchToolKind.clone)),
@@ -217,7 +217,7 @@ void main() {
       await tester.pump(const Duration(seconds: 1));
     });
 
-    testWithDir('取样按钮打开时拖动只取样（取在落点），不画', (tester) async {
+    testWithDir('with the sample button on, a drag only samples (where the finger landed) and does not paint', (tester) async {
       await open(tester, const EditDocument(source: _grid));
       await tester.pumpWidget(
         _host(c, const RetouchOverlay(imageDisplaySize: _size, tool: RetouchToolKind.clone)),

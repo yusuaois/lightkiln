@@ -287,7 +287,7 @@ void main() {
 
   List<CachePriority> snapshotTiers(TileCache c) => c.prioritiesOf(CacheKind.snapshot);
 
-  test('① 子图新放的中间结果按 bulk 存，快照的画面照这次请求的档；与当前文档共用的条目档不变', () async {
+  test('new intermediates of the subgraph are stored as bulk, the snapshot picture with the class of the request; entries shared with the current document keep their class', () async {
     for (final denoise in [false, true]) {
       final ids = layerTiles(_doc());
       // Entries of the current document itself: render the same tiles with that local adjustment
@@ -297,22 +297,22 @@ void main() {
       final own = {for (final e in control.debugEntries) (e.kind, e.key): e.priority};
       for (final e in control.debugEntries) {
         if (e.kind == CacheKind.coverage || e.kind == CacheKind.sourceLevel) continue;
-        expect(e.priority, CachePriority.normal, reason: '没有恢复历史画面的文档：${e.kind} 照旧是 normal');
+        expect(e.priority, CachePriority.normal, reason: 'document without history restore: ${e.kind} stays normal');
       }
       final cache = cacheOf();
       await tiles(DocRenderExecutor(shaders, cache: cache), _doc(denoise: denoise), ids);
       var fromSub = 0;
       for (final e in cache.debugEntries) {
         final mine = own[(e.kind, e.key)];
-        final why = '${e.kind}（快照带降噪：$denoise）';
+        final why = '${e.kind} (snapshot with denoise: $denoise)';
         if (mine != null) {
-          expect(e.priority, mine, reason: '与当前文档共用的 $why 档不变');
+          expect(e.priority, mine, reason: 'the class of $why shared with the current document stays');
         } else if (e.kind == CacheKind.finalTile || e.kind == CacheKind.snapshot) {
           expect(e.priority, CachePriority.normal, reason: why);
         } else if (e.kind != CacheKind.sourceLevel) {
           // Owned by the subgraph: warp results, masks, coverage, patches and membranes of the
           // retouch, retouched results, denoised regions.
-          expect(e.priority, CachePriority.bulk, reason: '子图新放的 $why');
+          expect(e.priority, CachePriority.bulk, reason: '$why added by the subgraph');
           fromSub++;
         }
       }
@@ -322,7 +322,7 @@ void main() {
         expect(
           cache.debugEntries.where((e) => e.kind == CacheKind.warped && e.priority == CachePriority.bulk),
           isNotEmpty,
-          reason: '快照带降噪时子图的 warp 结果是它自己的',
+          reason: 'when the snapshot has denoise, the subgraph has its own warp results',
         );
       }
       control.clear();
@@ -330,7 +330,7 @@ void main() {
     }
   }, timeout: const Timeout(Duration(minutes: 10)));
 
-  test('② 拖动途中存的快照的画面被正式的渲染取用之后是 normal', () async {
+  test('a snapshot picture stored during a drag becomes normal once a final render takes it', () async {
     final d = _doc();
     final ids = layerTiles(d);
     final cache = cacheOf();
@@ -343,12 +343,12 @@ void main() {
     // snapshot picture comes from the cache.
     final rects = ex.debugSnapshotRects;
     await tiles(ex, d.copyWith(develop: d.develop.copyWith(exposure: 0.7)), ids);
-    expect(ex.debugSnapshotRects, rects, reason: '快照的画面从缓存取');
+    expect(ex.debugSnapshotRects, rects, reason: 'the snapshot picture comes from the cache');
     expect(snapshotTiers(cache), everyElement(CachePriority.normal));
   }, timeout: const Timeout(Duration(minutes: 10)));
 
   for (final nested in [false, true]) {
-    test('③ 最终 tile 被取用、显示着的被 touch：它读的那一块快照的画面也记为刚用过${nested ? '（嵌套：连同里层的）' : ''}', () async {
+    test('when a final tile is taken, or touched while shown, the snapshot picture it reads counts as just used too${nested ? ' (nested: with the inner one)' : ''}', () async {
       final d = _doc(nested: nested);
       final layer = DocRenderExecutor.outputLayer(d, DocPurpose.viewport, 0);
       final ids = layer.tiles.toList();
@@ -383,7 +383,7 @@ void main() {
       final t = lastUseOfFinal(shown);
       expect(regionsAt(shown).map((r) => r.lastUse), everyElement(t));
       for (final e in others.entries) {
-        expect(regionsAt(e.key), e.value, reason: '别的 tile 读的那几块不动');
+        expect(regionsAt(e.key), e.value, reason: 'the regions read by other tiles do not change');
       }
       // Render the tiles once more: all final tiles are hits and every snapshot picture is
       // refreshed with them.
@@ -396,7 +396,7 @@ void main() {
     }, timeout: const Timeout(Duration(minutes: 10)));
   }
 
-  test('④ 快照的画面带位置：视口外的先于视口里的淘汰', () async {
+  test('snapshot pictures carry a position: those outside the viewport are evicted before those inside', () async {
     final d = _doc();
     final ids = layerTiles(d);
     final cache = cacheOf();
@@ -420,13 +420,13 @@ void main() {
       final left = {for (final e in cache.debugEntries) if (e.kind == CacheKind.snapshot) e.key};
       if (nearKeys.any((k) => !left.contains(k))) {
         evictedNear = true;
-        expect(farKeys.where(left.contains), isEmpty, reason: '视口外的快照的画面先淘汰');
+        expect(farKeys.where(left.contains), isEmpty, reason: 'snapshot pictures outside the viewport are evicted first');
       }
     }
     expect(evictedNear, isTrue);
   }, timeout: const Timeout(Duration(minutes: 10)));
 
-  test('⑤ 预加载的一圈只存最终 tile：快照的画面、子图的中间结果都不存', () async {
+  test('the prefetch ring stores only final tiles, no snapshot pictures or intermediates of the subgraph', () async {
     final ids = layerTiles(_doc());
     final seen = ids.take(ids.length ~/ 2).toList(), ahead = ids.skip(ids.length ~/ 2).toList();
     // For comparison: the entries that a document without history restore adds itself in the same
@@ -446,7 +446,7 @@ void main() {
     final before = {for (final e in cache.debugEntries) (e.kind, e.key)};
     final rects = ex.debugSnapshotRects;
     expect(await ex.prefetchTiles(request(d, prefetch: true), ahead), ahead.length);
-    expect(ex.debugSnapshotRects, greaterThan(rects), reason: '预加载的 tile 里有恢复到的');
+    expect(ex.debugSnapshotRects, greaterThan(rects), reason: 'some prefetched tiles have a restored area');
     var finals = 0;
     for (final e in cache.debugEntries) {
       if (before.contains((e.kind, e.key))) continue;
@@ -454,13 +454,13 @@ void main() {
         expect(e.priority, CachePriority.prefetch);
         finals++;
       } else {
-        expect(own.contains((e.kind, e.key)), isTrue, reason: '预加载新放的 ${e.kind} 不是当前文档自己的');
+        expect(own.contains((e.kind, e.key)), isTrue, reason: '${e.kind} added by prefetch does not belong to the current document');
       }
     }
     expect(finals, ahead.length);
   }, timeout: const Timeout(Duration(minutes: 10)));
 
-  test('⑥ 粗一层的备料带上快照的画面；之后拖动途中的请求子图一个矩形都不算；快照的画面被挤掉时重新备', () async {
+  test('preparing the coarser level includes the snapshot picture; later transient requests compute nothing in the subgraph; an evicted snapshot picture is prepared again', () async {
     final d = _doc(denoise: true);
     const lod = 1;
     final ids = layerTiles(d, lod: lod);
@@ -475,7 +475,7 @@ void main() {
     for (final k in snaps) {
       expect(cache.contains(CacheKind.snapshot, k), isTrue);
     }
-    expect(snapshotTiers(cache), everyElement(CachePriority.normal), reason: '备料照普通条目存');
+    expect(snapshotTiers(cache), everyElement(CachePriority.normal), reason: 'prepared entries are stored as normal entries');
     // Transient (the current exposure is changing): the snapshot picture comes from the cache.
     final rects = ex.debugSnapshotRects;
     await tiles(ex, d.copyWith(develop: d.develop.copyWith(exposure: 0.8)), ids, lod: lod, transient: true);
@@ -494,7 +494,7 @@ void main() {
     expect(snapshotTiers(cache), isNotEmpty);
   }, timeout: const Timeout(Duration(minutes: 10)));
 
-  test('⑦ 快照子图读到的新的源图区域是 bulk、不占当前文档那一份；当前文档取用之后才算进去', () async {
+  test('new source regions read by the snapshot subgraph are bulk and do not count toward the share of the current document until it takes them', () async {
     // A wide image with its source uploaded by region (small image + full-size pixels). The
     // snapshot has denoise, so the subgraph needs a larger range of the source than the current
     // document.
@@ -575,7 +575,7 @@ void main() {
     expect(now[sub.single]!.forSnapshot, isTrue);
     expect(now[sub.single]!.priority, CachePriority.bulk);
     expect(now[mine]!.forSnapshot, isFalse);
-    expect(now[mine]!.priority, CachePriority.normal, reason: '当前文档的那一块仍在那一份里');
+    expect(now[mine]!.priority, CachePriority.normal, reason: 'the region of the current document is still in its share');
     // What the current document needs is only in the region of the subgraph. Once taken, that
     // region counts as its own and most recently used, and the older region no longer fits into the
     // share.
@@ -587,7 +587,7 @@ void main() {
     expect(now[mine]!.priority, CachePriority.bulk);
   }, timeout: const Timeout(Duration(minutes: 10)));
 
-  group('子图在比最外层小的矩形上：键相同的 warp 结果、组件覆盖率从最外层包住它的条目裁', () {
+  group('the subgraph on rectangles smaller than the outer one: warp results and coverage with equal keys are cut from the outer entry that contains them', () {
     const tenMinutes = Timeout(Duration(minutes: 10));
 
     Future<Uint8List> whole(DocRenderExecutor ex, EditDocument d) async {
@@ -626,24 +626,24 @@ void main() {
       final cold = await whole(DocRenderExecutor(shaders), d1);
       DocRenderExecutor.debugHistoryCropCell = cell;
       DocRenderExecutor.debugSplitSnapshot = split;
-      expect(_differing(got, cold), 0, reason: '与不经过缓存的渲染逐位相同');
+      expect(_differing(got, cold), 0, reason: 'matches the render without cache bit for bit');
       return (ex: ex, ran: (DocNodeKind k) => ex.debugRunsOf(k) - (runs[k] ?? 0), added: added);
     }
 
-    test('⑧ 只差调色的快照、蒙版是层中间的一个圆：子图不跑 warp、不算覆盖率，不放新的中间结果', () async {
+    test('snapshot that differs only in develop, with a circle in the middle as the mask: the subgraph runs no warp, computes no coverage and adds no intermediates', () async {
       DocRenderExecutor.debugHistoryCropCell = 64;
       DocRenderExecutor.debugSplitSnapshot = false;
       final r = await second(_sharing('a', _circle, restore: false), _sharing('a', _circle));
       expect(r.ex.debugSnapshotRects, 1);
       final region = r.ex.cache!.sizesOf(CacheKind.snapshot).single;
-      expect(region.width * region.height, lessThan(_w * _h ~/ 2), reason: '快照的画面只在圆的外包上算');
+      expect(region.width * region.height, lessThan(_w * _h ~/ 2), reason: 'the snapshot picture is computed only on the bounds of the circle');
       expect(r.ran(DocNodeKind.geometryWarp), 0);
       expect(r.ran(DocNodeKind.coverageWarp), 0);
-      expect(r.ex.debugSnapshotCrops, 2, reason: 'warp 的结果和那个画笔组件的覆盖率');
+      expect(r.ex.debugSnapshotCrops, 2, reason: 'the warp result and the coverage of that brush component');
       expect(r.added.intersection(_intermediates), isEmpty);
     }, timeout: tenMinutes);
 
-    test('⑨ 只差调色的快照、蒙版盖满、按格子算：每一格都不跑 warp、不算覆盖率', () async {
+    test('snapshot that differs only in develop, with a full mask computed in cells: no cell runs warp or computes coverage', () async {
       DocRenderExecutor.debugHistoryCropCell = 128;
       DocRenderExecutor.debugSplitSnapshot = true;
       final r = await second(_sharing('a', _everywhere, restore: false), _sharing('a', _everywhere));
@@ -651,11 +651,11 @@ void main() {
       expect(r.ex.debugSnapshotRects, greaterThan(4));
       expect(r.ran(DocNodeKind.geometryWarp), 0);
       expect(r.ran(DocNodeKind.coverageWarp), 0);
-      expect(r.ex.debugSnapshotCrops, greaterThan(r.ex.debugSnapshotRects), reason: '每一格的 warp 结果，加上覆盖率');
+      expect(r.ex.debugSnapshotCrops, greaterThan(r.ex.debugSnapshotRects), reason: 'one warp result per cell, plus the coverage');
       expect(r.added.intersection(_intermediates), isEmpty);
     }, timeout: tenMinutes);
 
-    test('⑩ 快照的降噪与当前不同：warp 的结果是子图自己的，组件覆盖率照裁', () async {
+    test('snapshot with other denoise: the subgraph has its own warp result and still cuts the coverage', () async {
       DocRenderExecutor.debugHistoryCropCell = 64;
       DocRenderExecutor.debugSplitSnapshot = false;
       final r = await second(_sharing('b', _circle, restore: false), _sharing('b', _circle));
@@ -667,7 +667,7 @@ void main() {
       expect(r.added, isNot(contains(CacheKind.coverage)));
     }, timeout: tenMinutes);
 
-    test('⑪ 快照少一笔仿制和一笔画笔、按格子算：碰到它们的格子照算，别的格子裁', () async {
+    test('snapshot without one clone stroke and one brush stroke, computed in cells: cells they touch are computed, others are cut', () async {
       DocRenderExecutor.debugHistoryCropCell = 128;
       DocRenderExecutor.debugSplitSnapshot = true;
       final r = await second(_sharing('c', _everywhere, restore: false), _sharing('c', _everywhere));
@@ -678,14 +678,14 @@ void main() {
       expect(r.ex.debugSnapshotCrops, greaterThan(cells));
     }, timeout: tenMinutes);
 
-    test('⑫ 包住它的条目不在缓存里：照算', () async {
+    test('computed as usual when the entry that contains it is not in the cache', () async {
       DocRenderExecutor.debugHistoryCropCell = 64;
       DocRenderExecutor.debugSplitSnapshot = false;
       // The history restore comes first: when it runs, the outer graph has not yet computed the
       // coverage of the local adjustment after it.
       final r = await second(null, _sharing('a', _circle, first: true));
-      expect(r.ran(DocNodeKind.geometryWarp), 1, reason: '只有最外层的');
-      expect(r.ran(DocNodeKind.coverageWarp), 2, reason: '最外层的和子图的');
+      expect(r.ran(DocNodeKind.geometryWarp), 1, reason: 'only the outer one');
+      expect(r.ran(DocNodeKind.coverageWarp), 2, reason: 'the outer one and that of the subgraph');
       expect(r.ex.debugSnapshotCrops, 1);
       // A cache that cannot store anything.
       final none = await second(
@@ -698,7 +698,7 @@ void main() {
       expect(none.ex.debugSnapshotCrops, 0);
     }, timeout: tenMinutes);
 
-    test('⑬ 快照里还有恢复历史画面、按格子算', () async {
+    test('snapshot with a nested history restore, computed in cells', () async {
       DocRenderExecutor.debugHistoryCropCell = 128;
       DocRenderExecutor.debugSplitSnapshot = true;
       final r = await second(
@@ -711,7 +711,7 @@ void main() {
       expect(r.ex.debugSnapshotCrops, greaterThan(r.ex.debugSnapshotRects));
     }, timeout: tenMinutes);
 
-    test('⑭ 比键不动当前文档的计算器记着的东西：之后它按 tile 的键与新建的计算器算的相同', () async {
+    test('comparing keys leaves the keyer of the current document unchanged: later it gives tiles the same keys as a new keyer', () async {
       // Cells aligned with tiles, so the rectangles computed by the subgraph are tiles of the
       // current document.
       DocRenderExecutor.debugHistoryCropCell = 160;
@@ -728,7 +728,7 @@ void main() {
       expect(memo, fresh);
     }, timeout: tenMinutes);
 
-    test('⑯ 先整层渲染、再用同一个执行器按 tile 渲染：快照的画面从存下的那一块裁，tile ≡ 冷渲染', () async {
+    test('tiles rendered after a whole-layer render by the same executor: the snapshot picture is cut from the stored region, and tiles match a cold render', () async {
       DocRenderExecutor.debugHistoryCropCell = 64;
       DocRenderExecutor.debugSplitSnapshot = false;
       final d = _sharing('b', _circle);
@@ -750,14 +750,14 @@ void main() {
       final ex = DocRenderExecutor(shaders, cache: cache);
       await whole(ex, d);
       final stored = cache.debugEntries.where((e) => e.kind == CacheKind.snapshot).single.region!;
-      expect(stored.area, lessThan(layer.bounds.area ~/ 2), reason: '整层渲染只算了蒙版的外包');
+      expect(stored.area, lessThan(layer.bounds.area ~/ 2), reason: 'the whole-layer render computes only the bounds of the mask');
       final touched = [for (final id in layer.tiles) if (layer.rectOf(id).overlaps(stored)) layer.rectOf(id)];
       expect(touched.length, greaterThan(1));
-      expect(touched.where((r) => r.contains(stored)), isEmpty, reason: '每个 tile 只要那一块的一部分');
+      expect(touched.where((r) => r.contains(stored)), isEmpty, reason: 'each tile needs only part of that region');
       final rects = ex.debugSnapshotRects, runs = ex.debugSnapshotRuns;
       final applied = ex.debugRunsOf(DocNodeKind.historyApply);
       final got = await byTile(ex);
-      expect(ex.debugRunsOf(DocNodeKind.historyApply) - applied, greaterThan(1), reason: '不止一个 tile 读快照的画面');
+      expect(ex.debugRunsOf(DocNodeKind.historyApply) - applied, greaterThan(1), reason: 'more than one tile reads the snapshot picture');
       expect(ex.debugSnapshotRects, rects);
       expect(ex.debugSnapshotRuns, runs);
       final cold = await byTile(DocRenderExecutor(shaders));
@@ -768,7 +768,7 @@ void main() {
     }, timeout: tenMinutes);
   });
 
-  test('⑰ 只有快照的调色用了 LUT 文件：文件换了内容、重新装载之后带缓存的渲染 ≡ 冷渲染，整层、按 tile', () async {
+  test('only the snapshot uses a LUT file: after the file is reloaded with new content, cached matches cold, for the whole layer and for tiles', () async {
     final lut = await TestLut.create();
     final base = _doc();
     final s = base.snapshots[_snap]! as HistorySnapshot;
@@ -798,7 +798,7 @@ void main() {
       return [for (final id in layer.tiles) await bytes(images[id]!)];
     }
 
-    for (final (name, draw) in [('整层', whole), ('按 tile', byTile)]) {
+    for (final (name, draw) in [('whole layer', whole), ('tiles', byTile)]) {
       lut.replace((0.9, 0.8, 0.7));
       final cache = cacheOf();
       addTearDown(cache.clear);
@@ -810,15 +810,15 @@ void main() {
       final cold = await draw(DocRenderExecutor(shaders));
       var changed = 0;
       for (var i = 0; i < cold.length; i++) {
-        expect(_differing(after[i], cold[i]), 0, reason: '$name，第 $i 张');
+        expect(_differing(after[i], cold[i]), 0, reason: '$name, image $i');
         changed += _differing(after[i], before[i]);
       }
-      expect(changed, greaterThan(1000), reason: '$name：换了内容应当看得出来');
+      expect(changed, greaterThan(1000), reason: '$name: the new content should be visible');
     }
   }, timeout: const Timeout(Duration(minutes: 10)));
 
   for (final nested in [false, true]) {
-    test('⑮ 子执行状态按需建：蒙版处处为 0 的 tile、快照的画面在缓存里的 tile 都不建${nested ? '（嵌套）' : ''}', () async {
+    test('child executions are created on demand: none for tiles whose mask is 0 everywhere or whose snapshot picture is cached${nested ? ' (nested)' : ''}', () async {
       final d = _sharing('a', _circle, nested: nested);
       final ids = layerTiles(d);
       // Tiles whose mask is 0 everywhere: rendered one by one without a cache, those where the
@@ -842,15 +842,15 @@ void main() {
       var exposure = 0.3;
       EditDocument next() => d.copyWith(develop: d.develop.copyWith(exposure: exposure += 0.1));
       await tiles(ex, next(), zero);
-      expect(ex.debugSnapshotRuns, 0, reason: '蒙版处处为 0 的 tile');
+      expect(ex.debugSnapshotRuns, 0, reason: 'tile whose mask is 0 everywhere');
       expect(ex.debugSnapshotRects, 0);
       await tiles(ex, next(), touched);
       final each = nested ? 2 : 1;
-      expect(ex.debugSnapshotRuns, each, reason: '快照的画面不在缓存里：一个快照建一个');
+      expect(ex.debugSnapshotRuns, each, reason: 'snapshot picture not in the cache: one per snapshot');
       final rects = ex.debugSnapshotRects;
       expect(rects, greaterThan(0));
       await tiles(ex, next(), ids);
-      expect(ex.debugSnapshotRuns, each, reason: '快照的画面在缓存里');
+      expect(ex.debugSnapshotRuns, each, reason: 'snapshot picture in the cache');
       expect(ex.debugSnapshotRects, rects);
       // Without a cache every request has to compute it.
       await tiles(probe, next(), touched);
@@ -862,7 +862,7 @@ void main() {
     }, timeout: const Timeout(Duration(minutes: 10)));
   }
 
-  group('⑱ 快照里的画笔带颜色门', () {
+  group('brush with a color gate in the snapshot', () {
     tearDown(() {
       DocGraphBuilder.debugEdgeRefine = false;
       Exporter.debugBlockEdge = null;
@@ -893,7 +893,7 @@ void main() {
     }
 
     for (final own in [false, true]) {
-      test('当前文档改调色之后不建子执行状态、不读回${own ? '（当前文档的画笔也带）' : ''}', () async {
+      test('a develop change in the current document creates no child execution and reads nothing back${own ? ' (brush of the current document gated too)' : ''}', () async {
         final d = gated(own: own);
         final cache = cacheOf();
         addTearDown(cache.clear);
@@ -909,15 +909,15 @@ void main() {
         for (var i = 0; i < 3; i++) {
           await tiles(ex, next(), layerTiles(d));
         }
-        expect(ex.debugSnapshotRuns, 1, reason: '快照的画面在缓存里');
+        expect(ex.debugSnapshotRuns, 1, reason: 'snapshot picture in the cache');
         expect(ex.debugRefLevelReads, reads);
       }, timeout: const Timeout(Duration(minutes: 10)));
     }
 
-    test('带缓存 ≡ 冷渲染，tile ≡ 整图，导出 ≡ 预览（快照带降噪；嵌套；当前文档的画笔也带）', () async {
+    test('cached matches cold, tiles match the whole image, export matches preview (snapshot with denoise, nested, brush of the current document gated too)', () async {
       for (final (name, d) in [
-        ('快照带降噪', gated(own: true, denoise: true)),
-        ('嵌套', gated(nested: true)),
+        ('snapshot with denoise', gated(own: true, denoise: true)),
+        ('nested', gated(nested: true)),
       ]) {
         for (final lod in [0, 1]) {
           final layer = DocRenderExecutor.outputLayer(d, DocPurpose.viewport, lod);
@@ -926,7 +926,7 @@ void main() {
           final cache = cacheOf();
           addTearDown(cache.clear);
           final ex = DocRenderExecutor(shaders, cache: cache);
-          for (final round in ['冷', '再一次']) {
+          for (final round in ['cold', 'again']) {
             final images = <TileId, ui.Image>{};
             await ex.renderTiles(request(d, lod: lod), layer.tiles, (id, img) => images[id] = img);
             expect(images.length, layer.tiles.length);
@@ -937,13 +937,13 @@ void main() {
                 final from = ((rect.top + y) * width + rect.left) * 4;
                 want.setRange(y * rect.width * 4, (y + 1) * rect.width * 4, full, from);
               }
-              expect(_differing(b, want), 0, reason: '$name L$lod $round：$rect');
+              expect(_differing(b, want), 0, reason: '$name L$lod $round: $rect');
             }
           }
           Exporter.debugBlockEdge = 200 >> lod;
           final out = await Exporter.renderPixels(shaders: shaders, document: d, source: source, debugOutputLod: lod);
           try {
-            expect(_differing(out.pixels.bytes, full), 0, reason: '$name L$lod：导出');
+            expect(_differing(out.pixels.bytes, full), 0, reason: '$name L$lod: export');
           } finally {
             out.pixels.dispose();
           }
@@ -951,7 +951,7 @@ void main() {
       }
     }, timeout: const Timeout(Duration(minutes: 20)));
 
-    test('同一份文档，开关切换之后快照的图跟着变', () async {
+    test('the graph of the snapshot follows the switch for the same document', () async {
       final d = gated();
       Future<Uint8List> draw(EditDocument d) async => bytes((await DocRenderExecutor(shaders).render(request(d))).image);
       DocGraphBuilder.debugEdgeRefine = true;
@@ -959,10 +959,10 @@ void main() {
       DocGraphBuilder.debugEdgeRefine = false;
       final on = await draw(d);
       expect(_differing(on, off), greaterThan(1000));
-      expect(_differing(on, await draw(gated())), 0, reason: '与新建的同一份文档');
+      expect(_differing(on, await draw(gated())), 0, reason: 'same as for a newly created equal document');
     }, timeout: const Timeout(Duration(minutes: 10)));
 
-    test('全尺寸上（第 0 层）拖动途中与正式的渲染：参照色取的那一层降噪的做法不同，记着的键不混用', () async {
+    test('at full size (level 0), transient and final renders denoise the layer with the reference colors differently and do not share memoized keys', () async {
       const w = 2400, h = 1600;
       final recorder = ui.PictureRecorder();
       ui.Canvas(recorder).drawColor(const ui.Color(0xFF808080), ui.BlendMode.src);
@@ -979,7 +979,7 @@ void main() {
       }
     });
 
-    test('预加载时，渲染参照色取的那一层也在每个检查点让出事件循环', () async {
+    test('during prefetch, rendering the layer with the reference colors also yields to the event loop at every checkpoint', () async {
       final d = gated();
       final ids = layerTiles(d);
       var steps = 0, yields = 0;

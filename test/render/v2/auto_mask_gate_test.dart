@@ -243,27 +243,27 @@ void main() {
   // which gives at most 1 level. With flow < 1 every chunk rounds the accumulation again and
   // carries the previous error on, which gives at most 2.
   final cases = <(String, Stroke Function(), int)>[
-    ('沿着阶跃边的两个点', () => _edgeStroke(0), 1),
-    ('波浪线 200 个点（7 块）', () => _stroke(_wave(200)), 1),
-    ('波浪线 200 个点，flow 0.3', () => _stroke(_wave(200), flow: 0.3), 2),
-    ('波浪线 300 个点（10 块），硬度 0.2', () => _stroke(_wave(300), hardness: 0.2, radius: 30), 1),
-    ('带大小压力的波浪线', () => _stroke(_wave(120), pressure: [for (var i = 0; i < 120; i++) 0.2 + 0.6 * (i % 40) / 40]), 1),
-    ('带大小压力，flow 0.4', () => _stroke(_wave(120), flow: 0.4, pressure: [for (var i = 0; i < 120; i++) 0.2 + 0.6 * (i % 40) / 40]), 2),
-    ('细线（半径 0.4）', () => _stroke(_wave(60), radius: 0.4, hardness: 0.7), 1),
-    ('细线，flow 0.5', () => _stroke(_wave(60), radius: 0.4, hardness: 0.7, flow: 0.5), 2),
-    ('单击', () => _stroke(const [Vec2(775, 180)]), 1),
-    ('单击，flow 0.5', () => _stroke(const [Vec2(775, 180)], flow: 0.5), 2),
+    ('along the step edge, two points', () => _edgeStroke(0), 1),
+    ('wave of 200 points (7 chunks)', () => _stroke(_wave(200)), 1),
+    ('wave of 200 points, flow 0.3', () => _stroke(_wave(200), flow: 0.3), 2),
+    ('wave of 300 points (10 chunks), hardness 0.2', () => _stroke(_wave(300), hardness: 0.2, radius: 30), 1),
+    ('wave with size pressure', () => _stroke(_wave(120), pressure: [for (var i = 0; i < 120; i++) 0.2 + 0.6 * (i % 40) / 40]), 1),
+    ('size pressure, flow 0.4', () => _stroke(_wave(120), flow: 0.4, pressure: [for (var i = 0; i < 120; i++) 0.2 + 0.6 * (i % 40) / 40]), 2),
+    ('thin line (radius 0.4)', () => _stroke(_wave(60), radius: 0.4, hardness: 0.7), 1),
+    ('thin line, flow 0.5', () => _stroke(_wave(60), radius: 0.4, hardness: 0.7, flow: 0.5), 2),
+    ('single tap', () => _stroke(const [Vec2(775, 180)]), 1),
+    ('single tap, flow 0.5', () => _stroke(const [Vec2(775, 180)], flow: 0.5), 2),
   ];
 
-  group('① 对参照', () {
+  group('against the reference', () {
     for (final (name, make, limit) in cases) {
       test(name, () async {
         final s = make();
         final got = await gated(rows768, 0, [s], edgeRegion);
         final r = against(got, edgeRegion, rows768.reference(s, 0));
         _say({'t': 'reference', 'case': name, 'maxLevels': r.max, 'differing': r.differing});
-        expect(r.max, lessThanOrEqualTo(limit), reason: '$name：最大差 ${r.max} 级，${r.differing} 个像素不同');
-        if (name.startsWith('沿着')) {
+        expect(r.max, lessThanOrEqualTo(limit), reason: '$name: largest difference ${r.max} levels, ${r.differing} pixels differ');
+        if (name.startsWith('along')) {
           // The center line lies on the bright side: the dark side (x < 768) has no coverage, the
           // bright side has.
           var dark = 0;
@@ -272,13 +272,13 @@ void main() {
               dark = math.max(dark, got[y * 256 + x]);
             }
           }
-          expect(dark, 0, reason: '暗的一侧应当被门掉');
+          expect(dark, 0, reason: 'the gate should exclude the dark side');
           expect(got[180 * 256 + 143], 255);
         }
       });
     }
 
-    test('接力的中间图（fRun、aRun）', () async {
+    test('intermediates of the relay (fRun, aRun)', () async {
       for (final flow in [1.0, 0.3]) {
         final s = _stroke(_wave(200), flow: flow);
         final guide = await _image(rows768.crop(0, edgeRegion), 256, 360);
@@ -306,29 +306,29 @@ void main() {
       }
     });
 
-    test('不带门的参照 ≡ dab_coverage.frag（参照本身的核对）', () async {
+    test('the reference without a gate matches dab_coverage.frag, which checks the reference itself', () async {
       for (final (name, make, limit) in cases) {
         final s = make();
         final r = against(await plain(rows768, 0, [s], edgeRegion), edgeRegion, rows768.reference(s, 0, gated: false));
-        expect(r.max, lessThanOrEqualTo(limit), reason: '$name：最大差 ${r.max} 级');
+        expect(r.max, lessThanOrEqualTo(limit), reason: '$name: largest difference ${r.max} levels');
       }
     });
   });
 
-  group('② 门恒为 1', () {
+  group('gate of constant 1', () {
     final solid = _Scene.solid(128);
-    test('与不带门的那份逐位相同', () async {
+    test('is bit-identical to the shader without a gate', () async {
       for (final (name, make, _) in cases) {
         final s = make();
         final d = diff(await gated(solid, 0, [s], edgeRegion), await plain(solid, 0, [s], edgeRegion));
         _say({'t': 'gateOne', 'case': name, 'maxLevels': d.max, 'differing': d.differing});
-        expect(d.differing, 0, reason: '$name：${d.differing} 个像素不同，最大 ${d.max} 级');
+        expect(d.differing, 0, reason: '$name: ${d.differing} pixels differ, by at most ${d.max} levels');
       }
     });
   });
 
-  group('③ 等价', () {
-    test('tile ≡ 整块（导向图只给这一块）', () async {
+  group('equivalence', () {
+    test('tiles match the whole region (the guide covers only the tile)', () async {
       for (final s in [_stroke(_wave(200)), _stroke(_wave(200), flow: 0.3)]) {
         final whole = await gated(rows768, 0, [s], edgeRegion);
         for (final tile in const [
@@ -344,12 +344,12 @@ void main() {
               if (part[y * 128 + x] != whole[(tile.top.toInt() + y) * 256 + tile.left.toInt() - 640 + x]) bad++;
             }
           }
-          expect(bad, 0, reason: '$tile：$bad 个像素不同');
+          expect(bad, 0, reason: '$tile: $bad pixels differ');
         }
       }
     });
 
-    test('一次 draw 几块、接力 ≡ 整笔', () async {
+    test('any number of chunks per draw and the relay match the whole stroke', () async {
       // Scribble within a small area: its chunks cannot be separated, so they are relayed in
       // groups.
       final scribble = [for (var i = 0; i < 300; i++) Vec2(768 + 40 * math.sin(i * 0.9), 180 + 60 * math.cos(i * 0.37))];
@@ -359,12 +359,12 @@ void main() {
           for (final perDraw in [1, 3]) {
             StrokeRasterizer.debugChunksPerDraw = perDraw;
             final d = diff(await gated(rows768, 0, [s], edgeRegion), whole);
-            expect(d.differing, 0, reason: '每次 draw $perDraw 块：${d.differing} 个像素不同，最大 ${d.max} 级');
+            expect(d.differing, 0, reason: '$perDraw chunks per draw: ${d.differing} pixels differ, by at most ${d.max} levels');
           }
           StrokeRasterizer.debugChunksPerDraw = 2;
           StrokeRasterizer.debugTempBudgetBytes = 1;
           final d = diff(await gated(rows768, 0, [s], edgeRegion), whole);
-          expect(d.differing, 0, reason: '中途栅格化：${d.differing} 个像素不同');
+          expect(d.differing, 0, reason: 'rasterized midway: ${d.differing} pixels differ');
         } finally {
           StrokeRasterizer.debugChunksPerDraw = null;
           StrokeRasterizer.debugTempBudgetBytes = null;
@@ -376,9 +376,9 @@ void main() {
     });
   });
 
-  group('④ 不同 LOD', () {
+  group('different LODs', () {
     for (final edgeX in [768, 770]) {
-      test('边在 x = $edgeX：差 ≥ 0.1 的像素只在跨着颜色边的那一列', () async {
+      test('edge at x = $edgeX: pixels differ by ≥ 0.1 only in the column that straddles the color edge', () async {
         final scene = edgeX == 768 ? rows768 : rows770;
         for (var row = 0; row < 3; row++) {
           final s = _edgeStroke(row);
@@ -404,14 +404,14 @@ void main() {
             }
           }
           _say({'t': 'lod', 'edgeX': edgeX, 'row': row, 'max': double.parse(maxD.toStringAsFixed(4)), 'over0.1': over, 'outsideEdgeColumn': elsewhere});
-          expect(elsewhere, 0, reason: '第 $row 行：$elsewhere 个差 ≥ 0.1 的像素不在边上那一列（最大差 $maxD）');
+          expect(elsewhere, 0, reason: 'row $row: $elsewhere pixels differ by ≥ 0.1 outside the edge column (largest difference $maxD)');
         }
       });
     }
   });
 
-  group('⑤ 擦除、层的边', () {
-    test('擦除的笔画也过门', () async {
+  group('erase strokes and layer edges', () {
+    test('erase strokes pass the gate too', () async {
       // Paint a full band without the gate, then erase with it: the bright side is erased, the dark
       // side stays.
       final paint = _stroke([const Vec2(768, 70), const Vec2(768, 290)], radius: 100, hardness: 1);
@@ -428,12 +428,12 @@ void main() {
           maxD = math.max(maxD, (after[y * 256 + x] - want.round()).abs());
         }
       }
-      expect(maxD, lessThanOrEqualTo(2), reason: 'dstOut 的取整再加 1 级');
-      expect(after[180 * 256 + 100], before[180 * 256 + 100], reason: '暗的一侧不擦');
-      expect(after[180 * 256 + 143], lessThanOrEqualTo(2), reason: '亮的一侧擦掉');
+      expect(maxD, lessThanOrEqualTo(2), reason: 'rounding of dstOut adds 1 level');
+      expect(after[180 * 256 + 100], before[180 * 256 + 100], reason: 'the dark side is not erased');
+      expect(after[180 * 256 + 143], lessThanOrEqualTo(2), reason: 'the bright side is erased');
     });
 
-    test('靠近层的底边、右边，画到层外', () async {
+    test('close to the bottom and right edge of the layer, painting beyond it', () async {
       final s = _stroke([const Vec2(1490, 1050), const Vec2(1528, 1074)]);
       // Canvas inside the layer, at its bottom right corner.
       const inside = ui.Rect.fromLTRB(1408, 952, 1536, 1080);

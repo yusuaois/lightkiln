@@ -59,7 +59,7 @@ void main() {
   });
 
   for (final tool in ['heal', 'spotHeal']) {
-    test('$tool：斜的长笔画，内部跟着本地的边界颜色（不是外包框里大范围的平均）', () async {
+    test('$tool: a long diagonal stroke follows the local border colors inside, not the average over its bounding box', () async {
       final image = await _twoTone();
       addTearDown(image.dispose);
       final src = sourceOf(kW, kH);
@@ -104,7 +104,7 @@ void main() {
       }
       final mean = [for (final v in m) v / n];
       for (var c = 0; c < 3; c++) {
-        expect(mean[c], closeTo(_band[c].toDouble(), 12), reason: '通道 $c：$mean');
+        expect(mean[c], closeTo(_band[c].toDouble(), 12), reason: 'channel $c: $mean');
       }
     });
   }
@@ -118,7 +118,7 @@ void main() {
   // On some devices (Impeller) the pushed levels contain 254: the push pass samples texel centers
   // with FilterQuality.low, and rounding in the coordinates mixes in about 1/256 of a neighbor.
   // That does not affect color precision, so the test only forbids weights in (0, 250).
-  test('Q10：推出来的每一层没有低权重（只有 0 或接近 255）', () async {
+  test('no pushed level has low weights (only 0 or close to 255)', () async {
     const w = 160, h = 120;
     final image = await photoLikeSource(w, h);
     addTearDown(image.dispose);
@@ -150,14 +150,14 @@ void main() {
 
     final covBytes = (await cov.toByteData(format: ui.ImageByteFormat.rawRgba))!.buffer.asUint8List();
     final partial = [for (var i = 3; i < covBytes.length; i += 4) covBytes[i]].where((a) => a > 0 && a < 255).length;
-    expect(partial, greaterThan(500), reason: '软笔尖的覆盖率要有中间值');
+    expect(partial, greaterThan(500), reason: 'the coverage of a soft brush must have intermediate values');
 
     var level = await passToImage(bind(0, cov, 0, 0), w, h);
     var depth = 0;
     while (true) {
       final bd = (await level.toByteData(format: ui.ImageByteFormat.rawRgba))!.buffer.asUint8List();
       final low = {for (var i = 3; i < bd.length; i += 4) if (bd[i] > 0 && bd[i] < 250) bd[i]};
-      expect(low, isEmpty, reason: '第 $depth 层（${level.width}×${level.height}）的权重');
+      expect(low, isEmpty, reason: 'weights of level $depth (${level.width}×${level.height})');
       if (level.width <= 2 && level.height <= 2) break;
       final nw = (level.width + 1) ~/ 2, nh = (level.height + 1) ~/ 2;
       final next = await passToImage(bind(3, level, nw.toDouble(), nh.toDouble()), nw, nh);

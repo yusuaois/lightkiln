@@ -268,9 +268,9 @@ void main() {
   void expectNonGlobalKept(EditDocument after) {
     expect(identical(after.locals, before.locals), isTrue);
     expect(after.retouch, before.retouch);
-    expect(after.retouch.layers, isNotEmpty, reason: '文档里确实有修饰笔画');
+    expect(after.retouch.layers, isNotEmpty, reason: 'the document does have retouch strokes');
     expect(after.extras, before.extras);
-    expect(after.extras.isEmpty, isFalse, reason: '读不懂的画笔 marks 在 extras 里');
+    expect(after.extras.isEmpty, isFalse, reason: 'unreadable brush marks are in extras');
   }
 
   /// Names of the fields outside the preset that differ from the document.
@@ -284,11 +284,11 @@ void main() {
           k,
       if (after.curves.luminance != _doc.curves.luminance) 'curves.luminance',
       if (after.grain.copyWith(amount: _doc.grain.amount) != _doc.grain)
-        'grain（amount 以外）',
+        'grain (other than amount)',
     ];
   }
 
-  test('「原图」：调色参数全部回到中性值，只保留几何、局部调整、修饰笔画和超分设置', () async {
+  test('"Original" resets all develop parameters and keeps only geometry, local adjustments, retouch strokes and super-resolution settings', () async {
     final (after, _, doc) = await applyPreset('origin');
     const kept = {
       'crop',
@@ -315,8 +315,8 @@ void main() {
   });
 
   for (final id in ['Test Full', 'Kodak Tri-X 400']) {
-    group('预设 $id', () {
-      test('画笔 marks、镜头、透视、局部调整、裁剪等预设之外的编辑不变', () async {
+    group('preset $id', () {
+      test('edits outside the preset are unchanged: brush marks, lens, perspective, local adjustments, crop', () async {
         final (after, _, doc) = await applyPreset(id);
         expect(changedNonPresetFields(after), isEmpty);
         expectNonGlobalKept(doc);
@@ -325,7 +325,7 @@ void main() {
         expect(after.crop, _doc.crop);
       });
 
-      test('预设能表达的全局参数取预设的值（没写的回到中性值，没写的修正保留照片现在的）', () async {
+      test("global parameters take the values of the preset; unset ones become neutral, and unset corrections keep the photo's values", () async {
         final (after, preset, _) = await applyPreset(id);
         final kept = _keptBy(File('${docs.path}/presets/$id.xmp').readAsStringSync());
         expect(kept, isNotEmpty);
@@ -348,7 +348,7 @@ void main() {
     });
   }
 
-  group('预设没写的修正：', () {
+  group('corrections the preset does not set:', () {
     /// A photo with exposure, white balance, sharpening and noise reduction adjusted.
     final corrected = AdjustmentParams.neutral.copyWith(
       exposure: 1,
@@ -376,7 +376,7 @@ void main() {
     List<num> corrections(AdjustmentParams p) =>
         [p.exposure, p.temperature, p.tint, p.sharpenAmount, p.sharpenRadius, p.denoiseLuma, p.denoiseColor];
 
-    test('只有曲线的：四组都保留，别的没写的回到中性值，撤销一次回到套之前', () async {
+    test('a preset with only curves keeps all four groups and resets the rest, and one undo returns to before', () async {
       final after = await applyXmp(xmp('', body: curve));
       expect(after.curves.master.points.first.y, closeTo(20 / 255, 1e-9));
       expect(corrections(after), corrections(corrected));
@@ -386,37 +386,37 @@ void main() {
       expect(container.read(documentProvider).doc!.develop, before.develop);
     });
 
-    test('写了一个，整组照预设的，没写的那个是默认的', () async {
+    test('with one field of a group set, the whole group follows the preset and the unset one takes its default', () async {
       expect(corrections(await applyXmp(xmp('crs:Exposure2012="-0.50"'))), [-0.5, 6500, 8, 40, 1.5, 0, 25]);
     });
 
-    test('只写了色调', () async {
+    test('only tint set', () async {
       expect(corrections(await applyXmp(xmp('crs:Tint="-5"'))), [1, 5500, -5, 40, 1.5, 0, 25]);
     });
 
-    test('只写了锐化的数量', () async {
+    test('only the amount of sharpening set', () async {
       expect(corrections(await applyXmp(xmp('crs:Sharpness="30"'))), [1, 6500, 8, 20, 1, 0, 25]);
     });
 
-    test('只写了明度降噪', () async {
+    test('only luma denoise set', () async {
       expect(corrections(await applyXmp(xmp('crs:LuminanceSmoothing="10"'))), [1, 6500, 8, 40, 1.5, 10, 0]);
     });
 
     for (final (name, content) in [
-      ('现在的写法', xmp('crs:Contrast2012="+10.00"', tk: ' x:xmptk="e4pix 2"')),
+      ('current format', xmp('crs:Contrast2012="+10.00"', tk: ' x:xmptk="e4pix 2"')),
       (
-        '2.10.1 的写法',
+        'format of 2.10.1',
         '<?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?>\n${xmp('crs:Contrast2012="+10.00"')}\n<?xpacket end="w"?>\n',
       ),
     ]) {
-      test('e4pix 自己存的，值是 0 的没有写进去：套上去带回 0（$name）', () async {
+      test('a preset saved by e4pix omits values of 0, and applying it sets them back to 0 ($name)', () async {
         final after = await applyXmp(content);
         expect(after.contrast, 10);
         expect(corrections(after), corrections(AdjustmentParams.neutral));
       });
     }
 
-    test('存成预设再套到别的照片上：存的时候是什么样就是什么样', () async {
+    test('saved as a preset and applied to another photo: the same values as when it was saved', () async {
       await container.read(presetNotifierProvider.future);
       await container
           .read(presetNotifierProvider.notifier)
@@ -426,13 +426,13 @@ void main() {
       expect(corrections(after), corrections(AdjustmentParams.neutral));
     });
 
-    test('「原图」照旧全部重置', () async {
+    test('"Original" still resets everything', () async {
       final (after, _, _) = await applyPreset('origin', on: corrected);
       expect(corrections(after), corrections(AdjustmentParams.neutral));
     });
   });
 
-  test('保存预设 → 重新打开 → 再套用：黑色不变', () async {
+  test('save a preset, open it again and apply it: blacks are unchanged', () async {
     await container.read(presetNotifierProvider.future);
     await open(_docV2(_doc.copyWith(blacks: 30, curves: const RgbCurves())));
     final saved = container.read(documentProvider).doc!.v1Global.blacks;
@@ -447,7 +447,7 @@ void main() {
     expect(container.read(documentProvider).doc!.v1Global.blacks, saved);
   });
 
-  test('保存预设 → 重新加载：曲线一致（.xmp 里是 0..255 整数，误差不超过半级）', () async {
+  test('save a preset and load it again: the curves match (the .xmp has integers 0..255, so within half a level)', () async {
     const curves = RgbCurves(
       master: ToneCurve([Offset2(0, 0), Offset2(0.25, 0.3), Offset2(1, 1)]),
       red: ToneCurve([Offset2(0, 0.1), Offset2(0.6, 0.55), Offset2(1, 0.95)]),
@@ -488,7 +488,7 @@ void main() {
     expect(reloaded.luminance.isIdentity, isTrue);
   });
 
-  test('自定义预设的各类字段确实被解析出来（防止上面的比较变成空比较）', () async {
+  test('every kind of field in the custom preset is parsed, so the comparisons above are not empty', () async {
     final (after, _, _) = await applyPreset('Test Full');
     expect(after.exposure, -0.7);
     expect(after.contrast, 30);

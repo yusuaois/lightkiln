@@ -33,17 +33,17 @@ import '../helpers/render_helpers.dart';
 const int kW = 240, kH = 160;
 
 const lenses = <String, LensCorrectionParams>{
-  '无镜头': LensCorrectionParams(),
-  '桶形': LensCorrectionParams(distortionEnabled: true, distortionK1: -0.08),
-  '枕形': LensCorrectionParams(distortionEnabled: true, distortionK1: 0.05),
-  '胡子形': LensCorrectionParams(
+  'no lens': LensCorrectionParams(),
+  'barrel': LensCorrectionParams(distortionEnabled: true, distortionK1: -0.08),
+  'pincushion': LensCorrectionParams(distortionEnabled: true, distortionK1: 0.05),
+  'mustache': LensCorrectionParams(
     distortionEnabled: true,
     distortionK1: -0.10,
     distortionK2: 0.12,
     opticalCenterX: 0.47,
     opticalCenterY: 0.53,
   ),
-  '桶形 光心偏 缩放 0.93': LensCorrectionParams(
+  'barrel off-center scale 0.93': LensCorrectionParams(
     distortionEnabled: true,
     distortionK1: -0.08,
     opticalCenterX: 0.47,
@@ -53,8 +53,8 @@ const lenses = <String, LensCorrectionParams>{
 };
 
 const perspectives = <String, PerspectiveParams>{
-  '无透视': PerspectiveParams(),
-  '梯形': PerspectiveParams(topLeftX: 0.08, topRightX: -0.08),
+  'no perspective': PerspectiveParams(),
+  'trapezoid': PerspectiveParams(topLeftX: 0.08, topRightX: -0.08),
 };
 
 List<OrientGeometry> orients() => [
@@ -178,26 +178,26 @@ void main() {
     return (maxErr, compared, nullMismatch);
   }
 
-  group('shader 的 C 坐标 ≡ GeometryChain.toCanonical', () {
+  group('C coordinates of the shader ≡ GeometryChain.toCanonical', () {
     for (final le in lenses.entries) {
       for (final pe in perspectives.entries) {
-        test('${le.key} × ${pe.key}：64 种方向 / 翻转 / 拉直 × 2 种裁剪框，LOD 0', () async {
+        test('${le.key} × ${pe.key}: 64 orientations, flips and straighten angles × 2 crops, LOD 0', () async {
           var worst = 0.0;
           for (final o in orients()) {
             for (final c in crops) {
               final chain = chainOf(le.value, pe.value, o, c);
               final (err, n, bad) = await compare(chain, 0, stride: 2);
-              expect(bad, 0, reason: '$o $c：有没有原像与 Dart 不一致的点 $bad 个');
+              expect(bad, 0, reason: '$o $c: $bad points disagree with Dart on having a preimage');
               expect(n, greaterThan(0));
               worst = math.max(worst, err);
             }
           }
-          expect(worst, lessThanOrEqualTo(0.01), reason: '最大偏差 $worst px');
+          expect(worst, lessThanOrEqualTo(0.01), reason: 'largest deviation $worst px');
         }, timeout: const Timeout(Duration(minutes: 5)));
       }
     }
 
-    test('LOD 1 / 2（含小数裁剪框）', () async {
+    test('LOD 1 and 2, including a fractional crop', () async {
       var worst = 0.0;
       for (final le in lenses.values) {
         for (final pe in perspectives.values) {
@@ -216,10 +216,10 @@ void main() {
           }
         }
       }
-      expect(worst, lessThanOrEqualTo(0.01), reason: '最大偏差 $worst px');
+      expect(worst, lessThanOrEqualTo(0.01), reason: 'largest deviation $worst px');
     }, timeout: const Timeout(Duration(minutes: 5)));
 
-    test('只有缩放、没有畸变：shader 不解方程，缩放全在矩阵里', () async {
+    test('scale without distortion: the shader solves nothing, the scale is in the matrix', () async {
       const lens = LensCorrectionParams(distortionEnabled: true, distortionScale: 1.15, opticalCenterX: 0.44);
       var worst = 0.0;
       for (final pe in perspectives.values) {
@@ -239,10 +239,10 @@ void main() {
           }
         }
       }
-      expect(worst, lessThanOrEqualTo(0.01), reason: '最大偏差 $worst px');
+      expect(worst, lessThanOrEqualTo(0.01), reason: 'largest deviation $worst px');
     });
 
-    test('镜头逆的牛顿次数：与 shader 同一算法（WarpGeometry.canonicalOf）在 240×160 / 24MP / 61MP 上', () {
+    test('Newton steps of the lens inverse, same algorithm as the shader (WarpGeometry.canonicalOf), at 240×160, 24 MP and 61 MP', () {
       // Near the fold f′ → 0 and the inverse is ill-conditioned, so a deviation in C means nothing
       // there and the residual in output space is used instead. Points with f′(ρ) ≥ 0.05 may
       // deviate by 0.01 px in C. Every point with a preimage may have an output residual of 0.01
@@ -254,9 +254,9 @@ void main() {
         'k1 = −0.08': LensGeometry(k1: -0.08),
         'k1 = +0.05': LensGeometry(k1: 0.05),
         'k1 = +0.2': LensGeometry(k1: 0.2),
-        '胡子形 + 光心偏移': LensGeometry(k1: -0.10, k2: 0.12, centerX: 0.47, centerY: 0.53),
-        'k1 = −0.08，缩放 0.8': LensGeometry(k1: -0.08, scale: 0.8),
-        'k1 = −0.2，缩放 1.2': LensGeometry(k1: -0.2, scale: 1.2),
+        'mustache, off-center': LensGeometry(k1: -0.10, k2: 0.12, centerX: 0.47, centerY: 0.53),
+        'k1 = −0.08, scale 0.8': LensGeometry(k1: -0.08, scale: 0.8),
+        'k1 = −0.2, scale 1.2': LensGeometry(k1: -0.2, scale: 1.2),
       };
       for (final e in configs.entries) {
         for (final (w, h) in [(240, 160), (6000, 4000), (9504, 6336)]) {
@@ -282,14 +282,14 @@ void main() {
               if (poly.df(rho) >= 0.05) wellC = math.max(wellC, (want - got).length);
             }
           }
-          expect(wellC, lessThanOrEqualTo(0.01), reason: '${e.key} ${w}x$h：C 偏差 $wellC px');
-          expect(resid, lessThanOrEqualTo(0.01), reason: '${e.key} ${w}x$h：输出残差 $resid px');
+          expect(wellC, lessThanOrEqualTo(0.01), reason: '${e.key} ${w}x$h: off by $wellC px in C');
+          expect(resid, lessThanOrEqualTo(0.01), reason: '${e.key} ${w}x$h: output residual $resid px');
         }
       }
     });
   });
 
-  group('没有原像的区域（强桶形 k1 = −0.3）', () {
+  group('area without a preimage (strong barrel, k1 = −0.3)', () {
     for (final scale in [1.0, 0.85]) {
       final chain = chainOf(
         LensCorrectionParams(distortionEnabled: true, distortionK1: -0.3, distortionScale: scale),
@@ -298,7 +298,7 @@ void main() {
         CropBox.full,
       );
 
-      test('缩放 $scale：shader 与 Dart 一致地判为没有原像；图像不透明且径向钳到折叠边；覆盖率为 0', () async {
+      test('scale $scale: shader and Dart agree on the area, the image is opaque and clamped radially to the fold, coverage is 0', () async {
         final (_, _, bad) = await compare(chain, 0);
         expect(bad, 0);
         // Positions are encoded as pixel values (1 level = 1 px) and read back to check where the
@@ -344,15 +344,15 @@ void main() {
           for (var i = 0; i < kW; i++) {
             final q = Vec2(i + 0.5, j + 0.5);
             final k = (j * kW + i) * 4;
-            expect(a[k + 3], 255, reason: '图像模式处处不透明');
+            expect(a[k + 3], 255, reason: 'an image is opaque everywhere');
             if (chain.toCanonical(q) != null) {
-              expect(c[k + 3], 255, reason: '有原像的地方覆盖率 = 白色源的 1');
+              expect(c[k + 3], 255, reason: 'where there is a preimage, coverage is the 1 of the white source');
               continue;
             }
             final r = rOutOf(chain, q);
             if ((r - lens.poly.fAtMono).abs() < 1e-3) continue;
             noPreimage++;
-            expect(c[k + 3], 0, reason: '没有原像的地方覆盖率为 0');
+            expect(c[k + 3], 0, reason: 'where there is none, coverage is 0');
             // Clamp radially to the fold: the point at rMono in the same direction, then clamp to
             // the source.
             final d = q - lens.center;
@@ -364,14 +364,14 @@ void main() {
             worst = math.max(worst, math.max((a[k] - wantR).abs(), (a[k + 1] - wantG).abs()));
           }
         }
-        expect(noPreimage, greaterThan(1000), reason: '240×160 下 k1 = −0.3 应当有大片无原像区域');
-        expect(worst, lessThanOrEqualTo(0.6), reason: '径向钳边的位置偏差 $worst px');
+        expect(noPreimage, greaterThan(1000), reason: 'k1 = −0.3 should leave a large area without a preimage at 240×160');
+        expect(worst, lessThanOrEqualTo(0.6), reason: 'the radial clamp is off by $worst px');
       });
     }
   });
 
-  group('图像模式的采样与钳边', () {
-    test('双线性取样的位置与 Dart 一致；源图外钳边', () async {
+  group('image mode: sampling and clamping', () {
+    test('bilinear sampling positions match Dart, and the edge is shown outside the source', () async {
       // Positions are encoded as pixel values (1 level = 1 px), so the dither is off as in the
       // group above.
       debugDisableDither = true;
@@ -411,15 +411,15 @@ void main() {
               worst = math.max(worst, math.max((a[k] - wantR).abs(), (a[k + 1] - wantG).abs()));
             }
           }
-          expect(worst, lessThanOrEqualTo(0.6), reason: '$le $pe：$worst');
+          expect(worst, lessThanOrEqualTo(0.6), reason: '$le $pe: $worst');
         }
       }
       coord.dispose();
     });
   });
 
-  group('裁剪框只在 L0 取整', () {
-    test('LOD k 的平移 = L0 的整数偏移 / 2^k；L0 不拉直时像素中心落在像素中心', () {
+  group('the crop is rounded only at L0', () {
+    test('the offset at LOD k is the whole L0 offset / 2^k, and at L0 without straightening pixel centers land on pixel centers', () {
       for (final o in [const OrientGeometry(), const OrientGeometry(quarterTurns: 1, flipH: true)]) {
         final chain = chainOf(const LensCorrectionParams(), const PerspectiveParams(), o, crops[1]);
         final off = chain.crop.offset;

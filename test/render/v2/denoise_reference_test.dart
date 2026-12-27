@@ -325,8 +325,8 @@ void main() {
     (0.6, 0.6, 4),
   ];
   for (final (luma, color, lod) in cases) {
-    final name = '明度 ${(luma * 100).round()}、颜色 ${(color * 100).round()}，缩放 ${lod.round()}';
-    test('$name：三个 pass 逐步对 Dart 的参照${lod == 1 ? '；执行器的结果与直接绑定的逐位相同' : ''}', () async {
+    final name = 'luma ${(luma * 100).round()}, color ${(color * 100).round()}, scale ${lod.round()}';
+    test('$name: the three passes match the Dart reference step by step${lod == 1 ? ', and the executor matches the passes bound here bit for bit' : ''}', () async {
       final px = source();
       final src = await _toImage(px, w, h);
       final plan = DenoisePlan.of(DocDenoiseNode(luma: luma, color: color), lod);
@@ -352,8 +352,8 @@ void main() {
             worst = math.max(worst, d);
           }
         }
-        note.add('A 块平均 ${lw * lh * 3} 个值，与参照不同 $off 个，最多差 $worst 个码');
-        expect(worst, lessThanOrEqualTo(1), reason: 'A：块平均对参照最多只应差在取整边界上');
+        note.add('block means: ${lw * lh * 3} values, $off differ from the reference, by at most $worst codes');
+        expect(worst, lessThanOrEqualTo(1), reason: 'block means may differ from the reference only on rounding boundaries');
         expect(off, lessThan(lw * lh * 3 * 0.02));
         lowA = _Low(lw, lh, cb, cr, yy);
       } else {
@@ -380,8 +380,8 @@ void main() {
           final before = lowA == null ? ref.ycc(k % lw, k ~/ lw).cb * 4095 : lowA.cb[k].toDouble();
           if ((cb[k] - before).abs() > 4) changed++;
         }
-        note.add('B 双边 ${lw * lh * 2} 个值，与取整后的参照不同 $off 个，离取整之前的参照最远 ${farthest.toStringAsFixed(3)} 个码；改动超过 4 个码的像素 $changed 个');
-        expect(farthest, lessThanOrEqualTo(0.5 + 0.5), reason: 'B：双边对参照最多只应差在取整边界上');
+        note.add('bilateral: ${lw * lh * 2} values, $off differ from the rounded reference, at most ${farthest.toStringAsFixed(3)} codes from the unrounded one; $changed pixels changed by more than 4 codes');
+        expect(farthest, lessThanOrEqualTo(0.5 + 0.5), reason: 'the bilateral may differ from the reference only on rounding boundaries');
         expect(off, lessThan(lw * lh * 2 * 0.02));
         expect(changed, greaterThan(lw * lh ~/ 4));
         lowB = _Low(lw, lh, cb, cr, null);
@@ -403,17 +403,17 @@ void main() {
             if (g != (o[c] + 0.5).floor()) pixelOff = true;
             final d = (g - o[c]).abs();
             if (d > farthest) farthest = d;
-            if (d > 0.5 + _slack) first ??= '($x, $y) 通道 $c：输出 $g，参照 ${o[c].toStringAsFixed(3)}';
+            if (d > 0.5 + _slack) first ??= '($x, $y) channel $c: output $g, reference ${o[c].toStringAsFixed(3)}';
             if (g != px[(y * w + x) * 4 + c]) changed++;
           }
           if (pixelOff) off++;
         }
       }
-      note.add('C 输出 ${w * h} 个像素，与取整后的参照不同 $off 个，离取整之前的参照最远 ${farthest.toStringAsFixed(3)} 级；被降噪改动的通道值 $changed 个');
+      note.add('output: ${w * h} pixels, $off differ from the rounded reference, at most ${farthest.toStringAsFixed(3)} levels from the unrounded one; $changed channel values changed by denoise');
       // ignore: avoid_print
-      print('$name（f = ${plan.factor}）：${note.join('；')}');
-      expect(first, isNull, reason: 'C：输出只应在 8 位取整的边界附近与参照差 1 级：$first');
-      expect(changed, greaterThan(w * h), reason: '降噪应当改动大部分像素');
+      print('$name (f = ${plan.factor}): ${note.join('; ')}');
+      expect(first, isNull, reason: 'the output may differ from the reference by 1 level only near 8-bit rounding boundaries: $first');
+      expect(changed, greaterThan(w * h), reason: 'denoise should change most pixels');
 
       // The executor matches the passes bound here (L0: f = 4).
       if (lod == 1) {
@@ -434,7 +434,7 @@ void main() {
           for (var i = 0; i < viaExecutor.length; i++) {
             if (viaExecutor[i] != got.out[i]) diff++;
           }
-          expect(diff, 0, reason: '执行器渲染的降噪与直接绑定 uniform 画的应当逐位相同');
+          expect(diff, 0, reason: "the executor's denoise should match the directly bound passes bit for bit");
         } finally {
           r.dispose();
         }

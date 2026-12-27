@@ -93,8 +93,8 @@ void main() {
 
   /// The two kinds of source in blocks: small image + pixels (in the UI), and only pixels (export).
   List<(String, CanonicalSource)> tiled() => [
-    ('缩小图 + 像素', CanonicalSource(level2, info, pixels: pixels)),
-    ('只有像素', CanonicalSource.fromPixels(pixels, info)),
+    ('small image + pixels', CanonicalSource(level2, info, pixels: pixels)),
+    ('only pixels', CanonicalSource.fromPixels(pixels, info)),
   ];
 
   DocRenderRequest req(EditDocument d, CanonicalSource s, {int? lod, DocPurpose purpose = DocPurpose.viewport}) =>
@@ -116,7 +116,7 @@ void main() {
   const names = ['neutral', 'develop', 'lens', 'crop', 'locals', 'retouch', 'denoise', 'everything'];
 
   for (final name in names) {
-    test('① $name：按 tile、整图与整张图当源图逐位相同', () async {
+    test('$name: tiles and whole image are bit-identical to using the whole source', () async {
       final d = docs[name]!;
       for (final lod in [0, 1, 2]) {
         final ref = await tiles(DocRenderExecutor(shaders), d, whole(), lod);
@@ -132,11 +132,11 @@ void main() {
               final got = await tiles(ex, d, s, lod);
               expect(got.keys.toSet(), ref.keys.toSet());
               for (final id in ref.keys) {
-                expect(got[id], ref[id], reason: '$name LOD $lod $label 缓存 $cached 第 $pass 遍：$id');
+                expect(got[id], ref[id], reason: '$name LOD $lod $label cache $cached round $pass: $id');
               }
             }
             final w = await ex.render(req(d, s, lod: lod));
-            expect(await _bytes(w.image), refBytes, reason: '$name LOD $lod $label 缓存 $cached：整图');
+            expect(await _bytes(w.image), refBytes, reason: '$name LOD $lod $label cache $cached: whole image');
             w.dispose();
             cache?.clear();
           }
@@ -145,7 +145,7 @@ void main() {
     }, timeout: const Timeout(Duration(minutes: 10)));
   }
 
-  test('① 按批（导出的入口）与整张图当源图逐位相同', () async {
+  test('batches (the entry for export) are bit-identical to using the whole source', () async {
     for (final name in ['everything', 'retouch', 'denoise']) {
       final d = docs[name]!;
       final layer = DocRenderExecutor.outputLayer(d, DocPurpose.export, 0);
@@ -168,12 +168,12 @@ void main() {
       final got = await run(CanonicalSource.fromPixels(pixels, info));
       expect(got.length, ref.length);
       for (var i = 0; i < ref.length; i++) {
-        expect(got[i], ref[i], reason: '$name 第 $i 块');
+        expect(got[i], ref[i], reason: '$name block $i');
       }
     }
   }, timeout: const Timeout(Duration(minutes: 10)));
 
-  test('② 按 tile 渲染全尺寸：只上传要的那一块，没有把整幅传上去', () async {
+  test('full-size tiles upload only the blocks they need, not the whole image', () async {
     final d = docs['develop']!;
     final layer = DocRenderExecutor.outputLayer(d, DocPurpose.viewport, 0);
     // The tile at the top left needs 512×512 after aligning outward to 512. The image is only
@@ -186,7 +186,7 @@ void main() {
     await ex.renderTiles(req(d, CanonicalSource(level2, info, pixels: pixels), lod: 0), one, (_, img) => images.add(img));
     final uploaded = SourcePixels.debugUploadedPixels - before;
     expect(uploaded, greaterThan(0));
-    expect(uploaded, lessThanOrEqualTo(512 * 512), reason: '一个 128 的 tile：上传的区域对齐到 512，不是整幅');
+    expect(uploaded, lessThanOrEqualTo(512 * 512), reason: 'a tile of 128: the upload is aligned to 512 and is not the whole image');
     expect(uploaded, lessThan(kW * kH));
     // Draw the same region again with other parameters: from the cache, without another upload.
     final graded = d.copyWith(develop: d.develop.copyWith(exposure: d.develop.exposure + 0.3));
@@ -198,21 +198,21 @@ void main() {
     }
   });
 
-  test('③ 比缩小图细的层级：从全尺寸逐块缩小拼成 ≡ 从整张图逐级缩小', () async {
+  test('levels finer than the small image: composed from reduced full-size blocks matches reducing the whole image level by level', () async {
     final d = docs['neutral']!;
     for (final block in [64, 256, 2048]) {
       DocRenderExecutor.debugSourceBlock = block;
       for (final lod in [1, 2, 3]) {
         final a = await DocRenderExecutor(shaders).render(req(d, whole(), lod: lod));
         final b = await DocRenderExecutor(shaders).render(req(d, CanonicalSource.fromPixels(pixels, info), lod: lod));
-        expect(await _bytes(b.image), await _bytes(a.image), reason: '块 $block，LOD $lod');
+        expect(await _bytes(b.image), await _bytes(a.image), reason: 'block $block, LOD $lod');
         a.dispose();
         b.dispose();
       }
     }
   });
 
-  test('④ 渲染进行中释放像素：这次渲染照常完成，内存在它结束后才放；之后细的层级的键变了', () async {
+  test('releasing the pixels during a render: the render finishes and holds the memory until then; afterwards the keys of finer levels change', () async {
     final d = docs['develop']!;
     final own = SourcePixels.copyOf(await _bytes(full), kW, kH);
     final src = CanonicalSource(level2, info, pixels: own);
@@ -224,7 +224,7 @@ void main() {
     final live = SourcePixels.debugLiveCount;
     final rendering = DocRenderExecutor(shaders).renderTiles(req(d, src, lod: 0), layer.tiles, (id, img) => images[id] = img);
     own.release(); // The owner lets go (another source).
-    expect(own.isFreed, isFalse, reason: '进行中的渲染还留着它');
+    expect(own.isFreed, isFalse, reason: 'the running render still holds it');
     await rendering;
     expect(own.isFreed, isTrue);
     expect(SourcePixels.debugLiveCount, live - 1);
@@ -239,12 +239,12 @@ void main() {
     expect(
       DocRenderExecutor.sourceKeyFor(src, kW, kH),
       isNot(fineBefore),
-      reason: '没有全尺寸的像素了：细的层级只能从缩小图放大，是另一份内容',
+      reason: 'without full-size pixels, finer levels can only be enlarged from the small image, which is other content',
     );
-    expect(DocRenderExecutor.sourceKeyFor(src, level2.width, level2.height), src.identity, reason: '缩小图那一层不受影响');
+    expect(DocRenderExecutor.sourceKeyFor(src, level2.width, level2.height), src.identity, reason: 'the level of the small image is not affected');
   });
 
-  test('⑦ 全尺寸的像素后到：身份不变，缩小图那一层上算好的照常命中；细的层级按有像素的重算', () async {
+  test('full-size pixels arrive later: the identity stays and results on the level of the small image are hits; finer levels are computed again from the pixels', () async {
     // A separate handle of the small image whose pixels are attached later, like a RAW from the
     // decode cache in the image state.
     final shown = level2.clone();
@@ -273,7 +273,7 @@ void main() {
       SourcePixels.attach(shown, late);
       final after = CanonicalSource(shown, info);
       expect(after.pixels, isNotNull);
-      expect(after.identity, idBefore, reason: '$name：像素到了，身份不变');
+      expect(after.identity, idBefore, reason: '$name: pixels arrived, same identity');
       // On the level of the small image, documents without denoise are hits and nothing is computed
       // again. With denoise the result is now denoised at full size and downsampled, like a cold
       // render.
@@ -282,12 +282,12 @@ void main() {
       final bBytes = await _bytes(b.image);
       b.dispose();
       final cold = await DocRenderExecutor(shaders).render(req(d, CanonicalSource(shown, info), lod: 2));
-      expect(bBytes, await _bytes(cold.image), reason: '$name：LOD 2 与冷渲染相同');
+      expect(bBytes, await _bytes(cold.image), reason: '$name: LOD 2 matches the cold render');
       cold.dispose();
       if (name == 'denoise') {
-        expect(cache.putsOf(CacheKind.finalTile), greaterThan(puts), reason: '带降噪：正式的预览要按全尺寸降噪重算');
+        expect(cache.putsOf(CacheKind.finalTile), greaterThan(puts), reason: 'with denoise, the final preview has to denoise at full size');
       } else {
-        expect(cache.putsOf(CacheKind.finalTile), puts, reason: '$name：缩小图那一层上算好的照常命中');
+        expect(cache.putsOf(CacheKind.finalTile), puts, reason: '$name: results on the level of the small image are hits');
         expect(bBytes, aBytes);
       }
       // Finer levels are computed again from the pixels: they equal the cold render and not the
@@ -296,14 +296,14 @@ void main() {
       final fineCold = await tiles(DocRenderExecutor(shaders), d, CanonicalSource(shown, info), 0);
       var differs = false;
       for (final id in fine.keys) {
-        expect(fine[id], fineCold[id], reason: '$name：tile $id 与冷渲染相同');
+        expect(fine[id], fineCold[id], reason: '$name: tile $id matches the cold render');
         if (!_equal(fine[id]!, upsampled[id]!)) differs = true;
       }
-      expect(differs, isTrue, reason: '$name：LOD 0 不应当还是把缩小图放大的那一份');
+      expect(differs, isTrue, reason: '$name: LOD 0 should no longer be enlarged from the small image');
     }
   });
 
-  test('⑤ 预热细一层的层级：之后的渲染不再上传像素、结果逐位相同；不用算的时候不算；可以取消', () async {
+  test('preparing the next finer level: later renders upload no pixels and are bit-identical; skipped when not needed; can be cancelled', () async {
     // At output LOD 2 a document that needs resampling reads canonical level 1, finer than level 2
     // at hand.
     final d = docs['lens']!;
@@ -312,7 +312,7 @@ void main() {
     final cold = await DocRenderExecutor(shaders).render(req(d, source, lod: 2));
     final ref = await _bytes(cold.image);
     cold.dispose();
-    expect(SourcePixels.debugUploadedPixels, greaterThan(before), reason: '这份文档在 LOD 2 要从全尺寸的像素算第 1 层');
+    expect(SourcePixels.debugUploadedPixels, greaterThan(before), reason: 'at LOD 2 this document needs level 1 computed from full-size pixels');
 
     final cache = TileCache();
     addTearDown(cache.clear);
@@ -324,34 +324,34 @@ void main() {
 
     expect(await ex.prewarmFinerLevel(source), isTrue);
     expect(cache.prioritiesOf(CacheKind.sourceLevel), [CachePriority.prefetch]);
-    expect(await ex.prewarmFinerLevel(source), isFalse, reason: '已经有了');
+    expect(await ex.prewarmFinerLevel(source), isFalse, reason: 'already there');
     expect(SourcePixels.debugLiveCount, live);
 
     before = SourcePixels.debugUploadedPixels;
     final warm = await ex.render(req(d, source, lod: 2));
-    expect(await _bytes(warm.image), ref, reason: '预热过的层级 ≡ 用到时现算的');
+    expect(await _bytes(warm.image), ref, reason: 'the prepared level matches one computed on demand');
     warm.dispose();
-    expect(SourcePixels.debugUploadedPixels, before, reason: '第 1 层从缓存取，没有再上传像素');
-    expect(cache.prioritiesOf(CacheKind.sourceLevel), [CachePriority.normal], reason: '被取用了');
+    expect(SourcePixels.debugUploadedPixels, before, reason: 'level 1 comes from the cache without another upload');
+    expect(cache.prioritiesOf(CacheKind.sourceLevel), [CachePriority.normal], reason: 'was used');
 
     // Cases where it is not needed.
-    expect(await DocRenderExecutor(shaders).prewarmFinerLevel(source), isFalse, reason: '没有缓存');
+    expect(await DocRenderExecutor(shaders).prewarmFinerLevel(source), isFalse, reason: 'without a cache');
     final other = TileCache();
     addTearDown(other.clear);
     final ex2 = DocRenderExecutor(shaders, cache: other);
-    expect(await ex2.prewarmFinerLevel(CanonicalSource(full, info)), isFalse, reason: '标准图：没有全尺寸的像素');
-    expect(await ex2.prewarmFinerLevel(CanonicalSource.fromPixels(pixels, info)), isFalse, reason: '没有缩小图');
+    expect(await ex2.prewarmFinerLevel(CanonicalSource(full, info)), isFalse, reason: 'standard photo: no full-size pixels');
+    expect(await ex2.prewarmFinerLevel(CanonicalSource.fromPixels(pixels, info)), isFalse, reason: 'no small image');
     final level1 = await pyramidDown(shaders, full);
     expect(
       await ex2.prewarmFinerLevel(CanonicalSource(level1, info, pixels: pixels)),
       isFalse,
-      reason: '缩小图是第 1 层：细一层就是全尺寸，按区域上传，没有整层',
+      reason: 'the small image is level 1: the next finer level is full size, uploaded by region and never as a whole',
     );
     level1.dispose();
     expect(other.length, 0);
   });
 
-  test('⑥ 全尺寸与缩小图之间的层级：只上传用到的那一块；整层在缓存里时用整层', () async {
+  test('levels between full size and the small image: uploads only the used block, or uses the whole level when it is cached', () async {
     const w = 2048, h = 1536;
     final big = await photoLikeSource(w, h, sensorNoise: 0.02);
     final px = SourcePixels.copyOf(await _bytes(big), w, h);
@@ -390,7 +390,7 @@ void main() {
     expect(await tile(ex, d, source, first), refFirst);
     final uploaded = SourcePixels.debugUploadedPixels - before;
     expect(uploaded, greaterThan(0));
-    expect(uploaded, lessThanOrEqualTo(1024 * 1024), reason: '第 1 层上对齐到 512 的一块 ↔ 全尺寸上 1024 见方，不是整幅');
+    expect(uploaded, lessThanOrEqualTo(1024 * 1024), reason: 'a block of level 1 aligned to 512 ↔ 1024×1024 at full size, not the whole image');
     // The same block with other parameters: from the cache, without another upload.
     final graded = d.copyWith(develop: d.develop.copyWith(exposure: d.develop.exposure + 0.3));
     before = SourcePixels.debugUploadedPixels;
@@ -401,10 +401,10 @@ void main() {
     expect(await ex.prewarmFinerLevel(source), isTrue);
     before = SourcePixels.debugUploadedPixels;
     expect(await tile(ex, d, source, last), refLast);
-    expect(SourcePixels.debugUploadedPixels - before, 0, reason: '整层在缓存里');
+    expect(SourcePixels.debugUploadedPixels - before, 0, reason: 'the whole level is cached');
   });
 
-  test('⑧ 污点修复的搜索（规范层不是金字塔的一层）只上传用到的那一块，读回的 ≡ 整层画；换一个层再搜，全尺寸的从缓存取', () async {
+  test('spot heal search (canonical layer that is not a pyramid level) uploads only the used block, and what it reads back matches drawing the whole layer; a search on another level takes full size from the cache', () async {
     const w = 2600, h = 1800;
     final big = await photoLikeSource(w, h, sensorNoise: 0.02);
     final px = SourcePixels.copyOf(await _bytes(big), w, h);
@@ -440,11 +440,11 @@ void main() {
     for (final (radius, near) in const [(12.0, 11.5), (20.0, 19.5)]) {
       final cache = TileCache(), cold = TileCache();
       final (uploaded, got) = await search(cache, radius);
-      expect(uploaded, inExclusiveRange(0, w * h * 2 ~/ 3), reason: '半径 $radius');
+      expect(uploaded, inExclusiveRange(0, w * h * 2 ~/ 3), reason: 'radius $radius');
       final (all, want) = await search(cold, radius, whole: true);
       expect(all, greaterThanOrEqualTo(w * h));
-      expect(_equal(got, want), isTrue, reason: '半径 $radius：读回的 ≡ 整层');
-      expect((await search(cache, near)).$1, 0, reason: '半径 $near');
+      expect(_equal(got, want), isTrue, reason: 'radius $radius: what is read back matches the whole layer');
+      expect((await search(cache, near)).$1, 0, reason: 'radius $near');
       cache.clear();
       cold.clear();
     }

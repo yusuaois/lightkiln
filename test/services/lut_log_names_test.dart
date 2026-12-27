@@ -35,13 +35,13 @@ void main() {
   }
 
   for (final ext in ['cube', 'vlt']) {
-    test('删掉一个 .$ext', () async {
+    test('deleting a .$ext', () async {
       final file = File(p.join(dir.path, 'Client Wang warm.$ext'))..writeAsStringSync('x');
       await LutLibrary.delete(LutEntry(filePath: file.path, name: 'Client Wang warm', ext: ext));
       expectNoName();
     });
 
-    test('读不出的 .$ext', () async {
+    test('an unreadable .$ext', () async {
       const channel = MethodChannel('plugins.flutter.io/path_provider');
       final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
       messenger.setMockMethodCallHandler(channel, (_) async => dir.path);
@@ -55,7 +55,7 @@ void main() {
     });
   }
 
-  test('导入的那一行，.vlt 的名字也去得掉', () {
+  test('the line about an import: the name of a .vlt is removed too', () {
     final out = LogRedactor().apply('[LutLibrary] Imported: "Client Wang warm.vlt" -> "Client Wang warm_1.vlt"');
     expect(out, '[LutLibrary] Imported: "<file 1>.vlt" -> "<file 2>.vlt"');
   });

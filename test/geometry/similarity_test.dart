@@ -9,7 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 double _wrap(double a) => math.atan2(math.sin(a), math.cos(a));
 
 void main() {
-  test('unmapAngle(mapAngle(θ)) = θ：旋转、镜像、各向异性的雅可比', () {
+  test('unmapAngle(mapAngle(θ)) = θ for rotated, mirrored and anisotropic Jacobians', () {
     final js = [
       Mat2.identity,
       const Mat2(0, -1, 1, 0), // 90°

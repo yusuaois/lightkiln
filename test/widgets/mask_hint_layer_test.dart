@@ -20,7 +20,7 @@ Future<ui.Image> _solid(int w, int h) async {
 }
 
 void main() {
-  test('每个像素只画一次：不叠深、没有缝（两个 LOD 的 tile 互相重叠，下面垫整图）', () async {
+  test('every pixel is drawn once: not darkened and without seams (overlapping tiles of two LODs over the whole image)', () async {
     const out = Size2i(5000, 3400);
     const display = Size(500, 340);
     final images = <ui.Image>[];
@@ -74,6 +74,6 @@ void main() {
         }
       }
     }
-    expect(bad, 0, reason: '$bad 个像素的不透明度不是 $want（叠深或者有缝），第一个 $first');
+    expect(bad, 0, reason: 'the opacity of $bad pixels is not $want (drawn twice or a seam), the first at $first');
   });
 }

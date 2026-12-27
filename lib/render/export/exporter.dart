@@ -185,7 +185,7 @@ class Exporter {
       result.manifest.sameGraphAs(
         DocRenderExecutor.plan(doc, DocPurpose.viewport),
       ),
-      '导出清单与预览清单不一致：${result.manifest}',
+      'export and preview manifests differ: ${result.manifest}',
     );
     return _finish(
       output: result.pixels,
@@ -257,7 +257,7 @@ class Exporter {
         [for (final b in blocks) [b]],
         (rect, image) async {
           final bd = await image.toByteData(format: ui.ImageByteFormat.rawRgba);
-          if (bd == null) throw StateError('导出：读回 $rect 失败');
+          if (bd == null) throw StateError('export: reading back $rect failed');
           pixels.writeRect(rect, bd.buffer.asUint8List());
           onBlock?.call(++done, blocks.length);
         },

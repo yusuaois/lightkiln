@@ -96,19 +96,19 @@ void main() {
   );
 
   const settings = <String, List<double>>{
-    '对比度 +100': [100, 0, 0, 0, 0],
-    '对比度 −100': [-100, 0, 0, 0, 0],
-    '高光 −100 + 白色 −100': [0, -100, 0, -100, 0],
-    '阴影 +100 + 黑色 +100': [0, 0, 100, 0, 100],
-    '黑色 −100': [0, 0, 0, 0, -100],
-    '五项都拉满': [100, 100, 100, 100, 100],
-    '常用组合': [25, -40, 35, 10, 15],
+    'contrast +100': [100, 0, 0, 0, 0],
+    'contrast −100': [-100, 0, 0, 0, 0],
+    'highlights −100 + whites −100': [0, -100, 0, -100, 0],
+    'shadows +100 + blacks +100': [0, 0, 100, 0, 100],
+    'blacks −100': [0, 0, 0, 0, -100],
+    'all five at the maximum': [100, 100, 100, 100, 100],
+    'typical combination': [25, -40, 35, 10, 15],
   };
 
   for (final local in [false, true]) {
-    final where = local ? '局部' : '全局';
+    final where = local ? 'local' : 'global';
     for (final e in settings.entries) {
-      test('$where ${e.key}：灰阶与 Dart 参照逐像素差 ≤ 1 级；彩色像素的通道比例不变', () async {
+      test('$where ${e.key}: grays within 1 level of the Dart reference; channel ratios of colored pixels unchanged', () async {
         final v = e.value;
         final curve = ToneCurve.of(contrast: v[0], highlights: v[1], shadows: v[2], whites: v[3], blacks: v[4]);
         final keys = ['contrast', 'highlights', 'shadows', 'whites', 'blacks'];
@@ -131,7 +131,7 @@ void main() {
           final want = encodePerceptual(curve.apply(y).clamp(0.0, 1.0)) * 255;
           worst = math.max(worst, (out.at(x, 0, 1) - want).abs());
         }
-        expect(worst, lessThanOrEqualTo(1.0), reason: '灰阶最多差 $worst 级');
+        expect(worst, lessThanOrEqualTo(1.0), reason: 'largest gray difference $worst levels');
 
         // Color: R : G : B stays the same in linear light, compared where no channel clips and the
         // pixel is not too dark.
@@ -141,7 +141,7 @@ void main() {
           if (r >= 250 || b < 40) continue;
           final ratioIn = _dec((x * 0.6).round()) / _dec(x);
           final ratioOut = _dec(g) / _dec(r);
-          expect((ratioOut - ratioIn).abs(), lessThanOrEqualTo(0.03), reason: 'x = $x：G/R $ratioIn → $ratioOut');
+          expect((ratioOut - ratioIn).abs(), lessThanOrEqualTo(0.03), reason: 'x = $x: G/R $ratioIn → $ratioOut');
           checked++;
         }
         if (v.every((s) => s <= 0)) expect(checked, greaterThan(20));
@@ -149,7 +149,7 @@ void main() {
     }
   }
 
-  test('五个滑块全为 0：全局、局部都逐位等于中性渲染（影调段整段跳过）', () async {
+  test('all five sliders at 0: global and local are bit-identical to the neutral render (the tone part is skipped)', () async {
     final neutral = await render(const EditDocument(source: info));
     final zeroLocal = await render(EditDocument(source: info, locals: [wholeImage(const {'contrast': 0})]));
     expect(maxDelta(zeroLocal, neutral).every((d) => d == 0), isTrue);

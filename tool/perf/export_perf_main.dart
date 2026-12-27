@@ -137,7 +137,7 @@ Future<void> probe() async {
   _readConfig();
   installGpuFrameHook();
   final shaders = await ShaderRegistry.load(ShaderId.all);
-  if (shaders.failures.isNotEmpty) throw StateError('shader 加载失败：${shaders.failures}');
+  if (shaders.failures.isNotEmpty) throw StateError('failed to load shaders: ${shaders.failures}');
   final outDir = Directory.systemTemp.createTempSync('e4pix_export_perf_');
   final libraw = SourceProbe.librawVersion();
   // Time each request with a history restore takes to prepare child executions: synchronous and
@@ -149,7 +149,7 @@ Future<void> probe() async {
     final meta = await RawBridge.readMetadata(path);
     final info = meta.rawSourceInfo(librawVersion: libraw, demosaic: Demosaic.ahd);
     if (info == null) {
-      out({'event': 'error', 'source': path, 'error': '读不到源图尺寸'});
+      out({'event': 'error', 'source': path, 'error': 'cannot read the size of the source'});
       continue;
     }
     final name = path.split(RegExp(r'[\\/]')).last;
@@ -205,7 +205,7 @@ Future<void> probe() async {
           for (var i = 0; i <= _repeat && failure == null; i++) {
             final before = await _waitForMemory();
             if (before != null && before < _startMb) {
-              failure = 'MemAvailable $before MB < $_startMb，不开始';
+              failure = 'MemAvailable $before MB < $_startMb, not started';
               break;
             }
             var minMem = before ?? 0, maxRss = ProcessInfo.currentRss, abort = false;
@@ -266,9 +266,9 @@ Future<void> probe() async {
               await Future<void>.delayed(const Duration(seconds: 2));
               runs.last['rssAfterMB'] = ProcessInfo.currentRss >> 20;
             } on ExportCancelledException {
-              failure = '导出中 MemAvailable < $_abortMb MB，已取消（最低 $minMem MB，${t.elapsedMilliseconds} ms，阶段 ${stages.keys.join(' → ')}）';
+              failure = 'MemAvailable < $_abortMb MB during export, cancelled (lowest $minMem MB, ${t.elapsedMilliseconds} ms, stages ${stages.keys.join(' → ')})';
             } catch (e) {
-              failure = '$e（${t.elapsedMilliseconds} ms，阶段 ${stages.keys.join(' → ')}）';
+              failure = '$e (${t.elapsedMilliseconds} ms, stages ${stages.keys.join(' → ')})';
             } finally {
               sampler.cancel();
             }

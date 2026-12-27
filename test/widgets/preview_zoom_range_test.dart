@@ -74,7 +74,7 @@ void main() {
     return g;
   }
 
-  testWidgets('上限是 800 %', (tester) async {
+  testWidgets('the upper limit is 800%', (tester) async {
     final h = await DevelopHarness.pump(tester);
     await wheel(h, h.rect.center, 1000);
     expect(ratio(h), closeTo(8, 1e-9));
@@ -86,7 +86,7 @@ void main() {
     (DevelopTool.spotRemove, RetouchToolKind.clone),
     (DevelopTool.healing, RetouchToolKind.heal),
   ]) {
-    testWidgets('800 % 时用 ${kind.name} 画：笔的半径是屏幕上的大小除以缩放', (tester) async {
+    testWidgets('painting with ${kind.name} at 800%: the brush radius is the size on screen divided by the zoom', (tester) async {
       final h = await DevelopHarness.pump(tester);
       h.c.read(developToolProvider.notifier).set(tool);
       put(h, 8);
@@ -106,19 +106,19 @@ void main() {
       final onScreen = h.c.read(retouchToolProvider).brushOf(kind).radius * frame(h).display.width;
       final pixel = frame(h).display.width * h.zoom / h.source.width;
       expect(stroke.radius * pixel, closeTo(onScreen, 1e-6));
-      expect(pixel * dpr, closeTo(8, 1e-9), reason: '照片的一个像素占 8 个物理像素');
+      expect(pixel * dpr, closeTo(8, 1e-9), reason: 'one pixel of the photo covers 8 physical pixels');
       await h.finish();
     });
   }
 
-  testWidgets('小图的上限是适应窗口的 8 倍', (tester) async {
+  testWidgets('the upper limit of a small image is 8 times fit', (tester) async {
     final h = await DevelopHarness.pump(tester, source: const SourceInfo(800, 600));
     await wheel(h, h.rect.center, 1000);
     expect(h.zoom, closeTo(8, 1e-9));
     await h.settle();
   });
 
-  testWidgets('1:1 进出全屏：还是 1:1，正中是同一点，对齐物理像素；退出后和原来一样', (tester) async {
+  testWidgets('1:1 into full screen and back: still 1:1 with the same point in the center, aligned to physical pixels; the same as before after leaving', (tester) async {
     final h = await DevelopHarness.pump(tester);
     put(h, 1, pan: const Offset(210, 95));
     await h.settle();
@@ -127,7 +127,7 @@ void main() {
     await h.settle();
     expect(h.rect.size, const Size(1400, 900));
     expect(ratio(h), closeTo(1, 1e-9));
-    expect((center(h) - at).distance, lessThan(1), reason: '取整只挪不到一个物理像素');
+    expect((center(h) - at).distance, lessThan(1), reason: 'rounding moves it by less than one physical pixel');
     expect(offGrid(h), lessThan(1e-6));
     expectPublished(h);
     h.c.read(fullscreenPreviewProvider.notifier).set(false);
@@ -138,7 +138,7 @@ void main() {
     expectPublished(h);
   });
 
-  testWidgets('窗口一步一步变 50 次再变回来：同一个控件里，倍数一样，正中差不到一个物理像素', (tester) async {
+  testWidgets('window resized in 50 steps and back: the same widget, the same zoom, and the center within one physical pixel', (tester) async {
     final h = await DevelopHarness.pump(tester);
     put(h, 1, pan: const Offset(150, -40));
     await tester.pump();
@@ -147,16 +147,16 @@ void main() {
       final k = i <= 50 ? i : 100 - i;
       tester.view.physicalSize = Size(1400 - k * 7.0, 900 - k * 4.0) * tester.view.devicePixelRatio;
       await tester.pump(const Duration(milliseconds: 16));
-      expect(ratio(h), closeTo(1, 1e-9), reason: '第 $i 步');
+      expect(ratio(h), closeTo(1, 1e-9), reason: 'step $i');
       expectPublished(h);
     }
     await h.settle();
     expect(h.zoom, closeTo(z, 1e-9));
-    expect((center(h) - at).distance, lessThan(1.5), reason: '1:1 时输出的一个像素就是一个物理像素');
+    expect((center(h) - at).distance, lessThan(1.5), reason: 'at 1:1 one output pixel is exactly one physical pixel');
     expect(offGrid(h), lessThan(1e-6));
   });
 
-  testWidgets('预览区大到适应窗口比原来还大：适应窗口；再变小还是原来的大小', (tester) async {
+  testWidgets('preview area so large that fit exceeds the previous size: fit; smaller again: still the original size', (tester) async {
     final h = await DevelopHarness.pump(tester, size: const Size(1000, 700), source: const SourceInfo(3000, 2000));
     put(h, 1);
     await h.settle();
@@ -171,14 +171,14 @@ void main() {
   });
 
   for (final r in [1.0, 2.0]) {
-    testWidgets('${r * 100} % 时甩着拖：停下之后对齐，和不取整时差不到一个物理像素；停下之前不取整', (tester) async {
+    testWidgets('fling at ${r * 100}%: aligned once it stops, within one physical pixel of the position without rounding, and not rounded before', (tester) async {
       final h = await DevelopHarness.pump(tester);
       put(h, r);
       await flick(h);
       final released = h.transform.clone();
       await tester.pump(const Duration(milliseconds: 16));
       await tester.pump(const Duration(milliseconds: 32));
-      expect((h.transform.getTranslation() - released.getTranslation()).length, greaterThan(5), reason: '有惯性');
+      expect((h.transform.getTranslation() - released.getTranslation()).length, greaterThan(5), reason: 'has a fling');
       // Where the fling is in each frame. The last change is the rounding.
       final path = <Matrix4>[h.transform.clone()];
       for (var i = 0; i < 80; i++) {
@@ -195,7 +195,7 @@ void main() {
     });
   }
 
-  testWidgets('235 % 时甩着拖：停在哪里就是哪里', (tester) async {
+  testWidgets('fling at 235%: stays where it stops', (tester) async {
     final h = await DevelopHarness.pump(tester);
     put(h, 2.35);
     await flick(h);
@@ -206,12 +206,12 @@ void main() {
     }
     final a = path[path.length - 2].getTranslation(), b = path.last.getTranslation();
     final c = path[path.length - 3].getTranslation();
-    expect((b - a).length, lessThanOrEqualTo((a - c).length + 1e-9), reason: '最后一步还是减速，没有另外挪一下');
+    expect((b - a).length, lessThanOrEqualTo((a - c).length + 1e-9), reason: 'the last step is still the deceleration, without another move');
     expect(offGrid(h), greaterThan(1e-3));
     await h.settle();
   });
 
-  testWidgets('滑到一半又按下：按着的时候不取整，抬起停下之后才取', (tester) async {
+  testWidgets('pressed again during the fling: not rounded while pressed, only after the release once it stops', (tester) async {
     final h = await DevelopHarness.pump(tester);
     put(h, 1);
     await flick(h);
@@ -232,7 +232,7 @@ void main() {
     expect((h.transform.getTranslation() - held.getTranslation()).length * dpr, lessThan(math.sqrt2));
   });
 
-  testWidgets('直接写控制器：不取整', (tester) async {
+  testWidgets('controller written directly: not rounded', (tester) async {
     final h = await DevelopHarness.pump(tester);
     put(h, 1, pan: const Offset(33.37, 12.21));
     final m = h.transform.clone();

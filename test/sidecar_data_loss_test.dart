@@ -53,7 +53,7 @@ void main() {
   Future<void> writeRaw(Map<String, dynamic> j) =>
       File(SidecarService.sidecarPath(rawPath)).writeAsString(jsonEncode(j));
 
-  test('对照：正常 sidecar 能完整读回', () async {
+  test('control: a normal sidecar is read back completely', () async {
     await writeRaw(baseSidecar());
     final d = await SidecarService.read(rawPath);
     expect(d, isNotNull);
@@ -61,7 +61,7 @@ void main() {
     expect(d.params.locals, hasLength(1));
   });
 
-  test('[§7-3] 一个 mark 缺 createdAt 时，其余编辑仍应读回', () async {
+  test('a mark without createdAt: the other edits are still read', () async {
     final j = baseSidecar();
     (j['params'] as Map<String, dynamic>)['brushMarks'] = {
       'spot_removal': [
@@ -79,11 +79,11 @@ void main() {
     expect(
       d?.params.exposure,
       1.0,
-      reason: 'read() 返回 ${d == null ? 'null（整份 sidecar 被当作不存在）' : '非 null'}',
+      reason: 'read() returned ${d == null ? 'null (the whole sidecar counts as missing)' : 'a value'}',
     );
   });
 
-  test('[§7-3] 出现未知的蒙版类型时，其余局部调整仍应读回', () async {
+  test('an unknown mask type: the other local adjustments are still read', () async {
     final j = baseSidecar();
     final locals =
         (j['params'] as Map<String, dynamic>)['locals'] as List<dynamic>;
@@ -99,11 +99,11 @@ void main() {
     expect(
       d?.params.locals.length,
       greaterThanOrEqualTo(1),
-      reason: 'read() 返回 ${d == null ? 'null（整份 sidecar 被当作不存在）' : '非 null'}',
+      reason: 'read() returned ${d == null ? 'null (the whole sidecar counts as missing)' : 'a value'}',
     );
   });
 
-  test('[§7-3] 出现未知的枚举值时，其余编辑仍应读回', () async {
+  test('an unknown enum value: the other edits are still read', () async {
     final j = baseSidecar();
     (j['params'] as Map<String, dynamic>)['brushMarks'] = {
       'dodge_burn': [
@@ -124,11 +124,11 @@ void main() {
     expect(
       d?.params.exposure,
       1.0,
-      reason: 'read() 返回 ${d == null ? 'null（整份 sidecar 被当作不存在）' : '非 null'}',
+      reason: 'read() returned ${d == null ? 'null (the whole sidecar counts as missing)' : 'a value'}',
     );
   });
 
-  test('[§7-2] 未知画笔 id 的 marks 在读 → 写一轮后不应被删掉', () async {
+  test('marks of an unknown brush id are not deleted by reading and then writing', () async {
     final j = baseSidecar();
     (j['params'] as Map<String, dynamic>)['brushMarks'] = {
       'future_brush': [
@@ -154,11 +154,11 @@ void main() {
     expect(
       marks?.containsKey('future_brush'),
       isTrue,
-      reason: '写回后的 brushMarks：$marks',
+      reason: 'brushMarks after the write: $marks',
     );
   });
 
-  test('[§0-7] baseRaster（SAM / 智能选区结果）写入后应能读回', () async {
+  test('baseRaster (result of SAM or smart select) can be read back after a write', () async {
     final raster = Uint8List.fromList(List.generate(16, (i) => i * 16));
     final params = AdjustmentParams(
       locals: [
@@ -181,7 +181,7 @@ void main() {
     expect(
       m?.baseRaster,
       isNotNull,
-      reason: '读回的 BrushMask：baseRaster=${m?.baseRaster}, baseW=${m?.baseW}, baseH=${m?.baseH}',
+      reason: 'BrushMask read back: baseRaster=${m?.baseRaster}, baseW=${m?.baseW}, baseH=${m?.baseH}',
     );
   });
 }

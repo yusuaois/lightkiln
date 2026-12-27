@@ -400,7 +400,7 @@ final class RasterComponent extends MaskComponent {
   }) : _extras = extras {
     if (frame.width != asset.width || frame.height != asset.height) {
       throw ArgumentError(
-        'frame ${frame.width}×${frame.height} 与资产 ${asset.width}×${asset.height} 不符',
+        'frame ${frame.width}×${frame.height} does not match asset ${asset.width}×${asset.height}',
       );
     }
   }

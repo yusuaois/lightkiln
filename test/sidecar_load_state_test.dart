@@ -123,7 +123,7 @@ void main() {
   List<String> noticed<T extends SidecarNotice>() =>
       notices.whereType<T>().map((n) => n.rawPath).toList();
 
-  test('未读：「自动保存编辑」关闭时导入，打开后补读；切图不会删掉它', () async {
+  test('not read: imported with "Auto-save edits" off and read once it is turned on; changing photos does not delete it', () async {
     final a = photo('a.jpg'), b = photo('b.jpg');
     final original = putSidecar(b);
     await setAutoSave(false);
@@ -143,7 +143,7 @@ void main() {
     expect(docExposure(), 1.0);
   });
 
-  test('「自动保存编辑」关着时重启：第一次导入也不读 sidecar（S8 B5）', () async {
+  test('restart with "Auto-save edits" off: the first import does not read sidecars either', () async {
     // After a restart the preferences say "off", and nothing in the new container has read the
     // switch yet (the settings page was never opened). The switch starts with its default "on"
     // while the preferences are read asynchronously. An import that checked it too early would read
@@ -165,15 +165,15 @@ void main() {
 
     edit(0.5); // The current photo is a.
     await settle();
-    expect(sidecarOf(a).readAsBytesSync(), onDiskA, reason: '关着时不写');
+    expect(sidecarOf(a).readAsBytesSync(), onDiskA, reason: 'nothing is written while it is off');
   });
 
-  test('暂时读不出：保持读取失败，切图、改星级都不写不删；重新读取后恢复', () async {
+  test('temporarily unreadable: stays a failed read, and neither changing photos nor the rating writes or deletes it; reading again recovers', () async {
     final a = photo('a.jpg'), b = photo('b.jpg');
     final original = putSidecar(b);
     final unlock = await lockForRead(sidecarOf(b).path);
     if (unlock == null) {
-      markTestSkipped('无法在本平台 / 当前用户下让文件暂时读不出');
+      markTestSkipped('cannot make a file temporarily unreadable on this platform or as this user');
       return;
     }
     try {
@@ -191,31 +191,31 @@ void main() {
     edit(0.5);
     select(b);
     await settle();
-    expect(sidecarOf(b).readAsBytesSync(), original, reason: '切图不能删除');
+    expect(sidecarOf(b).readAsBytesSync(), original, reason: 'changing photos must not delete it');
 
     shots().updateRating(b, 5);
     await settle();
-    expect(sidecarOf(b).readAsBytesSync(), original, reason: '改星级不能覆盖');
+    expect(sidecarOf(b).readAsBytesSync(), original, reason: 'changing the rating must not overwrite it');
     expect(status(b), isA<SidecarLoadFailed>());
 
     await sync().reload(b);
     expect(status(b), isA<SidecarLoaded>());
-    expect(shots().shotByPath(b)!.rating, 3, reason: '以磁盘为准');
+    expect(shots().shotByPath(b)!.rating, 3, reason: 'the disk wins');
     expect(docExposure(), 1.0);
 
     shots().updateRating(b, 4);
     await settle();
-    expect(onDisk(b)['rating'], 4, reason: '重新读到之后照常保存');
-    expect(onDisk(b)['version'], 2, reason: '写成 v2');
+    expect(onDisk(b)['rating'], 4, reason: 'saves as usual after it was read again');
+    expect(onDisk(b)['version'], 2, reason: 'written as v2');
     expect(diskExposure(b), 1.0);
     expect(
       File(SidecarEnvelope.backupPath(sidecarOf(b).path, 1)).readAsBytesSync(),
       original,
-      reason: '第一次写入前 v1 原文件备份成 .v1.bak',
+      reason: 'the first write backs up the v1 original as .v1.bak',
     );
   });
 
-  test('读时文件尚不存在：之后出现的 sidecar 切图不删、改星级不覆盖', () async {
+  test('no file at the read: a sidecar that appears later is neither deleted by changing photos nor overwritten by the rating', () async {
     final a = photo('a.jpg'), b = photo('b.jpg');
     await import([a, b]);
     expect(status(b), isA<SidecarAbsent>());
@@ -224,11 +224,11 @@ void main() {
     edit(0.5);
     select(b);
     await settle();
-    expect(sidecarOf(b).readAsBytesSync(), appeared, reason: '切图不能删除');
+    expect(sidecarOf(b).readAsBytesSync(), appeared, reason: 'changing photos must not delete it');
 
     shots().updateRating(b, 4);
     await settle();
-    expect(sidecarOf(b).readAsBytesSync(), appeared, reason: '改星级不能覆盖');
+    expect(sidecarOf(b).readAsBytesSync(), appeared, reason: 'changing the rating must not overwrite it');
     expect(status(b), isA<SidecarConflict>());
     expect(
       (status(b) as SidecarConflict).kind,
@@ -238,7 +238,7 @@ void main() {
 
     edit(0.7);
     await settle();
-    expect(sidecarOf(b).readAsBytesSync(), appeared, reason: '对不上之后不再写');
+    expect(sidecarOf(b).readAsBytesSync(), appeared, reason: 'nothing is written after a mismatch');
 
     await sync().reload(b);
     expect(status(b), isA<SidecarLoaded>());
@@ -246,7 +246,7 @@ void main() {
     expect(docExposure(), 1.0);
   });
 
-  test('读之后被外部修改：编辑不覆盖，重新读取载入磁盘上的版本', () async {
+  test('changed from outside after the read: an edit does not overwrite it, and reading again loads the version on disk', () async {
     final b = photo('b.jpg');
     putSidecar(b);
     await import([b]);
@@ -270,7 +270,7 @@ void main() {
     expect((status(b) as SidecarConflict).kind, SidecarConflictKind.removedOnDisk);
   });
 
-  test('文件夹连不上：重新读取是读失败，照片上的编辑还在；放弃损坏的文件是写失败', () async {
+  test('folder unreachable: reading again is a failed read, and the edits of the photo stay; discarding a damaged file is a failed write', () async {
     final card = Directory(p.join(dir.path, 'card'))..createSync();
     final away = Directory(p.join(dir.path, 'away'));
     final a = photo(p.join('card', 'a.jpg')), b = photo(p.join('card', 'b.jpg'));
@@ -299,7 +299,7 @@ void main() {
     expect(status(b), isA<SidecarAbsent>());
   });
 
-  test('关闭期间改过的图：打开后两边都不覆盖，记为对不上', () async {
+  test('photo edited while it was off: turning it on overwrites neither side and records a mismatch', () async {
     final b = photo('b.jpg');
     final original = putSidecar(b);
     await setAutoSave(false);
@@ -314,14 +314,14 @@ void main() {
       SidecarConflictKind.editedWhileOff,
     );
     expect(noticed<SidecarConflictNotice>(), [b]);
-    expect(shots().shotByPath(b)!.rating, 2, reason: '内存里的修改也不丢');
+    expect(shots().shotByPath(b)!.rating, 2, reason: 'changes in memory are not lost either');
 
     shots().updateRating(b, 3);
     await settle();
     expect(sidecarOf(b).readAsBytesSync(), original);
   });
 
-  test('关闭期间改过的：打开后不再改也写上；两边都有编辑的照旧不写', () async {
+  test('edited while it was off: turning it on writes the edits without another change; with edits on both sides nothing is written', () async {
     final read = photo('read.jpg'), fresh = photo('fresh.jpg'), starred = photo('starred.jpg'), both = photo('both.jpg');
     putSidecar(read, exposure: 1.0);
     final bothBytes = putSidecar(both, exposure: 2.0);
@@ -347,7 +347,7 @@ void main() {
     expect(noticed<SidecarConflictNotice>(), [both]);
   });
 
-  group('打开时文件夹连不上', () {
+  group('folder unreachable when it is turned on', () {
     late Directory card, away;
     late String a, b;
 
@@ -370,7 +370,7 @@ void main() {
       b = photo(p.join('card', 'b.jpg'));
     });
 
-    test('关着时改过的不算读取失败，一直再试；接回来自己写上。没有改过的是读取失败', () async {
+    test('edits made while it was off are no failed read: it keeps trying and writes them once the folder is back; photos without edits are a failed read', () async {
       await openWhileAway();
       expect(status(a), isNot(isA<SidecarLoadFailed>()));
       expect(status(b), isA<SidecarLoadFailed>());
@@ -382,7 +382,7 @@ void main() {
       expect(sidecarOf(b).existsSync(), isFalse);
     });
 
-    test('那里原来就有编辑文件：接回来是对不上，两边都留着', () async {
+    test('an edit file was already there: a mismatch once the folder is back, and both sides are kept', () async {
       final before = putSidecar(a, exposure: 1.5);
       await openWhileAway();
       expect(await sync().flushAll(), isFalse);
@@ -394,7 +394,7 @@ void main() {
     });
   });
 
-  test('打开之后马上退出：等补读完，关着时改的写上了才算都存上', () async {
+  test('quitting right after turning it on: waits for the missing sidecars to be read, and counts as saved only when the edits made while it was off are written', () async {
     final names = [for (var i = 0; i < 4; i++) photo('$i.jpg')];
     for (final path in names.take(3)) {
       putSidecar(path);
@@ -409,7 +409,7 @@ void main() {
     expect([for (final path in names) status(path)], everyElement(isA<SidecarLoaded>()));
   });
 
-  test('打开之后马上退出：补读里发现两边都有编辑的，不算都存上', () async {
+  test('quitting right after turning it on: a photo found to have edits on both sides does not count as saved', () async {
     final a = photo('a.jpg'), b = photo('b.jpg');
     final original = putSidecar(b);
     await setAutoSave(false);
@@ -420,10 +420,10 @@ void main() {
     expect(await sync().flushAll(), isFalse);
     expect(status(b), isA<SidecarConflict>());
     expect(sidecarOf(b).readAsBytesSync(), original);
-    expect(await sync().flushAll(), isTrue, reason: '早就对不上的不算');
+    expect(await sync().flushAll(), isTrue, reason: 'a photo that already had a mismatch does not count');
   });
 
-  test('打开、马上关、再打开：没有改过的都是磁盘上的样子，不是对不上', () async {
+  test('on, off right away, on again: photos without edits show what is on disk, without a mismatch', () async {
     final paths = [for (var i = 0; i < 4; i++) photo('$i.jpg')];
     paths.forEach(putSidecar);
     await setAutoSave(false);
@@ -437,7 +437,7 @@ void main() {
     expect(noticed<SidecarConflictNotice>(), isEmpty);
   });
 
-  test('补读到的换上之后，还等着写的旧内容不写出去', () async {
+  test('after a sidecar that was read late replaces the content, the old content still waiting is not written', () async {
     final a = photo('a.jpg');
     final original = putSidecar(a);
     await setAutoSave(false);
@@ -461,7 +461,7 @@ void main() {
     expect(sidecarOf(a).readAsBytesSync(), original);
   });
 
-  test('别的照片补读完的时候，正在重新读取的那一张：还等着写的不写出去', () async {
+  test('when the missing sidecar of another photo is read, a photo that is being read again does not write what still waits', () async {
     final a = photo('a.jpg'), b = photo('b.jpg');
     final original = putSidecar(a);
     putSidecar(b);
@@ -492,7 +492,7 @@ void main() {
     expect(sidecarOf(a).readAsBytesSync(), original);
   });
 
-  test('切图不写入：浏览已读到的图不改写 sidecar', () async {
+  test('changing photos writes nothing: browsing photos that were read does not rewrite their sidecars', () async {
     final a = photo('a.jpg'), b = photo('b.jpg');
     final originalA = putSidecar(a);
     final originalB = putSidecar(b, exposure: 2.0);
@@ -504,7 +504,7 @@ void main() {
     expect(sidecarOf(b).readAsBytesSync(), originalB);
   });
 
-  test('删除只发生在已读到之后、用户把参数改回默认时', () async {
+  test('a sidecar is deleted only after it was read and the user returned to the defaults', () async {
     final b = photo('b.jpg');
     putSidecar(b, rating: 0);
     await import([b]);
@@ -519,6 +519,6 @@ void main() {
 
     edit(0.2);
     await settle();
-    expect(diskExposure(b), 0.2, reason: '删除后可以再写');
+    expect(diskExposure(b), 0.2, reason: 'can be written again after the deletion');
   });
 }

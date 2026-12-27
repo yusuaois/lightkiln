@@ -143,7 +143,7 @@ abstract final class SidecarV2Io {
         if (fileVersion > kSidecarV2Version) {
           return failed(
             SidecarReadFailure.newerVersion,
-            '文件版本 v$fileVersion，本版本只认识到 v$kSidecarV2Version',
+            'the file has version v$fileVersion, this app supports up to v$kSidecarV2Version',
           );
         }
         final store = AssetStore(path);
@@ -216,10 +216,10 @@ abstract final class SidecarV2Io {
       switch (old) {
         case SidecarV2Failed(:final failure, :final detail):
           if (file.isDefault) {
-            return SidecarWriteSkipped('原文件读不出（${failure.name}），没有要保存的内容，原文件保留');
+            return SidecarWriteSkipped('the file is unreadable (${failure.name}) and there is nothing to save, so it is kept');
           }
           if (failure == SidecarReadFailure.newerVersion) {
-            return SidecarWriteFailed('sidecar 由更新的版本写出（$detail），不覆盖');
+            return SidecarWriteFailed('the sidecar was written by a newer version ($detail) and is not overwritten');
           }
           quarantinedTo = await SidecarEnvelope.quarantineWithAssets(path, DateTime.now());
         case SidecarV2Loaded(:final fileVersion):

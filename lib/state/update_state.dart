@@ -109,7 +109,7 @@ class UpdateNotifier extends Notifier<UpdateState> {
         await (await _downloader).keepOnly(null);
       }
     } catch (e) {
-      debugPrint('[Update] 不知道上次是哪个版本：$e');
+      debugPrint('[Update] previous version unknown: $e');
     }
     if (ref.mounted && ref.read(updateCheckOnStartProvider)) await _check(automatic: true, tried: tried);
   }
@@ -147,7 +147,7 @@ class UpdateNotifier extends Notifier<UpdateState> {
       };
       return UpdateCheck.found;
     } catch (e) {
-      debugPrint('[Update] 没有查成：$e');
+      debugPrint('[Update] check failed: $e');
       return UpdateCheck.failed;
     }
   }
@@ -181,7 +181,7 @@ class UpdateNotifier extends Notifier<UpdateState> {
       if (!ref.mounted) return;
       state = file == null ? UpdateFound(info, asset, installs: true) : _ready(info, asset);
     } on UpdateException catch (e) {
-      debugPrint('[Update] 没有下载成：$e');
+      debugPrint('[Update] download failed: $e');
       if (ref.mounted) state = UpdateFailed(info, asset, e.problem);
     } finally {
       if (_cancel == cancel) _cancel = null;
@@ -223,7 +223,7 @@ class UpdateNotifier extends Notifier<UpdateState> {
       }
       await prefs.remove(_installingKey);
     } catch (e) {
-      debugPrint('[Update] 没有装上：$e');
+      debugPrint('[Update] installation failed: $e');
       await prefs.remove(_installingKey);
       final problem = e is UpdateException ? e.problem : UpdateProblem.install;
       if (ref.mounted) state = UpdateFailed(info, asset, problem);

@@ -25,20 +25,20 @@ Future<List<Uri>> lensRequestsAtStart(WidgetTester tester, Map<String, Object> p
   for (var i = 0; i < 5; i++) {
     await tester.pump(const Duration(milliseconds: 100));
   }
-  expect(sent, isNotEmpty, reason: '应用自己的更新照样查');
+  expect(sent, isNotEmpty, reason: 'the update of the app itself is still checked');
   return sent.where((u) => u.path.contains('/lensfun/')).toList();
 }
 
 void main() {
-  testWidgets('没有设过：启动时不查', (tester) async {
+  testWidgets('never set: does not check at the start', (tester) async {
     expect(await lensRequestsAtStart(tester, {}), isEmpty);
   });
 
-  testWidgets('打开了：启动时查一次', (tester) async {
+  testWidgets('switched on: checks once at the start', (tester) async {
     expect(await lensRequestsAtStart(tester, {'lensfun_auto_update': true}), hasLength(1));
   });
 
-  testWidgets('设置里拨开就存下来，不马上去查', (tester) async {
+  testWidgets('switching it in the settings stores it and does not check right away', (tester) async {
     loadTranslations('zh-CN');
     SharedPreferences.setMockInitialValues({});
     tester.view.physicalSize = const Size(800, 3000) * tester.view.devicePixelRatio;

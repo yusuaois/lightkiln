@@ -108,7 +108,7 @@ void main() {
 
   Future<void> handsOffDelay() => Future<void>.delayed(RenderScheduler.handsOffDelay + const Duration(milliseconds: 100));
 
-  test('平常：马上切过去，切过去了的问自动建议', () async {
+  test('normally switches at once and asks for suggestions for the new photo', () async {
     await build();
     await start(['a.jpg']);
     await shots().onNewShot(File(photo('b.jpg')));
@@ -116,7 +116,7 @@ void main() {
     expect(ai.asked.map(p.basename), ['b.jpg']);
   });
 
-  test('一张开着的都没有：不合筛选也切过去', () async {
+  test('with no photo open, switches even if the filter hides it', () async {
     await build();
     c.read(shotFilterProvider.notifier).setFlag(FlagFilter.pickOnly);
     await shots().onNewShot(File(photo('a.jpg')));
@@ -124,7 +124,7 @@ void main() {
     expect(notices, isEmpty);
   });
 
-  test('裁剪开着：留在这一张，草稿还在；关掉之后也不补切', () async {
+  test('while cropping, stays on the photo with its draft and does not switch afterwards either', () async {
     await build();
     await start(['a.jpg']);
     const draft = CropParams(x: 0.25, width: 0.5);
@@ -141,7 +141,7 @@ void main() {
     expect(ai.asked, isEmpty);
   });
 
-  test('不合筛选：留在这一张，同一个条件只说一次', () async {
+  test('hidden by the filter: stays on the photo and tells so once per filter', () async {
     await build();
     await start(['a.jpg']);
     c.read(shotFilterProvider.notifier).setFlag(FlagFilter.pickOnly);
@@ -164,7 +164,7 @@ void main() {
     expect(active(), 'a.jpg');
   });
 
-  group('手按着', () {
+  group('hand down', () {
     late Future<void> first;
 
     setUp(() async {
@@ -174,7 +174,7 @@ void main() {
       first = (await arrive('b.jpg')).done;
     });
 
-    test('连来两张：缩略图马上读；松开满一会儿才切到后一张，自动建议只问它', () async {
+    test('two photos arrive: thumbnails are read at once; a moment after the lift the later one opens, and only it is asked for suggestions', () async {
       final second = (await arrive('c.jpg')).done;
       expect(thumbnails, ['b.jpg', 'c.jpg']);
       await handsOffDelay();
@@ -188,7 +188,7 @@ void main() {
       expect(ai.asked.map(p.basename), ['c.jpg']);
     });
 
-    test('松开不满这么久又按下：接着等', () async {
+    test('pressed again too soon after the lift: keeps waiting', () async {
       scheduler().interactionEnded();
       await Future<void>.delayed(const Duration(milliseconds: 50));
       scheduler().interactionBegan();
@@ -199,7 +199,7 @@ void main() {
       expect(active(), 'b.jpg');
     });
 
-    test('刚松开时来的也等', () async {
+    test('a photo that arrives right after the lift waits too', () async {
       scheduler().interactionEnded();
       final second = (await arrive('c.jpg')).done;
       expect(active(), 'a.jpg');
@@ -208,13 +208,13 @@ void main() {
     });
 
     for (final (name, change, left) in <(String, void Function(), String?)>[
-      ('打开了裁剪', () => c.read(cropEditModeProvider.notifier).set(true), 'a.jpg'),
-      ('列表清空了', () => shots().clear(), 'a.jpg'),
-      ('改了筛选，它不合', () => c.read(shotFilterProvider.notifier).setFlag(FlagFilter.pickOnly), 'a.jpg'),
-      ('自己点了另一张', () => select('x.jpg'), 'x.jpg'),
-      ('自己点了另一张又回来', () => ['x.jpg', 'a.jpg'].forEach(select), 'a.jpg'),
+      ('the crop is opened', () => c.read(cropEditModeProvider.notifier).set(true), 'a.jpg'),
+      ('the list is cleared', () => shots().clear(), 'a.jpg'),
+      ('the filter is changed and hides it', () => c.read(shotFilterProvider.notifier).setFlag(FlagFilter.pickOnly), 'a.jpg'),
+      ('another photo is tapped', () => select('x.jpg'), 'x.jpg'),
+      ('another photo is tapped and then the first one again', () => ['x.jpg', 'a.jpg'].forEach(select), 'a.jpg'),
     ]) {
-      test('等着的时候$name：不切', () async {
+      test('no switch when $name while waiting', () async {
         change();
         scheduler().interactionEnded();
         await first;
@@ -224,7 +224,7 @@ void main() {
       });
     }
 
-    test('等着的时候自己导入了一张：切到导入的那一张', () async {
+    test('importing a photo while waiting switches to the imported one', () async {
       await shots().addFiles([photo('i.jpg')]);
       expect(active(), 'a.jpg');
       scheduler().interactionEnded();
@@ -236,7 +236,7 @@ void main() {
     });
   });
 
-  test('自己导入的：裁剪开着时照旧切过去，裁剪关掉', () async {
+  test('an import switches even while cropping and closes the crop', () async {
     await build();
     await start(['a.jpg']);
     c.read(cropEditModeProvider.notifier).set(true);
@@ -245,7 +245,7 @@ void main() {
     expect(c.read(cropEditModeProvider), isFalse);
   });
 
-  test('「RAW 优先」、当前是那张 JPG、手按着、裁剪开着时来了 RAW：马上切到 RAW，中间没有别的照片', () async {
+  test('"RAW first" with the JPG active, hand down and cropping: its RAW opens at once, with no other photo in between', () async {
     await build(mode: ImportMode.rawPriority);
     await start(['a.jpg', 'x.jpg']);
     c.read(shotFilterProvider.notifier).setFlag(FlagFilter.pickOnly);
@@ -259,7 +259,7 @@ void main() {
   });
 
   // A test with a fake clock fails when a timer is still pending at its end.
-  testWidgets('没有人等的时候松手：不留下定时器；有人等时松手才设', (tester) async {
+  testWidgets('a lift with nobody waiting leaves no timer; one is set only when someone waits', (tester) async {
     final s = RenderScheduler();
     expect(s.handsOff(), isNull);
     s

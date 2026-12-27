@@ -7,7 +7,7 @@ import 'package:e4pix/services/lens/lens_match.dart';
 import 'package:e4pix/services/lens/lensfun_xml.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-const _noLens = '没有这支镜头', _noCamera = '没有这台机身';
+const _noLens = 'no such lens', _noCamera = 'no such camera';
 
 /// Maker, camera, lens name and focal length → name in the database and crop factor. Written as
 /// LibRaw and the EXIF data of each maker do.
@@ -150,18 +150,18 @@ void main() {
   late final LensfunData db;
   setUpAll(() async => db = await readLensfunDir('assets/lensfun/data/db'));
 
-  test('各家写的机身和镜头名', () {
+  test('camera and lens names as each maker writes them', () {
     final wrong = <String>[];
     for (final (make, model, name, focal, want, crop) in _names) {
       final camera = findLensfunCamera(db, make, model);
       final lens = camera == null ? null : findLensfunLens(db, camera, [name], focal.toDouble());
       final got = camera == null ? _noCamera : lens?.models.first ?? _noLens;
-      if (got != want || (lens?.crop ?? 0) != crop) wrong.add('$model「$name」→ $got ${lens?.crop ?? ''}，要 $want');
+      if (got != want || (lens?.crop ?? 0) != crop) wrong.add('$model "$name" → $got ${lens?.crop ?? ''}, want $want');
     }
     expect(wrong, isEmpty, reason: wrong.join('\n'));
   });
 
-  test('依次试几个名字：前一个认不出时用后一个', () {
+  test('several names are tried in order: the next one is used when one is not recognized', () {
     final camera = findLensfunCamera(db, 'Sony', 'ILCE-7M3')!;
     String? find(List<String> names) => findLensfunLens(db, camera, names, 24)?.models.first;
     expect(find(['----', 'FE 24-70mm F2.8 GM']), 'FE 24-70mm f/2.8 GM');
@@ -169,17 +169,17 @@ void main() {
     expect(find(const []), isNull);
   });
 
-  test('拍摄的焦距不在镜头的范围里就不是它', () {
+  test('a lens whose range does not include the focal length of the shot does not match', () {
     final camera = findLensfunCamera(db, 'Canon', 'EOS 5D Mark III')!;
     LensfunLens? find(String name, double focal) => findLensfunLens(db, camera, [name], focal);
     expect(find('EF24-105mm f/4L IS USM', 105), isNotNull);
     expect(find('EF24-105mm f/4L IS USM', 107), isNotNull, reason: '±3 %');
     expect(find('EF24-105mm f/4L IS USM', 150), isNull);
-    expect(find('EF24-105mm f/4L IS USM', 0), isNull, reason: '变焦镜头不知道焦距，没法取标定');
-    expect(find('EF50mm f/1.4 USM', 0), isNotNull, reason: '定焦不用知道');
+    expect(find('EF24-105mm f/4L IS USM', 0), isNull, reason: 'a zoom lens needs the focal length to pick a calibration');
+    expect(find('EF50mm f/1.4 USM', 0), isNotNull, reason: 'a prime lens does not');
   });
 
-  test('标定用的传感器比机身小的不用', () {
+  test("a calibration made on a smaller sensor than the camera's is not used", () {
     // A lens calibrated only on APS-C, mounted on a full-frame camera: the corners have no
     // calibration.
     LensfunLens? find(String model) =>
@@ -188,7 +188,7 @@ void main() {
     expect(find('EOS 5D Mark III'), isNull);
   });
 
-  test('名字里写着的焦距和光圈', () {
+  test('focal length and aperture in a name', () {
     const cases = <String, LensNumbers>{
       'Tamron SP AF 90mm f/2.8 Di Macro 1:1': (minFocal: 90, maxFocal: 90, aperture: 2.8),
       'D-Xenon 1:4-5.6 50-200mm AL': (minFocal: 50, maxFocal: 200, aperture: 4),
@@ -209,7 +209,7 @@ void main() {
     }
   });
 
-  test('名字分成词', () {
+  test('splitting a name into words', () {
     expect(lensWords('Canon EF 24-105mm f/4.0L IS USM'), ['105', '24', '4', 'canon', 'ef', 'is', 'l', 'mm', 'usm']);
     expect(lensWords('XF18-55mmF2.8-4 R LM OIS'), lensWords('xf 18-55mm f/2.8-4 r lm ois'));
     expect(lensWords('Объектив 58mm f/2'), containsAll(['объектив', '58', 'mm', '2']));
@@ -217,7 +217,7 @@ void main() {
     expect(lensWords(''), isEmpty);
   });
 
-  test('同一个名字依次试的写法', () {
+  test('variants of a name, in the order they are tried', () {
     expect(lensSpellings('24-70mm F2.8 DG OS HSM | Art 017'), [
       '24-70mm F2.8 DG OS HSM | Art 017',
       '24-70mm F2.8 DG OS HSM Art',

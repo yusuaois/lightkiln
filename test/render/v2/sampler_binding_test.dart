@@ -93,7 +93,7 @@ void main() {
   const rect = ui.Rect.fromLTWH(70, 40, 120, 90);
   const probes = [(80, 50), (150, 90), (189, 129)];
 
-  test('history.frag：uSnapshot 读快照、uCoverage 读覆盖率（声明顺序与首次使用的顺序相反）', () async {
+  test('history.frag: uSnapshot reads the snapshot, uCoverage the coverage (declared in the opposite order of first use)', () async {
     final u = NamedUniforms.of(shaders, ShaderId.retouchHistory);
     u.vec4('uCovFrame', 0, 0, _w * 1.0, _h * 1.0);
     u.vec4('uInRect', 0, 0, _w * 1.0, _h * 1.0);
@@ -106,7 +106,7 @@ void main() {
     }
   });
 
-  test('clone.frag：uInput 读段输入（带偏移）、uCoverage 读覆盖率', () async {
+  test('clone.frag: uInput reads the segment input (with offset), uCoverage the coverage', () async {
     final u = NamedUniforms.of(shaders, ShaderId.retouchClone);
     u.vec4('uOffset', 7, -5, 1, 0);
     u.vec4('uCovFrame', 0, 0, _w * 1.0, _h * 1.0);
@@ -132,7 +132,7 @@ void main() {
   // 0.25 → 0.25·(1 − 0.5) = 0.125 → 0.125·(1 − 0.5 + 0.5·0.75) = 0.109375
   const folded = 0.109375;
 
-  test('mask_compose.frag：uCov0 / uCov1 / uCov2 不对调，uDeveloped 读调色之后的图', () async {
+  test('mask_compose.frag: uCov0 / uCov1 / uCov2 are not swapped, uDeveloped reads the image after develop', () async {
     final a = await _solidCoverage(0.25), b = await _solidCoverage(0.5), c = await _solidCoverage(0.75);
     const all = ui.Rect.fromLTWH(0, 0, _w * 1.0, _h * 1.0);
     final u = NamedUniforms.of(shaders, ShaderId.maskCompose);
@@ -177,7 +177,7 @@ void main() {
     }
   });
 
-  test('local_apply.frag：uInput 读输入，覆盖率的三张纹理和 uDeveloped 不对调', () async {
+  test('local_apply.frag: uInput reads the input, the three coverage textures and uDeveloped are not swapped', () async {
     NamedUniforms bind({required List<MaskFoldItem> items, required ui.Image placeholder, ui.Image? developed}) {
       final u = NamedUniforms.of(shaders, ShaderId.localApply);
       u.vec2('uSize', _w * 1.0, _h * 1.0);
@@ -221,7 +221,7 @@ void main() {
       final i = _px(px, x, y), p = _px(part, x, y), w = _px(whole, x, y);
       for (var ch = 0; ch < 2; ch++) {
         if ((w[ch] - i[ch]).abs() < 24) continue;
-        expect((p[ch] - i[ch]) / (w[ch] - i[ch]), closeTo(folded, 0.05), reason: '($x, $y) 通道 $ch');
+        expect((p[ch] - i[ch]) / (w[ch] - i[ch]), closeTo(folded, 0.05), reason: '($x, $y) channel $ch');
       }
     }
 
@@ -245,7 +245,7 @@ void main() {
     }
   });
 
-  test('heal.frag 模式 0：uInput 读段输入、uCoverage 读覆盖率（覆盖率 0 → 权重 1、颜色 = 输入）', () async {
+  test('heal.frag mode 0: uInput reads the segment input, uCoverage the coverage (coverage 0 → weight 1, color = input)', () async {
     final u = NamedUniforms.of(shaders, ShaderId.retouchHeal);
     u.vec4('uOffset', 0, 0, 1, 0);
     u.vec4('uCovFrame', 0, 0, _w * 1.0, _h * 1.0);

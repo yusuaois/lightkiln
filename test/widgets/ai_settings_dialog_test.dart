@@ -35,7 +35,7 @@ void main() {
     expect(tester.widget<Checkbox>(find.byType(Checkbox)).value, isFalse);
   }
 
-  testWidgets('在设置里关掉再保存：马上不再建议，下次启动也是关的', (tester) async {
+  testWidgets('switched off in the settings and saved: no more suggestions at once, and still off at the next start', (tester) async {
     await switchOff(tester);
     await tester.tap(find.text('保存'));
     await tester.pumpAndSettle();
@@ -44,7 +44,7 @@ void main() {
     expect(await AISettings.getAutoAI(), isFalse);
   });
 
-  testWidgets('取消：都不变', (tester) async {
+  testWidgets('cancel: nothing changes', (tester) async {
     await switchOff(tester);
     await tester.tap(find.text('取消'));
     await tester.pumpAndSettle();

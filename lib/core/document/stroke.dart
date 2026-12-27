@@ -131,10 +131,10 @@ final class StrokePoints {
   }) {
     final n = pressure.length;
     if (xy.length != 2 * n || dt.length != n) {
-      throw ArgumentError('点数不一致：xy ${xy.length}，p $n，dt ${dt.length}');
+      throw ArgumentError('point counts differ: xy ${xy.length}, p $n, dt ${dt.length}');
     }
     for (final v in xy) {
-      if (!v.isFinite) throw ArgumentError('坐标不是有限数：$v');
+      if (!v.isFinite) throw ArgumentError('coordinate is not finite: $v');
     }
     return StrokePoints._(xy, pressure, dt);
   }

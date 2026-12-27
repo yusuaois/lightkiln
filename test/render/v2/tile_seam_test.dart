@@ -59,8 +59,8 @@ class _Diff {
 
   @override
   String toString() =>
-      '$differing / $pixels 个像素不同，最大差 $maxDiff 级${magenta > 0 ? '，$magenta 个品红（读到了输入区域之外）' : ''}'
-      '${first == null ? '' : '；第一处：$first'}';
+      '$differing / $pixels pixels differ, largest difference $maxDiff levels${magenta > 0 ? ', $magenta magenta (read outside the input region)' : ''}'
+      '${first == null ? '' : '; first: $first'}';
 }
 
 void main() {
@@ -153,12 +153,12 @@ void main() {
 
   _Diff compare((Uint8List, int, int) w, TileLayer layer, Map<TileId, Uint8List> t) {
     final (wb, ww, wh) = w;
-    expect((layer.bounds.width, layer.bounds.height), (ww, wh), reason: '层的尺寸与整图渲染不同');
+    expect((layer.bounds.width, layer.bounds.height), (ww, wh), reason: 'the size of the layer differs from the whole-image render');
     final d = _Diff();
     for (final e in t.entries) {
       final r = layer.rectOf(e.key);
       final tb = e.value;
-      expect(tb.length, r.width * r.height * 4, reason: '${e.key} 的尺寸不是 $r');
+      expect(tb.length, r.width * r.height * 4, reason: 'the size of ${e.key} is not $r');
       for (var y = 0; y < r.height; y++) {
         for (var x = 0; x < r.width; x++) {
           final a = ((r.top + y) * ww + r.left + x) * 4, b = (y * r.width + x) * 4;
@@ -171,8 +171,8 @@ void main() {
           d.differing++;
           d.maxDiff = math.max(d.maxDiff, m);
           if (tb[b] == 255 && tb[b + 1] == 0 && tb[b + 2] == 255 && tb[b + 3] == 255) d.magenta++;
-          d.first ??= '${e.key} 的 ($x, $y)（层里 (${r.left + x}, ${r.top + y})）：整层 '
-              '${wb.sublist(a, a + 4)}，tile ${tb.sublist(b, b + 4)}';
+          d.first ??= '${e.key}, ($x, $y) (in the layer (${r.left + x}, ${r.top + y})): whole layer'
+              ' ${wb.sublist(a, a + 4)}, tile ${tb.sublist(b, b + 4)}';
         }
       }
     }
@@ -182,17 +182,17 @@ void main() {
   /// Expects the whole layer and all tiles to be bit-identical.
   Future<void> expectIdentical(String what, EditDocument doc, int lod, {DocPurpose purpose = DocPurpose.viewport, NodeId? mask}) async {
     final layer = DocRenderExecutor.outputLayer(doc, purpose, lod);
-    expect(layer.isSingle, isFalse, reason: '$what：这一层只有一个 tile，测不到接缝');
+    expect(layer.isSingle, isFalse, reason: '$what: the layer has a single tile and no seams to test');
     final d = compare(
       await whole(doc, lod, purpose: purpose, mask: mask),
       layer,
       await tiles(doc, lod, purpose: purpose, mask: mask),
     );
-    expect(d.pixels, layer.bounds.area, reason: '$what：tile 没有铺满整层');
-    expect(d.differing, 0, reason: '$what LOD $lod（${layer.tiles.length} 个 tile）：$d');
+    expect(d.pixels, layer.bounds.area, reason: '$what: the tiles do not cover the layer');
+    expect(d.differing, 0, reason: '$what LOD $lod (${layer.tiles.length} tiles): $d');
   }
 
-  group('① tile ≡ 整层（逐位）：每份样例文档', () {
+  group('tiles match the whole layer bit for bit: every sample document', () {
     for (final name in docs.keys) {
       test(name, () async {
         for (final k in [0, 1]) {
@@ -206,7 +206,7 @@ void main() {
     // place between other local adjustments, and two levels of nesting.
     final restoring = historyRestoreDocs(_w, _h);
     for (final name in restoring.keys) {
-      test('恢复历史画面：$name', () async {
+      test('history restore: $name', () async {
         expect(DocGraphBuilder.build(restoring[name]!).nodes.whereType<HistoryApplyNode>(), isNotEmpty);
         for (final k in [0, 1]) {
           await expectIdentical(name, restoring[name]!, k);
@@ -214,7 +214,7 @@ void main() {
       }, timeout: const Timeout(Duration(minutes: 10)));
     }
 
-    test('只渲染一部分 tile、倒着渲染：每个 tile 的结果与别的 tile 无关', () async {
+    test('only some tiles, rendered backwards: the result of a tile does not depend on the others', () async {
       final doc = docs['everything']!;
       final layer = DocRenderExecutor.outputLayer(doc, DocPurpose.viewport, 0);
       final ids = [
@@ -226,17 +226,17 @@ void main() {
       expect(d.differing, 0, reason: '$d');
     }, timeout: const Timeout(Duration(minutes: 10)));
 
-    test('不开钩子（图像的 warp 读整层，产品里现在的路径）也逐位相同', () async {
+    test('also bit-identical without the hooks (the image warp reads the whole layer, as in the app)', () async {
       for (final name in ['everything', 'lens']) {
         final doc = docs[name]!;
         final layer = DocRenderExecutor.outputLayer(doc, DocPurpose.viewport, 0);
         final d = compare(await whole(doc, 0), layer, await tiles(doc, 0, strict: false));
-        expect(d.differing, 0, reason: '$name：$d');
+        expect(d.differing, 0, reason: '$name: $d');
       }
     }, timeout: const Timeout(Duration(minutes: 10)));
   });
 
-  group('② 蒙版显示（maskView）按 tile', () {
+  group('mask view by tiles', () {
     for (final name in ['locals', 'everything']) {
       test(name, () async {
         for (final l in docs[name]!.locals) {
@@ -246,7 +246,7 @@ void main() {
     }
   });
 
-  group('③ 结果与怎么分 tile 无关（Impeller 上 FlutterFragCoord 不是精确的像素中心）', () {
+  group('the result does not depend on the tile size (on Impeller FlutterFragCoord is not the exact pixel center)', () {
     // The same pixel is drawn by different rectangles, and so by different triangles: whole layer
     // and tiles of 160, 96 and 224.
     //
@@ -263,13 +263,13 @@ void main() {
           smallTiles(edge: edge, single: single);
           final layer = DocRenderExecutor.outputLayer(doc, DocPurpose.viewport, 0);
           final d = compare(w, layer, await tiles(doc, 0));
-          expect(d.differing, 0, reason: '$name，tile $edge：$d');
+          expect(d.differing, 0, reason: '$name, tile $edge: $d');
         }
       }, timeout: const Timeout(Duration(minutes: 10)));
     }
   });
 
-  group('④ 画笔覆盖率只光栅化用到的区域', () {
+  group('brush coverage rasterizes only the region that is used', () {
     EditDocument withStroke(EditDocument doc, Stroke s) => doc.copyWith(
       locals: [
         for (final l in doc.locals)
@@ -282,7 +282,7 @@ void main() {
       ],
     );
 
-    test('各个 tile 合用一块区域；再渲染一次不画；加一笔只补画这一笔；撤销后与原来相同', () async {
+    test('tiles share one region; rendering again draws nothing; a new stroke draws only itself; undo gives the first result', () async {
       final doc = docs['locals']!;
       final layer = DocRenderExecutor.outputLayer(doc, DocPurpose.viewport, 0);
       final ex = DocRenderExecutor(shaders, cache: TileCache());
@@ -293,7 +293,7 @@ void main() {
           .fold(0, (a, c) => a + c.strokes.length);
 
       final first = await tiles(doc, 0, executor: ex);
-      expect(ex.debugCoverageRegionsDrawn, 1, reason: '一个画笔组件，全部 tile 合用一块区域，只光栅化一次');
+      expect(ex.debugCoverageRegionsDrawn, 1, reason: 'one brush component: all tiles share one region, rasterized once');
       expect(ex.debugStrokesDrawn, brushStrokes);
       expect(ex.debugCoverageWholeFallbacks, 0);
       expect(compare(await whole(doc, 0), layer, first).differing, 0);
@@ -302,7 +302,7 @@ void main() {
       final again = await tiles(doc, 0, executor: ex);
       expect(ex.debugCoverageRegionsDrawn, 0);
       expect(ex.debugStrokesDrawn, brushStrokes);
-      expect(ex.cache!.putsOf(CacheKind.retouched), 0, reason: '没有修饰层和降噪：规范层就是源图，不做检查点');
+      expect(ex.cache!.putsOf(CacheKind.retouched), 0, reason: 'no retouch layer and no denoise: the canonical layer is the source, no checkpoint');
       expect(compare(await whole(doc, 0), layer, again).differing, 0);
 
       // Add a small stroke: only this stroke is drawn.
@@ -310,19 +310,19 @@ void main() {
       final doc2 = withStroke(doc, s);
       final t2 = await tiles(doc2, 0, executor: ex);
       expect(ex.debugCoverageRegionsDrawn, 1);
-      expect(ex.debugStrokesDrawn, brushStrokes + 1, reason: '在上一次的结果上只补画新的一笔');
+      expect(ex.debugStrokesDrawn, brushStrokes + 1, reason: 'only the new stroke is drawn on the last result');
       final d2 = compare(await whole(doc2, 0), layer, t2);
-      expect(d2.differing, 0, reason: '加一笔之后：$d2');
-      expect(compare(await whole(doc, 0), layer, t2).differing, greaterThan(0), reason: '新的一笔应当看得出来');
+      expect(d2.differing, 0, reason: 'after adding a stroke: $d2');
+      expect(compare(await whole(doc, 0), layer, t2).differing, greaterThan(0), reason: 'the new stroke should be visible');
 
       // Undo to the first document: all tiles are cached and nothing is drawn.
       final t3 = await tiles(doc, 0, executor: ex);
       expect(ex.debugCoverageRegionsDrawn, 0);
       expect(ex.debugStrokesDrawn, brushStrokes + 1);
-      expect(compare(await whole(doc, 0), layer, t3).differing, 0, reason: '撤销之后');
+      expect(compare(await whole(doc, 0), layer, t3).differing, 0, reason: 'after undo');
     }, timeout: const Timeout(Duration(minutes: 10)));
 
-    test('只请求一部分 tile：只画与它们用到的区域相交的笔画', () async {
+    test('only some tiles requested: draws only the strokes that intersect the region they use', () async {
       final doc = docs['locals']!;
       final layer = DocRenderExecutor.outputLayer(doc, DocPurpose.viewport, 0);
       // A corner far from all strokes, which lie around the middle and the upper left. The region
@@ -331,7 +331,7 @@ void main() {
       final ex = DocRenderExecutor(shaders, cache: TileCache());
       addTearDown(ex.cache!.clear);
       final t = await tiles(doc, 0, executor: ex, ids: [corner]);
-      expect(ex.debugStrokesDrawn, 0, reason: '这个 tile 用到的区域里没有笔画');
+      expect(ex.debugStrokesDrawn, 0, reason: 'no strokes in the region used by this tile');
       // On a tile without strokes this local adjustment is 0 everywhere and does not run at all, so
       // not even an empty coverage is drawn.
       expect(ex.debugCoverageRegionsDrawn, 0);
@@ -347,11 +347,11 @@ void main() {
       final a = at(_w / 2 - 200, _h / 2 - 60), b = at(_w / 2 + 120, _h / 2 - 40);
       expect(a, isNot(b));
       final t2 = await tiles(doc, 0, executor: plain, ids: [corner, a, b]);
-      expect(plain.debugCoverageRegionsDrawn, 1, reason: '两个 tile 合用一块区域');
+      expect(plain.debugCoverageRegionsDrawn, 1, reason: 'two tiles share one region');
       expect(compare(await whole(doc, 0), layer, t2).differing, 0);
     }, timeout: const Timeout(Duration(minutes: 10)));
 
-    test('伸出源图的笔画 + 拉直（覆盖率的范围比源图大，tile 下标有负的）', () async {
+    test('a stroke that reaches outside the source + straighten (the coverage is larger than the source, with negative tile indices)', () async {
       final base = docs['crop']!;
       final doc = base.copyWith(
         locals: [
@@ -368,17 +368,17 @@ void main() {
         ],
       );
       for (final k in [0, 1]) {
-        await expectIdentical('伸出源图的笔画', doc, k);
+        await expectIdentical('stroke outside the source', doc, k);
       }
     }, timeout: const Timeout(Duration(minutes: 10)));
   });
 
-  group('⑤ 带锐化：每个 tile 读带 halo 的输入，逐位相同', () {
+  group('sharpen: every tile reads its input with a halo, bit-identical', () {
     // Radius 1.2 / 2.6 / 3.0 px, a discrete Gaussian with a halo of 4 / 8 / 9 px at LOD 0. At LOD 2
     // the radius is below 1 pixel.
     for (final name in ['sharpen', 'everything']) {
       for (final radius in [1.2, 2.6, 3.0]) {
-        test('$name，半径 $radius', () async {
+        test('$name, radius $radius', () async {
           final doc = docs[name]!.copyWith(
             develop: docs[name]!.develop.copyWith(sharpenAmount: 60, sharpenRadius: radius, sharpenMasking: 30),
           );
@@ -386,15 +386,15 @@ void main() {
             final layer = DocRenderExecutor.outputLayer(doc, DocPurpose.viewport, k);
             if (layer.isSingle) continue;
             final d = compare(await whole(doc, k), layer, await tiles(doc, k));
-            expect(d.differing, 0, reason: '$name LOD $k：$d');
+            expect(d.differing, 0, reason: '$name LOD $k: $d');
           }
         }, timeout: const Timeout(Duration(minutes: 10)));
       }
     }
   });
 
-  group('⑥ 极端几何', () {
-    test('强透视 + 桶形 + 拉直：算不出保守区域的 tile 读整幅覆盖率，结果仍逐位相同', () async {
+  group('extreme geometry', () {
+    test('strong perspective + barrel + straighten: tiles without a conservative region read the full coverage and are still bit-identical', () async {
       final base = docs['everything']!;
       final doc = base.copyWith(
         geometry: base.geometry.copyWith(
@@ -404,13 +404,13 @@ void main() {
         ),
       );
       for (final k in [0, 1]) {
-        await expectIdentical('强透视', doc, k);
+        await expectIdentical('strong perspective', doc, k);
       }
     }, timeout: const Timeout(Duration(minutes: 10)));
   });
 
-  group('⑦ 真实的 tile 尺寸（512，层超过 2048）', () {
-    test('2200×1500：局部调整 + 颗粒 + 拉直', () async {
+  group('real tile size (512, layer larger than 2048)', () {
+    test('2200×1500: local adjustments + grain + straighten', () async {
       TileLayer.debugTileEdge = null;
       TileLayer.debugSingleTileMaxEdge = null;
       const w = 2200, h = 1500;
@@ -434,12 +434,12 @@ void main() {
     }, timeout: const Timeout(Duration(minutes: 15)));
   });
 
-  group('⑧ 降噪按区域：边长不整除 4、区域原点为奇数（子步骤 e：颜色在低分辨率上求）', () {
+  group('denoise by region: edges not divisible by 4 and odd region origins (color is solved at low resolution)', () {
     // The low resolution grid of color denoise is anchored at the origin of the layer, and regions
     // round outwards to multiples of f. The edges of a 771×509 source are not multiples of 4, so
     // the last cell has only 3 / 1 valid pixels. Straighten makes warp read a part of its input, so
     // denoise runs by region, and the region origin in the canonical layer can be odd.
-    test('771×509，拉直 1.5°，明度 + 颜色降噪，LOD 0 / 1', () async {
+    test('771×509, straighten 1.5°, luma + color denoise, LOD 0 / 1', () async {
       const w = 771, h = 509;
       final img = await photoLikeSource(w, h, seed: 11, sensorNoise: 6);
       addTearDown(img.dispose);
@@ -462,11 +462,11 @@ void main() {
         }
         final d = compare(ref, layer, t);
         expect(d.pixels, layer.bounds.area);
-        expect(d.differing, 0, reason: 'LOD $k：$d');
+        expect(d.differing, 0, reason: 'LOD $k: $d');
         // Denoise did run by region, and some region origins are odd.
         final rects = ex.debugDenoiseRects;
         expect(rects, isNotEmpty);
-        expect(rects.any((r) => r.left.isOdd || r.top.isOdd), isTrue, reason: '降噪的区域：$rects');
+        expect(rects.any((r) => r.left.isOdd || r.top.isOdd), isTrue, reason: 'denoise regions: $rects');
         ex.cache?.clear();
       }
     }, timeout: const Timeout(Duration(minutes: 10)));

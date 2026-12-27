@@ -136,11 +136,11 @@ void main() {
     int pointer = 1,
   }) async => lift(h, await press(h, at, kind: kind, pointer: pointer), kind);
 
-  group('「选择笔画」开着', () {
-    testWidgets('点一笔就选中它，没有画；点空处取消选中，开关还开着；十字，手里没有画笔', (tester) async {
+  group('stroke picking on', () {
+    testWidgets('a click on a stroke selects it without painting; a click on an empty spot deselects and picking stays on; the cursor is a cross, and there is no brush in hand', (tester) async {
       final h = await open(tester);
       final history = st(h).history.length;
-      expect(viewport(h).armed, isNull, reason: '开着时不备画笔的会话');
+      expect(viewport(h).armed, isNull, reason: 'no brush session is prepared while it is on');
       expect(h.c.read(activeBrushProvider).current, isNull);
       expect(outlines(), findsNothing);
 
@@ -153,13 +153,13 @@ void main() {
       expect(painter(tester).cursor, isNotNull);
       await mouse.down(on(h, _on1));
       await tester.pump(const Duration(milliseconds: 30));
-      expect(selected(h), isNull, reason: '抬起才算');
+      expect(selected(h), isNull, reason: 'counts only on release');
       await mouse.up();
       await h.settle();
       expect(selected(h), _s1);
       expect(h.c.read(selectedComponentIdProvider), _brush);
       expect(outline(tester).stroke.id, _s1);
-      expect(painter(tester).cursor, isNotNull, reason: '鼠标还在那里');
+      expect(painter(tester).cursor, isNotNull, reason: 'the mouse is still there');
 
       await click(h, on(h, _on2));
       expect(selected(h), _s2);
@@ -176,10 +176,10 @@ void main() {
       expect(h.c.read(fullscreenPreviewProvider), isFalse);
     });
 
-    testWidgets('又点同一处：换下面的那一笔，到底了回到最上面的；换个地方点是那里最上面的', (tester) async {
+    testWidgets('another click at the same place: takes the stroke below, and returns to the topmost after the last; a click elsewhere takes the topmost there', (tester) async {
       final h = await open(tester);
       await click(h, on(h, _cross));
-      expect(selected(h), _s3, reason: '后面的组件在上面');
+      expect(selected(h), _s3, reason: 'later components are on top');
       await click(h, on(h, _cross) + const Offset(2, 1));
       expect(selected(h), _s2);
       await click(h, on(h, _cross));
@@ -190,7 +190,7 @@ void main() {
       expect(starts(h), 0);
     });
 
-    testWidgets('离笔边多近算点中：鼠标 4 个屏幕像素，手指 12 个；放大之后一样', (tester) async {
+    testWidgets('distance from the edge that still counts: 4 screen pixels for the mouse and 12 for a finger, the same when zoomed in', (tester) async {
       final h = await open(tester);
       for (final zoomed in [false, true]) {
         if (zoomed) {
@@ -209,16 +209,16 @@ void main() {
           return selected(h);
         }
 
-        expect(await hit(3, PointerDeviceKind.mouse), _s2, reason: '放大 $zoomed');
-        expect(await hit(6, PointerDeviceKind.mouse), isNull, reason: '放大 $zoomed');
-        expect(await hit(3, PointerDeviceKind.stylus), _s2, reason: '放大 $zoomed');
-        expect(await hit(6, PointerDeviceKind.stylus), isNull, reason: '放大 $zoomed');
-        expect(await hit(11, PointerDeviceKind.touch), _s2, reason: '放大 $zoomed');
-        expect(await hit(14, PointerDeviceKind.touch), isNull, reason: '放大 $zoomed');
+        expect(await hit(3, PointerDeviceKind.mouse), _s2, reason: 'zoomed in $zoomed');
+        expect(await hit(6, PointerDeviceKind.mouse), isNull, reason: 'zoomed in $zoomed');
+        expect(await hit(3, PointerDeviceKind.stylus), _s2, reason: 'zoomed in $zoomed');
+        expect(await hit(6, PointerDeviceKind.stylus), isNull, reason: 'zoomed in $zoomed');
+        expect(await hit(11, PointerDeviceKind.touch), _s2, reason: 'zoomed in $zoomed');
+        expect(await hit(14, PointerDeviceKind.touch), isNull, reason: 'zoomed in $zoomed');
       }
     });
 
-    testWidgets('按下之后抖了几个像素照样选中按下的地方那一笔；拖远了、系统取消了都不选，选中的不变', (tester) async {
+    testWidgets('a few pixels of jitter after the press still select the stroke at the press; dragging far or a cancel by the system selects nothing and keeps the selection', (tester) async {
       final h = await open(tester);
       await click(h, on(h, _on2));
       for (final kind in [PointerDeviceKind.mouse, PointerDeviceKind.touch]) {
@@ -226,20 +226,20 @@ void main() {
         await lift(h, await press(h, on(h, const Vec2(1600, 1090)), kind: kind, steps: 2, step: const Offset(2, 8)), kind);
         expect(selected(h), _s1, reason: kind.name);
         await lift(h, await press(h, on(h, _on2), kind: kind, steps: 3), kind);
-        expect(selected(h), _s1, reason: '${kind.name}：拖远了');
+        expect(selected(h), _s1, reason: '${kind.name}: dragged far');
         final g = await press(h, on(h, _on2), kind: kind);
         await g.cancel();
         if (kind == PointerDeviceKind.mouse) await g.removePointer();
         await tester.pump(const Duration(milliseconds: 400));
         await h.settle();
-        expect(selected(h), _s1, reason: '${kind.name}：取消了');
+        expect(selected(h), _s1, reason: '${kind.name}: canceled');
         await click(h, on(h, _on2), kind: kind);
         expect(selected(h), _s2, reason: kind.name);
       }
       expect((painted(h), starts(h)), (3, 0));
     });
 
-    testWidgets('刚按下就落第二根手指：让给缩放，不选', (tester) async {
+    testWidgets('second finger right after the first: gives way to the zoom and selects nothing', (tester) async {
       final h = await open(tester);
       final a = await press(h, on(h, _on1), kind: PointerDeviceKind.touch);
       final b = await press(h, on(h, _on2), kind: PointerDeviceKind.touch, pointer: 2);
@@ -257,7 +257,7 @@ void main() {
       expect(painter(tester).cursor, isNull);
     });
 
-    testWidgets('按着的时候应用切走：不选；回来之后点一下照常', (tester) async {
+    testWidgets('app left while pressed: selects nothing; a click after coming back works as usual', (tester) async {
       addTearDown(() => tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed));
       final h = await open(tester);
       final g = await press(h, on(h, _on1), kind: PointerDeviceKind.touch);
@@ -274,7 +274,7 @@ void main() {
       expect(selected(h), _s1);
     });
 
-    testWidgets('按着的时候选中的局部调整换成没有了：什么都不选；选回来之后第一次按下是正常的一笔', (tester) async {
+    testWidgets('local adjustment deselected while pressed: selects nothing; the first press after it is selected again is a normal stroke', (tester) async {
       final h = await open(tester);
       final g = await press(h, on(h, _on1));
       h.c.read(selectedLocalIdProvider.notifier).set(null);
@@ -290,7 +290,7 @@ void main() {
       await h.finish();
     });
 
-    testWidgets('放大时快点两下：不复位缩放，不进全屏', (tester) async {
+    testWidgets('two quick clicks while zoomed in: neither reset the zoom nor enter full screen', (tester) async {
       final h = await open(tester);
       h.c.read(previewZoomTargetProvider).run(PreviewZoomCommand.zoomIn);
       await h.settle();
@@ -300,13 +300,13 @@ void main() {
         await g.up();
         await tester.pump(const Duration(milliseconds: 60));
       }
-      expect(selected(h), _s2, reason: '每一下都马上算');
+      expect(selected(h), _s2, reason: 'each click counts at once');
       await h.settle();
       expect(h.zoom, zoom);
       expect(h.c.read(fullscreenPreviewProvider), isFalse);
     });
 
-    testWidgets('触控笔模式：手指不选，也不进全屏；笔选', (tester) async {
+    testWidgets('pen mode: a finger neither selects nor enters full screen; a pen selects', (tester) async {
       final h = await open(tester);
       await h.c.read(stylusModeProvider.notifier).set(true);
       await h.settle();
@@ -317,7 +317,7 @@ void main() {
       expect(selected(h), _s1);
     });
 
-    testWidgets('一笔还在画的时候开了「选择笔画」：这一笔照常画完，之后才是十字', (tester) async {
+    testWidgets('stroke picking switched on during a stroke: the stroke ends as usual, and the cross comes after it', (tester) async {
       final h = await open(tester, picking: false);
       final g = await press(h, on(h, _empty), steps: 4);
       h.c.read(strokeSelectionProvider.notifier).togglePicking();
@@ -335,8 +335,8 @@ void main() {
     });
   });
 
-  group('按住 Ctrl 点一下', () {
-    testWidgets('不用开「选择笔画」：点一下选中，拖动不画；光标不变，手里还是画笔', (tester) async {
+  group('Ctrl + click', () {
+    testWidgets('works without stroke picking: a click selects and a drag does not paint; the cursor does not change, and the brush is still in hand', (tester) async {
       final h = await open(tester, picking: false);
       final arms = viewport(h).arms;
       for (final (i, key) in [LogicalKeyboardKey.controlLeft, LogicalKeyboardKey.metaLeft].indexed) {
@@ -346,14 +346,14 @@ void main() {
         await lift(h, g);
         expect(selected(h), i == 0 ? _s1 : _s2);
         await lift(h, await press(h, on(h, _empty), steps: 5));
-        expect(selected(h), i == 0 ? _s1 : _s2, reason: '拖动不画，也不取消选中');
+        expect(selected(h), i == 0 ? _s1 : _s2, reason: 'a drag neither paints nor deselects');
         await tester.sendKeyUpEvent(key);
       }
       expect(picking(h), isFalse);
       expect((painted(h), starts(h)), (3, 0));
       expect(viewport(h).armed, isNotNull);
       expect(h.c.read(activeBrushProvider).current, isNotNull);
-      expect(viewport(h).arms - arms, lessThanOrEqualTo(1), reason: '换了要画进去的组件才重新备');
+      expect(viewport(h).arms - arms, lessThanOrEqualTo(1), reason: 'prepares again only when the component to paint into changes');
       // A pen works too.
       await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
       await click(h, on(h, _on1), kind: PointerDeviceKind.stylus, pointer: 6);
@@ -362,7 +362,7 @@ void main() {
       expect(starts(h), 0);
     });
 
-    testWidgets('选中的组件不是画笔：画得上的地方照样能选，选中的组件跟着换', (tester) async {
+    testWidgets('selected component is not a brush: strokes can still be picked where painting works, and the selected component follows', (tester) async {
       final h = await open(tester, picking: false);
       h.c.read(selectedComponentIdProvider.notifier).set(_lum);
       await h.settle();
@@ -373,11 +373,11 @@ void main() {
       expect((painted(h), starts(h)), (3, 0));
     });
 
-    testWidgets('手指、Ctrl + Alt、按下之后才按 Ctrl：照常画', (tester) async {
+    testWidgets('finger, Ctrl + Alt, or Ctrl pressed only after the pointer down: paints as usual', (tester) async {
       final h = await open(tester, picking: false);
       await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
       await lift(h, await press(h, on(h, _empty), steps: 5, kind: PointerDeviceKind.touch), PointerDeviceKind.touch);
-      expect((painted(h), starts(h)), (4, 1), reason: '手指');
+      expect((painted(h), starts(h)), (4, 1), reason: 'finger');
       await tester.sendKeyDownEvent(LogicalKeyboardKey.altRight);
       await lift(h, await press(h, on(h, _empty), steps: 5));
       expect((painted(h), starts(h)), (5, 2), reason: 'Ctrl + Alt');
@@ -389,12 +389,12 @@ void main() {
       await g.moveBy(const Offset(12, 0));
       await lift(h, g);
       await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
-      expect((painted(h), starts(h)), (6, 3), reason: '按下之后才按 Ctrl');
+      expect((painted(h), starts(h)), (6, 3), reason: 'Ctrl pressed only after the pointer down');
       expect(selected(h), isNull);
       await h.finish();
     });
 
-    testWidgets('恢复历史画面页上没有源：按着 Ctrl 点不提示「没有源」', (tester) async {
+    testWidgets('history restore page without a source: Ctrl + click does not report that there is no source', (tester) async {
       final h = await open(tester, picking: false, tool: DevelopTool.historyRestore);
       await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
       await click(h, on(h, _on1));
@@ -405,7 +405,7 @@ void main() {
       await h.finish();
     });
 
-    testWidgets('取样开着时照旧是取样', (tester) async {
+    testWidgets('still samples while sampling is on', (tester) async {
       final h = await open(tester, picking: false);
       h.c.read(selectedComponentIdProvider.notifier).set(_lum);
       h.c.read(componentSampleProvider.notifier).toggle(_a, _lum);
@@ -419,7 +419,7 @@ void main() {
     });
   });
 
-  testWidgets('选中「上一笔」之后接着画：照常画下去，画笔的设置不变，选中的取消了；双指缩放不取消', (tester) async {
+  testWidgets('painting on after the previous stroke was selected: paints as usual, the brush settings do not change, and the stroke is deselected; a pinch zoom does not deselect', (tester) async {
     final h = await open(tester, picking: false);
     h.c.read(selectedComponentIdProvider.notifier).set(_brush);
     h.c.read(strokeSelectionProvider.notifier).selectPrevious();
@@ -444,8 +444,8 @@ void main() {
     await h.finish();
   });
 
-  group('轮廓', () {
-    testWidgets('拖大小时下一帧就变，不等节流；光标移动时不重画；放大之后跟着缩放', (tester) async {
+  group('outline', () {
+    testWidgets('changes in the next frame while the size is dragged, without waiting for the throttle; does not repaint when the cursor moves; follows the zoom', (tester) async {
       final h = await open(tester);
       await click(h, on(h, _on1));
       expect(outline(tester).stroke.radius, 100);
@@ -461,7 +461,7 @@ void main() {
       final layer =
           tester.renderObject(find.ancestor(of: outlines(), matching: find.byType(RepaintBoundary)).first)
               as RenderRepaintBoundary;
-      expect(layer.child, same(tester.renderObject(outlines())), reason: '轮廓自己一层，光标不在里面');
+      expect(layer.child, same(tester.renderObject(outlines())), reason: 'the outline has its own layer without the cursor');
       layer.debugResetMetrics();
       final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse, pointer: 9);
       await mouse.addPointer(location: on(h, _empty));
@@ -479,7 +479,7 @@ void main() {
       expect(outline(tester).markScale, closeTo(1 / h.zoom, 1e-9));
     });
 
-    testWidgets('按住对比原图时没有轮廓，松开又有', (tester) async {
+    testWidgets('no outline while holding to compare with the original, and there again after the release', (tester) async {
       final h = await open(tester);
       await click(h, on(h, _on1));
       await tester.sendKeyDownEvent(LogicalKeyboardKey.backslash);
@@ -490,7 +490,7 @@ void main() {
       expect((outlines().evaluate().length, selected(h)), (1, _s1));
     });
 
-    testWidgets('撤销掉这一笔、换到别的页面：轮廓没有了', (tester) async {
+    testWidgets('undoing the stroke or going to another page removes the outline', (tester) async {
       final h = await open(tester);
       await click(h, on(h, _on1));
       expect(outlines(), findsOneWidget);
@@ -499,7 +499,7 @@ void main() {
       expect(outlines(), findsNothing);
       h.c.read(documentProvider.notifier).undo();
       await h.settle();
-      expect(outlines(), findsNothing, reason: '回来的不又选中');
+      expect(outlines(), findsNothing, reason: 'a stroke that comes back is not selected again');
       await click(h, on(h, _on1));
       expect(outlines(), findsOneWidget);
       h.c.read(developToolProvider.notifier).set(DevelopTool.light);

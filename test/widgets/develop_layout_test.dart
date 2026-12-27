@@ -33,7 +33,7 @@ void main() {
     (const Size(720, 800), false),
     (const Size(841, 673), false),
   ]) {
-    testWidgets('$size：${vertical ? '竖' : '横'}向布局，没有东西在窗口外面，照片有地方', (tester) async {
+    testWidgets('$size: ${vertical ? 'vertical' : 'horizontal'} layout, nothing outside the window, and room for the photo', (tester) async {
       final h = await DevelopHarness.pump(tester, size: size);
       final panel = find.byType(vertical ? VerticalAdjustmentPanel : HorizontalAdjustmentPanel);
       expect(panel, findsOneWidget);
@@ -45,7 +45,7 @@ void main() {
     });
   }
 
-  group('矮的窗口', () {
+  group('low window', () {
     final panel = find.ancestor(of: find.byType(VerticalAdjustmentPanel), matching: find.byType(AnimatedContainer)).first;
     final strip = find.byType(TetherThumbStrip);
 
@@ -54,7 +54,7 @@ void main() {
       await h.settle();
     }
 
-    testWidgets('面板跟着手柄走，拉到最矮还剩信息栏和标签；窗口变高，缩略图条就回来', (tester) async {
+    testWidgets('the panel follows the handle and keeps the info bar and the tabs at its lowest; the filmstrip comes back when the window gets higher', (tester) async {
       final h = await DevelopHarness.pump(tester, size: const Size(420, 400));
       Future<double> drag(double dy) async {
         final before = tester.getSize(panel).height;
@@ -84,7 +84,7 @@ void main() {
       await h.finish();
     });
 
-    testWidgets('放不下缩略图条：点手柄不算，窗口变高时它还在', (tester) async {
+    testWidgets('no room for the filmstrip: a tap on the handle does not count, and it is still there when the window gets higher', (tester) async {
       final h = await DevelopHarness.pump(tester, size: const Size(420, 400));
       Future<void> tap() async {
         await tester.tapAt(tester.getTopLeft(panel) + const Offset(210, 5));
@@ -108,7 +108,7 @@ void main() {
     (const Size(412, 915), 2.0),
     (const Size(420, 400), 2.0),
   ]) {
-    testWidgets('$size、字号 $textScale 倍：面板拉到最矮，工具的标签整个在面板里', (tester) async {
+    testWidgets('$size, font scale $textScale: with the panel at its lowest, the tabs of the tools are completely inside it', (tester) async {
       if (!await loadRoboto(tester)) return;
       final h = await DevelopHarness.pump(tester, size: size, textScale: textScale);
       final panel = find.ancestor(of: find.byType(VerticalAdjustmentPanel), matching: find.byType(AnimatedContainer));
@@ -119,7 +119,7 @@ void main() {
     });
   }
 
-  testWidgets('关掉筛选、横竖换了：缩略图条还在当前这张', (tester) async {
+  testWidgets('filter switched off, or landscape and portrait swapped: the filmstrip stays at the current photo', (tester) async {
     final h = await DevelopHarness.pump(tester);
     final paths = [for (var i = 0; i < 60; i++) p.join(p.dirname(h.a), '$i.jpg')];
     final shots = h.c.read(shotsNotifierProvider.notifier);
@@ -154,7 +154,7 @@ void main() {
     (const Size(800, 1280), 1.0),
     (const Size(360, 780), 1.3),
   ]) {
-    testWidgets('$size、字号 $textScale 倍：英文界面，曲线的「Reset」整个在面板里', (tester) async {
+    testWidgets('$size, font scale $textScale: the Reset button of the curve is completely inside the panel in English', (tester) async {
       if (!await loadRoboto(tester)) return;
       loadTranslations('en-US');
       final h = await DevelopHarness.pump(tester, size: size, textScale: textScale);
@@ -172,13 +172,13 @@ void main() {
     });
   }
 
-  testWidgets('竖屏：面板拉高、窗口变矮，小直方图还在预览区里；拉回去回到原处', (tester) async {
+  testWidgets('portrait: the small histogram stays inside the preview area when the panel is raised or the window gets lower, and returns to its place afterwards', (tester) async {
     final h = await DevelopHarness.pump(tester, size: const Size(420, 700));
     final histogram = find.byType(LiveHistogramPanel);
     Rect at() => tester.getRect(histogram);
     void expectInside() {
-      expect(h.rect.contains(at().topLeft), isTrue, reason: '${at()} 在 ${h.rect} 里');
-      expect(h.rect.right >= at().right && h.rect.bottom >= at().bottom, isTrue, reason: '${at()} 在 ${h.rect} 里');
+      expect(h.rect.contains(at().topLeft), isTrue, reason: '${at()} is inside ${h.rect}');
+      expect(h.rect.right >= at().right && h.rect.bottom >= at().bottom, isTrue, reason: '${at()} is inside ${h.rect}');
     }
 
     await tester.drag(histogram, const Offset(1000, 1000));
@@ -214,7 +214,7 @@ void main() {
   });
 
   for (final collapsed in [false, true]) {
-    testWidgets('打开曲线之前直方图${collapsed ? '收着' : '展开着'}：离开曲线、换到别的页面，都回到那个样子', (tester) async {
+    testWidgets('histogram ${collapsed ? 'collapsed' : 'expanded'} before the curve opens: leaving the curve or going to another page returns to that state', (tester) async {
       final h = await DevelopHarness.pump(tester);
       bool now() => h.c.read(histogramCollapsedProvider);
       h.c.read(histogramCollapsedProvider.notifier).set(collapsed);

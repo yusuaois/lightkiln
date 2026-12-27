@@ -15,7 +15,7 @@ void main() {
   setUp(() => loadTranslations('zh-CN'));
 
   for (final size in [const Size(412, 915), const Size(915, 412), const Size(360, 780)]) {
-    testWidgets('${size.width.round()}×${size.height.round()}：字的上面、下面也点得到', (tester) async {
+    testWidgets('${size.width.round()}×${size.height.round()}: taps above and below the text count too', (tester) async {
       final h = await DevelopHarness.pump(tester, size: size);
 
       Future<void> open() async {
@@ -50,7 +50,7 @@ void main() {
     });
   }
 
-  testWidgets('320×568，三个按钮自己一行：那一行 40 高，整行都点得到', (tester) async {
+  testWidgets('320×568, the three buttons in a row of their own: it is 40 high and reacts to taps everywhere', (tester) async {
     if (!await loadRoboto(tester)) return;
     final h = await DevelopHarness.pump(tester, size: const Size(320, 568), textScale: 1);
     await tester.tap(find.byTooltip('裁剪'));

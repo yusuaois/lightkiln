@@ -72,7 +72,7 @@ String _sha(String content) => sha256.convert(utf8.encode(content.replaceAll('\r
 Future<void> _pumpUntil(WidgetTester tester, bool Function() done) async {
   final waited = Stopwatch()..start();
   while (!done()) {
-    if (waited.elapsed > const Duration(seconds: 10)) fail('等不到');
+    if (waited.elapsed > const Duration(seconds: 10)) fail('timed out');
     await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 5)));
     await tester.pump();
   }
@@ -164,8 +164,8 @@ void main() {
     };
   }
 
-  group('升级', () {
-    test('自己存的、改过的、改过名的都不变；删掉的和改名之前的不回来', () async {
+  group('update', () {
+    test('saved, edited and renamed presets stay, and deleted ones and old names do not come back', () async {
       final builtin = await shipped();
       final (notifier, _) = await launch('A');
       expect(names(), [...builtin.keys]..sort());
@@ -183,7 +183,7 @@ void main() {
       expect(names(), isNot(contains('Clean Portrait')));
     });
 
-    test('从没有记录的旧版本升上来：什么都不删、不盖，旧的版本号不动', () async {
+    test('from an old version without a record: nothing is deleted or replaced, and the old version number stays', () async {
       SharedPreferences.setMockInitialValues({'sidecar_enabled': false, 'assets_init_version_presets': '2.10.1'});
       write('My Look', _xmp('+0.50'));
       write('Vintage Warm', _xmp('+0.30'));
@@ -201,7 +201,7 @@ void main() {
       expect(read('Vintage Warm'), _xmp('+0.30'));
     });
 
-    test('只有换行不同的自带预设算没改过', () async {
+    test('a bundled preset that differs only in line breaks counts as unchanged', () async {
       final original = (await shipped())['Vintage Warm']!.replaceAll('\r\n', '\n');
       write('Vintage Warm', original.replaceAll('\n', '\r\n'));
       await launch('A');
@@ -209,15 +209,15 @@ void main() {
       expect(jsonDecode(prefs.getString(_hashesKey)!), containsPair('Vintage Warm.xmp', _sha(original)));
     });
 
-    test('和自带的只差大小写的用户预设不变', () async {
+    test('a user preset whose name differs from a bundled one only in case is unchanged', () async {
       write('vintage warm', _xmp('+0.30'));
       await launch('A');
       await launch('B');
       expect(read('vintage warm'), _xmp('+0.30'));
       expect(names(), contains('vintage warm'));
-    }, skip: Platform.isWindows ? false : '只有不分大小写的文件系统才会撞上');
+    }, skip: Platform.isWindows ? false : 'only a case-insensitive file system has this collision');
 
-    test('把自带的只改大小写，升级之后还在', () async {
+    test('a bundled preset renamed only in case is still there after an update', () async {
       final (notifier, _) = await launch('A');
       final content = read('Vintage Warm');
       await notifier.rename('Vintage Warm', 'vintage warm');
@@ -228,7 +228,7 @@ void main() {
       expect(read('vintage warm'), content);
     });
 
-    test('删掉的名字大小写不同也不放回来', () async {
+    test('a deleted name does not come back in another case either', () async {
       final target = Directory(p.join(docs.path, 'released'))..createSync();
       PackageInfo.setMockInitialValues(
         appName: 'e4pix',
@@ -250,16 +250,16 @@ void main() {
       expect(released, isNot(contains('Vintage Warm')));
     });
 
-    test('用只差大小写的名字换掉自带的，再删掉，升级之后不放回来', () async {
+    test('replacing a bundled preset with a name that differs only in case and then deleting it: it does not come back after an update', () async {
       final (notifier, container) = await launch('A');
       await notifier.saveCurrentAs('vintage warm', replace: true);
       final saved = listed(container).singleWhere((name) => name.toLowerCase() == 'vintage warm');
       await notifier.delete(saved);
       await launch('B');
       expect([for (final name in names()) name.toLowerCase()], isNot(contains('vintage warm')));
-    }, skip: Platform.isWindows ? false : '只有不分大小写的文件系统才会撞上');
+    }, skip: Platform.isWindows ? false : 'only a case-insensitive file system has this collision');
 
-    test('自带的内容换了：没人改过的换成新的，改过的不动', () async {
+    test('content of a bundled preset changed: replaced if nobody edited it, otherwise left alone', () async {
       const old = 'old content';
       SharedPreferences.setMockInitialValues({
         _versionKey: 'A',
@@ -274,7 +274,7 @@ void main() {
       expect(read('Bright Food'), _xmp('+0.30'));
     });
 
-    group('开始记录之前放下的：', () {
+    group('put there before the record existed:', () {
       const old = 'old line 1\nold line 2\n';
       const versionKey = 'assets_release_version_untracked', hashesKey = 'assets_release_hashes_untracked';
       late Directory target;
@@ -303,7 +303,7 @@ void main() {
         );
       }
 
-      test('没人改过的（LF、CRLF 都算）换成新的，改过的不动，删掉的不放回来', () async {
+      test('unedited ones (LF or CRLF) are replaced, edited ones stay, deleted ones do not come back', () async {
         final builtin = await shipped();
         released('Vintage Warm').writeAsStringSync(old);
         released('Bright Food').writeAsStringSync(old.replaceAll('\n', '\r\n'));
@@ -322,7 +322,7 @@ void main() {
         );
       });
 
-      test('已经有记录时只看记录', () async {
+      test('once there is a record, only the record counts', () async {
         SharedPreferences.setMockInitialValues({versionKey: 'A', hashesKey: jsonEncode(<String, String>{})});
         released('Vintage Warm').writeAsStringSync(old);
         await release();
@@ -330,13 +330,13 @@ void main() {
       });
     });
 
-    group('从 2.10.1 升上来：', () {
+    group('upgrading from 2.10.1:', () {
       const name = 'Kodak Portra 400';
       const prefs = {'sidecar_enabled': false, 'assets_init_version_presets': '2.10.1'};
       setUp(() => SharedPreferences.setMockInitialValues(prefs));
 
       for (final (ending, content) in [('LF', _oldPortra), ('CRLF', _oldPortra.replaceAll('\n', '\r\n'))]) {
-        test('没改过的自带预设换成新的（$ending）', () async {
+        test('an unedited bundled preset is replaced ($ending)', () async {
           write(name, content);
           await launch('B');
           expect(read(name), (await shipped())[name]);
@@ -344,7 +344,7 @@ void main() {
         });
       }
 
-      test('改过一个数的不动', () async {
+      test('one with a single number changed stays', () async {
         final changed = _oldPortra.replaceFirst(RegExp('crs:Contrast2012="[^"]*"'), 'crs:Contrast2012="+1"');
         expect(changed, isNot(_oldPortra));
         write(name, changed);
@@ -352,7 +352,7 @@ void main() {
         expect(read(name), changed);
       });
 
-      test('删掉过的不放回来，新加的照放', () async {
+      test('deleted ones do not come back, new ones are added', () async {
         SharedPreferences.setMockInitialValues({...prefs, 'e4pix_deleted_presets': jsonEncode([name, 'Fuji Eterna'])});
         await launch('B');
         expect(names(), isNot(contains(name)));
@@ -360,13 +360,13 @@ void main() {
         expect(names(), contains('Fuji Provia 100F'));
       });
 
-      test('已经有同名文件的新预设不盖', () async {
+      test('a new preset does not overwrite an existing file of the same name', () async {
         write('Fuji Eterna', _xmp('+0.30'));
         await launch('B');
         expect(read('Fuji Eterna'), _xmp('+0.30'));
       });
 
-      test('已经有记录时只看记录', () async {
+      test('once there is a record, only the record counts', () async {
         SharedPreferences.setMockInitialValues({
           ...prefs,
           _versionKey: 'A',
@@ -378,7 +378,7 @@ void main() {
       });
     });
 
-    test('自带清单里去掉了的：没人改过的删掉，改过的留着，从此是用户的', () async {
+    test("removed from the bundled list: deleted if unedited, otherwise kept and from then on the user's", () async {
       SharedPreferences.setMockInitialValues({
         _versionKey: 'A',
         _hashesKey: jsonEncode({'Gone.xmp': _sha(_xmp('1')), 'Gone Changed.xmp': _sha(_xmp('1'))}),
@@ -396,7 +396,7 @@ void main() {
     });
   });
 
-  test('改坏的预设：别的照常在列表里；再打开、升级、保存别的之后，一个字节都不变', () async {
+  test('a damaged preset: the others are listed as usual, and opening, updating or saving others does not change a byte of it', () async {
     await launch('A');
     final random = math.Random(4);
     final good = _xmp('+0.50');
@@ -419,7 +419,7 @@ void main() {
     }
   });
 
-  test('打包的预设：每个字段都认得，名字放得下，不写曝光、白平衡、锐化、降噪', () async {
+  test('bundled presets: every field is recognized, the name fits, and exposure, white balance, sharpening and noise reduction are not set', () async {
     final builtin = await shipped();
     expect(builtin, hasLength(22));
     for (final MapEntry(key: name, value: xmp) in builtin.entries) {
@@ -434,17 +434,17 @@ void main() {
       expect(fields, isNotEmpty, reason: name);
       for (final field in fields) {
         final (without, _) = XmpImport.parsePreset(xmp.replaceRange(field.start, field.end, ''));
-        expect(jsonEncode(without.toJson()), isNot(jsonEncode(params.toJson())), reason: '$name：${field[0]}');
+        expect(jsonEncode(without.toJson()), isNot(jsonEncode(params.toJson())), reason: '$name: ${field[0]}');
       }
     }
   });
 
-  group('次序：', () {
+  group('order:', () {
     /// The names in the list, in its order, without "Original".
     List<String> ordered(ProviderContainer c) =>
         [for (final preset in c.read(presetNotifierProvider).requireValue) preset.id].skip(1).toList();
 
-    test('「原图」、自己的、自带的，各自按名字；改了名的算自己的，用同名换掉的还算自带的', () async {
+    test('"Original", the user\'s own, the bundled ones, each sorted by name; a renamed one counts as the user\'s own, one replaced under the same name still as bundled', () async {
       final builtin = (await shipped()).keys.toList()..sort();
       write('Zebra', _xmp('+0.50'));
       write('A Look', _xmp('+0.50'));
@@ -462,7 +462,7 @@ void main() {
       expect(ordered(reopened), expected);
     });
 
-    testWidgets('网格和横条的次序一样', (tester) async {
+    testWidgets('the grid and the strip have the same order', (tester) async {
       tester.view.devicePixelRatio = 1;
       tester.view.physicalSize = const Size(6000, 3000);
       addTearDown(tester.view.reset);
@@ -489,7 +489,7 @@ void main() {
     });
   });
 
-  test('镜头库：换版本时盖掉同名的、清掉多的、下载的版本记录清掉；版本没变时都不动', () async {
+  test('lens library: a version change overwrites files of the same name, deletes extra ones and clears the version record of the download; with the same version nothing changes', () async {
     final lens = p.join(docs.path, 'lensfun');
     Future<ReleaseResult> release(String version) {
       PackageInfo.setMockInitialValues(
@@ -523,7 +523,7 @@ void main() {
     expect(prefs.getString('lensfun_db_sha'), isNull);
   });
 
-  group('黑色', () {
+  group('blacks', () {
     // As written by 2.10.1 and earlier.
     String old({String blacks = 'crs:Blacks2012="+30.00"', String tk = '', String body = '/>', String about = ''}) =>
         '<?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?>\n'
@@ -538,7 +538,7 @@ void main() {
         '<?xpacket end="w"?>\n';
     double blacks(String xmp) => XmpImport.parse(xmp, AdjustmentParams.neutral).$1.blacks;
 
-    test('旧版 e4pix 写的反过来读，别的都照写的读', () {
+    test('files from older versions of e4pix are read with the sign flipped, all others as written', () {
       expect(blacks(old()), -30);
       expect(blacks('\uFEFF\n${old()}'), -30);
       expect(blacks(old(blacks: 'crs:Blacks2012="-12.50"')), 12.5);
@@ -553,28 +553,28 @@ void main() {
       expect(blacks(old().split('\n').where((l) => !l.startsWith('<?')).join('\n')), 30);
     });
 
-    test('0 还是 0，没有写黑色的还是没有', () {
+    test('0 stays 0, and unset blacks stay unset', () {
       final zero = blacks(old(blacks: 'crs:Blacks2012="0"'));
       expect(zero, 0);
       expect(zero.isNegative, isFalse);
       expect(blacks(old(blacks: 'crs:Whites2012="+5.00"')), 0);
     });
 
-    test('自带的预设照写的读', () async {
+    test('bundled presets are read as written', () async {
       for (final MapEntry(key: name, value: xmp) in (await shipped()).entries) {
         final written = RegExp(r'crs:Blacks2012="([^"]+)"').firstMatch(xmp)?.group(1);
         expect(blacks(xmp), written == null ? 0 : double.parse(written), reason: name);
       }
     });
 
-    test('现在写出来的带着工具名，读回来方向不变', () {
+    test('what is written now carries the tool name and reads back with the same sign', () {
       final xmp = XmpExport.serialize(AdjustmentParams.neutral.copyWith(blacks: 30));
       expect(xmp, contains('x:xmptk="e4pix 2"'));
       expect(blacks(xmp), 30);
     });
   });
 
-  test('只有曲线的 .xmp 读得出来；什么都没有的不行', () {
+  test('a .xmp with only curves is readable, one with nothing is not', () {
     const curve =
         '<crs:ToneCurvePV2012><rdf:Seq><rdf:li>0, 20</rdf:li><rdf:li>255, 235</rdf:li></rdf:Seq></crs:ToneCurvePV2012>';
     String xmp(String body) =>
@@ -586,7 +586,7 @@ void main() {
     expect(() => XmpImport.parse(xmp(''), AdjustmentParams.neutral), throwsFormatException);
   });
 
-  test('写着 WhiteBalance 的（Lightroom 存的）：不读色温、色调', () {
+  test('with WhiteBalance present (saved by Lightroom), temperature and tint are not read', () {
     String xmp(String fields) =>
         '<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">'
         '<rdf:Description xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/" $fields/></rdf:RDF></x:xmpmeta>';
@@ -609,7 +609,7 @@ void main() {
     expect(XmpImport.parsePreset(xmp(values)).$2, {PhotoCorrection.whiteBalance});
   });
 
-  test('导出预设：文件夹里已经有一份时加序号，原来的不变', () async {
+  test('exporting a preset: a number is added when the folder already has one, and the existing file is unchanged', () async {
     final first = await saveExportedPreset(docs.path, _xmp('1'));
     final second = await saveExportedPreset(docs.path, _xmp('2'));
     expect(p.basename(first.path), 'e4pix_preset.xmp');
@@ -618,8 +618,8 @@ void main() {
     expect(second.readAsStringSync(), _xmp('2'));
   });
 
-  group('重名', () {
-    test('保存成已有的名字：文件和列表都不变', () async {
+  group('name in use', () {
+    test('saving under an existing name: files and list are unchanged', () async {
       write('My Look', _xmp('+0.50'));
       final (notifier, container) = await launch('A');
       final before = listed(container);
@@ -632,7 +632,7 @@ void main() {
       expect(listed(container), before);
     });
 
-    test('只差大小写的也算同名；替换之后还是一条', () async {
+    test('a name that differs only in case is the same name, and replacing leaves one entry', () async {
       write('My Look', _xmp('+0.50'));
       final (notifier, container) = await launch('A');
       final count = listed(container).length;
@@ -641,9 +641,9 @@ void main() {
       expect(await notifier.saveCurrentAs('my look', replace: true), PresetNameResult.ok);
       expect(listed(container), hasLength(count));
       expect(listed(container), names());
-    }, skip: Platform.isWindows ? false : '只有不分大小写的文件系统才会撞上');
+    }, skip: Platform.isWindows ? false : 'only a case-insensitive file system has this collision');
 
-    test('「原图」占着的名字：保存、改名都不收；清理完是空的当作没有输入', () async {
+    test('the name taken by "Original" is refused for saving and renaming; a name that is empty after cleaning counts as no input', () async {
       final (notifier, container) = await launch('A');
       final before = listed(container);
       expect(await notifier.saveCurrentAs('origin', replace: true), PresetNameResult.reserved);
@@ -688,7 +688,7 @@ void main() {
       await _pumpUntil(tester, () => !saving || find.text('presetReplaceTitle').evaluate().isNotEmpty);
     }
 
-    testWidgets('保存同名的先问：取消什么都不变，选替换才写', (tester) async {
+    testWidgets('saving under an existing name asks first: cancel changes nothing, only replace writes', (tester) async {
       write('My Look', _xmp('+0.50'));
       final (notifier, container) = (await tester.runAsync(() => launch('A')))!;
       final before = listed(container);
@@ -707,7 +707,7 @@ void main() {
       expect(listed(container), before);
     });
 
-    testWidgets('输名字的时候换了照片：存下的是点「保存预设」那一刻的那一张', (tester) async {
+    testWidgets('the photo changes while the name is entered: the one saved is the photo shown when "save preset" was tapped', (tester) async {
       final shown = _ShownDocument();
       final (notifier, container) = (await tester.runAsync(() => launch('A', shown: shown)))!;
       container.read(documentProvider);
@@ -726,7 +726,7 @@ void main() {
       expect(saved(), 0.5);
     });
 
-    testWidgets('删除先问一句：取消还在，确定才删', (tester) async {
+    testWidgets('delete asks first: after cancel it is still there, only confirming deletes it', (tester) async {
       write('My Look', _xmp('+0.50'));
       final (notifier, container) = (await tester.runAsync(() => launch('A')))!;
       final mine = container.read(presetNotifierProvider).value!.firstWhere((p) => p.id == 'My Look');
@@ -765,7 +765,7 @@ void main() {
       expect(notifier.state.value, isNotEmpty);
     });
 
-    testWidgets('保存成「原图」占着的名字：提示已有，不给替换', (tester) async {
+    testWidgets('saving under the name taken by "Original": says it exists and offers no replacement', (tester) async {
       final (notifier, _) = (await tester.runAsync(() => launch('A')))!;
       await saveInDialog(tester, notifier, 'origin');
       expect(find.text('presetReplaceTitle'), findsNothing);
@@ -773,7 +773,7 @@ void main() {
       expect(file('origin').existsSync(), isFalse);
     });
 
-    test('改成已有的名字：两个文件都不变', () async {
+    test('renaming to an existing name: both files are unchanged', () async {
       write('One', _xmp('1'));
       write('Two', _xmp('2'));
       final (notifier, container) = await launch('A');
@@ -784,7 +784,7 @@ void main() {
       expect(listed(container), before);
     });
 
-    test('改名只改大小写可以', () async {
+    test('renaming only in case is allowed', () async {
       write('My Look', _xmp('+0.50'));
       final (notifier, container) = await launch('A');
       expect(await notifier.rename('My Look', 'my look'), PresetNameResult.ok);
@@ -793,7 +793,7 @@ void main() {
       expect(listed(container), contains('my look'));
     });
 
-    test('文件名里不能用的字符换掉，存下来的名字能再读出来', () async {
+    test('characters not allowed in file names are replaced, and the stored name can be read again', () async {
       final (notifier, container) = await launch('A');
       await notifier.saveCurrentAs('a/b?');
       expect(listed(container), contains('a_b_'));

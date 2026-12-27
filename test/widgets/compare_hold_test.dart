@@ -9,8 +9,8 @@ import '../helpers/develop_harness.dart';
 
 void main() {
   void both(String name, Future<void> Function(WidgetTester tester, DevelopHarness h) body) {
-    for (final (layout, size) in const [('横的', Size(1400, 900)), ('竖的', Size(360, 780))]) {
-      testWidgets('$layout：$name', (tester) async => body(tester, await DevelopHarness.pump(tester, size: size)));
+    for (final (layout, size) in const [('horizontal', Size(1400, 900)), ('vertical', Size(360, 780))]) {
+      testWidgets('$layout: $name', (tester) async => body(tester, await DevelopHarness.pump(tester, size: size)));
     }
   }
 
@@ -19,7 +19,7 @@ void main() {
   Future<TestGesture> hold(WidgetTester tester, DevelopHarness h, [IconData icon = Icons.compare]) async {
     final press = await tester.startGesture(tester.getCenter(find.byIcon(icon)));
     await tester.pump(kLongPressTimeout + kPressTimeout);
-    expect(mode(h), CompareViewMode.hold, reason: '按着看原图');
+    expect(mode(h), CompareViewMode.hold, reason: 'shows the original while pressed');
     return press;
   }
 
@@ -34,7 +34,7 @@ void main() {
     expect(mode(h), CompareViewMode.off);
   }
 
-  both('松手：回到按之前', (tester, h) async {
+  both('released: back to the state before the press', (tester, h) async {
     final press = await hold(tester, h);
     await press.up();
     await h.settle();
@@ -42,7 +42,7 @@ void main() {
     await stillWorks(tester, h);
   });
 
-  both('左右对比开着时长按再松手：还是左右对比', (tester, h) async {
+  both('long press and release with the side-by-side comparison open: it stays open', (tester, h) async {
     await tester.tap(find.byIcon(Icons.compare));
     await h.settle();
     final press = await hold(tester, h, Icons.vertical_split);
@@ -51,7 +51,7 @@ void main() {
     expect(mode(h), CompareViewMode.split);
   });
 
-  both('手势被系统取消：同样', (tester, h) async {
+  both('gesture canceled by the system: the same', (tester, h) async {
     final press = await hold(tester, h);
     await press.cancel();
     await h.settle();
@@ -59,19 +59,19 @@ void main() {
     await stillWorks(tester, h);
   });
 
-  both('按着时进了全屏，按钮没有了：同样', (tester, h) async {
+  both('entered full screen while pressed, so the button is gone: the same', (tester, h) async {
     final press = await hold(tester, h);
     h.c.read(fullscreenPreviewProvider.notifier).set(true);
     await h.settle();
     expect(find.byIcon(Icons.compare), findsNothing);
-    expect(mode(h), CompareViewMode.off, reason: '全屏里看到的是调过的画面');
+    expect(mode(h), CompareViewMode.off, reason: 'full screen shows the edited picture');
     await press.up();
     h.c.read(fullscreenPreviewProvider.notifier).set(false);
     await h.settle();
     await stillWorks(tester, h);
   });
 
-  both('按着时切走窗口：同样', (tester, h) async {
+  both('window switched away while pressed: the same', (tester, h) async {
     final press = await hold(tester, h);
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
     await tester.pump();
@@ -83,7 +83,7 @@ void main() {
     await stillWorks(tester, h);
   });
 
-  both('没有按着时按钮没有了：开着的左右对比留着', (tester, h) async {
+  both('button gone without being pressed: an open side-by-side comparison stays', (tester, h) async {
     await tester.tap(find.byIcon(Icons.compare));
     await h.settle();
     h.c.read(fullscreenPreviewProvider.notifier).set(true);

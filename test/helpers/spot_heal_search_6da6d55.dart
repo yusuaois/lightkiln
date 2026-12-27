@@ -62,8 +62,8 @@ Vec2? searchSpotHealOffsetAt6da6d55({
   final w = frame.width, h = frame.height;
   final win = window ?? TileRect(0, 0, w, h);
   final ww = win.width, wh = win.height, wl = win.left, wt = win.top;
-  assert(rgba.length == ww * wh * 4, '像素 ${rgba.length ~/ 4} 个，[window] 是 $ww×$wh');
-  assert(win.contains(g.window), '[window] $win 没有包住搜索要读的那一块 ${g.window}');
+  assert(rgba.length == ww * wh * 4, '${rgba.length ~/ 4} pixels, but [window] is $ww×$wh');
+  assert(win.contains(g.window), '[window] $win does not contain the area the search reads, ${g.window}');
   final x0 = g.x0, y0 = g.y0, x1 = g.x1, y1 = g.y1;
   final r = g.r, band = g.band, halo = g.halo;
 

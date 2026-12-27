@@ -54,7 +54,7 @@ void main() {
     });
   });
 
-  testWithDir('画笔是圆圈，智能选区 / 主体是十字准星', (tester) async {
+  testWithDir('the brush has a ring, smart select and subject have a crosshair', (tester) async {
     await tester.runAsync(() async {
       final path = p.join(dir.path, 'a.jpg');
       File(path).writeAsBytesSync([0, 1, 2, 3]);
@@ -121,7 +121,7 @@ void main() {
     expect(painter().negativePoint, isTrue);
   });
 
-  test('十字准星的样子：横竖两条线、中心圆点，对角方向是空的', () async {
+  test('crosshair: a horizontal and a vertical line and a dot in the center, empty on the diagonals', () async {
     const at = Offset(20.5, 20.5); // The lines lie on pixel centers.
     final rec = ui.PictureRecorder();
     drawPointCrosshair(Canvas(rec), at, const Color(0xFFFF0000));

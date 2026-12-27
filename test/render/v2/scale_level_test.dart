@@ -62,7 +62,7 @@ void main() {
 
   TileRect sized(int w, int h) => TileRect(0, 0, w, h);
 
-  test('① 与 Dart 的参考最多差 1 级；同样大小时原样；纯色不变', () async {
+  test('at most 1 level from the Dart reference; unchanged at the same size; solid colors do not change', () async {
     for (final (w, h, tw, th) in const [(300, 200, 244, 163), (301, 199, 151, 100), (97, 61, 96, 61), (90, 70, 123, 95)]) {
       final px = _noise(w, h, w);
       final src = await _image(px, w, h);
@@ -90,7 +90,7 @@ void main() {
     out.dispose();
   });
 
-  test('② 画一块、输入只给要读的那一块 ≡ 整层在那里的像素', () async {
+  test('drawing a region from only the input it reads matches those pixels of the whole layer', () async {
     const w = 700, h = 500, tw = 569, th = 406;
     final px = _noise(w, h, 5);
     final src = await _image(px, w, h);
@@ -115,7 +115,7 @@ void main() {
     whole.dispose();
   });
 
-  test('③ 先减半到第几层：不小于要的尺寸的最粗一层', () {
+  test('number of halvings first: the coarsest level that is not smaller than the requested size', () {
     for (final (w, h, tw, th, m) in const [
       (6000, 4000, 6000, 4000, 0),
       (6000, 4000, 4873, 3249, 0),

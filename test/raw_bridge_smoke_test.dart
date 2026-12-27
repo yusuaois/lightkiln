@@ -11,7 +11,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   final path = Platform.environment['E4PIX_RAW_SAMPLE'] ?? '';
-  final skip = File(path).existsSync() ? null : '把 E4PIX_RAW_SAMPLE 设成一张 RAW 的路径才运行（还要能找到 e4pix_raw 动态库）';
+  final skip = File(path).existsSync() ? null : 'runs only with E4PIX_RAW_SAMPLE set to the path of a RAW file (the e4pix_raw library must be found too)';
 
   test('LibRaw version is reachable', () {
     final v = RawBridge.libRawVersion();

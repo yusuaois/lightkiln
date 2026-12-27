@@ -164,7 +164,7 @@ void main() {
   const both = PressureOptions(size: true, flow: true);
   const bothMap = PressureMapping(size: true, flow: true, curve: 'gamma:0.5', minSize: 0.2, minFlow: 0.1);
 
-  testWidgets('① 笔的一笔写落笔时的选项；手指、鼠标的笔画是 none、压力 1', (tester) async {
+  testWidgets('a pen stroke records the options at the pointer down; finger and mouse strokes have none and pressure 1', (tester) async {
     await open(tester);
     await options(both);
     await tester.pumpWidget(_host(c, const LocalMaskOverlay(imageDisplaySize: _size)));
@@ -177,7 +177,7 @@ void main() {
     final live = vp.strokes.single;
     expect(live.updates, isNotEmpty);
     for (final u in live.updates) {
-      expect(u.pressure, bothMap, reason: '涂抹中的每个版本与提交的是同一份映射');
+      expect(u.pressure, bothMap, reason: 'every version sent while painting has the same mapping as the committed stroke');
       expect(u.id, pen.id);
     }
     expect(live.committed!.pressure, bothMap);
@@ -195,7 +195,7 @@ void main() {
     expect(identical(all[0], pen), isTrue);
   });
 
-  testWidgets('② 两个开关都关：笔的笔画也是 none，点里照样是原始压力', (tester) async {
+  testWidgets('both switches off: a pen stroke has none too, and the points keep the raw pressure', (tester) async {
     await open(tester);
     await options(const PressureOptions(gamma: 2, minSize: 0.6, minFlow: 0.4));
     await tester.pumpWidget(_host(c, const LocalMaskOverlay(imageDisplaySize: _size)));
@@ -206,7 +206,7 @@ void main() {
     expect(s.points.pressure, [102, 51, 128, 204, 128, 51]);
   });
 
-  testWidgets('③ 改了选项之后新画的一笔用新的，已经画的不变', (tester) async {
+  testWidgets('after a change of the options new strokes use the new ones, and existing strokes are unchanged', (tester) async {
     await open(tester);
     await options(both);
     await tester.pumpWidget(_host(c, const LocalMaskOverlay(imageDisplaySize: _size)));
@@ -218,12 +218,12 @@ void main() {
     await stroke(tester, pointer: 4, at: const Offset(100, 60));
     final all = strokes();
     expect(all.length, 2);
-    expect(identical(all[0], first), isTrue, reason: '已经画的那一笔原样');
+    expect(identical(all[0], first), isTrue, reason: 'the existing stroke is as it was');
     expect(all[0].pressure, bothMap);
     expect(all[1].pressure, const PressureMapping(size: true, curve: 'gamma:2.0', minSize: 0.5));
   });
 
-  testWidgets('④ Windows：第一个点用第一个 move 的压力，落下时不交点；点一下、没有 move 提交一个压力 1 的点', (tester) async {
+  testWidgets('Windows: the first point takes the pressure of the first move and no point is sent at the down event; a tap without a move commits one point with pressure 1', (tester) async {
     await open(tester);
     await options(both);
     debugDefaultTargetPlatformOverride = TargetPlatform.windows;
@@ -238,7 +238,7 @@ void main() {
       expect(s.points[0], Vec2(_down.dx * 2, _down.dy * 2));
       expect(s.pressure, bothMap);
       final live = vp.strokes.single;
-      expect(live.updates.map((u) => u.points.length), [2, 3, 4], reason: '落下时不交点，第一个 move 时交两个');
+      expect(live.updates.map((u) => u.points.length), [2, 3, 4], reason: 'sends no point at the down event and two at the first move');
       for (final u in live.updates) {
         final n = u.points.length;
         expect(u.points.pressure, s.points.pressure.sublist(0, n));
@@ -266,7 +266,7 @@ void main() {
     }
   });
 
-  testWidgets('⑤ 修饰工具：仿制大小、流量都用；污点修复只用大小', (tester) async {
+  testWidgets('retouch tools: clone uses size and flow, spot heal only the size', (tester) async {
     await open(tester, local: false);
     await options(both);
     c.read(retouchToolProvider.notifier).setSource(const Vec2(600, 120));
@@ -308,7 +308,7 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
   });
 
-  testWidgets('⑤ 补：Windows 上笔点一下（没有 move）：仿制照样提交一个点', (tester) async {
+  testWidgets('a pen tap on Windows (no move): clone commits one point too', (tester) async {
     await open(tester, local: false);
     await options(both);
     c.read(retouchToolProvider.notifier).setSource(const Vec2(600, 120));
@@ -334,7 +334,7 @@ void main() {
     }
   });
 
-  testWidgets('⑥ 修复和污点修复一样只用大小：笔落下的修复笔画不带流量，涂抹中的每个版本也是；只开着流量时是 none', (tester) async {
+  testWidgets('heal uses only the size, like spot heal: neither a pen stroke nor any version sent while painting has flow, and with only flow on it has none', (tester) async {
     await open(tester, local: false);
     await options(both);
     c.read(retouchToolProvider.notifier).setSource(const Vec2(600, 120));
@@ -349,11 +349,11 @@ void main() {
     final heal = retouched().single;
     expect(heal.toolId, 'heal');
     expect(heal.stroke.pressure, sizeOnly);
-    expect(heal.stroke.points.pressure, [102, 51, 128, 204, 128, 51], reason: '点里照样是原始压力');
+    expect(heal.stroke.points.pressure, [102, 51, 128, 204, 128, 51], reason: 'the points keep the raw pressure');
     final live = vp.strokes.single;
     expect(live.updates, isNotEmpty);
     for (final u in live.updates) {
-      expect(u.pressure, sizeOnly, reason: '涂抹中的每个版本与提交的是同一份映射');
+      expect(u.pressure, sizeOnly, reason: 'every version sent while painting has the same mapping as the committed stroke');
     }
     expect(live.committed!.pressure, sizeOnly);
 
@@ -362,11 +362,11 @@ void main() {
     expect(retouched().length, 2);
     expect(retouched().last.toolId, 'heal');
     expect(retouched().last.stroke.pressure, PressureMapping.none);
-    expect(identical(retouched().first, heal), isTrue, reason: '已经画的那一笔原样');
+    expect(identical(retouched().first, heal), isTrue, reason: 'the existing stroke is as it was');
     await tester.pump(const Duration(seconds: 1));
   });
 
-  testWidgets('⑦ 恢复历史画面的画笔：笔带压力（新建的那一笔也是），手指、鼠标不带', (tester) async {
+  testWidgets('brush of a history restore: a pen has pressure, also in the stroke that creates the item; fingers and the mouse do not', (tester) async {
     await open(tester, local: false);
     await options(both);
     c.read(developToolProvider.notifier).set(DevelopTool.historyRestore);

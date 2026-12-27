@@ -34,7 +34,7 @@ void main() {
 
   ShotFlag? flag(DevelopHarness h) => h.c.read(activeShotProvider)?.flag;
 
-  testWidgets('文字框有焦点：开发页的键一个都不响应', (tester) async {
+  testWidgets('text field focused: the develop screen reacts to none of its keys', (tester) async {
     final h = await start(tester);
     // An edit that can be undone.
     h.c.read(documentProvider.notifier).edit((d) => d.copyWith(develop: d.develop.copyWith(exposure: 1)));
@@ -61,7 +61,7 @@ void main() {
     await h.settle();
   }, variant: windows);
 
-  testWidgets('点别处：焦点回到开发页，快捷键有反应', (tester) async {
+  testWidgets('tap elsewhere: the focus returns to the develop screen and the shortcuts work', (tester) async {
     final h = await start(tester);
     await tester.tapAt(tester.getCenter(find.byType(Scaffold).first), kind: PointerDeviceKind.mouse);
     await h.settle();
@@ -73,7 +73,7 @@ void main() {
     expect(flag(h), ShotFlag.pick);
   }, variant: windows);
 
-  testWidgets('按 Enter：焦点回到开发页，快捷键有反应', (tester) async {
+  testWidgets('Enter: the focus returns to the develop screen and the shortcuts work', (tester) async {
     final h = await start(tester);
     await tester.testTextInput.receiveAction(TextInputAction.done);
     await h.settle();
@@ -81,7 +81,7 @@ void main() {
     expect(flag(h), ShotFlag.pick);
   }, variant: windows);
 
-  testWidgets('点别处之后进出一次全屏：全屏里 Esc 退得出，快捷键有反应', (tester) async {
+  testWidgets('tap elsewhere, then enter and leave full screen: Esc leaves full screen and the shortcuts work', (tester) async {
     final h = await start(tester);
     await tester.tapAt(h.rect.bottomRight - const Offset(4, 4), kind: PointerDeviceKind.mouse);
     await h.settle();
@@ -89,13 +89,13 @@ void main() {
     await h.settle();
     await key(tester, LogicalKeyboardKey.escape);
     await h.settle();
-    expect(h.c.read(fullscreenPreviewProvider), isFalse, reason: 'Esc 退出全屏');
+    expect(h.c.read(fullscreenPreviewProvider), isFalse, reason: 'Esc leaves full screen');
     await key(tester, LogicalKeyboardKey.keyP);
     expect(flag(h), ShotFlag.pick);
     await h.settle();
   }, variant: windows);
 
-  testWidgets('打字时切走窗口再回来：焦点还在文字框', (tester) async {
+  testWidgets('window switched away and back while typing: the focus is still in the text field', (tester) async {
     final h = await start(tester);
     final field = tester.state<EditableTextState>(find.byType(EditableText)).widget.focusNode;
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);

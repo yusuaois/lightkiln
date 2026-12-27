@@ -69,9 +69,9 @@ const double _g1Limit = 15;
 List<String> _auditChanges(EditDocument doc) {
   final d = doc.develop;
   return [
-    if (!d.hsl.isNeutral) 'HSL 按饱和度加权（E1）',
+    if (!d.hsl.isNeutral) 'HSL weighted by saturation',
     if (d.contrast != 0 || d.highlights != 0 || d.shadows != 0 || d.whites != 0 || d.blacks != 0)
-      '影调曲线（E2 / E3 / Q3 / Q4）',
+      'tone curve',
   ];
 }
 
@@ -80,8 +80,8 @@ List<String> _auditChanges(EditDocument doc) {
 List<String> _detailChanges(EditDocument doc) {
   final d = doc.develop;
   return [
-    if (d.sharpenAmount > 0) '锐化改写（Q7）',
-    if (d.denoiseLuma > 0 || d.denoiseColor > 0) '降噪改写（Q8）',
+    if (d.sharpenAmount > 0) 'sharpen',
+    if (d.denoiseLuma > 0 || d.denoiseColor > 0) 'denoise',
   ];
 }
 
@@ -154,8 +154,8 @@ void main() {
       final golden = loadGolden(name);
       final ref = M2Reference.load(name);
       final mine = await renderV2(doc);
-      expect((mine.w, mine.h), (golden.w, golden.h), reason: '输出尺寸');
-      expect((ref.w, ref.h), (golden.w, golden.h), reason: '参考数据与黄金样本的尺寸');
+      expect((mine.w, mine.h), (golden.w, golden.h), reason: 'output size');
+      expect((ref.w, ref.h), (golden.w, golden.h), reason: 'size of reference data and golden image');
       final failures = <String>[];
       void check(Object? actual, Matcher m, {required String reason}) {
         if (!m.matches(actual, {})) failures.add(reason);
@@ -216,18 +216,18 @@ void main() {
         final autoMask = name.contains('automask');
         if (autoMask) {
           final r = recall(m1, m2, valid: valid);
-          report.add('自动蒙版：v1 覆盖区域在 v2 里的比例 ${r.toStringAsFixed(4)}');
-          check(r, greaterThanOrEqualTo(0.95), reason: '$name：召回 $r');
+          report.add('Auto Mask: share of the v1 area inside v2 ${r.toStringAsFixed(4)}');
+          check(r, greaterThanOrEqualTo(0.95), reason: '$name: recall $r');
         }
         final u = iou(m1, m2, w, h, valid: valid);
         // Looser for Auto Mask and for fixtures whose global color is expected to change (see the
         // file header).
         final limit = autoMask ? 0.85 : (_auditChanges(doc).isEmpty ? 0.98 : 0.96);
-        report.add('局部覆盖图 IoU ${u.toStringAsFixed(4)}（阈值 $limit）');
-        check(u, greaterThanOrEqualTo(limit), reason: '$name：局部覆盖图 IoU $u < $limit');
+        report.add('local coverage IoU ${u.toStringAsFixed(4)} (limit $limit)');
+        check(u, greaterThanOrEqualTo(limit), reason: '$name: local coverage IoU $u < $limit');
         addEdited(dilate(union(threshold(d1, 2), threshold(d2, 2)), w, h, 3));
       } else {
-        check(ref.has('local'), isFalse, reason: '$name：参考数据里有局部调整，fixture 里没有（参考数据过期）');
+        check(ref.has('local'), isFalse, reason: '$name: the reference data has local adjustments but the fixture does not (outdated reference data)');
       }
 
       // ---- Clone, heal, spot heal: footprint centroid of every stroke on a noise source, and colored patches ----
@@ -241,10 +241,10 @@ void main() {
         check(
           v2Strokes.length,
           equals(v1Strokes.length),
-          reason: '$name：笔画数 v1 ${v1Strokes.length} / v2 ${v2Strokes.length}',
+          reason: '$name: number of strokes v1 ${v1Strokes.length} / v2 ${v2Strokes.length}',
         );
         final refStrokes = ref.at('retouch.strokes')! as List;
-        check(refStrokes.length, equals(math.min(v1Strokes.length, v2Strokes.length)), reason: '$name：参考数据的笔画数');
+        check(refStrokes.length, equals(math.min(v1Strokes.length, v2Strokes.length)), reason: '$name: number of strokes in the reference data');
         final views = m2RetouchViews(v1, doc);
         final offs = <int, Rgba8>{};
         var worst = 0.0, checked = 0, uncropped = 0, clipped = 0;
@@ -264,7 +264,7 @@ void main() {
           }
           final key = 'retouch.strokes.$i';
           if (!ref.has(key) || ref.number('$key.view') != view) {
-            failures.add('$name：第 $i 笔的参考数据与量的几何不符（参考数据过期）');
+            failures.add('$name: the reference data of stroke $i uses another geometry (outdated reference data)');
             continue;
           }
           final v2Doc = views[view].$2;
@@ -280,11 +280,11 @@ void main() {
             src: noise,
           );
           final size = ref.numbers('$key.size');
-          expect((a2.w, a2.h), (size[0].toInt(), size[1].toInt()), reason: '$name：去掉裁剪框后的输出尺寸');
+          expect((a2.w, a2.h), (size[0].toInt(), size[1].toInt()), reason: '$name: output size without the crop frame');
           final win = sel.footprint!.inflate(4).intersect(ui.Rect.fromLTWH(0, 0, a2.w * 1.0, a2.h * 1.0));
           final rw = ref.numbers('$key.window');
           if ([win.left, win.top, win.right, win.bottom].indexed.any((e) => (e.$2 - rw[e.$1]).abs() > 1e-6)) {
-            failures.add('$name：第 $i 笔量的窗口与参考数据不同（参考数据过期）');
+            failures.add('$name: stroke $i was measured in another window than the reference data (outdated reference data)');
             continue;
           }
           final c = ref.numbers('$key.centroid');
@@ -296,7 +296,7 @@ void main() {
           if (e > worst) {
             worst = e;
             worstTool =
-                '${s.toolId} n=${c1.n}/${c2.n}，v1 (${c1.x.toStringAsFixed(1)}, ${c1.y.toStringAsFixed(1)}) / v2 (${c2.x.toStringAsFixed(1)}, ${c2.y.toStringAsFixed(1)})';
+                '${s.toolId} n=${c1.n}/${c2.n}, v1 (${c1.x.toStringAsFixed(1)}, ${c1.y.toStringAsFixed(1)}) / v2 (${c2.x.toStringAsFixed(1)}, ${c2.y.toStringAsFixed(1)})';
           }
 
           // Width: IoU and area ratio of the clone / heal footprints {c > 0.5}. Both sides are
@@ -341,27 +341,27 @@ void main() {
             final area = n1 == 0 ? 0.0 : n2 / n1;
             if (u < worstIou) {
               worstIou = u;
-              worstIouInfo = '${s.toolId}，面积比 v2 / v1 ${area.toStringAsFixed(3)}';
+              worstIouInfo = '${s.toolId}, area ratio v2 / v1 ${area.toStringAsFixed(3)}';
             }
             minArea = math.min(minArea, area);
             maxArea = math.max(maxArea, area);
           }
         }
         report.add(
-          '修饰：$checked 笔，足迹质心最大误差 ${worst.toStringAsFixed(2)} px（$worstTool）'
-          '${uncropped > 0 ? '；其中 $uncropped 笔被裁剪框切掉，去掉裁剪框后量' : ''}'
-          '${clipped > 0 ? '；$clipped 笔伸出源图，不比' : ''}',
+          'retouch: $checked strokes, largest error of footprint centroids ${worst.toStringAsFixed(2)} px ($worstTool)'
+          '${uncropped > 0 ? '; $uncropped of them cut by the crop frame and measured without it' : ''}'
+          '${clipped > 0 ? '; $clipped strokes reach outside the source and are not compared' : ''}',
         );
-        check(checked, greaterThan(0), reason: '$name：没有可比较的修饰笔画');
-        check(worst, lessThanOrEqualTo(1.0), reason: '$name：修饰质心误差 $worst px');
+        check(checked, greaterThan(0), reason: '$name: no retouch strokes to compare');
+        check(worst, lessThanOrEqualTo(1.0), reason: '$name: retouch centroid error $worst px');
         if (maxArea > 0) {
           report.add(
-            '仿制 / 修复足迹 {c > 0.5} IoU（最小）${worstIou.toStringAsFixed(3)}（$worstIouInfo），'
-            '面积比 ${minArea.toStringAsFixed(3)}–${maxArea.toStringAsFixed(3)}',
+            'clone / heal footprint {c > 0.5} IoU (smallest) ${worstIou.toStringAsFixed(3)} ($worstIouInfo),'
+            ' area ratio ${minArea.toStringAsFixed(3)}–${maxArea.toStringAsFixed(3)}',
           );
-          check(worstIou, greaterThanOrEqualTo(0.9), reason: '$name：仿制 / 修复足迹 IoU $worstIou');
-          check(minArea, greaterThanOrEqualTo(0.9), reason: '$name：仿制 / 修复足迹面积比 $minArea');
-          check(maxArea, lessThanOrEqualTo(1.1), reason: '$name：仿制 / 修复足迹面积比 $maxArea');
+          check(worstIou, greaterThanOrEqualTo(0.9), reason: '$name: clone / heal footprint IoU $worstIou');
+          check(minArea, greaterThanOrEqualTo(0.9), reason: '$name: clone / heal footprint area ratio $minArea');
+          check(maxArea, lessThanOrEqualTo(1.1), reason: '$name: clone / heal footprint area ratio $maxArea');
         }
 
         // Colored patches: look at the colors of healed areas on real content.
@@ -372,8 +372,8 @@ void main() {
           if (s.toolId != 'heal') continue;
           worstFc = math.max(worstFc, falseColor(mine, changed, rect));
         }
-        if (worstFc > 0) report.add('修复区域的颜色离周围最远（95% 分位）${worstFc.toStringAsFixed(1)}');
-        check(worstFc, lessThanOrEqualTo(_g1Limit), reason: '$name：G1 伪色 $worstFc');
+        if (worstFc > 0) report.add('largest color distance of healed areas from their surroundings (95th percentile) ${worstFc.toStringAsFixed(1)}');
+        check(worstFc, lessThanOrEqualTo(_g1Limit), reason: '$name: colored patches $worstFc');
         // Difference between the golden image with and without retouch (reference data).
         final dr1 = ref.u8('retouch.goldenVsNoRetouch');
         addEdited(dilate(union(threshold(dr1, 2), threshold(maxDelta(mine, r2), 2)), w, h, 3));
@@ -398,7 +398,7 @@ void main() {
         final geom2 = EditDocument(source: doc.source, geometry: doc.geometry);
         final groups = m2EffectGroups(v1);
         final refGroups = ref.at('effects.groups')! as List;
-        check(refGroups.length, equals(groups.length), reason: '$name：参考数据的减淡 / 海绵分组数');
+        check(refGroups.length, equals(groups.length), reason: '$name: number of dodge / sponge groups in the reference data');
         final v2Masks = <List<bool>>[];
         for (final l in doc.locals.where((l) => l.presetId != null)) {
           final brushOnly = l.copyWith(
@@ -426,7 +426,7 @@ void main() {
           final (id, marks) = groups[g];
           final key = 'effects.groups.$g';
           if (ref.at('$key.id') != id || ref.number('$key.marks') != marks.length) {
-            failures.add('$name：第 $g 组减淡 / 海绵与参考数据不符（参考数据过期）');
+            failures.add('$name: dodge / sponge group $g does not match the reference data (outdated reference data)');
             continue;
           }
           final df = ref.number('$key.df').toInt();
@@ -437,7 +437,7 @@ void main() {
             if (v > best) (best, bestK) = (v, k);
           }
           u = math.min(u, best);
-          perGroup.add('${best.toStringAsFixed(3)}（${marks.length} 个 mark，全覆盖差值 $df）');
+          perGroup.add('${best.toStringAsFixed(3)} (${marks.length} marks, difference at full coverage $df)');
           final dbg = Platform.environment['E4PIX_M2_FOOTPRINT'];
           if (dbg != null) {
             final o = img.Image(width: w, height: h);
@@ -483,10 +483,10 @@ void main() {
           final (mean2, peak2) = perceptualStats(r2, o2, region, chroma: chroma);
           final unit = chroma ? '|ΔC*|' : '|ΔL*|';
           strength.add(
-            '$id $unit 峰值 v1 ${peak1.toStringAsFixed(1)} / v2 ${peak2.toStringAsFixed(1)}，'
-            '平均 ${mean1.toStringAsFixed(1)} / ${mean2.toStringAsFixed(1)}',
+            '$id $unit peak v1 ${peak1.toStringAsFixed(1)} / v2 ${peak2.toStringAsFixed(1)},'
+            ' mean ${mean1.toStringAsFixed(1)} / ${mean2.toStringAsFixed(1)}',
           );
-          check(peak2, lessThanOrEqualTo(peak1 + 1), reason: '$name：$id 峰值强度 $peak2 超过 v1 的 $peak1');
+          check(peak2, lessThanOrEqualTo(peak1 + 1), reason: '$name: $id peak strength $peak2 exceeds $peak1 of v1');
         }
         // Real content (report only).
         final noPreset = doc.copyWith(
@@ -500,11 +500,11 @@ void main() {
         final (real1, _) = deltaStats(dd1, dd2, dd1);
         final (real2, _) = deltaStats(dd1, dd2, dd2);
         report.add(
-          '减淡 / 加深 / 海绵（预期变化）：${groups.length} 组，作用区域 IoU（最小）${u.toStringAsFixed(3)}'
-          '（${perGroup.join('、')}）；标定点上的强度：${strength.join('；')}；真实内容上的平均差值 '
-          'v1 ${real1.toStringAsFixed(1)} / v2 ${real2.toStringAsFixed(1)}（只记录）',
+          'dodge / burn / sponge (expected change): ${groups.length} groups, area IoU (smallest) ${u.toStringAsFixed(3)}'
+          ' (${perGroup.join(', ')}); strength at the calibration points: ${strength.join('; ')}; mean difference on real content'
+          ' v1 ${real1.toStringAsFixed(1)} / v2 ${real2.toStringAsFixed(1)} (report only)',
         );
-        check(u, greaterThanOrEqualTo(0.9), reason: '$name：作用区域 IoU $u');
+        check(u, greaterThanOrEqualTo(0.9), reason: '$name: area IoU $u');
         addEdited(dilate(union(threshold(dd1, 2), threshold(dd2, 2)), w, h, 3));
       }
 
@@ -519,7 +519,7 @@ void main() {
             geometry: doc.geometry.copyWith(orient: OrientGeometry.none, crop: CropBox.full),
           ),
         );
-        expect((uncropped2.w, uncropped2.h), (uncropped1.w, uncropped1.h), reason: '不裁剪时的输出尺寸');
+        expect((uncropped2.w, uncropped2.h), (uncropped1.w, uncropped1.h), reason: 'output size without a crop');
         final (_, deUncropped) = deltaEOutside(uncropped1, uncropped2, null);
         // With a crop the noise field is on output coordinates, so the pattern differs. The v1 crop
         // pass also softened the grain with FilterQuality.high (cubic). Only compare statistics.
@@ -528,20 +528,20 @@ void main() {
         final off2 = await renderV2(
           doc.copyWith(develop: doc.develop.copyWith(grain: GrainParams.neutral)),
         );
-        expect((off2.w, off2.h), (off1.w, off1.h), reason: '关掉颗粒后的输出尺寸');
+        expect((off2.w, off2.h), (off1.w, off1.h), reason: 'output size without grain');
         final (deOffFull, deOff) = deltaEOutside(off1, off2, edited);
         report.add(
-          '颗粒：不裁剪时 ΔE00 ${deUncropped.toStringAsFixed(3)}；裁剪后（预期变化）关掉颗粒 ΔE00 '
-          '${deOff.toStringAsFixed(3)}（全分辨率 ${deOffFull.toStringAsFixed(3)}），'
-          '高通标准差比 ${ratio.toStringAsFixed(3)}（旧管线的三次卷积裁剪柔化了颗粒）',
+          'grain: ΔE00 without a crop ${deUncropped.toStringAsFixed(3)}; with a crop (expected change) ΔE00 without grain'
+          ' ${deOff.toStringAsFixed(3)} (full resolution ${deOffFull.toStringAsFixed(3)}),'
+          ' ratio of high-pass standard deviations ${ratio.toStringAsFixed(3)} (the cubic crop of v1 softened the grain)',
         );
         if (_auditChanges(doc).isEmpty) {
-          check(deUncropped, lessThanOrEqualTo(0.5), reason: '$name：不裁剪时 ΔE00 $deUncropped');
-          check(deOff, lessThanOrEqualTo(0.5), reason: '$name：关掉颗粒后 ΔE00 $deOff');
+          check(deUncropped, lessThanOrEqualTo(0.5), reason: '$name: ΔE00 without a crop $deUncropped');
+          check(deOff, lessThanOrEqualTo(0.5), reason: '$name: ΔE00 without grain $deOff');
         } else {
-          report.add('（预期变化：${_auditChanges(doc).join('、')}，上面两项 ΔE00 只记录）');
+          report.add('(expected change: ${_auditChanges(doc).join(', ')}; both ΔE00 above are only reported)');
         }
-        check(ratio, inInclusiveRange(0.9, 1.35), reason: '$name：颗粒强度比 $ratio');
+        check(ratio, inInclusiveRange(0.9, 1.35), reason: '$name: grain strength ratio $ratio');
       } else {
         // Vignetting: compare both sides without it. Clipped pixels, which cannot be recovered from
         // the golden image, do not count.
@@ -556,22 +556,22 @@ void main() {
             doc.copyWith(geometry: doc.geometry.copyWith(lens: lens.copyWith(vignettingEnabled: false))),
           );
           compareMask = compareMask == null ? clipped : union(compareMask, clipped);
-          vignette = '两边去掉暗角后，';
+          vignette = 'without vignetting on both sides:';
         }
         final (deFull, de) = deltaEOutside(reference, compared, compareMask);
         final why = _auditChanges(doc);
-        final values = '$vignette编辑区域外 ΔE00 均值 ${de.toStringAsFixed(3)}（全分辨率 ${deFull.toStringAsFixed(3)}）';
+        final values = '$vignette mean ΔE00 outside the edited areas ${de.toStringAsFixed(3)} (full resolution ${deFull.toStringAsFixed(3)})';
         if (why.isEmpty) {
           final detail = _detailChanges(doc);
-          report.add('全局 / 几何${detail.isEmpty ? '' : '（${detail.join('、')}：只改高频，照常判）'}：$values');
-          check(de, lessThanOrEqualTo(0.5), reason: '$name：ΔE00 均值 $de');
+          report.add("global / geometry${detail.isEmpty ? '' : ' (${detail.join(', ')}: only high frequencies, still checked)'}: $values");
+          check(de, lessThanOrEqualTo(0.5), reason: '$name: mean ΔE00 $de');
         } else {
-          report.add('全局（预期变化：${why.join('、')}，只记录）：$values');
+          report.add('global (expected change: ${why.join(', ')}; report only): $values');
         }
       }
 
       // ignore: avoid_print
-      print('M2 $name：${report.join('；')}');
+      print('migration $name: ${report.join('; ')}');
 
       expect(failures, isEmpty, reason: failures.join('\n'));
 
@@ -593,7 +593,7 @@ void main() {
     }, timeout: const Timeout(Duration(minutes: 10)));
   }
 
-  test('G1 / G2 的判据能发现旧渲染器的缺陷（黄金样本本身不满足）；新管线满足 G2', () async {
+  test('the checks for colored patches and streaks detect the defects of the v1 renderer (the golden images fail them); the new pipeline has no streaks', () async {
     // Colored patches: golden image of pixel_healing. Changed pixels are those where the golden
     // image differs by more than 6 from the one without any brushes (reference data).
     final doc = migrateFixtureModel('pixel_healing').document;
@@ -604,8 +604,8 @@ void main() {
       g1 = math.max(g1, falseColor(golden, changed, rect));
     }
     // ignore: avoid_print
-    print('G1 黄金样本：$g1');
-    expect(g1, greaterThan(_g1Limit), reason: '黄金样本应当有 G1 伪色');
+    print('colored patches in the golden image: $g1');
+    expect(g1, greaterThan(_g1Limit), reason: 'the golden image should have colored patches');
 
     // Streaks: pixel_spot_heal, where V-shaped strokes cross grid lines.
     final sdoc = migrateFixtureModel('pixel_spot_heal').document;
@@ -620,7 +620,7 @@ void main() {
       mineMax = math.max(mineMax, diagonalEnergy(sMine, sChanged2, rect));
     }
     // ignore: avoid_print
-    print('G2 斜向梯度能量：黄金样本 ${goldenMax.toStringAsFixed(1)}，新管线 ${mineMax.toStringAsFixed(1)}');
-    expect(goldenMax, greaterThan(2 * mineMax), reason: '黄金样本应当有 G2 放射状条纹');
+    print('diagonal gradient energy: golden image ${goldenMax.toStringAsFixed(1)}, new pipeline ${mineMax.toStringAsFixed(1)}');
+    expect(goldenMax, greaterThan(2 * mineMax), reason: 'the golden image should have radial streaks');
   }, timeout: const Timeout(Duration(minutes: 10)));
 }

@@ -29,7 +29,7 @@ void main() {
     addTearDown(c.dispose);
   });
 
-  test('文件夹监听：连着点两次只开一个，停了就真的停了', () async {
+  test('folder watcher: two quick taps start only one, and a stop really stops it', () async {
     final sessions = <TetherSession>[];
     c.listen(tetherSessionNotifierProvider, (_, s) => s == null ? null : sessions.add(s));
     final tether = c.read(tetherSessionNotifierProvider.notifier);
@@ -42,11 +42,11 @@ void main() {
     expect(sessions.single.watcher.isRunning, isFalse);
 
     await tether.start(dir.path);
-    expect(sessions, hasLength(2), reason: '停了之后还能再开');
+    expect(sessions, hasLength(2), reason: 'can be started again after a stop');
     await tether.stop();
   });
 
-  test('没有开成的不挡住下一次', () async {
+  test('a failed start does not block the next one', () async {
     final tether = c.read(tetherSessionNotifierProvider.notifier);
     await expectLater(tether.start(p.join(dir.path, 'missing')), throwsException);
     await tether.start(dir.path);
@@ -54,7 +54,7 @@ void main() {
     await tether.stop();
   });
 
-  test('相机：连着点两次只连一次', () async {
+  test('camera: two quick taps connect only once', () async {
     final first = FakeCamera(), second = FakeCamera();
     final notifier = c.read(cameraNotifierProvider.notifier);
     Future<void> start(FakeCamera camera) => notifier.start(

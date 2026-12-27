@@ -130,7 +130,7 @@ final class RetouchLayer {
     double? opacity,
     List<RetouchItem>? strokes,
   }) {
-    assert(unparsed == null, '占位项不能修改');
+    assert(unparsed == null, 'a placeholder cannot be changed');
     return RetouchLayer(
       id: id,
       name: name ?? this.name,

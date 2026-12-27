@@ -22,8 +22,8 @@ SidecarV2 _decode(Map<String, dynamic> json, {List<String>? unknowns}) =>
     decodeV2Bytes(utf8.encode(jsonEncode(json)), unknowns: unknowns);
 
 void main() {
-  group('往返', () {
-    test('decode(encode(doc)) == doc；我们自己写出的文件 encode(decode(bytes)) == bytes', () {
+  group('round trip', () {
+    test('decode(encode(doc)) == doc, and encode(decode(bytes)) == bytes for files we wrote', () {
       final f = sampleFile();
       final bytes = encodeV2Bytes(f);
       final g = decodeV2Bytes(bytes);
@@ -34,7 +34,7 @@ void main() {
       expect(g.document.fp, f.document.fp);
     });
 
-    test('顶层结构与键顺序固定；笔画点是 deflate + base64 的 f32x2u8u16/1', () {
+    test('the top-level structure and the order of keys are fixed, and stroke points are f32x2u8u16/1 with deflate and base64', () {
       final j = _json(sampleFile());
       expect(j.keys.toList(), ['schema', 'version', 'writer', 'source', 'rating', 'flag', 'document', 'assets']);
       expect((j['schema'], j['version']), ('e4pix.sidecar', 2));
@@ -54,7 +54,7 @@ void main() {
       expect((stroke['pts']['f'], stroke['pts']['n'], stroke['pts']['z']), ('f32x2u8u16/1', 12, 'deflate'));
     });
 
-    test('畸变的缩放：不是 1 才写，没有这个键当 1，0 和负数不收', () {
+    test('scale of a distortion: written only when it is not 1, read as 1 without the key, and refused when 0 or negative', () {
       SidecarV2 of(double scale) => SidecarV2(
         document: EditDocument(
           source: const SourceInfo(600, 400),
@@ -83,7 +83,7 @@ void main() {
       }
     });
 
-    test('标准图的 source：flutter-codec 约定，记下 EXIF 原值；不认识的约定和键原样保留', () {
+    test('source of a standard photo: flutter-codec convention with the original EXIF value; unknown conventions and keys are kept', () {
       final std = SidecarV2(
         document: const EditDocument(
           source: SourceInfo(
@@ -115,7 +115,7 @@ void main() {
       });
     });
 
-    test('每一层对象里读不懂的键原样写回（含值类型子对象：grain、pressure、pts、data、frame）', () {
+    test('unknown keys of objects at every level are written back verbatim, value objects included (grain, pressure, pts, data, frame)', () {
       final j = _json(sampleFile());
       final doc = j['document'] as Map;
       doc['futureDoc'] = {'a': 1};
@@ -144,8 +144,8 @@ void main() {
     });
   });
 
-  group('容错：sidecar 的 5 个用例在 v2 上的移植版本', () {
-    test('① 未知组件类型 / 更新版本的组件：变成占位，其余内容照常读出，写回逐字节不变', () {
+  group('fault tolerance', () {
+    test('an unknown component type or a newer component becomes a placeholder, the rest is read, and the file is written back byte-identical', () {
       final j = _json(sampleFile());
       final comps = j['document']['locals'][1]['components'] as List;
       comps.insert(1, {'id': 'c_future', 'type': 'depthRange', 'v': 1, 'op': 'add', 'enabled': true, 'opacity': 1.0, 'hue': 0.3});
@@ -164,7 +164,7 @@ void main() {
       expect(got[1].enabled, isFalse);
     });
 
-    test('② 未知修饰工具 id / 更新的工具版本：变成占位，同一层的其余笔画照常读出', () {
+    test('an unknown retouch tool or a newer tool version becomes a placeholder, and the other strokes of the layer are read', () {
       final j = _json(sampleFile());
       final strokes = j['document']['retouch']['layers'][0]['strokes'] as List;
       final liquify = Map<String, dynamic>.from(strokes[0] as Map)
@@ -183,7 +183,7 @@ void main() {
       expect(jsonDecode(utf8.decode(encodeV2Bytes(f))), j);
     });
 
-    test('③ 缺字段：只有缺字段的那一项变成占位', () {
+    test('missing fields: only the item that lacks one becomes a placeholder', () {
       final j = _json(sampleFile());
       final doc = j['document'] as Map;
       (doc['locals'][1]['components'][0] as Map).remove('end'); // The linear gradient has no end.
@@ -210,7 +210,7 @@ void main() {
       expect(jsonDecode(utf8.decode(encodeV2Bytes(f))), j);
     });
 
-    test('④ 未知枚举值：组合方式、笔画模式、明亮度预设、污点修复状态', () {
+    test('unknown enum values: combine operation, stroke mode, luminance preset, spot heal state', () {
       final j = _json(sampleFile());
       final doc = j['document'] as Map;
       doc['locals'][1]['components'][1]['op'] = 'xor';
@@ -231,7 +231,7 @@ void main() {
       expect(jsonDecode(utf8.decode(encodeV2Bytes(f))), j);
     });
 
-    test('⑤ 栅格组件往返：像素、frame、provenance 不变；资产缺失时占位、引用和资产条目都保留', () {
+    test('raster component round trip: pixels, frame and provenance stay; with its asset missing it becomes a placeholder, and the reference and the asset entry are kept', () {
       final f = sampleFile();
       final g = decodeV2Bytes(encodeV2Bytes(f));
       final r = g.document.locals[0].components[0] as RasterComponent;
@@ -251,7 +251,7 @@ void main() {
       expect(u.missingAsset, isTrue);
       // One in the current document and one in the snapshot, which has the same local adjustment
       // with the component inline.
-      expect(unknowns, [for (final _ in [0, 1]) contains('缺失')]);
+      expect(unknowns, [for (final _ in [0, 1]) contains('missing')]);
       // The same local adjustment in the snapshot too.
       final snapLocal = (miss.document.snapshots[const NodeId('h_snap1')] as HistorySnapshot).locals[0];
       expect(snapLocal.components[0], isA<UnknownComponent>());
@@ -267,7 +267,7 @@ void main() {
       expect(jsonDecode(utf8.decode(encodeV2Bytes(b))), bad);
     });
 
-    test('只有 JSON 外层的已知结构读不懂时整份失败（由 IO 层报 invalidContent，不覆盖原文件）', () {
+    test('the whole file fails only when a known structure of the outer JSON is unreadable (IO reports invalidContent and does not overwrite the file)', () {
       final j = _json(sampleFile());
       j['document']['develop']['exposure'] = 'bright';
       expect(() => _decode(j), throwsFormatException);
@@ -276,8 +276,8 @@ void main() {
     });
   });
 
-  group('快照（§3.5.2）', () {
-    test('快照里与本文件更早内联写出的笔画（id 和 fp 都相同）写成引用；往返后内容相同', () {
+  group('snapshots', () {
+    test('a stroke in a snapshot that was written inline earlier in the file (same id and fp) is written as a reference, and the content is equal after a round trip', () {
       final f = sampleFile();
       final j = _json(f);
       final snap = j['document']['snapshots']['h_snap1'] as Map;
@@ -296,11 +296,11 @@ void main() {
       expect(decodeV2Bytes(encodeV2Bytes(f)).document, f.document);
     });
 
-    test('快照里的恢复历史画面：效果连同它引用的快照 id 往返；与当前文档同一笔的笔画写成引用', () {
+    test('history restore in a snapshot: the effect and the id of the snapshot it uses survive a round trip, and a stroke shared with the current document is written as a reference', () {
       final d = sampleDocument();
       final restore = d.locals.firstWhere((l) => l.effect is HistoryRestoreEffect);
       final snap3 = HistorySnapshot(
-        label: '快照 3',
+        label: 'snapshot 3',
         at: DateTime.utc(2026, 11, 3),
         fromRevision: 20,
         develop: d.develop,
@@ -326,7 +326,7 @@ void main() {
       expect(back.snapshotDocumentWithLocals(const NodeId('h_snap3'))!.snapshotRefStatus(const NodeId('h_snap1')), SnapshotRefStatus.ok);
     });
 
-    test('当前文档删掉一笔以后，快照里的这一笔自动内联；改过的同 id 笔画也内联', () {
+    test('a stroke deleted from the current document becomes inline in the snapshot, and so does one with the same id that was changed', () {
       final f = sampleFile();
       final d = f.document;
       final layer = d.retouch.layers.single;
@@ -351,7 +351,7 @@ void main() {
       expect(back.document.snapshots, d.snapshots);
     });
 
-    test('引用解析不了（悬空、fp 不符）：整个快照变成 UnknownSnapshot 原样保留，其余内容照常', () {
+    test('an unresolvable reference (dangling, or another fp) turns the whole snapshot into an UnknownSnapshot kept verbatim, and the rest is read as usual', () {
       for (final mutate in <void Function(Map)>[
         (r) => r['ref'] = 's_nonexistent',
         (r) => r['fp'] = '0123456789abcdef',
@@ -372,7 +372,7 @@ void main() {
       }
     });
 
-    test('快照引用的状态：存在 / 不存在 / 读不懂 / 引用了不早于所在快照的快照', () {
+    test('state of a snapshot reference: present, missing, unreadable, or not older than the snapshot that contains it', () {
       final d = sampleDocument();
       final s1 = d.snapshots[const NodeId('h_snap1')] as HistorySnapshot;
       final s2 = d.snapshots[const NodeId('h_snap2')] as HistorySnapshot;
@@ -384,12 +384,12 @@ void main() {
     });
   });
 
-  group('内容指纹', () {
-    test('算法固定（快照引用把它写进了文件）：同一笔的指纹是常量', () {
+  group('content fingerprint', () {
+    test('the algorithm is fixed, since snapshot references write it to the file: the fingerprint of a given stroke is a constant', () {
       expect(fpHex(sampleStroke('s_a').fp), 'de6b90e762b6825e');
     });
 
-    test('renderIrrelevant 里的字段不影响指纹；其他字段影响', () {
+    test('fields in renderIrrelevant do not affect the fingerprint, all others do', () {
       final d = sampleDocument();
       final base = d.fp;
       final l0 = d.locals[0];
@@ -415,7 +415,7 @@ void main() {
       expect(s.copyWith(points: sampleStroke('s_a', x0: 100.5).points).fp, isNot(s.fp));
     });
 
-    test('改一笔只重算这条路径：其余局部调整的指纹对象不变（结构共享）', () {
+    test('changing a stroke recomputes only its path, and other local adjustments keep their fingerprint objects (structural sharing)', () {
       final d = sampleDocument();
       final fps = [for (final l in d.locals) l.fp];
       final l2 = d.locals[2];
@@ -429,7 +429,7 @@ void main() {
       expect(identical(d2.locals[0], d.locals[0]), isTrue);
     });
 
-    test('读不懂的占位按原始 JSON 求指纹', () {
+    test('the fingerprint of an unknown placeholder comes from its original JSON', () {
       final a = UnknownComponent(RawJson(const {'type': 'x', 'v': 1}));
       final b = UnknownComponent(RawJson(const {'type': 'x', 'v': 2}));
       expect(a.fp, isNot(b.fp));
@@ -437,7 +437,7 @@ void main() {
     });
   });
 
-  test('retarget：坐标按 (W\'/W, H\'/H)，半径按 √(sx·sy)，仿制偏移、栅格 extent、种子一起换', () {
+  test("retarget: coordinates scale by (W'/W, H'/H) and radii by √(sx·sy), together with clone offsets, raster extents and seeds", () {
     final d = sampleDocument();
     final other = d.source.copyWith(width: 3000, height: 2000);
     final r = d.retarget(other);

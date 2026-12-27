@@ -49,10 +49,10 @@ void _expectTapArea(WidgetTester tester, Finder button, Rect area) {
   bool hits(Offset at) => tester.hitTestOnBinding(at).path.any((e) => e.target == target);
   final inside = area.deflate(0.5), outside = area.inflate(0.5);
   for (final at in [inside.topLeft, inside.topRight, inside.bottomLeft, inside.bottomRight]) {
-    expect(hits(at), isTrue, reason: '$area 里的 $at');
+    expect(hits(at), isTrue, reason: 'inside $area: $at');
   }
   for (final at in [outside.topCenter, outside.bottomCenter, outside.centerLeft, outside.centerRight]) {
-    expect(hits(at), isFalse, reason: '$area 外的 $at');
+    expect(hits(at), isFalse, reason: 'outside $area: $at');
   }
 }
 
@@ -118,7 +118,7 @@ void main() {
   }
 
   for (final width in [280.0, 320.0, 360.0, 393.0, 412.0, 700.0]) {
-    testWidgets('宽 $width：左三格右三格，高 48，摆得下就宽 48；预览区从 60 开始', (tester) async {
+    testWidgets('$width wide: three cells on the left and three on the right, 48 high, and 48 wide if there is room; the preview area starts at 60', (tester) async {
       final h = await portrait(tester, Size(width, 800));
       final cell = math.min(48.0, (width - 24) / 6);
       for (final (i, icon) in _editing.indexed) {
@@ -130,7 +130,7 @@ void main() {
     });
   }
 
-  testWidgets('缩略图条右端：上下两格，各宽 48、高 46', (tester) async {
+  testWidgets('right end of the filmstrip: two cells, one above the other, each 48 wide and 46 high', (tester) async {
     final h = await portrait(tester);
     final strip = tester.getRect(find.byType(TetherThumbStrip));
     expect((strip.left, strip.right, strip.height), (12, 360 - 12 - 49, 92));
@@ -142,7 +142,7 @@ void main() {
 
   for (final size in const [Size(360, 780), Size(1400, 900)]) {
     testWidgets(
-      '${size.width.round()} 宽，撤销、重做的提示：手机上只有名字，电脑上带快捷键',
+      '${size.width.round()} wide, tooltips of undo and redo: only the name on a phone, with the shortcut on a computer',
       (tester) async {
         final (undo, redo) = switch (defaultTargetPlatform) {
           TargetPlatform.android => ('撤销', '重做'),
@@ -158,7 +158,7 @@ void main() {
     );
   }
 
-  testWidgets('联机、断开、裁剪、筛选：每个按钮都在原来的位置', (tester) async {
+  testWidgets('tethered, disconnected, cropping, filtered: every button stays in place', (tester) async {
     final h = await portrait(tester);
     List<Rect> now() => [for (final icon in _editing) tester.getRect(_button(icon))];
     final before = now(), preview = h.rect;
@@ -189,7 +189,7 @@ void main() {
     await h.finish();
   });
 
-  testWidgets('联机的那一行：相机的型号，快门，停止；按下快门时型号闪一下，断开了只写一句', (tester) async {
+  testWidgets('row for tethering: camera model, shutter and stop; the model flashes on the shutter, and when disconnected there is only one sentence', (tester) async {
     final h = await portrait(tester);
     final camera = await connect(tester, h, 'Sony Alpha-A7r IV (PC Control)');
     final row = find.byType(TetherStatusBar);
@@ -226,7 +226,7 @@ void main() {
     await h.finish();
   });
 
-  testWidgets('竖着的折叠屏：联机那一行宽，也有快门', (tester) async {
+  testWidgets('foldable in portrait: the row for tethering is wide and has the shutter too', (tester) async {
     final h = await portrait(tester, const Size(673, 841));
     final camera = await connect(tester, h, 'NIKON Z 6_2');
     expect(find.textContaining('NIKON Z 6_2 → '), findsOneWidget);
@@ -236,7 +236,7 @@ void main() {
     await h.finish();
   });
 
-  testWidgets('正在裁剪：别的都按不了，裁剪亮着，再按一下也不变；菜单里取色器按不了', (tester) async {
+  testWidgets('while cropping: nothing else can be tapped, the crop button is lit, and tapping it again changes nothing; the color picker in the menu is disabled', (tester) async {
     final h = await portrait(tester);
     edit(h);
     await h.settle();
@@ -276,7 +276,7 @@ void main() {
     await h.finish();
   });
 
-  testWidgets('多选：不够张数的按不了，按钮不挪；全选只选筛选显示的；再点条上的多选、点叉都退出', (tester) async {
+  testWidgets('multi-select: actions that need more photos are disabled, and the buttons do not move; select all takes only what the filter shows; tapping multi-select on the strip again or the cross leaves it', (tester) async {
     final h = await portrait(tester);
     const icons = [Icons.close, Icons.hdr_on, Icons.sync, Icons.ios_share_rounded];
     List<Rect> now() => [for (final icon in icons) tester.getRect(_button(icon))];
@@ -298,7 +298,7 @@ void main() {
       expect(
         [for (final icon in icons) enabled(tester, icon)],
         [true, hdr, rest, rest],
-        reason: '选了 ${picked.length} 张',
+        reason: '${picked.length} selected',
       );
       expect(now(), before);
     }
@@ -332,7 +332,7 @@ void main() {
     await h.finish();
   });
 
-  testWidgets('筛选：开着时按钮亮着；一张都没有时条还在，写一句，从同一个按钮选回来', (tester) async {
+  testWidgets('filter: the button is lit while it is on; with no match the strip stays and shows a message, and the same button switches the filter back', (tester) async {
     final h = await portrait(tester);
     const text = '没有符合筛选条件的照片';
     final before = tester.getRect(_onStrip(Icons.filter_alt_outlined));
@@ -362,7 +362,7 @@ void main() {
     await h.finish();
   });
 
-  group('缩略图条没有摆出来', () {
+  group('filmstrip not shown', () {
     const inMenu = ['筛选', '多选', '全屏预览', 'AI 调色建议', '取色器', '联机拍摄', '文件夹监控', '设置'];
 
     Future<void> tapHandle(WidgetTester tester, DevelopHarness h) async {
@@ -371,7 +371,7 @@ void main() {
       expect(find.byType(ThumbStripActions), findsNothing);
     }
 
-    testWidgets('收起了：筛选、多选在菜单里；多选让条回来', (tester) async {
+    testWidgets('collapsed: filter and multi-select are in the menu; multi-select brings the strip back', (tester) async {
       final h = await portrait(tester);
       await openMenu(tester, h);
       expect(menu(tester), inMenu.skip(2));
@@ -396,7 +396,7 @@ void main() {
       await h.finish();
     });
 
-    testWidgets('曲线浮层占着面板：多选先收起浮层', (tester) async {
+    testWidgets('curve overlay in place of the panel: multi-select closes the overlay first', (tester) async {
       final h = await portrait(tester);
       h.c.read(activeOverlayProvider.notifier).open(const CurveActiveOverlay());
       await h.settle();
@@ -409,7 +409,7 @@ void main() {
       await h.finish();
     });
 
-    testWidgets('窗口太矮', (tester) async {
+    testWidgets('window too low', (tester) async {
       final h = await portrait(tester, const Size(400, 390));
       expect(find.byType(ThumbStripActions), findsNothing);
       await openMenu(tester, h);
@@ -444,7 +444,7 @@ void main() {
     return h;
   }
 
-  testWidgets('每个按钮、菜单里的每一项做自己的事', (tester) async {
+  testWidgets('every button and every menu item does its own thing', (tester) async {
     final calls = <String>[];
     final h = await alone(tester, calls, withStrip: false);
     edit(h);
@@ -485,7 +485,7 @@ void main() {
     expect(calls, ['HDR', '同步', '导出']);
   });
 
-  testWidgets('导出：没做完的写张数，长按打开队列；队列里有东西时菜单里也有', (tester) async {
+  testWidgets('export: shows the number of unfinished photos, and a long press opens the queue; the menu has it too while the queue is not empty', (tester) async {
     final h = await alone(tester, []);
     ExportJob job(String id, ExportJobStatus status) => ExportJob(
       id: id,
@@ -533,7 +533,7 @@ void main() {
     expect(find.byType(ExportQueuePanel), findsOneWidget);
   });
 
-  testWidgets('有要看的更新：菜单和设置上一个点；没开照片时首页上有，不标', (tester) async {
+  testWidgets('update to look at: one dot on the menu and on the settings; without an open photo the home page shows it, and there is no mark', (tester) async {
     final h = await alone(tester, []);
     const info = UpdateInfo(
       latestVersion: '9.0.0',
@@ -556,7 +556,7 @@ void main() {
     }
   });
 
-  testWidgets('没开照片：左边联机拍摄、文件夹监控，右端设置；联着机时左边没有', (tester) async {
+  testWidgets('no photo open: tethering and folder watching on the left, settings on the right; the left is empty while tethered', (tester) async {
     final h = await portrait(tester);
     // ignore: invalid_use_of_protected_member, invalid_use_of_visible_for_testing_member
     h.c.read(shotsNotifierProvider.notifier).state = const <TetheredShot>[];

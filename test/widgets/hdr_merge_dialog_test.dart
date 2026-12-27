@@ -38,7 +38,7 @@ void main() {
 
   void openPage(String name) => unawaited(nav.currentState!.push(MaterialPageRoute<void>(builder: (_) => Text(name))));
 
-  testWidgets('进度跟着走；返回键关不掉；跑完收起', (tester) async {
+  testWidgets('progress advances; the back button does not close it; closes at the end', (tester) async {
     final result = await start(tester);
     job.at(0.4);
     await tester.pump();
@@ -57,12 +57,12 @@ void main() {
     expect(find.text('home'), findsOneWidget);
   });
 
-  testWidgets('点「取消」：马上收起，不等它停下来', (tester) async {
+  testWidgets('cancel: closes at once without waiting for the work to stop', (tester) async {
     final result = await start(tester);
     await tester.tap(find.byType(TextButton));
     await tester.pumpAndSettle();
     expect(find.byType(AlertDialog), findsNothing);
-    expect(job.cancel(), isTrue, reason: '还没有停下来');
+    expect(job.cancel(), isTrue, reason: 'not stopped yet');
 
     // Another page is open when it stops.
     openPage('other');
@@ -73,7 +73,7 @@ void main() {
     expect(find.text('other'), findsOneWidget);
   });
 
-  testWidgets('开始存了：「取消」是灰的', (tester) async {
+  testWidgets('saving has started: the cancel button is disabled', (tester) async {
     final result = await start(tester);
     expect(tester.widget<TextButton>(find.byType(TextButton)).onPressed, isNotNull);
     job.at(0.9, cancellable: false);
@@ -84,7 +84,7 @@ void main() {
     await result;
   });
 
-  testWidgets('有没能对齐的：停下来问。「继续」接着做，「取消」收起', (tester) async {
+  testWidgets('some photos cannot be aligned: stops and asks; continuing goes on, and canceling closes it', (tester) async {
     for (final goesOn in [true, false]) {
       final result = await start(tester);
       expect(find.byType(FilledButton), findsNothing);
@@ -115,7 +115,7 @@ void main() {
     }
   });
 
-  testWidgets('跑完时上面还开着别的页面：只收起自己这一层', (tester) async {
+  testWidgets('another page open on top at the end: closes only its own layer', (tester) async {
     final result = await start(tester);
     openPage('other');
     await tester.pumpAndSettle();
@@ -130,7 +130,7 @@ void main() {
     expect(find.text('home'), findsOneWidget);
   });
 
-  testWidgets('还没画出来就失败了：也收起，错误照抛', (tester) async {
+  testWidgets('fails before its first frame: closes too, and the error is still thrown', (tester) async {
     job = _Job();
     await tester.pumpWidget(MaterialApp(navigatorKey: nav, home: const Text('home')));
     job.done.completeError(const HdrSizeMismatchException());

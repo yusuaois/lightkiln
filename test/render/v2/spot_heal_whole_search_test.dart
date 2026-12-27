@@ -165,12 +165,12 @@ void main() {
     ],
   );
   final cases = <(String, EditDocument Function(RetouchStroke), RetouchStroke)>[
-    ('下面没有修饰', (s) => _doc(layers: [_layer('r1', [s])]), _dot),
-    ('下面 1 笔仿制', (s) => _doc(layers: [_layer('r1', [..._manyClones(1, 1), s])]), _dot),
-    ('下面 100 笔仿制', (s) => _doc(layers: [_layer('r1', [..._manyClones(100, 2), s])]), _dot),
-    ('下面 100 笔仿制，带降噪', (s) => _doc(layers: [_layer('r1', [..._manyClones(100, 3), s])], denoise: true), _dot),
+    ('no retouch below', (s) => _doc(layers: [_layer('r1', [s])]), _dot),
+    ('1 clone below', (s) => _doc(layers: [_layer('r1', [..._manyClones(1, 1), s])]), _dot),
+    ('100 clones below', (s) => _doc(layers: [_layer('r1', [..._manyClones(100, 2), s])]), _dot),
+    ('100 clones below, denoise', (s) => _doc(layers: [_layer('r1', [..._manyClones(100, 3), s])], denoise: true), _dot),
     (
-      '这一笔所在的层不透明度 0.6（搜索时按不透明），下面一层不透明度 0.5',
+      'layer of the stroke with opacity 0.6 (the search takes it as opaque), layer below with opacity 0.5',
       (s) => _doc(
         layers: [
           _layer('r0', _manyClones(12, 4), opacity: 0.5),
@@ -180,7 +180,7 @@ void main() {
       _dot,
     ),
     (
-      '两个修饰层',
+      'two retouch layers',
       (s) => _doc(
         layers: [
           _layer('r0', _manyClones(20, 6)),
@@ -190,7 +190,7 @@ void main() {
       _dot,
     ),
     (
-      '带膜的修复单元（两笔，一笔的源很远），带降噪',
+      'heal units with membranes (two strokes, one with a distant source), denoise',
       (s) => _doc(
         layers: [
           _layer('r1', [
@@ -205,7 +205,7 @@ void main() {
       _dot,
     ),
     (
-      '历史画笔（快照带降噪），文档不带降噪',
+      'history brush (snapshot with denoise), document without denoise',
       (s) => _doc(
         layers: [
           _layer('r1', [
@@ -226,18 +226,18 @@ void main() {
       ),
       _dot,
     ),
-    ('frame 是金字塔的第 1 层，带降噪，下面 30 笔', (s) => _doc(layers: [_layer('r1', [..._manyClones(30, 10), s])], denoise: true), _long),
+    ('frame is level 1 of the pyramid, denoise, 30 strokes below', (s) => _doc(layers: [_layer('r1', [..._manyClones(30, 10), s])], denoise: true), _long),
   ];
 
-  group('① 两条路读回的字节、选到的偏移逐个相同（新的缓存、同一个缓存再搜一次）', () {
+  group('both paths read back the same bytes and choose the same offset (new cache, and once more with the same cache)', () {
     for (final (name, make, spot) in cases) {
       for (final raw in [false, true]) {
-        test('$name；${raw ? '全尺寸的像素 + 缩小的一层' : '一整张图'}', () async {
+        test('$name; ${raw ? 'full-size pixels + a reduced level' : 'one image'}', () async {
           final doc = make(spot);
           final source = raw ? CanonicalSource(level, doc.source) : CanonicalSource(image, doc.source);
           final frame = DocRenderExecutor.spotSearchFrame(doc.source, spot.stroke);
           final win = spotHealSearchWindow(frame, spot.stroke)!;
-          expect(win, TileRect(0, 0, frame.width, frame.height), reason: '这一批用例的那一块都覆盖整个 frame');
+          expect(win, TileRect(0, 0, frame.width, frame.height), reason: 'in these cases the area covers the whole frame');
           // Half of the cases score in an isolate and half in place.
           DocRenderExecutor.spotScoreInIsolate = raw;
           addTearDown(() => DocRenderExecutor.spotScoreInIsolate = true);
@@ -250,15 +250,15 @@ void main() {
           expect(whole.whole, isTrue);
           expect(whole.window, region.window);
           final d = diffBytes(whole.rgba, region.rgba);
-          expect(d, 0, reason: '整层那条路读回的那一块（${whole.window}，frame ${frame.width}×${frame.height}）与按区域的有 $d 个字节不同');
-          expect(whole.offset, region.offset, reason: '选到的源点不同');
+          expect(d, 0, reason: 'the area read back by the whole-layer path (${whole.window}, frame ${frame.width}×${frame.height}) differs from the path by region in $d bytes');
+          expect(whole.offset, region.offset, reason: 'the chosen source differs');
           expect(region.offset, isNotNull);
 
           // Search again with the same cache, which has the retouched whole layer or the patches.
           final region2 = await search(exR, doc, source, path: false);
           final whole2 = await search(exW, doc, source, path: true);
-          expect(diffBytes(region2.rgba, region.rgba), 0, reason: '按区域、带缓存');
-          expect(diffBytes(whole2.rgba, region.rgba), 0, reason: '整层、带缓存');
+          expect(diffBytes(region2.rgba, region.rgba), 0, reason: 'by region, with the cache');
+          expect(diffBytes(whole2.rgba, region.rgba), 0, reason: 'whole layer, with the cache');
           expect(whole2.offset, region.offset);
           expect(region2.offset, region.offset);
           cacheR.clear();
@@ -268,7 +268,7 @@ void main() {
     }
   });
 
-  test('② 自动选路：按区域要现算的单元不少于一半、那一块至少占 frame 的四分之一时整层；整层已在缓存里时整层（字节同样相同）', () async {
+  test('choice of the path: whole layer when at least half of the units have to be computed by region and the area is at least a quarter of the frame, or when the whole layer is cached (same bytes)', () async {
     final source = CanonicalSource(image, sourceOf(_w, _h));
     DocRenderExecutor.spotScoreInIsolate = false;
     addTearDown(() => DocRenderExecutor.spotScoreInIsolate = true);
@@ -299,7 +299,7 @@ void main() {
     await search(ex, part, source, path: true);
     DocRenderExecutor.debugSpotInput = (px, _, _) => got = px;
     expect(await ex.searchSpotHeal(part, small.id, source), o);
-    expect(lastWhole(), isTrue, reason: '这一 frame 的整层修饰结果在缓存里');
+    expect(lastWhole(), isTrue, reason: 'the retouched whole layer of this frame is cached');
     expect(diffBytes(viaWhole.rgba, got!), 0);
 
     // The area is more than a quarter of the frame, but the strokes below are all at the opposite
@@ -313,15 +313,15 @@ void main() {
     final cornerDoc = _doc(layers: [_layer('r1', [...far, corner])]);
     final cf = DocRenderExecutor.spotSearchFrame(cornerDoc.source, corner.stroke);
     final cw = spotHealSearchWindow(cf, corner.stroke)!;
-    expect(cw.area * 4, greaterThanOrEqualTo(cf.width * cf.height), reason: '那一块至少占四分之一');
+    expect(cw.area * 4, greaterThanOrEqualTo(cf.width * cf.height), reason: 'the area is at least a quarter');
     final regionPick = await search(DocRenderExecutor(shaders, cache: TileCache(budgetBytes: 512 << 20)), cornerDoc, source);
-    expect(regionPick.whole, isFalse, reason: '要现算的单元不到一半');
+    expect(regionPick.whole, isFalse, reason: 'less than half of the units have to be computed');
     final forced = await search(DocRenderExecutor(shaders, cache: TileCache(budgetBytes: 512 << 20)), cornerDoc, source, path: true);
     expect(diffBytes(forced.rgba, regionPick.rgba), 0);
     expect(forced.offset, regionPick.offset);
   });
 
-  test('④ 搜索用的源图层（不是金字塔一层的 frame）照普通条目存；同一 frame 的下一次照常命中', () async {
+  test('the source level of the search (a frame that is not a pyramid level) is stored as a normal entry; the next search with the same frame hits', () async {
     DocRenderExecutor.spotScoreInIsolate = false;
     addTearDown(() => DocRenderExecutor.spotScoreInIsolate = true);
     // Radius 12 gives a frame of 1067×800 and radius 20 one of 640×480. Neither is a pyramid level
@@ -355,7 +355,7 @@ void main() {
     expect(got[0], got[3]);
   });
 
-  test('③ 整层那条路 ≡ 这一笔下面的文档整层渲染（不带缓存）的同一块', () async {
+  test('the whole-layer path matches the same area of a whole-layer render of the document below the stroke (without a cache)', () async {
     final doc = _doc(layers: [_layer('r1', [..._manyClones(40, 12), otherHeal, _dot])], denoise: true);
     final source = CanonicalSource(level, doc.source);
     final frame = DocRenderExecutor.spotSearchFrame(doc.source, _dot.stroke);

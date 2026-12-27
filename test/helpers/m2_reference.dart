@@ -34,11 +34,11 @@ class M2Reference {
   static M2Reference load(String name) {
     final f = m2ReferenceFile(name);
     if (!f.existsSync()) {
-      throw StateError('缺少 M2 参考数据 ${f.path}（旧渲染器删除前用 m2_reference_record 生成）');
+      throw StateError('missing reference data ${f.path} (generated with m2_reference_record before the old renderer was removed)');
     }
     final j = jsonDecode(f.readAsStringSync()) as Map<String, dynamic>;
     if (j['version'] != kM2ReferenceVersion) {
-      throw StateError('${f.path} 的版本 ${j['version']}，需要 $kM2ReferenceVersion');
+      throw StateError('${f.path} has version ${j['version']}, expected $kM2ReferenceVersion');
     }
     return M2Reference(j);
   }
@@ -83,7 +83,7 @@ class M2Reference {
   Uint8List _blob(String path, String kind) {
     final blob = at(path);
     if (blob is! Map<String, dynamic> || blob['kind'] != kind) {
-      throw StateError('参考数据 $path 不是 $kind');
+      throw StateError('reference data $path is not $kind');
     }
     return Uint8List.fromList(zlib.decode(base64Decode(blob['data'] as String)));
   }

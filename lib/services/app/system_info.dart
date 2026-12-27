@@ -82,7 +82,7 @@ class SystemInfo {
         return SystemInfo(app: app, os: d.prettyName, memoryBytes: SystemMemory.totalBytes());
       }
     } catch (e) {
-      debugPrint('[SystemInfo] 读不到设备信息：$e');
+      debugPrint('[SystemInfo] cannot read the device info: $e');
     }
     return SystemInfo(app: app, os: fallback);
   }
@@ -97,7 +97,7 @@ class SystemInfo {
       final all = displayAdapters();
       return all.isEmpty ? null : all.join(' + ');
     } catch (e) {
-      debugPrint('[SystemInfo] 读不到显卡：$e');
+      debugPrint('[SystemInfo] cannot read the graphics card: $e');
       return null;
     }
   }

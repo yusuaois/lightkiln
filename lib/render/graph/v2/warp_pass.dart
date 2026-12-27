@@ -135,7 +135,7 @@ Future<ui.Image> runGeometryWarp({
   final tex = inputRect ?? TileRect(0, 0, inputLayer.width, inputLayer.height);
   assert(
     (input.width == tex.width || input.width == tex.width * 2) && input.height == tex.height,
-    'warp 的输入图 ${input.width}×${input.height} 与它在层里的矩形 $tex 不符',
+    'warp input ${input.width}×${input.height} does not match its layer rectangle $tex',
   );
   final out = outputRect ?? TileRect(0, 0, g.outputSize.width, g.outputSize.height);
   final u = NamedUniforms.of(shaders, ShaderId.geometryWarp, wide: isWide(input, tex.width));

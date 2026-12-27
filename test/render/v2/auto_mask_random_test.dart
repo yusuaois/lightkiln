@@ -74,7 +74,7 @@ int _differing(Uint8List a, Uint8List b) {
 /// the document itself.
 EditDocument _fresh(EditDocument d) {
   final f = d.retarget(d.source);
-  expect(f, d, reason: '换一批对象之后还是同一份文档');
+  expect(f, d, reason: 'still the same document with new objects');
   return f;
 }
 
@@ -96,11 +96,11 @@ void main() {
     image.dispose();
   });
 
-  test('源图够大：参照色取的那一层比全尺寸粗', () {
+  test('the source is large enough: reference colors come from a level coarser than full size', () {
     expect(autoMaskRefLevel(_w, _h), 1);
   });
 
-  test('降噪、修饰改了参照色：同一批笔画对象带缓存的蒙版 ≡ 换一批对象从头画的', () async {
+  test('denoise and retouch change the reference colors: the cached mask with the same stroke objects matches a cold one with new objects', () async {
     final strokes = [
       strokeOf('s_1', const [Vec2(300, 120), Vec2(520, 180), Vec2(700, 150)], radius: 22, hardness: 0.6),
       strokeOf('s_2', const [Vec2(420, 240), Vec2(610, 290)], radius: 30, hardness: 0.3, flow: 0.5),
@@ -147,17 +147,17 @@ void main() {
 
     Uint8List? last;
     for (final (name, d) in [
-      ('起始', docOf()),
-      ('降噪', docOf(develop: const DevelopParams(denoiseLuma: 60, denoiseColor: 80))),
-      ('去掉降噪，在笔画的点上仿制', docOf(retouch: clone(1))),
-      ('修饰层的不透明度 0.4', docOf(retouch: clone(0.4))),
-      ('回到起始', docOf()),
+      ('start', docOf()),
+      ('denoise', docOf(develop: const DevelopParams(denoiseLuma: 60, denoiseColor: 80))),
+      ('no denoise, clone at the points of the strokes', docOf(retouch: clone(1))),
+      ('retouch layer opacity 0.4', docOf(retouch: clone(0.4))),
+      ('back to the start', docOf()),
     ]) {
       final a = await mask(ex, d);
       final b = await mask(plain, _fresh(d));
       expect(_differing(a, b), 0, reason: name);
       // The step must change the mask, otherwise the comparison above proves nothing.
-      if (last != null) expect(_differing(a, last), greaterThan(0), reason: '$name：蒙版应当跟着变');
+      if (last != null) expect(_differing(a, last), greaterThan(0), reason: '$name: the mask should change too');
       last = a;
     }
   }, timeout: const Timeout(Duration(minutes: 10)));
@@ -264,8 +264,8 @@ void main() {
     final plain = DocRenderExecutor(shaders);
 
     String where(int i) =>
-        '种子 $seed，第 $i 步（${s.log.isEmpty ? '开始' : s.log.last}）\n'
-        '最近的操作：${s.log.skip(math.max(0, s.log.length - 14)).join(' → ')}';
+        'seed $seed, step $i (${s.log.isEmpty ? 'start' : s.log.last})\n'
+        'last edits: ${s.log.skip(math.max(0, s.log.length - 14)).join(' → ')}';
 
     List<({NodeId local, BrushComponent comp})> brushes() => [
       for (final l in s.editableLocals)
@@ -285,7 +285,7 @@ void main() {
         _ => EdgeRefine(tolerance: s.r(0.01, 0.6), edgeStrength: s.r(0, 1)),
       };
       s.commit(
-        '自动蒙版 ${c.id.value}：${next == null ? '关' : next.tolerance.toStringAsFixed(3)}',
+        'auto mask ${c.id.value}: ${next == null ? 'off' : next.tolerance.toStringAsFixed(3)}',
         s.doc.updateLocal(at.local, (l) => l.updateComponent(c.id, (c) => (c as BrushComponent).withRefine(next))),
       );
     }
@@ -313,7 +313,7 @@ void main() {
         strokes.insert(s.rnd.nextInt(strokes.length + 1), s.stroke());
       }
       s.commit(
-        '带门的画笔 $what',
+        'gated brush $what',
         s.doc.updateLocal(
           at.local,
           (l) => l.updateComponent(at.comp.id, (c) => (c as BrushComponent).copyWith(strokes: strokes)),
@@ -352,7 +352,7 @@ void main() {
       final b = await plain.render(rq(_fresh(s.doc)));
       try {
         final n = _differing(await _pixels(a.image), await _pixels(b.image));
-        expect(n, 0, reason: '${purpose.name} 整图（LOD $lod）带缓存的与从头画的有 $n 个字节不同：${where(i)}');
+        expect(n, 0, reason: '${purpose.name} whole image (LOD $lod): cached and cold differ in $n bytes: ${where(i)}');
       } finally {
         a.dispose();
         b.dispose();
@@ -373,8 +373,8 @@ void main() {
               final a = ((rect.top + y) * ww + rect.left + x) * 4, b = (y * rect.width + x) * 4;
               if (wb[a] != tb[b] || wb[a + 1] != tb[b + 1] || wb[a + 2] != tb[b + 2] || wb[a + 3] != tb[b + 3]) {
                 fail(
-                  'tile $id（LOD ${s.lod}）与整图在层里 (${rect.left + x}, ${rect.top + y}) 不同：'
-                  '${wb.sublist(a, a + 4)} / ${tb.sublist(b, b + 4)}：${where(i)}',
+                  'tile $id (LOD ${s.lod}) differs from the whole image at (${rect.left + x}, ${rect.top + y}) of the layer: '
+                  '${wb.sublist(a, a + 4)} / ${tb.sublist(b, b + 4)}: ${where(i)}',
                 );
               }
             }
@@ -399,7 +399,7 @@ void main() {
         final out = await Exporter.renderPixels(shaders: shaders, document: s.doc, source: source, debugOutputLod: lod);
         try {
           final n = _differing(await _pixels(want.image), out.pixels.bytes);
-          expect(n, 0, reason: '导出（LOD $lod）与预览有 $n 个字节不同：${where(i)}');
+          expect(n, 0, reason: 'export (LOD $lod) and preview differ in $n bytes: ${where(i)}');
         } finally {
           out.pixels.dispose();
         }
@@ -436,7 +436,7 @@ void main() {
           ],
         );
       } on UnsupportedError {
-        s.log.add('实时的一笔：开不了');
+        s.log.add('live stroke: no session');
         return false;
       } finally {
         for (final img in images.values) {
@@ -510,19 +510,19 @@ void main() {
       final next = p.apply(s.doc, fin);
       if (touched) {
         live.cancel();
-        s.commit('实时的仿制碰到带门的笔画：只出笔迹', next);
+        s.commit('live clone stroke meets gated strokes: trace only', next);
         return true;
       }
       if (s.rnd.nextInt(5) == 0) {
         live.cancel();
-        s.log.add('实时的一笔：放弃');
+        s.log.add('live stroke: cancelled');
         return true;
       }
       final LivePromotion promo;
       try {
         promo = await live.commit(fin);
       } on LiveGateTouched {
-        s.commit('实时的仿制松手时碰到带门的笔画', next);
+        s.commit('live clone stroke meets gated strokes on release', next);
         return true;
       }
       for (final f in promo.finals.entries) {
@@ -536,15 +536,15 @@ void main() {
       }
       final promoted = promo.promoted;
       promo.dispose();
-      final target = clone ? '仿制' : '一笔（${at!.comp.id.value}${at.comp.refine == null ? '' : '，带门'}）';
-      s.commit('实时的$target（$points 点，节奏 $mode${wild ? '，从外面落笔' : ''}）', next);
+      final target = clone ? 'clone' : 'stroke (${at!.comp.id.value}${at.comp.refine == null ? '' : ', gated'})';
+      s.commit('live $target ($points points, timing $mode${wild ? ', from outside' : ''})', next);
       if (!promoted) return true;
       final cold = await tiles(plain, _fresh(s.doc), ids);
       for (final id in ids) {
         final have = shown[layer.rectOf(id)];
         if (have == null) continue;
         final n = _differing(have, cold[id]!);
-        if (n > 0) fail('实时的一笔在 tile $id 上最后显示的与提交后从头画的有 $n 个字节不同：${where(i)}');
+        if (n > 0) fail('live stroke: tile $id last showed $n bytes that differ from a cold render of the committed document: ${where(i)}');
       }
       return true;
     }
@@ -577,7 +577,7 @@ void main() {
       for (final id in ids) {
         final n = _differing(a[id]!, b[id]!);
         if (n > 0) {
-          fail('tile $id（LOD ${s.lod}${dragging ? '，拖动途中' : ''}）带缓存的与从头画的有 $n 个字节不同：${where(i)}');
+          fail('tile $id (LOD ${s.lod}${dragging ? ', during a drag' : ''}): cached and cold differ in $n bytes: ${where(i)}');
         }
       }
       // Whole-image comparisons are slow, so each kind runs every few steps, at different ones.
@@ -597,13 +597,13 @@ void main() {
   }
 
   for (final seed in [101, 102, ..._seedsOf(_moreSeeds)]) {
-    test('随机编辑序列（种子 $seed）：带缓存的 ≡ 换一批对象从头画的', () async {
+    test('random edits (seed $seed): cached matches cold with new objects', () async {
       await session(seed);
     }, timeout: const Timeout(Duration(minutes: 60)));
   }
 
   for (final seed in _seedsOf(_historySeeds)) {
-    test('随机编辑序列（种子 $seed，恢复历史画面、快照里的画笔也带门）：带缓存的 ≡ 换一批对象从头画的', () async {
+    test('random edits (seed $seed, history restore with gated brushes in the snapshot): cached matches cold with new objects', () async {
       await session(seed, history: true);
     }, timeout: const Timeout(Duration(minutes: 60)));
   }

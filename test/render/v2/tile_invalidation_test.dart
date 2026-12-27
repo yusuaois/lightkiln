@@ -101,7 +101,7 @@ void main() {
     final b = await tilesOf(DocRenderExecutor(shaders), d, lod: lod, src: src);
     expect(a.keys.toSet(), b.keys.toSet(), reason: what);
     for (final id in b.keys) {
-      expect(listEquals(a[id], b[id]), isTrue, reason: '$what：$id 与不带缓存的渲染不同');
+      expect(listEquals(a[id], b[id]), isTrue, reason: '$what: $id differs from the render without a cache');
     }
     return (runs: runs, tiles: a, patches: patches, strokes: strokes);
   }
@@ -132,15 +132,15 @@ void main() {
     );
   }
 
-  test('① 画 / 擦 / 撤销一笔：只有碰到的 tile 重画；warp、别的局部调整的蒙版不重算', () async {
+  test('add / erase / undo a stroke: only the tiles it touches are drawn; warp and the masks of other local adjustments are not computed again', () async {
     final ex = cached();
     final layer = DocRenderExecutor.outputLayer(base, DocPurpose.viewport, 0);
     final n = layer.tiles.length;
     expect(n, greaterThan(8));
-    final cold = await step(ex, '冷', base);
+    final cold = await step(ex, 'cold', base);
     expect(cold.runs[DocNodeKind.geometryWarp], n);
     expect(cold.runs[DocNodeKind.develop], n);
-    expect(cold.runs[DocNodeKind.maskCompose], 0, reason: '出效果时蒙版不单独画');
+    expect(cold.runs[DocNodeKind.maskCompose], 0, reason: 'masks are not drawn on their own for the effect');
     // The raster component is warped once per tile, the brush component only on tiles that a stroke
     // touches.
     expect(cold.runs[DocNodeKind.coverageWarp], inInclusiveRange(n + 1, 2 * n - 1));
@@ -148,8 +148,8 @@ void main() {
     // gradients not on tiles where the mask is 0.
     expect(cold.runs[DocNodeKind.localApply], inInclusiveRange(n + 2, 3 * n - 1));
 
-    final again = await step(ex, '再来一次', base);
-    expect(again.runs.values.every((v) => v == 0), isTrue, reason: '同一份文档：tile 都在缓存里，${again.runs}');
+    final again = await step(ex, 'once more', base);
+    expect(again.runs.values.every((v) => v == 0), isTrue, reason: 'same document: all tiles are cached, ${again.runs}');
 
     // A small stroke in the center of the corner tile.
     final target = layer.tiles.first;
@@ -160,23 +160,23 @@ void main() {
     final keys1 = await ex.tileKeys(req(painted), layer.tiles);
     final touched = {for (final t in layer.tiles) if (keys0[t] != keys1[t]) t};
     expect(touched, contains(target));
-    expect(touched.length, lessThanOrEqualTo(4), reason: '一小笔最多碰到相邻的几个 tile：$touched');
+    expect(touched.length, lessThanOrEqualTo(4), reason: 'a small stroke touches at most a few neighboring tiles: $touched');
 
-    final p = await step(ex, '画一笔', painted);
-    expect(p.runs[DocNodeKind.develop], touched.length, reason: '只有碰到的 tile 重画');
-    expect(p.runs[DocNodeKind.geometryWarp], 0, reason: 'warp 之后的图在缓存里');
-    expect(p.runs[DocNodeKind.source], 0, reason: '规范层不用算');
-    expect(p.runs[DocNodeKind.coverageWarp], touched.length, reason: '只有这个画笔组件的覆盖率重新 warp');
+    final p = await step(ex, 'one stroke', painted);
+    expect(p.runs[DocNodeKind.develop], touched.length, reason: 'only the touched tiles are drawn');
+    expect(p.runs[DocNodeKind.geometryWarp], 0, reason: 'the image after warp is cached');
+    expect(p.runs[DocNodeKind.source], 0, reason: 'the canonical layer is not needed');
+    expect(p.runs[DocNodeKind.coverageWarp], touched.length, reason: 'only the coverage of this brush component is warped again');
     expect(p.runs[DocNodeKind.maskCompose], 0);
     expect(p.runs[DocNodeKind.localApply], inInclusiveRange(2 * touched.length, 3 * touched.length));
-    expect(p.strokes, 1, reason: '覆盖率只补画这一笔');
+    expect(p.strokes, 1, reason: 'only this stroke is added to the coverage');
     expect(p.patches, 0);
     final diff = changed(cold.tiles, p.tiles);
-    expect(diff, isNotEmpty, reason: '新的一笔应当看得出来');
-    expect(touched.containsAll(diff), isTrue, reason: '键没变的 tile 像素也没变');
+    expect(diff, isNotEmpty, reason: 'the new stroke should be visible');
+    expect(touched.containsAll(diff), isTrue, reason: 'tiles with the same key have the same pixels');
 
     // Undo: back to a state that was rendered.
-    final undone = await step(ex, '撤销', base);
+    final undone = await step(ex, 'undo', base);
     expect(undone.runs.values.every((v) => v == 0), isTrue);
     expect(changed(cold.tiles, undone.tiles), isEmpty);
 
@@ -191,14 +191,14 @@ void main() {
     final keys2 = await ex.tileKeys(req(erased), layer.tiles);
     final touched2 = {for (final t in layer.tiles) if (keys0[t] != keys2[t]) t};
     expect(touched2, isNotEmpty);
-    expect(touched2.length, lessThan(n), reason: '这一笔没有盖满整幅');
-    final e = await step(ex, '擦一笔', erased);
+    expect(touched2.length, lessThan(n), reason: 'the stroke does not cover the whole image');
+    final e = await step(ex, 'erase a stroke', erased);
     expect(e.runs[DocNodeKind.develop], touched2.length);
     expect(e.runs[DocNodeKind.geometryWarp], 0);
     expect(touched2.containsAll(changed(cold.tiles, e.tiles)), isTrue);
   }, timeout: const Timeout(Duration(minutes: 10)));
 
-  test('①b 改画过的一笔的大小、硬度：只有它新旧的范围碰到的 tile 重画', () async {
+  test('changing size or hardness of a painted stroke: only tiles touched by its old or new range are drawn', () async {
     final ex = cached();
     final layer = DocRenderExecutor.outputLayer(base, DocPurpose.viewport, 0);
     final n = layer.tiles.length;
@@ -216,7 +216,7 @@ void main() {
       ),
     );
     final before = withMid(small);
-    final cold = await step(ex, '冷', before);
+    final cold = await step(ex, 'cold', before);
     final keys0 = await ex.tileKeys(req(before), layer.tiles);
 
     Future<void> edit(String what, Stroke s) async {
@@ -227,71 +227,71 @@ void main() {
       final keys = await ex.tileKeys(req(d), layer.tiles);
       final touched = {for (final t in layer.tiles) if (keys0[t] != keys[t]) t};
       expect(touched, contains(target), reason: what);
-      expect(touched.length, lessThanOrEqualTo(4), reason: '$what：$touched');
+      expect(touched.length, lessThanOrEqualTo(4), reason: '$what: $touched');
       final r = await step(ex, what, d);
       expect(r.runs[DocNodeKind.develop], touched.length, reason: what);
       expect(r.runs[DocNodeKind.geometryWarp], 0, reason: what);
       expect(r.runs[DocNodeKind.coverageWarp], touched.length, reason: what);
       final diff = changed(cold.tiles, r.tiles);
-      expect(diff, isNotEmpty, reason: '$what：应当看得出来');
+      expect(diff, isNotEmpty, reason: '$what: should be visible');
       expect(touched.containsAll(diff), isTrue, reason: what);
     }
 
-    await edit('改大', small.copyWith(radius: 12));
-    await edit('改小', small.copyWith(radius: 3));
-    await edit('改硬度', small.copyWith(hardness: 0.1));
+    await edit('larger', small.copyWith(radius: 12));
+    await edit('smaller', small.copyWith(radius: 3));
+    await edit('hardness changed', small.copyWith(hardness: 0.1));
     // Remove it: the same keys as a document without the stroke.
     final gone = before.updateLocal(
       l.id,
       (l) => l.updateComponent(comp.id, (c) => (c as BrushComponent).removeStroke(small.id)),
     );
     expect(await ex.tileKeys(req(gone), layer.tiles), await ex.tileKeys(req(base), layer.tiles));
-    final removed = await step(ex, '删掉', gone);
+    final removed = await step(ex, 'deleted', gone);
     expect(removed.runs[DocNodeKind.develop], inInclusiveRange(1, 4));
     expect(n, greaterThan(8));
   }, timeout: const Timeout(Duration(minutes: 10)));
 
-  test('② 拖全局滑块：修饰层、warp、不依赖调色的蒙版都不重算', () async {
+  test('dragging a global slider: retouch layers, warp and masks that do not depend on develop are not computed again', () async {
     final ex = cached();
     final n = DocRenderExecutor.outputLayer(base, DocPurpose.viewport, 0).tiles.length;
-    final cold = await step(ex, '冷', base);
+    final cold = await step(ex, 'cold', base);
     final graded = base.copyWith(develop: base.develop.copyWith(exposure: base.develop.exposure + 0.6));
-    final g = await step(ex, '改曝光', graded);
+    final g = await step(ex, 'exposure changed', graded);
     expect(g.runs[DocNodeKind.develop], n);
     expect(g.runs[DocNodeKind.localApply], cold.runs[DocNodeKind.localApply]);
     expect(g.runs[DocNodeKind.geometryWarp], 0);
     expect(g.runs[DocNodeKind.source], 0);
     expect(g.runs[DocNodeKind.retouchSegment], 0);
     expect(g.patches, 0);
-    expect(g.strokes, 0, reason: '画笔覆盖率不重画');
+    expect(g.strokes, 0, reason: 'the brush coverage is not drawn again');
     // No coverage is warped again, and the luminance range needs nothing either, as local_apply
     // reads the image after develop directly.
     expect(g.runs[DocNodeKind.coverageWarp], 0);
     expect(g.runs[DocNodeKind.maskCompose], 0);
-    expect(changed(cold.tiles, g.tiles).length, n, reason: '每个 tile 都变了');
+    expect(changed(cold.tiles, g.tiles).length, n, reason: 'every tile changed');
 
     // Change back: all hits.
-    final back = await step(ex, '改回来', base);
+    final back = await step(ex, 'change back', base);
     expect(back.runs.values.every((v) => v == 0), isTrue);
 
     // Add sharpen: only sharpen is new, but tiles need a halo, so the nodes before it run on other
     // rectangles.
     final sharp = base.copyWith(develop: base.develop.copyWith(sharpenAmount: 50, sharpenRadius: 1.0));
-    final s = await step(ex, '加锐化', sharp);
+    final s = await step(ex, 'sharpen added', sharp);
     expect(s.runs[DocNodeKind.sharpen], n);
-    expect(s.patches, 0, reason: '修饰层的补丁照用');
-    final s2 = await step(ex, '改锐化数量', sharp.copyWith(develop: sharp.develop.copyWith(sharpenAmount: 70)));
+    expect(s.patches, 0, reason: 'patches of the retouch layers are used');
+    final s2 = await step(ex, 'sharpen amount changed', sharp.copyWith(develop: sharp.develop.copyWith(sharpenAmount: 70)));
     expect(s2.runs[DocNodeKind.sharpen], n);
-    expect(s2.runs[DocNodeKind.geometryWarp], 0, reason: 'halo 不变：warp 之后的图照用');
-    expect(s2.runs[DocNodeKind.coverageWarp], 0, reason: '组件的覆盖率照用');
-    expect(s2.runs[DocNodeKind.develop], n, reason: '调色之后的图不是检查点，从 warp 之后的图重跑');
+    expect(s2.runs[DocNodeKind.geometryWarp], 0, reason: 'same halo: the image after warp is used');
+    expect(s2.runs[DocNodeKind.coverageWarp], 0, reason: 'the coverage of the components is used');
+    expect(s2.runs[DocNodeKind.develop], n, reason: 'the image after develop is not a checkpoint, so it runs again from the image after warp');
   }, timeout: const Timeout(Duration(minutes: 10)));
 
-  test('③ 加一笔修饰：只有碰到的 tile 重画，只算这一笔的补丁；画笔 / 渐变蒙版不重算', () async {
+  test('adding a retouch stroke: only the tiles it touches are drawn and only its patch is computed; brush / gradient masks are not computed again', () async {
     final ex = cached();
     final layer = DocRenderExecutor.outputLayer(base, DocPurpose.viewport, 0);
     final n = layer.tiles.length;
-    final cold = await step(ex, '冷', base);
+    final cold = await step(ex, 'cold', base);
     expect(cold.patches, greaterThan(0));
 
     final target = layer.tiles.last;
@@ -310,32 +310,32 @@ void main() {
     expect(touched, contains(target));
     expect(touched.length, lessThan(n ~/ 2), reason: '$touched');
 
-    final a = await step(ex, '加一笔仿制', added);
-    expect(a.patches, inInclusiveRange(1, 2), reason: '只算新的一笔（和它的混合补丁）');
+    final a = await step(ex, 'clone stroke added', added);
+    expect(a.patches, inInclusiveRange(1, 2), reason: 'only the new stroke (and its blended patch) is computed');
     expect(a.runs[DocNodeKind.geometryWarp], touched.length);
     expect(a.runs[DocNodeKind.develop], touched.length);
-    expect(a.strokes, 0, reason: '画笔覆盖率不重画');
-    expect(a.runs[DocNodeKind.coverageWarp], 0, reason: '组件的覆盖率不依赖规范层的图像');
+    expect(a.strokes, 0, reason: 'the brush coverage is not drawn again');
+    expect(a.runs[DocNodeKind.coverageWarp], 0, reason: 'the coverage of the components does not depend on the canonical image');
     expect(a.runs[DocNodeKind.maskCompose], 0);
     final diff = changed(cold.tiles, a.tiles);
     expect(diff, isNotEmpty);
     expect(touched.containsAll(diff), isTrue);
   }, timeout: const Timeout(Duration(minutes: 10)));
 
-  test('④ 改几何（翻转）：修饰层的补丁不重算；整图渲染直接取用整层的修饰结果', () async {
+  test('changing the geometry (flip): patches of the retouch layers are not computed again; a whole-image render takes the retouched whole layer', () async {
     final ex = cached();
     final n = DocRenderExecutor.outputLayer(base, DocPurpose.viewport, 0).tiles.length;
-    final cold = await step(ex, '冷', base);
+    final cold = await step(ex, 'cold', base);
     final o = base.geometry.orient;
     final flipped = base.copyWith(
       geometry: base.geometry.copyWith(
         orient: OrientGeometry(quarterTurns: o.quarterTurns, straighten: o.straighten, flipH: !o.flipH, flipV: o.flipV),
       ),
     );
-    expect(flipped.chain.warpSourceLodFor(0), base.chain.warpSourceLodFor(0), reason: '读同一层规范图');
-    final f = await step(ex, '翻转', flipped);
-    expect(f.runs[DocNodeKind.geometryWarp], n, reason: '输出空间全部重算');
-    expect(f.patches, 0, reason: '规范空间的修饰层不变');
+    expect(flipped.chain.warpSourceLodFor(0), base.chain.warpSourceLodFor(0), reason: 'reads the same canonical layer');
+    final f = await step(ex, 'flip', flipped);
+    expect(f.runs[DocNodeKind.geometryWarp], n, reason: 'everything in output space is computed again');
+    expect(f.patches, 0, reason: 'the retouch layers in canonical space stay');
     expect(f.strokes, lessThan(cold.strokes == 0 ? 1 << 30 : cold.strokes * 2));
 
     // Whole-image render (preview): the retouched whole layer is a checkpoint.
@@ -352,7 +352,7 @@ void main() {
         b.dispose();
       }
       expect(ex.cache!.hitsOf(CacheKind.retouched) - h0, hits);
-      if (hits > 0) expect(ex.debugRunsOf(DocNodeKind.retouchSegment), r0, reason: '修饰段没有执行');
+      if (hits > 0) expect(ex.debugRunsOf(DocNodeKind.retouchSegment), r0, reason: 'no retouch segment ran');
     }
 
     await whole(base, hits: 0);
@@ -364,24 +364,24 @@ void main() {
     await whole(base.removeRetouchStrokesWhere((s) => identical(s, first)), hits: 0);
   }, timeout: const Timeout(Duration(minutes: 10)));
 
-  test('⑤ 降 LOD 再回来：细的那一层的条目还在', () async {
+  test('a coarser LOD and back: the entries of the finer level are still there', () async {
     final ex = cached();
     await step(ex, 'LOD 0', base);
     final coarse = await step(ex, 'LOD 1', base, lod: 1);
     expect(coarse.runs[DocNodeKind.develop], greaterThan(0));
-    final back = await step(ex, '回到 LOD 0', base);
+    final back = await step(ex, 'back to LOD 0', base);
     expect(back.runs.values.every((v) => v == 0), isTrue, reason: '${back.runs}');
-    final again = await step(ex, '再到 LOD 1', base, lod: 1);
+    final again = await step(ex, 'LOD 1 again', base, lod: 1);
     expect(again.runs.values.every((v) => v == 0), isTrue);
   }, timeout: const Timeout(Duration(minutes: 10)));
 
-  test('⑥ 删掉一个局部调整：别的局部调整的蒙版照用', () async {
+  test('deleting a local adjustment: the masks of the others are used', () async {
     final ex = cached();
     final n = DocRenderExecutor.outputLayer(base, DocPurpose.viewport, 0).tiles.length;
-    await step(ex, '冷', base);
+    await step(ex, 'cold', base);
     final removed = base.removeLocal(base.locals.first.id);
-    final r = await step(ex, '删掉第一个局部调整', removed);
-    expect(r.runs[DocNodeKind.coverageWarp], 0, reason: '别的局部调整的组件覆盖率照用');
+    final r = await step(ex, 'first local adjustment deleted', removed);
+    expect(r.runs[DocNodeKind.coverageWarp], 0, reason: 'the coverage of the components of the others is used');
     expect(r.runs[DocNodeKind.maskCompose], 0);
     expect(r.runs[DocNodeKind.geometryWarp], 0);
     expect(r.runs[DocNodeKind.develop], n);
@@ -389,7 +389,7 @@ void main() {
     expect(r.strokes, 0);
   }, timeout: const Timeout(Duration(minutes: 10)));
 
-  group('⑦ 蒙版显示', () {
+  group('mask view', () {
     const target = NodeId('l_target');
     EditDocument withTarget(EditDocument d, {Vec2 end = const Vec2(400, 300), bool range = true}) => d.copyWith(
       locals: [
@@ -437,21 +437,21 @@ void main() {
       return runs;
     }
 
-    test('拖这一项的手柄：只重算它自己的蒙版节点，结果与从头渲染逐字节相同', () async {
+    test('dragging a handle of this local adjustment: only its own mask nodes run, matches the render from scratch byte for byte', () async {
       final ex = cached();
       final doc = withTarget(base);
-      expect(doc.locals.length, greaterThan(2), reason: '前面要有别的局部调整');
+      expect(doc.locals.length, greaterThan(2), reason: 'there should be another local adjustment before it');
       final cold = await expectSameAsFresh(ex, doc);
       expect(cold[DocNodeKind.geometryWarp], 1);
-      expect(cold[DocNodeKind.localApply], 0, reason: '别的局部调整不影响这一项的蒙版，不用算');
+      expect(cold[DocNodeKind.localApply], 0, reason: 'other local adjustments do not affect this mask and are not computed');
 
       for (var i = 1; i <= 5; i++) {
         final runs = await expectSameAsFresh(ex, withTarget(base, end: Vec2(400.0 + 20 * i, 300.0 - 10 * i)));
-        expect(runs[DocNodeKind.geometryWarp], 0, reason: 'warp 之后的图在缓存里');
+        expect(runs[DocNodeKind.geometryWarp], 0, reason: 'the image after warp is cached');
         expect(runs[DocNodeKind.source], 0);
         expect(runs[DocNodeKind.retouchSegment], 0);
-        expect(runs[DocNodeKind.maskCompose], 1, reason: '只有这一项自己的蒙版（一个 pass：渐变和明亮度范围一起折叠）');
-        expect(runs[DocNodeKind.develop], 1, reason: '它的明亮度范围组件要调色之后的图');
+        expect(runs[DocNodeKind.maskCompose], 1, reason: 'only its own mask (one pass that folds the gradient and the luminance range)');
+        expect(runs[DocNodeKind.develop], 1, reason: 'its luminance range component needs the image after develop');
         expect(runs[DocNodeKind.localApply], 0);
         expect(runs[DocNodeKind.coverageWarp], 0);
       }
@@ -465,7 +465,7 @@ void main() {
       expect(back.values.every((v) => v == 0), isTrue);
     }, timeout: const Timeout(Duration(minutes: 10)));
 
-    test('前面的局部调整、调色、几何、LOD、源图、换看别的局部调整：结果都与从头渲染相同', () async {
+    test('earlier local adjustments, develop, geometry, LOD, source and viewing another mask: each matches the render from scratch', () async {
       final ex = cached();
       final doc = withTarget(base);
       await expectSameAsFresh(ex, doc);
@@ -473,13 +473,13 @@ void main() {
       final first = doc.locals.first;
       final earlierChanged = doc.updateLocal(first.id, (l) => l.copyWith(amount: l.amount * 0.5));
       final r1 = await expectSameAsFresh(ex, earlierChanged);
-      expect(r1.values.every((v) => v == 0), isTrue, reason: '前面的局部调整不影响这一项的蒙版：直接命中');
+      expect(r1.values.every((v) => v == 0), isTrue, reason: 'earlier local adjustments do not affect this mask: a hit');
 
       final graded = earlierChanged.copyWith(
         develop: earlierChanged.develop.copyWith(exposure: earlierChanged.develop.exposure + 0.5),
       );
       final r2 = await expectSameAsFresh(ex, graded);
-      expect(r2[DocNodeKind.develop], 1, reason: '调色变了：明亮度范围要重算');
+      expect(r2[DocNodeKind.develop], 1, reason: 'develop changed: the luminance range is computed again');
       expect(r2[DocNodeKind.geometryWarp], 0);
 
       await expectSameAsFresh(ex, graded, lod: 2);
@@ -494,45 +494,45 @@ void main() {
       // The one with a luminance range reads the image after develop, so nothing can be used with a
       // new source.
       final r4 = await expectSameAsFresh(ex, graded, lod: 2, src: otherSrc);
-      expect(r4[DocNodeKind.geometryWarp], 1, reason: '源图变了');
+      expect(r4[DocNodeKind.geometryWarp], 1, reason: 'the source changed');
       expect(r4[DocNodeKind.develop], 1);
       final r5 = await expectSameAsFresh(ex, graded, lod: 2, src: otherSrc);
-      expect(r5.values.every((v) => v == 0), isTrue, reason: '对照：什么都没变时确实会用上');
+      expect(r5.values.every((v) => v == 0), isTrue, reason: 'for comparison: used when nothing changed');
     }, timeout: const Timeout(Duration(minutes: 10)));
   });
 
-  test('⑧ 换源图、改降噪：不用旧的条目；源图的规范层照用', () async {
+  test('new source or changed denoise: old entries are not used, the canonical layer of the source is', () async {
     final ex = cached();
     final n = DocRenderExecutor.outputLayer(base, DocPurpose.viewport, 1).tiles.length;
     expect(base.chain.warpSourceLodFor(1), greaterThanOrEqualTo(0));
-    final cold = await step(ex, '冷', base, lod: 1);
+    final cold = await step(ex, 'cold', base, lod: 1);
 
     final denoised = base.copyWith(develop: base.develop.copyWith(denoiseLuma: 35));
     final levelHits = ex.cache!.hitsOf(CacheKind.sourceLevel);
-    final d = await step(ex, '改降噪', denoised, lod: 1);
-    expect(d.runs[DocNodeKind.geometryWarp], n, reason: '底图变了：全部重算');
+    final d = await step(ex, 'denoise changed', denoised, lod: 1);
+    expect(d.runs[DocNodeKind.geometryWarp], n, reason: 'the underlying image changed: everything is computed again');
     expect(d.patches, greaterThan(0));
     if (base.chain.warpSourceLodFor(1) > 0) {
-      expect(ex.cache!.hitsOf(CacheKind.sourceLevel), greaterThan(levelHits), reason: '源图的这一层不用再缩小');
+      expect(ex.cache!.hitsOf(CacheKind.sourceLevel), greaterThan(levelHits), reason: 'this level of the source is not downsampled again');
     }
 
     final other = await photoLikeSource(kW, kH, seed: 9);
     addTearDown(other.dispose);
     final otherSrc = CanonicalSource(other, sourceOf(kW, kH));
-    final o = await step(ex, '换源图', base, lod: 1, src: otherSrc);
+    final o = await step(ex, 'another source', base, lod: 1, src: otherSrc);
     expect(o.runs[DocNodeKind.geometryWarp], n);
     expect(changed(cold.tiles, o.tiles), isNotEmpty);
-    final o2 = await step(ex, '换源图之后再来一次', base, lod: 1, src: otherSrc);
+    final o2 = await step(ex, 'once more after the new source', base, lod: 1, src: otherSrc);
     expect(o2.runs.values.every((v) => v == 0), isTrue);
     // Back to the first source: its entries are still there, as nothing was cleared.
-    final back = await step(ex, '回到原来的源图', base, lod: 1);
+    final back = await step(ex, 'back to the first source', base, lod: 1);
     expect(back.runs.values.every((v) => v == 0), isTrue);
     ex.cache!.clear();
-    final cleared = await step(ex, '清空之后', base, lod: 1);
+    final cleared = await step(ex, 'after clearing', base, lod: 1);
     expect(cleared.runs[DocNodeKind.geometryWarp], n);
   }, timeout: const Timeout(Duration(minutes: 10)));
   // History restore: the snapshot picture is cached by region, with keys by content.
-  group('恢复历史画面', () {
+  group('history restore', () {
     const snapId = NodeId('h_s'), spotId = NodeId('s_inv_spot'), local = NodeId('l_h');
 
     /// A current document with only develop settings and a history restore whose brush covers a
@@ -576,28 +576,28 @@ void main() {
         if (ex.debugKeys(req(d), tiles: [id]).containsKey('snap:${local.value}:$id')) id,
     };
 
-    test('蒙版处处为 0 的 tile 不碰快照的子图；改当前的调色不重算快照的画面', () async {
+    test('tiles where the mask is 0 do not touch the subgraph of the snapshot; changing the current develop settings does not compute the snapshot picture again', () async {
       final ex = cached();
       final d = doc();
       final all = DocRenderExecutor.outputLayer(d, DocPurpose.viewport, 0).tiles.length;
       final h = restored(ex, d).length;
       expect(h, inExclusiveRange(0, all));
-      final first = await step(ex, '第一次', d);
+      final first = await step(ex, 'first', d);
       expect(first.runs[DocNodeKind.historyApply], h);
-      expect(first.runs[DocNodeKind.geometryWarp], all, reason: '快照的修饰、降噪与当前相同：warp 的结果共用');
-      expect(first.runs[DocNodeKind.develop], all + h, reason: '快照的子图只在恢复到的 tile 上跑');
+      expect(first.runs[DocNodeKind.geometryWarp], all, reason: 'retouch and denoise of the snapshot equal the current ones: the warp result is shared');
+      expect(first.runs[DocNodeKind.develop], all + h, reason: 'the subgraph of the snapshot runs only on restored tiles');
       expect(ex.cache!.sizesOf(CacheKind.snapshot), hasLength(h));
 
-      final graded = await step(ex, '改当前的曝光', d.copyWith(develop: d.develop.copyWith(exposure: 0.9)));
+      final graded = await step(ex, 'current exposure changed', d.copyWith(develop: d.develop.copyWith(exposure: 0.9)));
       expect(graded.runs[DocNodeKind.historyApply], h);
       expect(graded.runs[DocNodeKind.geometryWarp], 0);
-      expect(graded.runs[DocNodeKind.develop], all, reason: '只有当前文档的调色');
-      expect(graded.runs[DocNodeKind.localApply], 0, reason: '快照里的局部调整没有重跑');
+      expect(graded.runs[DocNodeKind.develop], all, reason: 'only develop of the current document');
+      expect(graded.runs[DocNodeKind.localApply], 0, reason: 'the local adjustment in the snapshot does not run again');
       expect(graded.runs[DocNodeKind.coverageWarp], 0);
       expect(ex.cache!.sizesOf(CacheKind.snapshot), hasLength(h));
     }, timeout: const Timeout(Duration(minutes: 10)));
 
-    test('当前文档里改了快照里也有的那一笔：恢复出来的还是快照里的样子', () async {
+    test('changing a stroke of the current document that is also in the snapshot: the restored picture is still that of the snapshot', () async {
       // The current document and the snapshot have the same local adjustment and stroke. The
       // history restore covers the whole image, opaque and with a hard edge, so the picture is that
       // of the snapshot everywhere.
@@ -637,15 +637,15 @@ void main() {
       final a = await tilesOf(cached(), make(now: shared, inSnapshot: shared));
       final b = await tilesOf(cached(), make(now: bigger, inSnapshot: shared));
       final c = await tilesOf(cached(), make(now: bigger, inSnapshot: bigger));
-      expect(changed(a, b), isEmpty, reason: '快照里的那一笔没有跟着变');
-      expect(changed(a, c), isNotEmpty, reason: '对照：快照里的也改了，画面就不同');
+      expect(changed(a, b), isEmpty, reason: 'the stroke in the snapshot does not change with it');
+      expect(changed(a, c), isNotEmpty, reason: 'for comparison: changed in the snapshot too, the picture differs');
     }, timeout: const Timeout(Duration(minutes: 10)));
 
-    test('快照里一笔污点修复写回：只重算它碰到的 tile', () async {
+    test('writing back a spot heal in the snapshot: only the tiles it touches are computed again', () async {
       final ex = cached();
       final d = doc();
       final h = restored(ex, d);
-      final before = await step(ex, '写回之前', d);
+      final before = await step(ex, 'before writing back', d);
       final k0 = ex.debugKeys(req(d));
       final written = d.withSpotHealOffset(spotId, const Vec2(90, 20));
       expect(written.snapshots[snapId], isNot(same(d.snapshots[snapId])));
@@ -656,14 +656,14 @@ void main() {
       };
       expect(moved, isNotEmpty);
       expect(h.containsAll(moved), isTrue);
-      expect(moved.length, lessThan(h.length), reason: '恢复到的 tile 里只有碰到那一笔的键变了');
-      expect(k0['snapLayer:${local.value}'], isNot(k1['snapLayer:${local.value}']), reason: '快照的画面整体换了内容');
+      expect(moved.length, lessThan(h.length), reason: 'among the restored tiles only the keys of those touched by the stroke change');
+      expect(k0['snapLayer:${local.value}'], isNot(k1['snapLayer:${local.value}']), reason: 'the content of the snapshot picture changed as a whole');
 
-      final after = await step(ex, '写回之后', written);
-      expect(changed(before.tiles, after.tiles), moved, reason: '像素变了的 tile 就是键变了的');
+      final after = await step(ex, 'after writing back', written);
+      expect(changed(before.tiles, after.tiles), moved, reason: 'tiles with changed pixels are those with changed keys');
       expect(after.runs[DocNodeKind.historyApply], moved.length);
-      expect(after.runs[DocNodeKind.geometryWarp], moved.length, reason: '只有快照的子图在那几个 tile 上重算');
-      expect(after.runs[DocNodeKind.develop], 2 * moved.length, reason: '快照的调色，加上当前文档在这几个 tile 上的');
+      expect(after.runs[DocNodeKind.geometryWarp], moved.length, reason: 'only the subgraph of the snapshot runs again on these tiles');
+      expect(after.runs[DocNodeKind.develop], 2 * moved.length, reason: 'develop of the snapshot plus that of the current document on these tiles');
     }, timeout: const Timeout(Duration(minutes: 10)));
   });
 }

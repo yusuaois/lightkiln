@@ -88,7 +88,7 @@ void main() {
   }
 
   for (final kind in [PointerDeviceKind.touch, PointerDeviceKind.mouse]) {
-    testWidgets('${kind.name}：八个手柄怎么拖比例都不变，对面不动', (tester) async {
+    testWidgets('${kind.name}: dragging any of the eight handles keeps the ratio, and the opposite side does not move', (tester) async {
       final h = await open(tester);
       await pick(tester, '16:9');
       expect(shape(draft(h)), closeTo(16 / 9, 1e-9));
@@ -115,7 +115,7 @@ void main() {
     });
   }
 
-  testWidgets('碰到照片的边、小到底了就停住，不变形', (tester) async {
+  testWidgets('stops at the edge of the photo and at the smallest size without distortion', (tester) async {
     final h = await open(tester);
     await pick(tester, '1:1');
     final small = draft(h).copyWith(x: 0.35, y: 0.3, width: 0.2, height: 0.3);
@@ -125,7 +125,7 @@ void main() {
         await tester.pump();
         final g = await drag(h, (sx, sy), Offset(sx * 3000, sy * 3000) * (out ? 1 : -1));
         final now = draft(h);
-        final why = '($sx, $sy) ${out ? '往外' : '往里'}';
+        final why = '($sx, $sy) ${out ? 'outward' : 'inward'}';
         expect(shape(now), closeTo(1, 1e-9), reason: why);
         expectAnchored(now, small, (sx, sy), why);
         if (out) {
@@ -142,7 +142,7 @@ void main() {
     await h.finish();
   });
 
-  testWidgets('点「自由」不动框，之后一个方向拖只改一个方向', (tester) async {
+  testWidgets('the free option does not move the frame; afterwards a drag in one direction changes only that direction', (tester) async {
     final h = await open(tester);
     await pick(tester, '3:2');
     h.c.read(cropDraftProvider.notifier).reset(const CropParams(x: 0.3, y: 0.3, width: 0.4, height: 0.4));
@@ -150,7 +150,7 @@ void main() {
     final before = draft(h);
     var g = await drag(h, (0, 1), const Offset(0, -40));
     await g.up();
-    expect(draft(h).width, lessThan(before.width), reason: '锁着');
+    expect(draft(h).width, lessThan(before.width), reason: 'locked');
     h.c.read(cropDraftProvider.notifier).reset(before);
     await pick(tester, '自由');
     expect(draft(h), before);
@@ -162,7 +162,7 @@ void main() {
     await h.finish();
   });
 
-  testWidgets('没有裁过的照片是「自由」；选过的再进来还认得出来，重置回到「自由」', (tester) async {
+  testWidgets('a photo without a crop is free; a chosen ratio is recognized on the next visit, and a reset returns to free', (tester) async {
     final h = await open(tester);
     expect(aspect(h), CropAspect.free);
     // The selected cell tells the screen reader that it is selected.
@@ -183,7 +183,7 @@ void main() {
       await pick(tester, tap);
       expect(shape(draft(h)), closeTo(want, 1e-9), reason: shown);
       final g = await drag(h, (1, 1), const Offset(-90, -60));
-      expect(selected(), {shown}, reason: '拖着的时候');
+      expect(selected(), {shown}, reason: 'during the drag');
       await g.up();
       await h.settle();
       final left = draft(h);
@@ -192,7 +192,7 @@ void main() {
       await tester.tap(find.byTooltip('裁剪'));
       await h.settle();
       expect(draft(h), left);
-      expect(selected(), {shown}, reason: '再进来');
+      expect(selected(), {shown}, reason: 'next visit');
     }
     await tester.tap(find.text('重置'));
     await tester.pump();
@@ -201,7 +201,7 @@ void main() {
     await h.finish();
   });
 
-  testWidgets('应用以后撤销一步，回到拖之前的框和比例', (tester) async {
+  testWidgets('one undo after applying returns to the frame and the ratio from before the drag', (tester) async {
     const before = CropParams(x: 0.2, y: 0.1, width: 0.4, height: 0.6, straighten: 2);
     final h = await open(tester, crop: before);
     expect(aspect(h), const CropAspect(CropRatio.r1x1));
@@ -221,7 +221,7 @@ void main() {
     await h.finish();
   });
 
-  testWidgets('裁剪开着时 Ctrl+Z、Ctrl+Shift+Z 不动文档，和顶栏灰着的按钮一样；退出裁剪以后照常', (tester) async {
+  testWidgets('while cropping, Ctrl+Z and Ctrl+Shift+Z leave the document alone, like the grayed out buttons in the top bar; afterwards they work as usual', (tester) async {
     const before = CropParams(x: 0.2, y: 0.1, width: 0.4, height: 0.6);
     final h = await open(tester, crop: before);
     await tester.tap(find.text('取消'));
@@ -257,7 +257,7 @@ void main() {
     await h.finish();
   });
 
-  testWidgets('横竖对调、旋转之后应用，撤销一步回到原来', (tester) async {
+  testWidgets('applied after swapping landscape and portrait and after rotating: one undo returns to the original', (tester) async {
     const before = CropParams(x: 0.2, y: 0.1, width: 0.6, height: 0.6, straighten: -3);
     final h = await open(tester, crop: before);
     CropParams saved() => h.c.read(documentProvider).doc!.geometry.cropParams;
@@ -291,7 +291,7 @@ void main() {
     CropParams(x: 0.1, y: 0.1, width: 0.5, height: 0.502, orientation: 3, flipV: true),
     CropParams(orientation: 2),
   ]) {
-    testWidgets('以前存下来的裁剪（转过 ${saved.orientation * 90}°）：进去看一眼，应用、取消都一点不变', (tester) async {
+    testWidgets('crop stored earlier (rotated ${saved.orientation * 90}°): opening it and then applying or canceling changes nothing', (tester) async {
       final h = await open(tester, crop: saved);
       final doc = h.c.read(documentProvider).doc!;
       expect(draft(h), saved);
@@ -311,7 +311,7 @@ void main() {
   }
 
   for (final (button, clockwise) in [('顺时针旋转 90°', true), ('逆时针旋转 90°', false)]) {
-    testWidgets('$button：框跟着画面转，框住的内容不变，比例跟着对调，锁着的还锁着', (tester) async {
+    testWidgets('$button: the frame turns with the picture and keeps its content, the ratio is swapped too, and a lock stays locked', (tester) async {
       const before = CropParams(x: 0.1, y: 0.2, width: 0.45, height: 0.45, straighten: 7, flipH: true);
       final h = await open(tester, crop: before);
       expect(aspect(h), const CropAspect(CropRatio.original));
@@ -340,7 +340,7 @@ void main() {
       expect(aspect(h), const CropAspect(CropRatio.r3x2, swapped: true));
       expect((at(now, 0.5, 0.5) - at(before, 0.5, 0.5)).length, lessThan(1e-6));
       final right = clockwise ? at(now, 1, 0.5) : at(now, 0, 0.5);
-      expect((right - at(before, 0.5, 0)).length, lessThan(1e-6), reason: '原来的上边转到了旁边');
+      expect((right - at(before, 0.5, 0)).length, lessThan(1e-6), reason: 'the original top side has turned to the side');
 
       final g = await drag(h, (0, 1), const Offset(0, -50));
       await g.up();
@@ -355,7 +355,7 @@ void main() {
     });
   }
 
-  testWidgets('窄的手机上选着最后一格，一进来就看得见', (tester) async {
+  testWidgets('narrow phone with the last cell selected: it is visible right from the start', (tester) async {
     final crop = CropParams.identity.withLargestFrame(16 / 9, 1.5);
     final h = await open(tester, crop: crop, size: const Size(360, 780));
     expect(aspect(h), const CropAspect(CropRatio.r16x9));
@@ -366,18 +366,18 @@ void main() {
     await h.finish();
   });
 
-  group('认出比例', () {
+  group('recognizing the ratio', () {
     CropAspect of(double shape, {double photo = 1.5, int orientation = 0}) => CropAspect.recognize(
       CropParams(x: 0.1, y: 0.1, width: 0.5, height: 0.5 * photo / shape, orientation: orientation),
       photo,
     );
-    test('差不到 0.5% 才算', () {
+    test('only within 0.5%', () {
       expect(of(1.25 * 1.004), const CropAspect(CropRatio.r5x4));
       expect(of(1.25 * 0.996), const CropAspect(CropRatio.r5x4));
       expect(of(1.25 * 1.006), CropAspect.free);
       expect(of(1.25 * 0.994), CropAspect.free);
     });
-    test('横着、竖着都认得；和原图一样的算「原始」', () {
+    test('recognized in landscape and portrait; a ratio equal to that of the original photo counts as original', () {
       expect(of(1.5), const CropAspect(CropRatio.original));
       expect(of(2 / 3), const CropAspect(CropRatio.r3x2, swapped: true));
       expect(of(1.5, photo: 2 / 3), const CropAspect(CropRatio.r3x2));
@@ -385,6 +385,6 @@ void main() {
       expect(of(1 / 1.7, photo: 1.7), const CropAspect(CropRatio.original, swapped: true));
       expect(of(1.4), CropAspect.free);
     });
-    test('没有裁过', () => expect(CropAspect.recognize(CropParams.identity, 1.5), CropAspect.free));
+    test('no crop', () => expect(CropAspect.recognize(CropParams.identity, 1.5), CropAspect.free));
   });
 }

@@ -618,20 +618,20 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
   /// For tests that do not settle: what is unfinished while [debugIdle] is false.
   @visibleForTesting
   String get debugBusy => [
-    if (_rendering) 'tile 批',
-    if (_pending) 'tile 批待排',
-    if (_settlePending) '等视口停稳',
-    if (_filling) '从缓存补',
-    if (_baseRendering) '基层',
-    if (_basePending) '基层待排',
-    if (_prefetchBusy != 0) '预加载 ×$_prefetchBusy',
-    if (_selBusy != 0) '选中的覆盖率 ×$_selBusy',
-    if (_liveBusy) '实时会话的一帧',
-    if (_liveWork != 0) '实时会话的准备 / 晋升 ×$_liveWork',
-    if (_maskBaseRendering || _maskBasePending) '整图的蒙版提示',
-    if (_maskBaseScheduled) '整图的蒙版提示（被盖住，推迟）',
-    if (_maskTilesRendering || _maskTilesPending) '蒙版提示的 tile',
-    if (_keptTraces.isNotEmpty) '松手时留着的笔迹 ×${_keptTraces.length}',
+    if (_rendering) 'tile batch',
+    if (_pending) 'tile batch pending',
+    if (_settlePending) 'waiting for the viewport to settle',
+    if (_filling) 'filling from the cache',
+    if (_baseRendering) 'base',
+    if (_basePending) 'base pending',
+    if (_prefetchBusy != 0) 'prefetch ×$_prefetchBusy',
+    if (_selBusy != 0) 'selected coverage ×$_selBusy',
+    if (_liveBusy) 'live session frame',
+    if (_liveWork != 0) 'live session preparation or promotion ×$_liveWork',
+    if (_maskBaseRendering || _maskBasePending) 'whole mask hint',
+    if (_maskBaseScheduled) 'whole mask hint (covered, delayed)',
+    if (_maskTilesRendering || _maskTilesPending) 'mask hint tiles',
+    if (_keptTraces.isNotEmpty) 'traces kept after release ×${_keptTraces.length}',
   ].join(', ');
 
   /// Prefetches scheduled and not finished.
@@ -4755,13 +4755,13 @@ final class _PressureScale extends ListBase<double> {
   int get length => _pressure.length;
 
   @override
-  set length(int _) => throw UnsupportedError('只读');
+  set length(int _) => throw UnsupportedError('read-only');
 
   @override
   double operator [](int i) => _lut[_pressure[i]];
 
   @override
-  void operator []=(int i, double v) => throw UnsupportedError('只读');
+  void operator []=(int i, double v) => throw UnsupportedError('read-only');
 }
 
 /// Trace of a stroke released without a real result ([ViewportRenderNotifier._keptTraces]).

@@ -155,17 +155,17 @@ void main() {
   /// Checks that the points of the stroke are exactly first point + i × step (C = display × 2),
   /// with none missing at the start.
   void expectEveryEvent(Stroke s, int moves, {Offset step = _step}) {
-    expect(s.points.length, moves + 1, reason: '点数 = 事件数（落下 + 每次移动）');
+    expect(s.points.length, moves + 1, reason: 'one point per event (pointer down and every move)');
     for (var i = 0; i <= moves; i++) {
-      expect(s.points.x(i), closeTo((_down.dx + step.dx * i) * 2, 1e-3), reason: '第 $i 个点');
-      expect(s.points.y(i), closeTo((_down.dy + step.dy * i) * 2, 1e-3), reason: '第 $i 个点');
+      expect(s.points.x(i), closeTo((_down.dx + step.dx * i) * 2, 1e-3), reason: 'point $i');
+      expect(s.points.y(i), closeTo((_down.dy + step.dy * i) * 2, 1e-3), reason: 'point $i');
     }
     expect(s.points.dt[0], 0);
-    expect(s.points.dt.sublist(1), everyElement(8), reason: 'dt 取事件自己的时间戳');
+    expect(s.points.dt.sublist(1), everyElement(8), reason: 'dt comes from the timestamps of the events');
     expect(s.pressure, PressureMapping.none);
   }
 
-  group('局部调整画笔', () {
+  group('local brush', () {
     const localId = NodeId('l_brush');
     final base = EditDocument(
       source: _grid,
@@ -188,7 +188,7 @@ void main() {
       return log;
     }
 
-    testWithDir('① 手指：第一个点是落点，点数等于事件数，dt 来自时间戳，压力写 1', (tester) async {
+    testWithDir('finger: the first point is where it landed, one point per event, dt from the timestamps, a pressure of 1', (tester) async {
       final log = await pumpOverlay(tester);
       final g = await begin(tester);
       await g.up(timeStamp: const Duration(milliseconds: 1100));
@@ -197,11 +197,11 @@ void main() {
       expectEveryEvent(strokes().single, 10);
       expect(strokes().single.points.pressure, everyElement(255));
       expect(strokes().single.radius, closeTo(0.03 * 800, 1e-6));
-      expect(log.starts, 0, reason: '外层没有拿到这个指针');
+      expect(log.starts, 0, reason: 'the outer layer did not get this pointer');
       await tester.pump(const Duration(seconds: 1));
     });
 
-    testWithDir('① 没过拖动阈值就抬起：仍然是一笔，开头的点都在', (tester) async {
+    testWithDir('released below the drag threshold: still a stroke with all its points', (tester) async {
       await pumpOverlay(tester);
       // 3 × 5 px = 15 px, less than 36.
       final g = await begin(tester, moves: 3);
@@ -213,7 +213,7 @@ void main() {
       await tester.pump(const Duration(seconds: 1));
     });
 
-    testWithDir('⑧ 离开应用：按已有的点提交；回来之后这个指针再动不接着画；先取消后离开也提交', (tester) async {
+    testWithDir('leaving the app commits the stroke with the points it has, also after a cancel, and later moves of that pointer do not continue it', (tester) async {
       addTearDown(() => tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed));
       await pumpOverlay(tester);
       final g = await begin(tester, moves: 10);
@@ -229,7 +229,7 @@ void main() {
       }
       await g.up();
       await tester.pump();
-      expect(strokes(), hasLength(1), reason: '回来之后这个指针的移动、抬起不算');
+      expect(strokes(), hasLength(1), reason: 'after returning, moves and the release of that pointer do not count');
       expectEveryEvent(strokes().single, 10);
       // The cancel comes first, then the app is left.
       final h = await begin(tester, moves: 6, pointer: 5, t0Ms: 3000);
@@ -242,7 +242,7 @@ void main() {
       await tester.pump(const Duration(seconds: 1));
     });
 
-    testWithDir('⑥ 手写笔：落下即画；点里是归一化的原始压力，压力映射 none', (tester) async {
+    testWithDir('pen: draws on down, records the normalized raw pressure, and the pressure mapping is none', (tester) async {
       final log = await pumpOverlay(tester);
       final g = await tester.createGesture(kind: PointerDeviceKind.stylus, pointer: 3);
       await g.down(_down, timeStamp: const Duration(milliseconds: 500));
@@ -282,17 +282,17 @@ void main() {
       // pressure → 255. Raw pressure follows.
       expect(s.points.pressure, [255, 51, 89, 128, 191, 255]);
       expect(s.points.dt, [0, 4, 4, 4, 4, 4]);
-      expect(s.pressure, PressureMapping.none, reason: '7f 才有压力的选项');
+      expect(s.pressure, PressureMapping.none, reason: 'pressure options are off');
       expect(log.starts, 0);
       await tester.pump(const Duration(seconds: 1));
     });
 
-    testWithDir('② 认定之后第二根手指落下：不提交半笔，这一笔继续，抬起时是完整的一笔', (tester) async {
+    testWithDir('a second finger after the confirmation: no half stroke is committed, the stroke goes on and is complete on release', (tester) async {
       final log = await pumpOverlay(tester);
       final g = await begin(tester, moves: 10); // A path of 50 > 36: confirmed.
       final g2 = await tester.startGesture(const Offset(300, 200), kind: PointerDeviceKind.touch, pointer: 2);
       await tester.pump();
-      expect(strokes(), isEmpty, reason: '第二根手指落下不提交半笔（原来的行为）');
+      expect(strokes(), isEmpty, reason: 'a second finger does not commit half a stroke');
       await g2.moveBy(const Offset(30, 10));
       await tester.pump();
       // The first finger paints 5 more moves.
@@ -307,11 +307,11 @@ void main() {
       await tester.pump();
       expect(strokes(), hasLength(1));
       expectEveryEvent(strokes().single, 15);
-      expect(log.starts, 0, reason: '画着的时候别的手指不平移 / 缩放画面');
+      expect(log.starts, 0, reason: 'other fingers do not pan or zoom the picture while painting');
       await tester.pump(const Duration(seconds: 1));
     });
 
-    testWithDir('③ 认定之前第二根手指落下：这一笔丢弃，交给缩放，文档里没有笔画', (tester) async {
+    testWithDir('a second finger before the confirmation: the stroke is dropped, the outer layer zooms, and the document has no stroke', (tester) async {
       final log = await pumpOverlay(tester);
       final before = c.read(documentProvider).history.length;
       final g = await begin(tester, moves: 2); // A path of 10 < 36: unconfirmed.
@@ -325,14 +325,14 @@ void main() {
       await g.up();
       await g2.up();
       await tester.pump(const Duration(milliseconds: 400));
-      expect(strokes(), isEmpty, reason: '双指缩放不留笔画');
+      expect(strokes(), isEmpty, reason: 'a pinch leaves no stroke');
       expect(c.read(documentProvider).history.length, before);
       expect(log.starts, 1);
       expect(log.scale, greaterThan(1.3));
       await tester.pump(const Duration(seconds: 1));
     });
 
-    testWithDir('④ 指针被取消：不提交', (tester) async {
+    testWithDir('a canceled pointer commits nothing', (tester) async {
       await pumpOverlay(tester);
       final g = await begin(tester, moves: 10);
       await g.cancel();
@@ -347,7 +347,7 @@ void main() {
       await tester.pump(const Duration(seconds: 1));
     });
 
-    testWithDir('⑤ 画到一半 overlay 被卸载：认定了的一笔提交（到卸载那一刻为止）', (tester) async {
+    testWithDir('overlay unmounted midway: a confirmed stroke is committed with the points up to that moment', (tester) async {
       final show = ValueNotifier(true);
       await pumpOverlay(tester, show: show);
       final before = c.read(documentProvider).history.length;
@@ -357,7 +357,7 @@ void main() {
       show.value = false;
       await tester.pump();
       await tester.pump();
-      expect(strokes(), hasLength(1), reason: '不丢已经画的东西');
+      expect(strokes(), hasLength(1), reason: 'what has been painted is not lost');
       expectEveryEvent(strokes().single, 10);
       expect(c.read(documentProvider).history.length, before + 1);
       expect(c.read(documentProvider).inTransaction, isFalse);
@@ -369,7 +369,7 @@ void main() {
       await tester.pump(const Duration(seconds: 1));
     });
 
-    testWithDir('⑤ 还没认定时 overlay 被卸载：不提交', (tester) async {
+    testWithDir('overlay unmounted before the confirmation: nothing is committed', (tester) async {
       final show = ValueNotifier(true);
       await pumpOverlay(tester, show: show);
       final g = await begin(tester, moves: 2);
@@ -383,7 +383,7 @@ void main() {
     });
   });
 
-  group('仿制', () {
+  group('clone', () {
     Future<_ViewerLog> pumpOverlay(WidgetTester tester, {ValueNotifier<bool>? show, bool withSource = true}) async {
       await open(tester, const EditDocument(source: _grid));
       if (withSource) c.read(retouchToolProvider.notifier).setSource(const Vec2(600, 120));
@@ -400,7 +400,7 @@ void main() {
     // stay here because nothing is rendered, so the document on screen never contains them.
     List<LiveTrace> traces() => c.read(viewportRenderProvider).liveTraces;
 
-    testWithDir('① 第一个点是落点，点数等于事件数，dt 来自时间戳；偏移 = 源点 − 落点', (tester) async {
+    testWithDir('the first point is where the pointer landed, one point per event, dt from the timestamps, and the offset is source − first point', (tester) async {
       final log = await pumpOverlay(tester);
       final g = await begin(tester);
       expect(traces().single.points, hasLength(11));
@@ -415,7 +415,7 @@ void main() {
       await tester.pump(const Duration(seconds: 1));
     });
 
-    testWithDir('① 点一下：一笔，一个点（落点）', (tester) async {
+    testWithDir('a tap is a stroke with one point', (tester) async {
       await pumpOverlay(tester);
       final g = await tester.createGesture(kind: PointerDeviceKind.touch);
       await g.down(_down);
@@ -428,12 +428,12 @@ void main() {
       await tester.pump(const Duration(seconds: 1));
     });
 
-    testWithDir('② 认定之后第二根手指落下：这一笔继续；③ 认定之前：丢弃、缩放', (tester) async {
+    testWithDir('a second finger after the confirmation: the stroke goes on; before it: dropped, and the outer layer zooms', (tester) async {
       final log = await pumpOverlay(tester);
       final g = await begin(tester, moves: 10);
       final g2 = await tester.startGesture(const Offset(300, 200), kind: PointerDeviceKind.touch, pointer: 2);
       await tester.pump();
-      expect(doc().retouchStrokes, isEmpty, reason: '不提交半笔');
+      expect(doc().retouchStrokes, isEmpty, reason: 'no half stroke is committed');
       for (var i = 11; i <= 14; i++) {
         await g.moveBy(_step, timeStamp: Duration(milliseconds: 1000 + 8 * i));
         await tester.pump(const Duration(milliseconds: 8));
@@ -451,7 +451,7 @@ void main() {
       expect(traces().first.points, hasLength(3));
       final h2 = await tester.startGesture(const Offset(300, 150), kind: PointerDeviceKind.touch, pointer: 6);
       await tester.pump();
-      expect(traces(), hasLength(kept), reason: '放弃的一笔：预览区把它的笔迹撤掉');
+      expect(traces(), hasLength(kept), reason: 'a stroke that was given up: the preview area removes its trace');
       for (var i = 0; i < 15; i++) {
         await h.moveBy(const Offset(-4, 0));
         await h2.moveBy(const Offset(4, 0));
@@ -460,13 +460,13 @@ void main() {
       await h.up();
       await h2.up();
       await tester.pump(const Duration(milliseconds: 400));
-      expect(doc().retouchStrokes, hasLength(1), reason: '双指缩放不留笔画');
+      expect(doc().retouchStrokes, hasLength(1), reason: 'a pinch leaves no stroke');
       expect(log.starts, 1);
       expect(log.scale, greaterThan(1.3));
       await tester.pump(const Duration(seconds: 1));
     });
 
-    testWithDir('④ 指针被取消：不提交；⑤ 画到一半被卸载：认定了的提交', (tester) async {
+    testWithDir('a canceled pointer commits nothing; unmounted midway, a confirmed stroke is committed', (tester) async {
       final show = ValueNotifier(true);
       await pumpOverlay(tester, show: show);
       final g = await begin(tester, moves: 10);
@@ -488,7 +488,7 @@ void main() {
       expect(doc().retouchStrokes, hasLength(1));
     });
 
-    testWithDir('⑥ 取样也走同一套：点一下取在抬起处；认定之前第二根手指 → 不取样', (tester) async {
+    testWithDir('sampling follows the same rules: a tap samples where it is released, and a second finger before the confirmation prevents it', (tester) async {
       final log = await pumpOverlay(tester, withSource: false);
       // Without a source point this samples. Pointer down, a small move below the threshold, then a
       // second finger: given up.
@@ -498,7 +498,7 @@ void main() {
       await g.up();
       await g2.up();
       await tester.pump(const Duration(milliseconds: 400));
-      expect(c.read(retouchToolProvider).source, isNull, reason: '捏合开头的那一下不取样');
+      expect(c.read(retouchToolProvider).source, isNull, reason: 'the first touch of a pinch does not sample');
       expect(doc().retouchStrokes, isEmpty);
       expect(log.starts, greaterThanOrEqualTo(0));
 
@@ -513,7 +513,7 @@ void main() {
       await tester.pump(const Duration(seconds: 1));
     });
 
-    testWithDir('⑧ 离开应用：按已有的点提交；回来之后这个指针再动不接着画；先取消后离开也提交', (tester) async {
+    testWithDir('leaving the app commits the stroke with the points it has, also after a cancel, and later moves of that pointer do not continue it', (tester) async {
       addTearDown(() => tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed));
       await pumpOverlay(tester);
       final g = await begin(tester, moves: 10);
@@ -529,7 +529,7 @@ void main() {
       }
       await g.up();
       await tester.pump();
-      expect(doc().retouchStrokes, hasLength(1), reason: '回来之后这个指针的移动、抬起不算');
+      expect(doc().retouchStrokes, hasLength(1), reason: 'after returning, moves and the release of that pointer do not count');
       expectEveryEvent(doc().retouchStrokes.single.stroke, 10);
       final h = await begin(tester, moves: 6, pointer: 5, t0Ms: 3000);
       await h.cancel();
@@ -541,7 +541,7 @@ void main() {
       await tester.pump(const Duration(seconds: 1));
     });
 
-    testWithDir('⑦ 从几何定义域之外落笔（强桶形校正下空的角）：笔迹从第一个落进来的点开始；松手后留着的笔迹跟着这一笔走', (tester) async {
+    testWithDir('starting outside the geometry domain (an empty corner under strong barrel correction): the trace begins at the first point inside, and a trace kept after the release goes away with its stroke', (tester) async {
       // Under strong barrel correction the four output corners have no preimage. Moves in from the
       // top left corner along the diagonal.
       const geometry = DocumentGeometry(lens: LensCorrectionParams(distortionEnabled: true, distortionK1: -0.3));
@@ -558,7 +558,7 @@ void main() {
       final g = await tester.createGesture(kind: PointerDeviceKind.touch);
       await g.down(start, timeStamp: const Duration(milliseconds: 1000));
       await tester.pump();
-      expect(traces(), isEmpty, reason: '还没有落进定义域的点：没有笔迹');
+      expect(traces(), isEmpty, reason: 'no point inside the domain yet, so no trace');
       Offset? first;
       var kept = 0;
       for (var i = 1; i <= 24; i++) {
@@ -569,7 +569,7 @@ void main() {
           first ??= at;
           kept++;
           expect(traces().single.points, hasLength(kept));
-          expect(traces().single.points.first, first, reason: '笔迹从第一个落进来的点开始');
+          expect(traces().single.points.first, first, reason: 'the trace begins at the first point inside');
         } else {
           expect(traces(), isEmpty);
         }
@@ -587,7 +587,7 @@ void main() {
       c.read(documentProvider.notifier).undo();
       await tester.pump();
       expect(doc().retouchStrokes, isEmpty);
-      expect(traces(), isEmpty, reason: '这一笔不在文档里了：笔迹不留');
+      expect(traces(), isEmpty, reason: 'the stroke is no longer in the document, so its trace is gone');
       await tester.pump(const Duration(seconds: 1));
     });
   });

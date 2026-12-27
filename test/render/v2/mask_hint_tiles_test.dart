@@ -137,7 +137,7 @@ void main() {
 
   for (final e in docs.entries) {
     for (final lod in const [0, 1]) {
-      test('${e.key}，LOD $lod：每个蒙版提示的 tile ≡ 整图的蒙版在那里的像素', () async {
+      test('${e.key}, LOD $lod: every mask hint tile matches those pixels of the whole-image mask', () async {
         final doc = e.value;
         DocRenderRequest req() => DocRenderRequest(
           document: doc,
@@ -149,14 +149,14 @@ void main() {
         final ex = DocRenderExecutor(shaders);
         final whole = await ex.render(req());
         for (final kind in const [DocNodeKind.source, DocNodeKind.geometryWarp]) {
-          expect(ex.debugRunsOf(kind), readPicture.contains(e.key) ? greaterThan(0) : 0, reason: '整图的蒙版：$kind');
+          expect(ex.debugRunsOf(kind), readPicture.contains(e.key) ? greaterThan(0) : 0, reason: 'whole-image mask: $kind');
         }
         final wholePx = await _rgba(whole.image);
         final ww = whole.image.width;
         whole.dispose();
         final layer = DocRenderExecutor.outputLayer(doc, DocPurpose.maskView, lod);
         final ids = layer.tiles.toList();
-        expect(ids.length, greaterThan(4), reason: '要有好几个 tile 才测得到 tile 的边');
+        expect(ids.length, greaterThan(4), reason: 'several tiles are needed to test tile edges');
         final got = <TileId, ui.Image>{};
         await DocRenderExecutor(shaders).renderTiles(req(), ids, (id, img) => got[id] = img);
         expect(got.keys.toSet(), ids.toSet());
@@ -171,14 +171,14 @@ void main() {
               final i = (y * r.width + x) * 4, j = ((r.top + y) * ww + r.left + x) * 4;
               for (var c = 0; c < 4; c++) {
                 if (px[i + c] != wholePx[j + c]) {
-                  fail('${e.key} LOD $lod：tile $id 的 (${r.left + x}, ${r.top + y}) 通道 $c：${px[i + c]} ≠ 整图 ${wholePx[j + c]}');
+                  fail('${e.key} LOD $lod: tile $id, (${r.left + x}, ${r.top + y}) channel $c: ${px[i + c]} ≠ whole image ${wholePx[j + c]}');
                 }
               }
               if (px[i + 3] != 0) nonZero++;
             }
           }
         }
-        expect(nonZero, greaterThan(0), reason: '蒙版处处为 0：这个用例什么都没测');
+        expect(nonZero, greaterThan(0), reason: 'the mask is 0 everywhere, so this tests nothing');
       });
     }
   }

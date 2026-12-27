@@ -63,12 +63,12 @@ class CubeLut {
       }
     }
 
-    if (size == 0) throw const FormatException('LUT_3D_SIZE 未找到');
+    if (size == 0) throw const FormatException('LUT_3D_SIZE not found');
     // Range allowed by the .cube specification.
-    if (size < 2 || size > 256) throw FormatException('LUT_3D_SIZE 不对：$size');
+    if (size < 2 || size > 256) throw FormatException('invalid LUT_3D_SIZE: $size');
     final expected = size * size * size * 3;
     if (values.length != expected) {
-      throw FormatException('预期 $expected 个值（size=$size），实际 ${values.length}');
+      throw FormatException('expected $expected values (size=$size), found ${values.length}');
     }
 
     return CubeLut(

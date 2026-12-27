@@ -175,7 +175,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 500));
   }
 
-  testWithDir('① 局部画笔、笔模式开：手指单指平移、双指缩放，都不留笔画；笔落下即画；鼠标照常画', (tester) async {
+  testWithDir('local brush in pen mode: one finger pans and two fingers zoom without leaving strokes; a pen paints as soon as it touches down; the mouse paints as usual', (tester) async {
     await open(tester, stylus: true);
     c.read(developToolProvider.notifier).set(DevelopTool.local);
     c.read(selectedLocalIdProvider.notifier).set(_brushLocal);
@@ -188,9 +188,9 @@ void main() {
     final after = controller(tester).getTranslation();
     // The outer view follows only past the drag threshold, so the pan is shorter than the finger
     // movement by that start.
-    expect(after.x, lessThan(before.x - 30), reason: '单指平移');
+    expect(after.x, lessThan(before.x - 30), reason: 'one-finger pan');
     expect(after.y, lessThan(before.y - 20));
-    expect(strokes(), isEmpty, reason: '手指不画');
+    expect(strokes(), isEmpty, reason: 'a finger does not draw');
 
     final a = await tester.startGesture(const Offset(150, 200), kind: PointerDeviceKind.touch, pointer: 2);
     final b = await tester.startGesture(const Offset(250, 200), kind: PointerDeviceKind.touch, pointer: 3);
@@ -203,18 +203,18 @@ void main() {
     await a.up();
     await b.up();
     await tester.pump();
-    expect(zoom(), greaterThan(2.5), reason: '双指缩放');
+    expect(zoom(), greaterThan(2.5), reason: 'two-finger zoom');
     expect(strokes(), isEmpty);
 
     await drag(tester, const Offset(150, 220), const Offset(50, 0), PointerDeviceKind.stylus, 4);
-    expect(strokes(), hasLength(1), reason: '笔落下即画');
-    expect(strokes().single.points.length, 11, reason: '从落点起，每个事件一个点');
+    expect(strokes(), hasLength(1), reason: 'the pen paints as soon as it touches down');
+    expect(strokes().single.points.length, 11, reason: 'one point per event, starting at the pointer down');
     await drag(tester, const Offset(150, 260), const Offset(50, 0), PointerDeviceKind.mouse, 5);
-    expect(strokes(), hasLength(2), reason: '鼠标照常画');
+    expect(strokes(), hasLength(2), reason: 'the mouse paints as usual');
     await tester.pump(const Duration(seconds: 1));
   });
 
-  testWithDir('② 笔模式开、画笔工具激活、放大后手指双击：复位成适应窗口，不留点', (tester) async {
+  testWithDir('pen mode with a brush tool, double tap with a finger while zoomed in: resets to fit and leaves no dots', (tester) async {
     await open(tester, stylus: true);
     c.read(developToolProvider.notifier).set(DevelopTool.local);
     c.read(selectedLocalIdProvider.notifier).set(_brushLocal);
@@ -225,11 +225,11 @@ void main() {
     await doubleTap(tester, const Offset(200, 200));
     expect(controller(tester), Matrix4.identity());
     expect(zoom(), 1.0);
-    expect(strokes(), isEmpty, reason: '不留点');
+    expect(strokes(), isEmpty, reason: 'no point left behind');
     await tester.pump(const Duration(seconds: 1));
   });
 
-  testWithDir('② 对照：笔模式关时放大后手指双击是两个点（预览区收不到双击）', (tester) async {
+  testWithDir('for comparison, pen mode off: a double tap with a finger while zoomed in is two dots (the preview area gets no double tap)', (tester) async {
     await open(tester, stylus: false);
     c.read(developToolProvider.notifier).set(DevelopTool.local);
     c.read(selectedLocalIdProvider.notifier).set(_brushLocal);
@@ -242,7 +242,7 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
   });
 
-  testWithDir('③ 渐变手柄、笔模式开：手指拖不动手柄、点空白处不取消选中；笔照常拖手柄、点空白处取消选中', (tester) async {
+  testWithDir('gradient handles in pen mode: a finger does not drag the handle, and its tap on an empty spot does not deselect; a pen does both as usual', (tester) async {
     await open(tester, stylus: true);
     c.read(developToolProvider.notifier).set(DevelopTool.local);
     c.read(selectedLocalIdProvider.notifier).set(_gradLocal);
@@ -251,7 +251,7 @@ void main() {
     // A finger presses on the start handle, (100, 150) on screen, and drags.
     await drag(tester, const Offset(100, 150), const Offset(40, 0), PointerDeviceKind.touch, 1);
     await tester.pump(const Duration(milliseconds: 100));
-    expect(grad().start, _gradStart, reason: '手指不碰手柄');
+    expect(grad().start, _gradStart, reason: 'a finger does not touch the handle');
     expect(c.read(isUserDraggingSliderProvider), isFalse);
     // A finger taps an empty spot: it does not deselect, nor enter full screen while a brush tool
     // is active.
@@ -263,29 +263,29 @@ void main() {
     // The pen works as usual.
     await drag(tester, const Offset(100, 150), const Offset(40, 0), PointerDeviceKind.stylus, 3);
     await tester.pump(const Duration(milliseconds: 100));
-    expect(grad().start.x, closeTo(_gradStart.x + 80, 1e-6), reason: '笔拖手柄：显示 +40 = C +80');
+    expect(grad().start.x, closeTo(_gradStart.x + 80, 1e-6), reason: 'the pen drags the handle: +40 in display coordinates is +80 in C');
     expect(grad().start.y, closeTo(_gradStart.y, 1e-6));
     await tapAt(tester, const Offset(350, 330), PointerDeviceKind.stylus, 4);
     await tester.pump(const Duration(milliseconds: 400));
-    expect(c.read(selectedLocalIdProvider), isNull, reason: '笔点空白处取消选中');
+    expect(c.read(selectedLocalIdProvider), isNull, reason: 'a pen tap on an empty spot deselects');
     expect(previewTaps, 0);
     await tester.pump(const Duration(seconds: 1));
   });
 
-  testWithDir('④ 仿制、笔模式开：手指点一下不取样、拖动不画；笔点一下取样、再画是一笔', (tester) async {
+  testWithDir('clone in pen mode: a finger tap takes no sample and a drag does not paint; a pen tap samples, and the next contact is a stroke', (tester) async {
     await open(tester, stylus: true);
     c.read(developToolProvider.notifier).set(DevelopTool.spotRemove);
     await tester.pumpWidget(host(const RetouchOverlay(imageDisplaySize: _display, tool: RetouchToolKind.clone)));
     await tester.pump();
     await tapAt(tester, const Offset(300, 110), PointerDeviceKind.touch, 1);
     await tester.pump(const Duration(milliseconds: 400));
-    expect(c.read(retouchToolProvider).source, isNull, reason: '手指不取样');
-    expect(previewTaps, 0, reason: '画笔工具激活时手指单击不进全屏');
+    expect(c.read(retouchToolProvider).source, isNull, reason: 'a finger takes no sample');
+    expect(previewTaps, 0, reason: 'a finger tap does not enter full screen while a brush tool is active');
     await drag(tester, const Offset(100, 200), const Offset(50, 0), PointerDeviceKind.touch, 2);
     expect(doc().retouchStrokes, isEmpty);
 
     await tapAt(tester, const Offset(300, 110), PointerDeviceKind.stylus, 3);
-    expect(c.read(retouchToolProvider).source, const Vec2(600, 120), reason: '笔点一下取样（C = 显示 × 2）');
+    expect(c.read(retouchToolProvider).source, const Vec2(600, 120), reason: 'a pen tap samples (C = display × 2)');
     await drag(tester, const Offset(100, 200), const Offset(50, 0), PointerDeviceKind.stylus, 4);
     expect(doc().retouchStrokes, hasLength(1));
     expect(previewTaps, 0);
@@ -303,7 +303,7 @@ void main() {
     return pen;
   }
 
-  testWithDir('⑤ 先落的手掌：笔的事件来了，变换退回手掌落下之前、平移缩放停掉；手掌抬起、300 ms 没有笔的事件之后恢复', (tester) async {
+  testWithDir('palm first: a pen event returns the transform to before the palm and stops pan and zoom; they resume after the palm is lifted and no pen event came for 300 ms', (tester) async {
     await open(tester, stylus: true);
     c.read(developToolProvider.notifier).set(DevelopTool.local);
     c.read(selectedLocalIdProvider.notifier).set(_brushLocal);
@@ -318,10 +318,10 @@ void main() {
       await palm.moveBy(const Offset(-6, -4));
       await tester.pump(const Duration(milliseconds: 8));
     }
-    expect(controller(tester), isNot(before), reason: '手掌带着画面平移了');
+    expect(controller(tester), isNot(before), reason: 'the palm panned the picture');
     // The pen hovers: the transform returns and everything stops.
     final pen = await hoverPen(tester, const Offset(300, 300));
-    expect(controller(tester), before, reason: '退回手掌落下之前');
+    expect(controller(tester), before, reason: 'returns to before the palm');
     expect(zoom(), closeTo(2, 1e-9));
     expect(viewer(tester).panEnabled, isFalse);
     expect(viewer(tester).scaleEnabled, isFalse);
@@ -329,26 +329,26 @@ void main() {
       await palm.moveBy(const Offset(-6, -4));
       await tester.pump(const Duration(milliseconds: 8));
     }
-    expect(controller(tester), before, reason: '手掌再动也不平移');
+    expect(controller(tester), before, reason: 'more movement of the palm does not pan');
     await palm.up();
     await tester.pump(const Duration(milliseconds: 200));
-    expect(viewer(tester).panEnabled, isFalse, reason: '手掌抬起了，但离上一个笔的事件不到 300 ms');
+    expect(viewer(tester).panEnabled, isFalse, reason: 'the palm is lifted, but the last pen event was less than 300 ms ago');
     // Another pen event: the 300 ms start over.
     await pen.moveTo(const Offset(305, 300));
     await tester.pump(const Duration(milliseconds: 250));
     expect(viewer(tester).panEnabled, isFalse);
     await tester.pump(const Duration(milliseconds: 60));
-    expect(viewer(tester).panEnabled, isTrue, reason: '手掌都抬起、300 ms 没有笔的事件：恢复');
+    expect(viewer(tester).panEnabled, isTrue, reason: 'palm lifted and no pen event for 300 ms: resumes');
     expect(viewer(tester).scaleEnabled, isTrue);
     // Afterwards a finger pans as usual.
     await drag(tester, const Offset(200, 200), const Offset(-40, -30), PointerDeviceKind.touch, 2);
     expect(controller(tester), isNot(before));
-    expect(strokes(), isEmpty, reason: '手掌、手指都没有画');
+    expect(strokes(), isEmpty, reason: 'neither palm nor finger painted');
     await pen.removePointer();
     await tester.pump(const Duration(seconds: 1));
   });
 
-  testWithDir('⑤ 补：两点的手掌带着缩放、笔落下就画：缩放退回，笔照常画一笔；手掌还按着时一直停着', (tester) async {
+  testWithDir('two-point palm that zooms, and a pen that touches down at once: the zoom returns and the pen paints a stroke as usual; stays stopped while the palm is down', (tester) async {
     await open(tester, stylus: true);
     c.read(developToolProvider.notifier).set(DevelopTool.local);
     c.read(selectedLocalIdProvider.notifier).set(_brushLocal);
@@ -362,10 +362,10 @@ void main() {
       await b.moveBy(const Offset(5, 0));
       await tester.pump(const Duration(milliseconds: 8));
     }
-    expect(zoom(), greaterThan(1.3), reason: '手掌带着缩放了');
+    expect(zoom(), greaterThan(1.3), reason: 'the palm zoomed the picture');
     await drag(tester, const Offset(120, 220), const Offset(40, 0), PointerDeviceKind.stylus, 3);
-    expect(controller(tester), Matrix4.identity(), reason: '退回两点落下之前');
-    expect(strokes(), hasLength(1), reason: '笔照常画');
+    expect(controller(tester), Matrix4.identity(), reason: 'returns to before the two points');
+    expect(strokes(), hasLength(1), reason: 'the pen paints as usual');
     // The palm stays down: it does not resume even after a long time.
     await tester.pump(const Duration(seconds: 1));
     expect(viewer(tester).scaleEnabled, isFalse);
@@ -376,7 +376,7 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
   });
 
-  testWithDir('⑤ 补：笔模式关、或者没有画笔工具时不处理手掌（照旧）', (tester) async {
+  testWithDir('palms are not handled with pen mode off or without a brush tool', (tester) async {
     // Pen mode off with the local brush: the pen hovers after a two-finger zoom, and the zoom
     // stays.
     await open(tester, stylus: false);
@@ -422,7 +422,7 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
   });
 
-  testWithDir('⑥ 笔模式开、画笔工具激活、适应窗口：手指单击不进全屏；手掌先落、笔悬停、手掌抬起之后也不进', (tester) async {
+  testWithDir('pen mode with a brush tool at fit: a finger tap does not enter full screen, nor does a palm that touches down first and is lifted after the pen hovers', (tester) async {
     await open(tester, stylus: true);
     c.read(developToolProvider.notifier).set(DevelopTool.local);
     c.read(selectedLocalIdProvider.notifier).set(_brushLocal);
@@ -431,8 +431,8 @@ void main() {
     expect(zoom(), 1.0);
     await tapAt(tester, const Offset(200, 200), PointerDeviceKind.touch, 1);
     await tester.pump(const Duration(milliseconds: 500));
-    expect(previewTaps, 0, reason: '手指单击不进全屏');
-    expect(strokes(), isEmpty, reason: '手指不画');
+    expect(previewTaps, 0, reason: 'a finger tap does not enter full screen');
+    expect(strokes(), isEmpty, reason: 'a finger does not draw');
 
     // The palm touches down first, the pen hovers, and the palm is lifted before the pen touches
     // down (a light touch).
@@ -441,7 +441,7 @@ void main() {
     final pen = await hoverPen(tester, const Offset(300, 300));
     await palm.up();
     await tester.pump(const Duration(milliseconds: 500));
-    expect(previewTaps, 0, reason: '手掌的轻碰不进全屏');
+    expect(previewTaps, 0, reason: 'a light touch of the palm does not enter full screen');
     expect(strokes(), isEmpty);
     expect(controller(tester), Matrix4.identity());
     await pen.removePointer();
@@ -454,13 +454,13 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
   });
 
-  testWithDir('⑥ 对照：没有画笔工具时手指单击照旧进全屏；笔模式关、画笔工具激活时单击是一个点', (tester) async {
+  testWithDir('for comparison: a finger tap enters full screen without a brush tool; with pen mode off and a brush tool, a tap is a dot', (tester) async {
     await open(tester, stylus: true);
     await tester.pumpWidget(host(const SizedBox.expand()));
     await tester.pump();
     await tapAt(tester, const Offset(200, 200), PointerDeviceKind.touch, 1);
     await tester.pump(const Duration(milliseconds: 500));
-    expect(previewTaps, 1, reason: '没有画笔工具：进全屏');
+    expect(previewTaps, 1, reason: 'no brush tool: enters full screen');
 
     await c.read(stylusModeProvider.notifier).set(false);
     c.read(developToolProvider.notifier).set(DevelopTool.local);
@@ -469,12 +469,12 @@ void main() {
     await tester.pump();
     await tapAt(tester, const Offset(200, 200), PointerDeviceKind.touch, 2);
     await tester.pump(const Duration(milliseconds: 500));
-    expect(previewTaps, 1, reason: '笔模式关：单击是画一个点');
+    expect(previewTaps, 1, reason: 'pen mode off: a tap paints a dot');
     expect(strokes(), hasLength(1));
     await tester.pump(const Duration(seconds: 1));
   });
 
-  group('⑦ 选中一项局部调整之后切到别的页（选中留着，画面上没有画笔）', () {
+  group('another page opened after selecting a local adjustment (still selected, no brush on the picture)', () {
     Future<void> at(WidgetTester tester, DevelopTool page, Widget overlay, {required bool stylus}) async {
       await open(tester, stylus: stylus);
       c.read(developToolProvider.notifier).set(page);
@@ -484,7 +484,7 @@ void main() {
     }
 
     for (final stylus in [false, true]) {
-      testWithDir('光照页、放大、笔模式${stylus ? '开' : '关'}：鼠标左键、单指都拖得动画面', (tester) async {
+      testWithDir('light page, zoomed in, pen mode ${stylus ? 'on' : 'off'}: the left mouse button and one finger both drag the picture', (tester) async {
         await at(tester, DevelopTool.light, const SizedBox.expand(), stylus: stylus);
         await zoomAt(tester, const Offset(200, 200), 2);
         for (final kind in [PointerDeviceKind.mouse, PointerDeviceKind.touch]) {
@@ -495,12 +495,12 @@ void main() {
           expect(after.y, lessThan(before.y - 20), reason: '$kind');
           await tester.pump(const Duration(seconds: 1));
         }
-        expect(c.read(selectedLocalIdProvider), _brushLocal, reason: '选中留着');
+        expect(c.read(selectedLocalIdProvider), _brushLocal, reason: 'still selected');
         expect(strokes(), isEmpty);
       });
     }
 
-    testWithDir('光照页、笔模式开、适应窗口：手指单击进全屏', (tester) async {
+    testWithDir('light page, pen mode on, at fit: a finger tap enters full screen', (tester) async {
       await at(tester, DevelopTool.light, const SizedBox.expand(), stylus: true);
       await tapAt(tester, const Offset(200, 200), PointerDeviceKind.touch, 1);
       await tester.pump(const Duration(milliseconds: 500));
@@ -508,7 +508,7 @@ void main() {
       await tester.pump(const Duration(seconds: 1));
     });
 
-    testWithDir('光照页、笔模式开：手掌的处理不登记（手指平移之后笔悬停，平移留着）', (tester) async {
+    testWithDir('light page, pen mode on: palm handling is not registered (the pen hovers after a one-finger pan, and the pan stays)', (tester) async {
       await at(tester, DevelopTool.light, const SizedBox.expand(), stylus: true);
       await zoomAt(tester, const Offset(200, 200), 2);
       final before = controller(tester).clone();
@@ -528,7 +528,7 @@ void main() {
       await tester.pump(const Duration(seconds: 1));
     });
 
-    testWithDir('会画东西的页照旧不平移：局部调整、减淡 / 加深、海绵、恢复历史画面、修饰工具；没有选中的局部调整页、裁剪编辑时平移', (tester) async {
+    testWithDir('pages that paint do not pan: local adjustments, dodge / burn, sponge, history restore, retouch tools; the local adjustments page without a selection and crop editing do', (tester) async {
       await at(tester, DevelopTool.local, const SizedBox.expand(), stylus: false);
       for (final page in DevelopTool.values) {
         c.read(developToolProvider.notifier).set(page);
@@ -543,13 +543,13 @@ void main() {
       c.read(developToolProvider.notifier).set(DevelopTool.local);
       c.read(selectedLocalIdProvider.notifier).set(null);
       await tester.pump();
-      expect(viewer(tester).panEnabled, isTrue, reason: '没有选中');
+      expect(viewer(tester).panEnabled, isTrue, reason: 'nothing selected');
       c.read(selectedLocalIdProvider.notifier).set(_brushLocal);
       await tester.pump();
       expect(viewer(tester).panEnabled, isFalse);
       c.read(cropEditModeProvider.notifier).set(true);
       await tester.pump();
-      expect(viewer(tester).panEnabled, isTrue, reason: '裁剪编辑时画面上没有画笔');
+      expect(viewer(tester).panEnabled, isTrue, reason: 'no brush on the picture while cropping');
       await tester.pump(const Duration(seconds: 1));
     });
   });

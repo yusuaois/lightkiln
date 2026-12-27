@@ -73,7 +73,7 @@ void main() {
 
   TileCache newCache() => TileCache(budgetBytes: 512 << 20, availableMemory: () => null);
 
-  group('① 备料途中、晋升途中 cancel', () {
+  group('cancel during preparation and promotion', () {
     const w = 768, h = 512;
     late ui.Image image;
     final docs = sampleDocs(w, h);
@@ -200,7 +200,7 @@ void main() {
               // If the promotion finished before the cancel, the committed coverage is still being
               // stored in the background, and a block in progress is finished and cached.
               stores.add(p.coverageStored);
-              if (cancelled) expect(p.finals, isEmpty, reason: '途中被放弃的 commit 不晋升');
+              if (cancelled) expect(p.finals, isEmpty, reason: 'a commit cancelled midway does not promote');
               p.dispose();
             });
           } else {
@@ -229,7 +229,7 @@ void main() {
             await busy.catchError((Object _) {});
             DocRenderExecutor.debugStepDelay = null;
             DocRenderExecutor.debugStepTrace = null;
-            expect(cancelled, isTrue, reason: '备料里没有算到子图的第 $nth 个检查点');
+            expect(cancelled, isTrue, reason: 'preparation did not reach checkpoint $nth of the subgraph');
           }
           if (!done || nth > 0) busyAtCancel++;
           // Cancel, as for a second finger, a pointer cancel, a release while only the trace shows,
@@ -239,20 +239,20 @@ void main() {
           try {
             await busy;
           } catch (e) {
-            errors.add('${nth > 0 ? '子图的第 $nth 个检查点上' : '等 $ms ms 后'} cancel：抛出 ${e.runtimeType}: $e');
+            errors.add('cancel ${nth > 0 ? 'at checkpoint $nth of the subgraph' : 'after $ms ms'}: threw ${e.runtimeType}: $e');
           }
-          expect(await session.update(stroke), isNull, reason: '放弃之后不再出东西');
+          expect(await session.update(stroke), isNull, reason: 'nothing comes out after the cancel');
         }
         await Future.wait(stores);
         cache.clear();
         await live.settle();
         expect(DocRenderExecutor.debugLiveSessions, 0);
-        expect(DocRenderExecutor.debugLiveRuns, running, reason: '还有没有放掉的执行状态');
+        expect(DocRenderExecutor.debugLiveRuns, running, reason: 'some executions were not released');
         px?.release();
-        expect(px?.isFreed ?? true, isTrue, reason: '还有执行状态留着全尺寸的像素');
-        expect(busyAtCancel, greaterThan(0), reason: '没有一次落在进行当中：这条用例没有测到东西');
+        expect(px?.isFreed ?? true, isTrue, reason: 'some executions still hold the full-size pixels');
+        expect(busyAtCancel, greaterThan(0), reason: 'no cancel landed while something was in progress, so this tests nothing');
         expect(errors, isEmpty, reason: errors.join('\n'));
-        expect(live.count, 0, reason: '还有 ${live.count} 个图句柄没有释放\n${live.describe(frames: 12)}');
+        expect(live.count, 0, reason: '${live.count} image handles not disposed\n${live.describe(frames: 12)}');
       } finally {
         live.stop();
         for (final img in tiles.values) {
@@ -267,26 +267,26 @@ void main() {
       }
     }
 
-    test('后台备料（prepare）途中 cancel', () async {
+    test('cancel during background preparation (prepare)', () async {
       await run(viaCommit: false, delaysMs: [0, 1, 2, 3, 4, 6, 8, 12]);
     }, timeout: const Timeout(Duration(minutes: 10)));
 
-    test('出过真实结果之后备下一块（prepareNext）途中 cancel', () async {
+    test('cancel while the next region is prepared after a real result (prepareNext)', () async {
       LiveSession.debugTipMargin = 0;
       await run(viaCommit: false, next: true, delaysMs: [0, 1, 2, 3, 4, 6, 8, 12]);
     }, timeout: const Timeout(Duration(minutes: 10)));
 
-    test('松手时还没出过帧（commit 里现备）途中 cancel', () async {
+    test('cancel after release before the first frame (prepared in commit)', () async {
       await run(viaCommit: true, delaysMs: [0, 1, 2, 3, 4, 6, 8, 12]);
     }, timeout: const Timeout(Duration(minutes: 10)));
 
     for (final viaCommit in [false, true]) {
-      test('画笔组件带颜色门：${viaCommit ? '松手时还没出过帧（commit 里现备）' : '后台备料（读回参照色取的那一层）'}途中 cancel', () async {
+      test('brush component with a color gate: cancel ${viaCommit ? 'after release before the first frame (prepared in commit)' : 'during background preparation (reads back the layer with the reference colors)'}', () async {
         await run(viaCommit: viaCommit, gated: true, delaysMs: [0, 1, 2, 3, 4, 6, 8, 12, 20]);
       }, timeout: const Timeout(Duration(minutes: 10)));
     }
 
-    test('恢复历史画面：后台备料（现算快照的画面）途中 cancel', () async {
+    test('history restore: cancel during background preparation (computes the snapshot picture)', () async {
       await run(
         viaCommit: false,
         restore: true,
@@ -295,7 +295,7 @@ void main() {
       );
     }, timeout: const Timeout(Duration(minutes: 10)));
 
-    test('恢复历史画面：松手时还没出过帧（commit 里现备）途中 cancel', () async {
+    test('history restore: cancel after release before the first frame (prepared in commit)', () async {
       await run(
         viaCommit: true,
         restore: true,
@@ -305,7 +305,7 @@ void main() {
     }, timeout: const Timeout(Duration(minutes: 10)));
   });
 
-  group('② update 停在 _settle 的另存上、折的 pass 上时 cancel', () {
+  group('cancel while update waits for detaching in _settle or for the fold pass', () {
     // Larger, so that the readback of detaching takes noticeable time (1.5 MP for the whole layer,
     // 3 × 2 cells of 512).
     const w = 1536, h = 1024;
@@ -393,18 +393,18 @@ void main() {
           cancelled = true;
           session.cancel();
           await busy;
-          if (error != null) errors.add('+$turns 轮后 cancel：update 抛出 ${error.runtimeType}: $error');
+          if (error != null) errors.add('cancel after +$turns turns: update threw ${error.runtimeType}: $error');
         }
         cache.clear();
         await live.settle();
         // ignore: avoid_print
-        print('[live_cancel] ${whole ? '整层' : 'tile'}：停在 _settle 里 $inside / ${extraTurns.length} 次（另存是真的等待：$_detachWaits）');
+        print('[live_cancel] ${whole ? 'whole layer' : 'tiles'}: stopped in _settle $inside / ${extraTurns.length} times (detaching really waits: $_detachWaits)');
         expect(DocRenderExecutor.debugLiveSessions, 0);
         if (_detachWaits) {
-          expect(inside, greaterThan(0), reason: '这个后端上另存是真的等待，却没有一次停在 _settle 里：这条用例没有测到东西');
+          expect(inside, greaterThan(0), reason: 'detaching really waits on this backend, but no cancel landed in _settle, so this tests nothing');
         }
         expect(errors, isEmpty, reason: errors.join('\n'));
-        expect(live.count, 0, reason: '还有 ${live.count} 个图句柄没有释放\n${live.describe(frames: 12)}');
+        expect(live.count, 0, reason: '${live.count} image handles not disposed\n${live.describe(frames: 12)}');
       } finally {
         live.stop();
         shown.dispose();
@@ -415,7 +415,7 @@ void main() {
       }
     }
 
-    test('停在折「已经定下来的块」的那个 pass 上时 cancel', () async {
+    test('cancel during the pass that folds the final blocks', () async {
       final base = docs['locals']!;
       final cache = newCache();
       final ex = DocRenderExecutor(shaders, cache: cache);
@@ -464,15 +464,15 @@ void main() {
           if (!done) inside++;
           session.cancel();
           await busy;
-          expect(error, isNull, reason: '+$turns 轮后 cancel');
+          expect(error, isNull, reason: 'cancel after +$turns turns');
         }
         cache.clear();
         await live.settle();
         // ignore: avoid_print
-        print('[live_cancel] 停在折的 pass 里 $inside / 8 次（另存是真的等待：$_detachWaits）');
+        print('[live_cancel] stopped in the fold pass $inside / 8 times (detaching really waits: $_detachWaits)');
         expect(DocRenderExecutor.debugLiveSessions, 0);
-        if (_detachWaits) expect(inside, greaterThan(0), reason: '没有一次停在折的 pass 里：这条用例没有测到东西');
-        expect(live.count, 0, reason: '还有 ${live.count} 个图句柄没有释放\n${live.describe(frames: 12)}');
+        if (_detachWaits) expect(inside, greaterThan(0), reason: 'no cancel landed in the fold pass, so this tests nothing');
+        expect(live.count, 0, reason: '${live.count} image handles not disposed\n${live.describe(frames: 12)}');
       } finally {
         live.stop();
         shown.dispose();
@@ -480,22 +480,22 @@ void main() {
       }
     }, timeout: const Timeout(Duration(minutes: 10)));
 
-    test('整层的目标（按格子定）', () async {
+    test('whole-layer target (settled by cells)', () async {
       await run(whole: true, extraTurns: [0, 0, 1, 1, 2, 3, 5, 8]);
     }, timeout: const Timeout(Duration(minutes: 10)));
 
-    test('tile 的目标（整张另存）', () async {
+    test('tile targets (detached as a whole)', () async {
       await run(whole: false, extraTurns: [0, 0, 1, 1, 2, 3, 5, 8]);
     }, timeout: const Timeout(Duration(minutes: 10)));
   });
 
-  group('③ commit 途中调用方不要了', () {
+  group('the caller gives up during commit', () {
     const w = 768, h = 512;
     late ui.Image image;
     setUpAll(() async => image = await photoLikeSource(w, h));
     tearDownAll(() => image.dispose());
 
-    test('落在「另存一张透明的覆盖率」的等待上：缓存里一样都不多', () async {
+    test('while a transparent coverage is being detached: nothing is added to the cache', () async {
       TileLayer.debugTileEdge = 128;
       TileLayer.debugSingleTileMaxEdge = 128;
       LiveSession.debugWaitForCoverage = true;
@@ -581,12 +581,12 @@ void main() {
 
       final dry = await run(null);
       expect(dry.finals, greaterThan(0));
-      expect(dry.added, greaterThan(0), reason: '照常晋升时缓存里多了东西');
+      expect(dry.added, greaterThan(0), reason: 'an ordinary promotion adds entries to the cache');
       if (!_detachCounts) {
         // Impeller: detaching returns the image unchanged, so there is no wait to land in.
         //
         // ignore: avoid_print
-        print('[live_cancel] ③ 这个后端上另存不是等待：核对不了');
+        print('[live_cancel] detaching does not wait on this backend, nothing to check');
         return;
       }
       // Commit checks three times before it stores anything: before settling the patches, after
@@ -594,9 +594,9 @@ void main() {
       // from the first detach (a transparent coverage) of the storing part.
       expect(dry.asked.length, greaterThanOrEqualTo(3));
       final cut = await run(dry.asked[2] + 1);
-      expect(cut.goneAtReturn, isTrue, reason: '这个场景里晋升没有另存透明的覆盖率：没有测到东西');
-      expect(cut.finals, 0, reason: '调用方不要了：没有可晋升的');
-      expect(cut.added, 0, reason: '调用方不要了：缓存里不该多出东西');
+      expect(cut.goneAtReturn, isTrue, reason: 'the promotion did not detach a transparent coverage here, so this tests nothing');
+      expect(cut.finals, 0, reason: 'the caller gave up: nothing to promote');
+      expect(cut.added, 0, reason: 'the caller gave up: the cache should not gain entries');
     }, timeout: const Timeout(Duration(minutes: 10)));
   });
 }

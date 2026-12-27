@@ -83,11 +83,11 @@ class SidecarEnvelope {
     var json = parsed.json;
     for (var v = version; v < currentVersion; v++) {
       final step = migrations.where((m) => m.fromVersion == v).firstOrNull;
-      if (step == null) return EnvelopeCorrupt('缺少 v$v → v${v + 1} 的迁移');
+      if (step == null) return EnvelopeCorrupt('no migration from v$v to v${v + 1}');
       try {
         json = step.migrate(json, context);
       } catch (e) {
-        return EnvelopeCorrupt('v$v → v${v + 1} 迁移失败：$e');
+        return EnvelopeCorrupt('migration from v$v to v${v + 1} failed: $e');
       }
     }
     return EnvelopeOk(json, version);
@@ -108,7 +108,7 @@ class SidecarEnvelope {
       return EnvelopeCorrupt('JSON: ${e.message}');
     }
     if (root is! Map<String, dynamic>) {
-      return EnvelopeCorrupt('顶层不是对象：${root.runtimeType}');
+      return EnvelopeCorrupt('top level is not an object: ${root.runtimeType}');
     }
     final rawVersion = root['version'];
     final int version;
@@ -117,7 +117,7 @@ class SidecarEnvelope {
     } else if (rawVersion is int && rawVersion >= 1) {
       version = rawVersion;
     } else {
-      return EnvelopeCorrupt('version 无效：$rawVersion');
+      return EnvelopeCorrupt('invalid version: $rawVersion');
     }
     return EnvelopeOk(root, version);
   }

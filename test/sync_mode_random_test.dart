@@ -60,7 +60,7 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   for (var group = 0; group < _groups; group++) {
-    test('随机地走：第 ${group + 1} 组种子', () async {
+    test('random walk, seed group ${group + 1}', () async {
       for (var seed = group; seed < _seeds; seed += _groups) {
         await _Walk(seed).run();
       }
@@ -237,24 +237,24 @@ class _Walk {
     switch (random.nextInt(100)) {
       case < 20:
         final path = pick(paths), decodes = chance(60);
-        what = '选 ${p.basename(path)}${decodes ? '，解码完' : ''}';
+        what = 'choose ${p.basename(path)}${decodes ? ', decoded' : ''}';
         _select(path);
         if (decodes) c.read(_decoding.notifier).finish(path);
       case < 25:
-        what = '解码完';
+        what = 'decoded';
         if (current != null) c.read(_decoding.notifier).finish(current);
       case < 29:
         final path = pick(paths);
-        what = '探测完 ${p.basename(path)}';
+        what = 'probed ${p.basename(path)}';
         probing.remove(path)?.complete();
       case < 48:
-        what = '改一下';
+        what = 'edit';
         final state = c.read(documentProvider), canEdit = docs.canEdit;
         final next = canEdit ? _changed(state.doc!) : null;
         docs.apply((_) => next!);
         if (canEdit && !state.inTransaction && !c.read(isUserDraggingSliderProvider)) edited = next;
       case < 53:
-        what = '改一下，撤销';
+        what = 'change and undo';
         docs.commit();
         final base = {for (final path in paths) path: saved(path)};
         final length = c.read(documentProvider).history.length;
@@ -264,48 +264,48 @@ class _Walk {
           restored = base;
         }
       case < 57:
-        what = '重置';
+        what = 'reset';
         docs.apply((d) => EditDocument.original(d.source));
       case < 60:
-        what = '按下滑块';
+        what = 'slider down';
         c.read(isUserDraggingSliderProvider.notifier).set(true);
       case < 65:
-        what = '拖一下';
+        what = 'drag';
         docs.edit(_changed);
       case < 69:
-        what = '松开滑块';
+        what = 'slider released';
         c.read(isUserDraggingSliderProvider.notifier).set(false);
       case < 75:
-        what = '撤销';
+        what = 'undo';
         docs.undo();
       case < 78:
         what = '重做';
         docs.redo();
       case < 80:
-        what = '一笔没定下来的';
+        what = 'unsettled stroke';
         docs.apply((d) => d.copyWith(develop: d.develop.copyWith(denoiseColor: 1)));
       case < 82:
-        what = '改写历史';
+        what = 'rewrite history';
         docs.rewriteHistory(_settled);
       case < 84:
         final on = !c.read(preserveParamsProvider);
-        what = '同步模式 $on';
+        what = 'sync mode $on';
         c.read(preserveParamsProvider.notifier).set(on);
       case < 85:
         final on = c.read(tetherSessionNotifierProvider) == null;
-        what = '相机 $on';
+        what = 'camera $on';
         _session(on);
       case < 89 when paths.length < 8:
-        what = '新照片 ${p.basename(await _newShot())}';
+        what = 'new photo ${p.basename(await _newShot())}';
       case < 90 when paths.length < 8:
         await _import(1 + random.nextInt(2));
-        what = '导入 ${p.basename(active!)}';
+        what = 'import ${p.basename(active!)}';
       case < 97:
         final targets = {
           for (final path in paths)
             if (chance(50) && SourceProbe.peek(path) != null) path,
         };
-        what = '批量同步 ${targets.map(p.basename)}';
+        what = 'batch sync ${targets.map(p.basename)}';
         docs.commit();
         final source = c.read(documentProvider).doc;
         if (source != null) {
@@ -314,7 +314,7 @@ class _Walk {
         replaced.addAll(targets);
       case < 99:
         final path = pick(paths);
-        what = '重新读取 ${p.basename(path)}';
+        what = 'reload ${p.basename(path)}';
         if (SourceProbe.peek(path) != null) {
           await sidecar.settle();
           if (_sidecarOf(path).existsSync()) _sidecarOf(path).deleteSync();
@@ -324,18 +324,18 @@ class _Walk {
         }
       default:
         final path = pick(paths);
-        what = '放弃读不出的 ${p.basename(path)}';
+        what = 'discard unreadable ${p.basename(path)}';
         await sidecar.discardCorrupt(path);
     }
     await pumpEventQueue(times: 4);
-    log.add('$what；当前 ${active == null ? null : p.basename(active!)}');
+    log.add('$what; current ${active == null ? null : p.basename(active!)}');
     _check(before, current, replaced, restored);
-    if (edited != null && c.read(documentProvider).doc?.develop != edited.develop) _fail('④ 改的一下丢了');
+    if (edited != null && c.read(documentProvider).doc?.develop != edited.develop) _fail('a change was lost');
   }
 
   // ---- Checks ----
 
-  Never _fail(String what) => fail('种子 $seed：$what\n  ${log.join('\n  ')}');
+  Never _fail(String what) => fail('seed $seed: $what\n  ${log.join('\n  ')}');
 
   void _check(
     Map<String, DevelopParams> before,
@@ -347,17 +347,17 @@ class _Walk {
       final old = before[path], now = saved(path);
       if (path == current || replaced.contains(path)) continue;
       if (old == null || old == now || old == DevelopParams.neutral) continue;
-      if (old != before[current]) _fail('① ${p.basename(path)} 自己的编辑被换掉了');
+      if (old != before[current]) _fail('the own edits of ${p.basename(path)} were replaced');
     }
     for (final MapEntry(key: path, value: old) in {...?restored}.entries) {
       if (path != current && old != DevelopParams.neutral && old != saved(path)) {
-        _fail('③ ${p.basename(path)} 没有回到原来的');
+        _fail('${p.basename(path)} did not go back to what it was');
       }
     }
     final state = c.read(documentProvider);
     final path = state.path;
     if (path != null && state.doc != null && !state.inTransaction && state.doc!.develop != saved(path)) {
-      _fail('② 画面和列表不一样：${p.basename(path)}');
+      _fail('screen and list differ: ${p.basename(path)}');
     }
   }
 
@@ -367,9 +367,9 @@ class _Walk {
       final onDisk = switch (await SidecarV2Io.read(path, source: grids[path]!)) {
         SidecarV2Absent() => DevelopParams.neutral,
         SidecarV2Loaded(:final file) => file.document.develop,
-        SidecarV2Failed(:final failure) => _fail('⑤ ${p.basename(path)} 读不出：$failure'),
+        SidecarV2Failed(:final failure) => _fail('${p.basename(path)} is unreadable: $failure'),
       };
-      if (onDisk != saved(path)) _fail('⑤ ${p.basename(path)} 磁盘上的和内存里的不一样');
+      if (onDisk != saved(path)) _fail('${p.basename(path)} differs between disk and memory');
     }
   }
 }

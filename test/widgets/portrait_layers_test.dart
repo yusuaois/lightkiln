@@ -14,23 +14,23 @@ void main() {
 
   /// Which of the five are open now.
   Set<String> open(DevelopHarness h) => {
-    if (h.c.read(cropEditModeProvider)) '裁剪',
-    if (h.c.read(activeOverlayProvider) is CurveActiveOverlay) '曲线',
-    if (h.c.read(colorPickerModeProvider)) '取色',
-    if (h.c.read(compareViewModeProvider) == CompareViewMode.split) '左右对比',
-    if (h.c.read(exportSelectionNotifierProvider).multiSelectMode) '多选',
+    if (h.c.read(cropEditModeProvider)) 'crop',
+    if (h.c.read(activeOverlayProvider) is CurveActiveOverlay) 'curve',
+    if (h.c.read(colorPickerModeProvider)) 'color picker',
+    if (h.c.read(compareViewModeProvider) == CompareViewMode.split) 'side-by-side comparison',
+    if (h.c.read(exportSelectionNotifierProvider).multiSelectMode) 'multi-select',
   };
 
   final turnOn = <String, void Function(DevelopHarness h)>{
-    '裁剪': (h) => h.c.read(cropEditModeProvider.notifier).set(true),
-    '曲线': openCurve,
-    '取色': (h) => h.c.read(colorPickerModeProvider.notifier).set(true),
-    '左右对比': (h) => h.c.read(compareViewModeProvider.notifier).toggleSplit(),
-    '多选': (h) => h.c.read(exportSelectionNotifierProvider.notifier).toggleMode(),
+    'crop': (h) => h.c.read(cropEditModeProvider.notifier).set(true),
+    'curve': openCurve,
+    'color picker': (h) => h.c.read(colorPickerModeProvider.notifier).set(true),
+    'side-by-side comparison': (h) => h.c.read(compareViewModeProvider.notifier).toggleSplit(),
+    'multi-select': (h) => h.c.read(exportSelectionNotifierProvider.notifier).toggleMode(),
   };
 
-  for (final name in ['裁剪', '取色', '左右对比']) {
-    testWidgets('开着曲线浮层，再开$name：浮层关掉', (tester) async {
+  for (final name in ['crop', 'color picker', 'side-by-side comparison']) {
+    testWidgets('$name opened with the curve overlay open: the overlay closes', (tester) async {
       final h = await portrait(tester);
       openCurve(h);
       await h.settle();
@@ -42,7 +42,7 @@ void main() {
     });
   }
 
-  testWidgets('长按看原图：浮层留着', (tester) async {
+  testWidgets('long press to see the original: the overlay stays', (tester) async {
     final h = await portrait(tester);
     openCurve(h);
     await h.settle();
@@ -59,7 +59,7 @@ void main() {
   }
 
   for (final name in turnOn.keys) {
-    testWidgets('返回键：开着$name，收起它，不问退不退出', (tester) async {
+    testWidgets('back button with $name open: closes it and does not ask whether to exit', (tester) async {
       final h = await portrait(tester);
       turnOn[name]!(h);
       await h.settle();
@@ -70,22 +70,22 @@ void main() {
     });
   }
 
-  testWidgets('返回键：开着好几样，一次收一样，都没有了才问退不退出', (tester) async {
+  testWidgets('back button with several open: closes one at a time and asks whether to exit only when none is left', (tester) async {
     final h = await portrait(tester);
-    for (final name in ['多选', '左右对比', '取色', '裁剪']) {
+    for (final name in ['multi-select', 'side-by-side comparison', 'color picker', 'crop']) {
       turnOn[name]!(h);
     }
     await h.settle();
     await back(tester, h);
-    expect(open(h), {'取色', '左右对比', '多选'});
+    expect(open(h), {'color picker', 'side-by-side comparison', 'multi-select'});
     openCurve(h);
     await h.settle();
     await back(tester, h);
-    expect(open(h), {'取色', '左右对比', '多选'});
+    expect(open(h), {'color picker', 'side-by-side comparison', 'multi-select'});
     await back(tester, h);
-    expect(open(h), {'左右对比', '多选'});
+    expect(open(h), {'side-by-side comparison', 'multi-select'});
     await back(tester, h);
-    expect(open(h), {'多选'});
+    expect(open(h), {'multi-select'});
     await back(tester, h);
     expect(open(h), isEmpty);
     expect(find.text('exitConfirmTitle'), findsNothing);
@@ -93,7 +93,7 @@ void main() {
     expect(find.text('exitConfirmTitle'), findsOneWidget);
   });
 
-  testWidgets('返回键：转成横屏后看不见的曲线浮层不算', (tester) async {
+  testWidgets('back button: a curve overlay hidden by turning to landscape does not count', (tester) async {
     final h = await DevelopHarness.pump(tester);
     openCurve(h);
     await h.settle();

@@ -19,7 +19,7 @@ void main() {
 
   final panel = find.ancestor(of: find.byType(VerticalAdjustmentPanel), matching: find.byType(AnimatedContainer)).first;
 
-  testWidgets('412×915 裁竖的照片：照片比原来整个预览区还高；拉过面板，退出之后还是进来之前的高', (tester) async {
+  testWidgets('412×915, portrait crop: the photo is higher than the whole preview area was before; after dragging the panel, leaving still returns to the previous height', (tester) async {
     final h = await DevelopHarness.pump(tester, size: const Size(412, 915), source: const SourceInfo(4000, 6000));
     Future<void> drag(double dy) async {
       await tester.dragFrom(tester.getTopLeft(panel) + const Offset(200, 5), Offset(0, dy));
@@ -56,7 +56,7 @@ void main() {
 
   for (final size in const [Size(360, 640), Size(400, 520), Size(320, 568)]) {
     for (final textScale in [1.0, 1.3]) {
-      testWidgets('${size.width.round()}×${size.height.round()}、字号 $textScale 倍：照片有半个窗口宽，比例那一行都点得到', (tester) async {
+      testWidgets('${size.width.round()}×${size.height.round()}, font scale $textScale: the photo is half as wide as the window, and the whole ratio row reacts to taps', (tester) async {
         if (!await loadRoboto(tester)) return;
         final h = await DevelopHarness.pump(tester, size: size, textScale: textScale);
         await tester.tap(find.byTooltip('裁剪'));

@@ -12,11 +12,11 @@ ColorFeature _f(ColorMetric m, List<double> c) => colorFeature(m, c[0], c[1], c[
 double _d(ColorMetric m, List<double> p, List<double> s) => colorDistance(m, _f(m, p), _f(m, s));
 
 void main() {
-  group('ycc 的换算', () {
+  group('ycc conversion', () {
     // ITU-R BT.709-6, section 3: E'Y = 0.2126 E'R + 0.7152 E'G + 0.0722 E'B, E'CB = (E'B − E'Y) /
     // 1.8556, E'CR = (E'R − E'Y) / 1.5748, with 1.8556 = 2 · (1 − 0.0722) and 1.5748 = 2 · (1 −
     // 0.2126).
-    test('系数是 BT.709 的：三个权重加起来是 1，纯蓝、纯红的色差是 0.5，黄、青是 −0.5', () {
+    test('BT.709 coefficients: the weights add up to 1, pure blue and red have a chroma of 0.5, yellow and cyan of −0.5', () {
       const m = ColorMetric.ycc;
       expect(_f(m, [1, 1, 1]).x, closeTo(1, 1e-15));
       expect(_f(m, [1, 0, 0]).x, 0.2126);
@@ -30,7 +30,7 @@ void main() {
       expect(_f(m, [0, 1, 1]).v, closeTo(-0.5, 1e-15));
     });
 
-    test('任何一种灰的两个色差都是 0', () {
+    test('both chroma values of every gray are 0', () {
       for (var i = 0; i <= 255; i++) {
         final f = _f(ColorMetric.ycc, [i / 255, i / 255, i / 255]);
         expect(f.x, closeTo(i / 255, 1e-15));
@@ -40,14 +40,14 @@ void main() {
     });
   });
 
-  test('0–1 之外的值先收进来', () {
+  test('values outside 0–1 are clamped first', () {
     for (final m in ColorMetric.values) {
       expect(_f(m, [1.5, -0.2, 0.5]), _f(m, [1, 0, 0.5]));
       expect(_f(m, [double.infinity, double.negativeInfinity, 0.5]), _f(m, [1, 0, 0.5]));
     }
   });
 
-  test('同一个颜色的距离是 0；srgb 黑到白是 1，两个方向一样', () {
+  test('the distance of a color to itself is 0; in srgb, black to white is 1 in both directions', () {
     final rnd = math.Random(8);
     for (final m in ColorMetric.values) {
       for (var i = 0; i < 200; i++) {
@@ -62,7 +62,7 @@ void main() {
     expect(_d(ColorMetric.srgb, [0.2, 0.4, 0.8], [0.5, 0.1, 0.7]), closeTo(math.sqrt((0.09 + 0.09 + 0.01) / 3), 1e-15));
   });
 
-  test('ycc 的两个权重：明暗的差只算一成，颜色跟着明暗缩放一半', () {
+  test('the two ycc weights: lightness counts for a tenth, and half of the chroma scales with lightness', () {
     expect((ColorMetric.ycc.lumaWeight, ColorMetric.ycc.follow), (0.1, 0.5));
     expect((ColorMetric.srgb.lumaWeight, ColorMetric.srgb.follow), (1, 0));
     // Two grays differ only in lightness: d = √0.1 · difference.
@@ -74,7 +74,7 @@ void main() {
     expect(colorDistance(ColorMetric.ycc, p, s), closeTo(want, 1e-15));
   });
 
-  test('ycc 对另算的一份：20 对颜色，差不到 1e-12', () {
+  test('ycc matches separately computed values within 1e-12 for 20 pairs of colors', () {
     // Computed in Python from the ycc formula (λ 0.5, w 0.1). Includes pairs far apart in
     // lightness, samples with a lightness below 0.02, pure black and pure white.
     const pairs = <(List<double>, List<double>, double)>[
@@ -100,15 +100,15 @@ void main() {
       ([0.0, 1.0, 0.0], [0.0, 0.0, 1.0], 3.125193443499828),
     ];
     for (final (p, s, want) in pairs) {
-      expect(_d(ColorMetric.ycc, p, s), closeTo(want, 1e-12), reason: '$p 对 $s');
+      expect(_d(ColorMetric.ycc, p, s), closeTo(want, 1e-12), reason: '$p against $s');
     }
     // For a very dark sample the scale divides by 0.02, never by less.
     expect(_f(ColorMetric.ycc, [0.01, 0.01, 0.03]).x, lessThan(kColorFollowFloor));
     expect(kColorFollowFloor, 0.02);
   });
 
-  group('「范围」换成阈值和羽化', () {
-    test('ycc：两头和正中是 0.0032、0.0907、0.0257，羽化和阈值一样宽', () {
+  group('threshold and feather from the range value', () {
+    test('ycc: 0.0032, 0.0907 and 0.0257 at the two ends and the middle, and the feather is as wide as the threshold', () {
       final lo = colorRangeBand(ColorMetric.ycc, 0), mid = colorRangeBand(ColorMetric.ycc, 0.5);
       final hi = colorRangeBand(ColorMetric.ycc, 1);
       expect(lo.threshold, closeTo(0.0257 / 8, 1e-15));
@@ -121,7 +121,7 @@ void main() {
       }
     });
 
-    test('从 0 到 1 每 0.01 一步：阈值和阈值加羽化都只增；srgb 的阈值是 ycc 的 1.6 倍', () {
+    test('in steps of 0.01 from 0 to 1, the threshold and threshold + feather only increase, and the srgb threshold is 1.6 times the ycc one', () {
       for (final m in ColorMetric.values) {
         var last = colorRangeBand(m, 0);
         for (var i = 1; i <= 100; i++) {
@@ -138,7 +138,7 @@ void main() {
       }
     });
 
-    test('0–1 之外的「范围」收进来', () {
+    test('a range value outside 0–1 is clamped', () {
       for (final m in ColorMetric.values) {
         expect(colorRangeBand(m, -3), colorRangeBand(m, 0));
         expect(colorRangeBand(m, 7), colorRangeBand(m, 1));
@@ -146,10 +146,10 @@ void main() {
     });
   });
 
-  group('选上多少', () {
+  group('how much is selected', () {
     const band = (threshold: 0.02, feather: 0.02);
 
-    test('不到阈值的全选上，到阈值加羽化就不选，正中是一半，中间只减', () {
+    test('all below the threshold, nothing from threshold + feather, half in the middle, and only decreasing in between', () {
       expect(colorRangeSelect(0, band), 1);
       expect(colorRangeSelect(0.02, band), 1);
       expect(colorRangeSelect(0.04, band), 0);
@@ -164,7 +164,7 @@ void main() {
       }
     });
 
-    test('几个颜色按最近的一个算；一个颜色都没有是 0', () {
+    test('with several colors the nearest one counts; with none the result is 0', () {
       const m = ColorMetric.ycc;
       const a = [0.8, 0.2, 0.2], b = [0.2, 0.3, 0.8];
       for (final px in [
@@ -182,7 +182,7 @@ void main() {
       expect(colorRangeCoverage(m, const [], 0.5, 0.8, 0.2, 0.2), 0);
     });
 
-    test('和取的颜色一模一样的像素总是全选上，「范围」是 0 时也是', () {
+    test('a pixel identical to a picked color is always fully selected, even with range 0', () {
       final rnd = math.Random(3);
       for (final m in ColorMetric.values) {
         for (var i = 0; i < 100; i++) {
@@ -194,7 +194,7 @@ void main() {
       }
     });
 
-    test('「范围」越大选上的越多', () {
+    test('a larger range selects more', () {
       const s = [0.3, 0.5, 0.8];
       final rnd = math.Random(5);
       for (final m in ColorMetric.values) {
@@ -211,7 +211,7 @@ void main() {
     });
   });
 
-  test('写进文件的名字', () {
+  test('names written to the file', () {
     expect(ColorMetric.byName('ycc'), ColorMetric.ycc);
     expect(ColorMetric.byName('srgb'), ColorMetric.srgb);
     expect(ColorMetric.byName('oklab'), isNull);

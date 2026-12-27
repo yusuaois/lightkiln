@@ -83,11 +83,11 @@ void main() {
     expect(find.textContaining(said), findsOneWidget);
   }
 
-  testWidgets('等的时候返回，没有连上：在外面那一页说', (tester) async {
+  testWidgets('back while waiting, no connection: reported on the outer page', (tester) async {
     await leave(tester, http.Response('', 500), '检查更新失败');
   });
 
-  testWidgets('等的时候返回，更新好了：在外面那一页说', (tester) async {
+  testWidgets('back while waiting, updated: reported on the outer page', (tester) async {
     await leave(tester, http.Response('[{"sha": "abc"}]', 200), '数据库更新成功');
     expect(File(p.join(dir.path, 'lensfun', 'a.xml')).existsSync(), isTrue);
     expect(await LensfunUpdateService.localSha(), 'abc');

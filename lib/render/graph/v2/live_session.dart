@@ -1911,7 +1911,7 @@ final class LiveSession {
     if (_retouch == null) {
       final core = _mapToOutput(dirty.inflate(3));
       if (core == null) return null;
-      assert(_debugReadsNothingOutside(core, dirty), '实时补丁的外包 $core 不保守：外面有像素读到脏矩形 $dirty');
+      assert(_debugReadsNothingOutside(core, dirty), 'live patch bounds $core are not conservative: a pixel outside reads the dirty rectangle $dirty');
       // Sharpen spreads the change by its halo.
       return (value: core.inflate(halo).intersect(_layer));
     }
@@ -1940,7 +1940,7 @@ final class LiveSession {
         core = core!.expandToInclude(c);
       }
     }
-    assert(_debugReadsNothingOutside(core!, dirty), '实时补丁的外包 $core 不保守：外面有像素读到脏矩形 $dirty');
+    assert(_debugReadsNothingOutside(core!, dirty), 'live patch bounds $core are not conservative: a pixel outside reads the dirty rectangle $dirty');
     return (value: core!.inflate(halo).intersect(_layer));
   }
 
@@ -2033,7 +2033,7 @@ final class LiveSession {
         if (s is RetouchStroke && s.id == stroke.id) return s;
       }
     }
-    throw StateError('放进文档之后找不到这一笔修饰笔画 ${stroke.id.value}');
+    throw StateError('retouch stroke ${stroke.id.value} not found after applying it to the document');
   }
 
   /// Splits the output rectangle [out] into pieces to draw. A single piece when [out] with its halo

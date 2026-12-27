@@ -47,7 +47,7 @@ void main() {
     if (await dir.exists()) await dir.delete(recursive: true);
   });
 
-  test('同目录 rename 覆盖已有文件：目标变成新内容，tmp 消失', () async {
+  test('a rename within a folder replaces an existing file: new content, no temp file left', () async {
     final target = File(p.join(dir.path, 'a.e4pix.json'))
       ..writeAsStringSync('OLD');
     final tmp = File('${target.path}.tmp-1')..writeAsStringSync('NEW');
@@ -59,7 +59,7 @@ void main() {
     expect(dir.listSync().map((e) => p.basename(e.path)), ['a.e4pix.json']);
   });
 
-  test('目标被另一个句柄打开时 rename：Windows 失败、关闭后重试成功；POSIX 直接成功', () async {
+  test('renaming onto a file open in another handle fails on Windows and works after closing it; on POSIX it works at once', () async {
     final target = File(p.join(dir.path, 'b.e4pix.json'))
       ..writeAsStringSync('OLD');
     final tmp = File('${target.path}.tmp-1')..writeAsStringSync('NEW');
@@ -77,7 +77,7 @@ void main() {
             ),
           ),
         );
-        expect(target.readAsStringSync(), 'OLD', reason: '失败的 rename 不应动原文件');
+        expect(target.readAsStringSync(), 'OLD', reason: 'a failed rename must not touch the original');
       } finally {
         await reader.close();
       }
@@ -89,10 +89,10 @@ void main() {
     expect(target.readAsStringSync(), 'NEW');
   });
 
-  test('不可写目录：创建 tmp 抛 FileSystemException，原文件不变', () async {
+  test('in a read-only folder, creating the temp file throws FileSystemException and the original stays', () async {
     final ro = await _makeReadOnlyDir(dir);
     if (ro == null) {
-      markTestSkipped('无法在本平台 / 当前用户下构造只读目录');
+      markTestSkipped('cannot create a read-only folder on this platform or as this user');
       return;
     }
     try {
@@ -108,7 +108,7 @@ void main() {
     }
   });
 
-  test('并发读者只会读到完整的旧内容或新内容', () async {
+  test('concurrent readers see only the complete old or new content', () async {
     final target = File(p.join(dir.path, 'd.e4pix.json'));
     final body = 'x' * 100000;
     target.writeAsStringSync('A$body');
@@ -144,8 +144,8 @@ void main() {
     iso.kill();
     fromReader.close();
 
-    expect(stats[0] as int, greaterThan(0), reason: '读者没有读到任何内容');
-    expect(stats[1], 0, reason: '读到了不完整的内容');
+    expect(stats[0] as int, greaterThan(0), reason: 'the readers read nothing');
+    expect(stats[1], 0, reason: 'incomplete content was read');
   });
 }
 

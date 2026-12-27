@@ -45,7 +45,7 @@ Stroke _strokeOf(SidecarV2 f) => (f.document.locals[0].components[0] as BrushCom
 void main() {
   const mapped = PressureMapping(size: true, flow: true, curve: 'gamma:0.5', minSize: 0.3, minFlow: 0.1);
 
-  test('① minFlow、gamma 往返；minFlow 写在 minSize 之后', () {
+  test('minFlow and gamma round trip, and minFlow is written after minSize', () {
     final f = _fileWith(sampleStroke('s_p').copyWith(pressure: mapped));
     final bytes = encodeV2Bytes(f);
     final g = decodeV2Bytes(bytes);
@@ -58,7 +58,7 @@ void main() {
     expect((pr['curve'], pr['minFlow']), ('gamma:0.5', 0.1));
   });
 
-  test('② 没有 minFlow 的文件：读出来是 0，写回逐字节不变；minFlow 为 0 不写', () {
+  test('a file without minFlow reads as 0 and is written back byte-identical, and a minFlow of 0 is not written', () {
     final f = _fileWith(sampleStroke('s_p'));
     final bytes = encodeV2Bytes(f);
     final j = _json(f);
@@ -72,7 +72,7 @@ void main() {
     expect(encodeV2Bytes(decodeV2Bytes(all)), all);
   });
 
-  test('③ minSize、minFlow 钳到 [0, 1]；γ 钳到范围内；读不出 γ 的、不认识的曲线名原样保留', () {
+  test('minSize and minFlow are clamped to [0, 1] and γ to its range; an unreadable γ and unknown curve names are kept', () {
     PressureMapping read(void Function(Map pr) edit) {
       final j = _json(_fileWith(sampleStroke('s_p').copyWith(pressure: mapped)));
       edit(_strokeJson(j)['pressure'] as Map);
@@ -98,7 +98,7 @@ void main() {
     }
   });
 
-  test('④ pressure 里不认识的键与 minFlow 一起往返不丢', () {
+  test('unknown keys in pressure survive together with minFlow', () {
     final j = _json(_fileWith(sampleStroke('s_p').copyWith(pressure: mapped)));
     (_strokeJson(j)['pressure'] as Map)['futurePressure'] = {'k': 1};
     final back = _decode(j);
@@ -110,7 +110,7 @@ void main() {
     ]);
   });
 
-  test('⑤ minFlow 留在 extras 里的一笔（不认识它的版本读到的样子）与读成字段的一笔指纹相同', () {
+  test('a stroke with minFlow in extras, as read by a version that does not know it, has the same fingerprint as one that reads it as a field', () {
     const asField = PressureMapping(size: true, flow: true, curve: 'gamma:0.5', minSize: 0.25, minFlow: 0.1);
     final known = sampleStroke('s_a').copyWith(pressure: asField);
     final inExtras = Stroke(

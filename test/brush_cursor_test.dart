@@ -38,10 +38,10 @@ const _localId = NodeId('l_cursor');
 const _compId = NodeId('c_cursor');
 
 final _geometries = <String, DocumentGeometry>{
-  '透视': const DocumentGeometry(
+  'perspective': const DocumentGeometry(
     perspective: PerspectiveParams(topLeftX: 0.2, topRightX: -0.2, topLeftY: 0.08, topRightY: 0.08),
   ),
-  '镜头校正': const DocumentGeometry(
+  'lens correction': const DocumentGeometry(
     lens: LensCorrectionParams(enabled: true, distortionEnabled: true, distortionK1: -0.18, distortionK2: 0.03),
   ),
 };
@@ -135,7 +135,7 @@ void main() {
   }));
 
   for (final e in _geometries.entries) {
-    testWidgets('光标的外框与这一处点出来的点的外包相差 ≤ 1 px（${e.key}）', (tester) async {
+    testWidgets('the cursor outline is within 1 px of the dot a tap leaves (${e.key})', (tester) async {
       final doc = EditDocument(
         source: _grid,
         geometry: e.value,
@@ -165,7 +165,7 @@ void main() {
         await tester.pump();
         final painter = painterOf(tester);
         final tip = painter.tip;
-        expect(tip, isNotNull, reason: '${e.key} $at：光标应当有笔尖');
+        expect(tip, isNotNull, reason: '${e.key} $at: the cursor should have a tip');
         final view = painter.view;
         Rect toOut(Rect r) {
           final a = view.displayToOutput(r.topLeft), b = view.displayToOutput(r.bottomRight);
@@ -190,7 +190,7 @@ void main() {
           _localId,
           (l) => l.updateComponent(_compId, (_) => comp.copyWith(strokes: [comp.strokes.last])),
         ));
-        expect(dot, isNotNull, reason: '${e.key} $at：点出来的点没有画出来');
+        expect(dot, isNotNull, reason: '${e.key} $at: the dot was not painted');
         double worst(Rect a, Rect b) => [
           (a.left - b.left).abs(),
           (a.top - b.top).abs(),
@@ -198,10 +198,10 @@ void main() {
           (a.bottom - b.bottom).abs(),
         ].reduce(math.max);
         final err = worst(cursor, dot!), old = worst(circle, dot);
-        debugPrint('${e.key} $at：点 $dot，光标 $cursor（差 ${err.toStringAsFixed(2)}），原来的圆 $circle（差 ${old.toStringAsFixed(2)}）');
-        expect(err, lessThanOrEqualTo(1.0), reason: '${e.key} $at：光标的外框 $cursor 与点的外包 $dot 差 $err px');
+        debugPrint('${e.key} $at: dot $dot, cursor $cursor (off by ${err.toStringAsFixed(2)}), plain circle $circle (off by ${old.toStringAsFixed(2)})');
+        expect(err, lessThanOrEqualTo(1.0), reason: '${e.key} $at: cursor outline $cursor and dot $dot differ by $err px');
         if (at != const Offset(200, 150)) {
-          expect(old, greaterThan(1.0), reason: '${e.key} $at：这里的形状应当不是圆（原来的圆只差 $old px）');
+          expect(old, greaterThan(1.0), reason: '${e.key} $at: the tip should not be a circle here (a plain circle is off by only $old px)');
         }
       }
       // Let the debounced work after the commit finish, such as saving the sidecar.
@@ -209,7 +209,7 @@ void main() {
     });
   }
 
-  test('定义域外不画：圆心没有像时没有笔尖；圆上一部分没有像时只画有像的那几段', () {
+  test('no tip when the center has no image; only the arcs that have one when part of the circle does not', () {
     final chain = const EditDocument(
       source: _grid,
       geometry: DocumentGeometry(
@@ -228,11 +228,11 @@ void main() {
         }
       }
     }
-    expect(none, isNotNull, reason: '这份几何下找不到没有像的 C 点');
-    expect(BrushTip.of(chain, view, none!, 40, 0.7), isNull, reason: '圆心没有像：不画');
+    expect(none, isNotNull, reason: 'no point of C without an image found for this geometry');
+    expect(BrushTip.of(chain, view, none!, 40, 0.7), isNull, reason: 'the center has no image: nothing drawn');
     if (edge != null) {
       final tip = BrushTip.of(chain, view, edge, 80, 0.7);
-      expect(tip, isNotNull, reason: '圆心有像：画有像的那几段');
+      expect(tip, isNotNull, reason: 'the center has an image: the arcs that have one are drawn');
       expect(tip!.outer, isNotNull);
     }
   });

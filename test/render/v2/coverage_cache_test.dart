@@ -100,7 +100,7 @@ void main() {
   DocRenderRequest req(EditDocument d, {int lod = 0}) =>
       DocRenderRequest(document: d, purpose: DocPurpose.viewport, source: source, outputLod: lod);
 
-  test('① 从前 k 笔的结果接着画 = 从头画（逐字节）', () async {
+  test('continuing from the first k strokes matches painting from scratch, byte for byte', () async {
     final strokes = randomStrokes(30);
     final whole = await raster.rasterize(frame, strokes);
     final all = await _pixels(whole);
@@ -114,7 +114,7 @@ void main() {
     }
   });
 
-  test('② 整图渲染：只补画需要的笔画，结果与不带缓存的执行器相同', () async {
+  test('whole-image renders paint only the strokes they need and match an executor without a cache', () async {
     final ex = DocRenderExecutor(shaders, cache: TileCache());
     addTearDown(ex.cache!.clear);
     final all = randomStrokes(45);
@@ -126,7 +126,7 @@ void main() {
       final a = await ex.render(req(docWith(strokes), lod: lod));
       final b = await DocRenderExecutor(shaders).render(req(docWith(strokes), lod: lod));
       try {
-        expect(await _pixels(a.image), await _pixels(b.image), reason: '${strokes.length} 笔');
+        expect(await _pixels(a.image), await _pixels(b.image), reason: '${strokes.length} strokes');
       } finally {
         a.dispose();
         b.dispose();
@@ -134,17 +134,17 @@ void main() {
       return ex.debugStrokesDrawn - before;
     }
 
-    expect(await step(all.sublist(0, 40)), 40, reason: '第一次从头画（途中存锚点 32）');
-    expect(await step(all.sublist(0, 40)), 0, reason: '没变：最终结果直接命中');
-    expect(await step(all.sublist(0, 41)), 1, reason: '画一笔');
-    expect(await step(all.sublist(0, 40)), 0, reason: '撤销：这个状态渲染过');
-    expect(await step(all.sublist(0, 38)), 6, reason: '撤销到没渲染过的状态：从锚点 32 补画');
-    expect(await step(all.sublist(0, 37)), 1, reason: '再撤销一笔：在 38 笔的版本上只重画那一笔够得到的矩形');
-    expect(await step(all.sublist(0, 38)), 0, reason: '重做：渲染过');
-    expect(await step(all.sublist(0, 39)), 1, reason: '重做到没渲染过的状态：从 38 笔接着画');
-    expect(await step(all.sublist(0, 31)), 4, reason: '撤销到锚点 32 的前一笔：在锚点上只重画那一笔够得到的矩形');
-    expect(await step(all.sublist(0, 24)), 24, reason: '差得多、留着的版本都更长：从头画（途中存锚点 16）');
-    expect(await step(all.sublist(0, 27)), 3, reason: '重做几笔：从 24 笔接着画');
+    expect(await step(all.sublist(0, 40)), 40, reason: 'the first time paints from scratch and stores anchor 32 on the way');
+    expect(await step(all.sublist(0, 40)), 0, reason: 'nothing changed: the final result hits');
+    expect(await step(all.sublist(0, 41)), 1, reason: 'one stroke');
+    expect(await step(all.sublist(0, 40)), 0, reason: 'undo to a state that was rendered');
+    expect(await step(all.sublist(0, 38)), 6, reason: 'undo to a state never rendered: continues from anchor 32');
+    expect(await step(all.sublist(0, 37)), 1, reason: 'undoing another stroke: on the version with 38 strokes, redraws only the rectangle that stroke reaches');
+    expect(await step(all.sublist(0, 38)), 0, reason: 'redo to a state that was rendered');
+    expect(await step(all.sublist(0, 39)), 1, reason: 'redo to a state never rendered: continues from 38 strokes');
+    expect(await step(all.sublist(0, 31)), 4, reason: 'undo to one stroke before anchor 32: on the anchor, redraws only the rectangle that stroke reaches');
+    expect(await step(all.sublist(0, 24)), 24, reason: 'many strokes differ and all kept versions are longer: from scratch, storing anchor 16 on the way');
+    expect(await step(all.sublist(0, 27)), 3, reason: 'redoing a few strokes: continues from 24');
 
     // One changed stroke in the middle: redraws only the strokes in the rectangle it reaches.
     final edited = [...all.sublist(0, 27)]..[10] = all[10].copyWith(hardness: 0.1);
@@ -167,7 +167,7 @@ void main() {
     );
   }, timeout: const Timeout(Duration(minutes: 10)));
 
-  test('③ 按 tile：包住时只补画一笔；跨着新旧两块区域画一笔只补画条带，不重画相交的笔画', () async {
+  test('tiles: a contained region adds one stroke, and a stroke across an old and a new region paints only the strip and itself, not every intersecting stroke', () async {
     TileLayer.debugTileEdge = 64;
     TileLayer.debugSingleTileMaxEdge = 64;
     addTearDown(() {
@@ -200,7 +200,7 @@ void main() {
       final drawn = ex.debugStrokesDrawn - before;
       final b = await tiles(DocRenderExecutor(shaders), d, ids);
       for (final id in ids) {
-        expect(a[id], b[id], reason: '$what：$id');
+        expect(a[id], b[id], reason: '$what: $id');
       }
       return drawn;
     }
@@ -213,9 +213,9 @@ void main() {
     final fresh = [for (final t in v1) if (!v0.contains(t)) t];
     expect(layer.tiles.toSet().containsAll({...v0, ...v1}), isTrue);
 
-    final cold = await step('冷', doc, v0);
-    expect(cold, greaterThan(5), reason: '可见区域里要有不少笔画，下面的比较才有意义');
-    final pan = await step('平移', doc, fresh);
+    final cold = await step('cold', doc, v0);
+    expect(cold, greaterThan(5), reason: 'the visible region needs a good number of strokes to make the comparisons below meaningful');
+    final pan = await step('pan', doc, fresh);
     expect(pan, greaterThan(0));
 
     // A short stroke in the middle of a tile of V0: only this tile is drawn again. Its region lies
@@ -228,9 +228,9 @@ void main() {
     final keysAfter = await ex.tileKeys(req(withShort), layer.tiles);
     final touched = [for (final t in layer.tiles) if (keysBefore[t] != keysAfter[t]) t];
     expect(touched, isNotEmpty);
-    expect(touched.length, lessThan(layer.tiles.length ~/ 2), reason: '短笔画只让它碰到的 tile 的键变：$touched');
+    expect(touched.length, lessThan(layer.tiles.length ~/ 2), reason: 'a short stroke only changes the keys of the tiles it touches: $touched');
     expect(touched, contains(v0.first));
-    expect(await step('短笔画', withShort, v0), 1, reason: '缓存的区域包住这个 tile 的区域：只补画新的一笔');
+    expect(await step('short stroke', withShort, v0), 1, reason: 'the cached region contains that of this tile: paints only the new stroke');
 
     // A stroke across V1 (two old tiles + two new ones): no cached region contains that of V1, so
     // it is assembled from two, the uncovered strip in between is painted, then the stroke.
@@ -243,19 +243,19 @@ void main() {
     final plain = DocRenderExecutor(shaders);
     await tiles(plain, withCross, v1);
     final scratch = plain.debugStrokesDrawn;
-    final drawn = await step('跨新旧区域的一笔', withCross, v1);
-    expect(drawn, lessThan(scratch), reason: '从缓存的两块拼：只画条带里的笔画和新的一笔（从头画是 $scratch 笔）');
+    final drawn = await step('stroke across the old and the new region', withCross, v1);
+    expect(drawn, lessThan(scratch), reason: 'assembled from two cached regions: paints only the strokes in the strip and the new one (from scratch: $scratch)');
     expect(drawn, greaterThanOrEqualTo(1));
     // ignore: avoid_print
-    print('跨新旧区域的一笔：画了 $drawn 笔（从头画 $scratch 笔；冷 $cold，平移 $pan）');
+    print('stroke across the old and the new region: $drawn strokes painted (from scratch $scratch; cold $cold, pan $pan)');
 
     // Undo the stroke: all tiles were rendered before and hit.
-    expect(await step('撤销', doc, v1), 0);
+    expect(await step('undo', doc, v1), 0);
     // Paint the same stroke again: the results are still there.
-    expect(await step('重做', withCross, v1), 0);
+    expect(await step('redo', withCross, v1), 0);
   }, timeout: const Timeout(Duration(minutes: 10)));
 
-  test('④ 执行器：画一笔只补画这一笔，结果与不带缓存的执行器相同', () async {
+  test('executor: a new stroke paints only itself and matches an executor without a cache', () async {
     final strokes = randomStrokes(20);
     final ex = DocRenderExecutor(shaders, cache: TileCache());
     addTearDown(ex.cache!.clear);
@@ -275,7 +275,7 @@ void main() {
     }
   });
 
-  test('⑦ 在缓存的同一块上补画一笔之后存回去的那一块：键和像素 ≡ 从头画的', () async {
+  test('a region stored after adding a stroke to the same cached region has the key and pixels of one painted from scratch', () async {
     TileLayer.debugTileEdge = 64;
     TileLayer.debugSingleTileMaxEdge = 64;
     addTearDown(() {
@@ -316,23 +316,23 @@ void main() {
     await warm.prewarmCoverage(req(before), ids, local);
     final drawnBefore = warm.debugStrokesDrawn;
     await warm.prewarmCoverage(req(after), ids, local);
-    expect(warm.debugStrokesDrawn - drawnBefore, 1, reason: '同一块上只补画新的一笔');
+    expect(warm.debugStrokesDrawn - drawnBefore, 1, reason: 'only the new stroke is painted on the same region');
     final got = await regions(warm.cache!);
-    expect(got, hasLength(1), reason: '补画之后存回去的是同一块');
+    expect(got, hasLength(1), reason: 'the same region is stored after adding the stroke');
 
     // For comparison: another cache prepares 25 strokes from scratch.
     final cold = DocRenderExecutor(shaders, cache: TileCache());
     addTearDown(cold.cache!.clear);
     await cold.prewarmCoverage(req(after), ids, local);
     final want = await regions(cold.cache!);
-    expect(want.keys.toSet(), got.keys.toSet(), reason: '矩形相同');
+    expect(want.keys.toSet(), got.keys.toSet(), reason: 'same rectangle');
     for (final e in got.entries) {
-      expect(e.value.$1, want[e.key]!.$1, reason: '键相同');
-      expect(e.value.$2, want[e.key]!.$2, reason: '像素相同');
+      expect(e.value.$1, want[e.key]!.$1, reason: 'same key');
+      expect(e.value.$2, want[e.key]!.$2, reason: 'same pixels');
       // It also matches rasterizing the strokes of this region from scratch.
-      expect(e.value.$3.length, greaterThan(3), reason: '这一块里要有好几笔');
+      expect(e.value.$3.length, greaterThan(3), reason: 'the region needs several strokes');
       final scratch = await raster.rasterize(frame, e.value.$3, region: e.key.toRect());
-      expect(e.value.$2, await _pixels(scratch), reason: '≡ 从头光栅化');
+      expect(e.value.$2, await _pixels(scratch), reason: 'matches rasterizing from scratch');
       scratch.dispose();
     }
   });
@@ -358,8 +358,8 @@ void main() {
       [const TileId(TileSpace.output, 0, 0, 0)],
       (_, img) => img.dispose(),
     );
-    expect(ex.debugStrokesDrawn - before, inTile.length, reason: '新的几笔只画在那一块上');
-    expect(ex.cache!.countOf(CacheKind.coverage), greaterThan(1), reason: '整幅的旧版本和新的小块都在');
+    expect(ex.debugStrokesDrawn - before, inTile.length, reason: 'the new strokes are painted only on that region');
+    expect(ex.cache!.countOf(CacheKind.coverage), greaterThan(1), reason: 'both the old whole-layer version and the new small region are there');
 
     final doc = docWith([...old, ...inTile, after]);
     before = ex.debugStrokesDrawn;
@@ -377,24 +377,24 @@ void main() {
   // The small region covers less than half of the wanted one, so the rest is too large; or more
   // than half, so assembling works but the strips contain many strokes.
   for (final edge in const [64, 256]) {
-    test('⑨ 整幅的旧版本 + 比它新的一块（tile 边长 $edge）：从整幅的接着画，不被小块挡住', () async {
+    test('an old whole-layer version + a newer region (tile edge $edge): continues from the whole layer, the small region is not in the way', () async {
       expect(await wholeAfterTile(edge, randomStrokes(40), [dot('a', 20, 20)], dot('b', 300, 200)), 2);
     });
   }
 
-  test('⑨ 整幅的旧版本缺得多、小块之外笔画少：从小块接着画', () async {
+  test('the old whole-layer version lacks many strokes and few lie outside the small region: continues from the small region', () async {
     final drawn = await wholeAfterTile(
       256,
       [for (var i = 0; i < 12; i++) dot('l$i', 10.0 + 15 * i, 40), dot('r0', 320, 60), dot('r1', 330, 160)],
       [for (var i = 0; i < 10; i++) dot('n$i', 10.0 + 15 * i, 120)],
       dot('last', 60, 200),
     );
-    expect(drawn, 3, reason: '条带里的两笔和新的一笔');
+    expect(drawn, 3, reason: 'the two strokes in the strip and the new one');
   });
 
-  for (final (what, at) in const [('最后一笔', 149), ('中间一笔', 75), ('第一笔', 0)]) {
+  for (final (what, at) in const [('last stroke', 149), ('middle stroke', 75), ('first stroke', 0)]) {
     for (final tiled in [false, true]) {
-      test('⑩ 拖着改$what的大小（${tiled ? 'tile 分两批' : '整图'}）：只画它和它后面碰得到的几笔，松手、撤销也不从头画，每一步 ≡ 冷渲染', () async {
+      test('dragging the size of the $what (${tiled ? 'tiles in two batches' : 'whole image'}): paints only it and the later strokes that touch it, never from scratch on release or undo, and every step matches cold', () async {
         TileLayer.debugTileEdge = 128;
         TileLayer.debugSingleTileMaxEdge = tiled ? 128 : null;
         addTearDown(() {
@@ -430,7 +430,7 @@ void main() {
           final before = ex.debugStrokesDrawn;
           final got = await pixels(ex, r);
           final drawn = ex.debugStrokesDrawn - before;
-          expect(got, await pixels(DocRenderExecutor(shaders), r), reason: '$k 倍');
+          expect(got, await pixels(DocRenderExecutor(shaders), r), reason: '$k times as large');
           return drawn;
         }
 
@@ -440,21 +440,21 @@ void main() {
         int near(int from) => (tiled ? 2 : 1) * strokes.skip(from).where((s) => s.bounds!.overlaps(most)).length;
 
         await step(1, transient: false);
-        expect(near(0), greaterThan(12), reason: '碰得到它的笔画要够多，下面的比较才有意义');
+        expect(near(0), greaterThan(12), reason: 'enough strokes must touch it, or the comparisons below mean nothing');
         // First update of the drag: stores the strokes before it on a slightly larger rectangle,
         // then paints it and the later ones.
         expect(await step(1.1), lessThan(2 * near(0)));
         for (final k in [1.2, 1.35, 1.5, 1.45]) {
           // When it outgrows the stored region, that region has to grow too.
-          expect(await step(k), lessThanOrEqualTo(near(at) + 1), reason: '$k 倍');
+          expect(await step(k), lessThanOrEqualTo(near(at) + 1), reason: '$k times as large');
         }
-        expect(await step(1.45, transient: false), 0, reason: '松手：最后这个状态画过');
-        expect(await step(0.9, transient: false), lessThanOrEqualTo(near(at) + 1), reason: '撤销');
+        expect(await step(1.45, transient: false), 0, reason: 'release: this last state was painted before');
+        expect(await step(0.9, transient: false), lessThanOrEqualTo(near(at) + 1), reason: 'undo');
       }, timeout: const Timeout(Duration(minutes: 5)));
     }
   }
 
-  test('⑤ 缓存转了几轮之后：正在画的组件的覆盖率还在（再画一笔只补画一笔），没在画的先淘汰', () async {
+  test('after the cache has turned over several times, the coverage of the painted component is still there (a new stroke paints one), that of others is evicted first', () async {
     // One whole-layer image is 384×256×4 = 0.375 MB and the budget holds 10. Every slider change
     // stores a new final result; warp results and masks hit, and coverage is not fetched.
     const one = kW * kH * 4;
@@ -487,18 +487,18 @@ void main() {
     expect(await drawn(two(sa.sublist(0, 19), sb.sublist(0, 18), 0)), 1);
     // Change the slider many times, so that the cache turns over several times.
     for (var i = 1; i <= 24; i++) {
-      expect(await drawn(two(sa.sublist(0, 19), sb.sublist(0, 18), i * 0.05)), 0, reason: '第 $i 次改滑块：蒙版命中');
+      expect(await drawn(two(sa.sublist(0, 19), sb.sublist(0, 18), i * 0.05)), 0, reason: 'slider change $i: the masks hit');
     }
-    expect(cache.evictions, greaterThan(12), reason: '缓存确实转了几轮');
+    expect(cache.evictions, greaterThan(12), reason: 'the cache did turn over several times');
     // Paint another stroke into a: only this one is painted.
-    expect(await drawn(two(sa, sb.sublist(0, 18), 1.2)), 1, reason: '正在画的组件的覆盖率还在');
+    expect(await drawn(two(sa, sb.sublist(0, 18), 1.2)), 1, reason: 'the coverage of the painted component is still there');
     // Paint a stroke into b: its coverage was evicted, so this paints all 19 strokes. b is the
     // painted component afterwards, and the next stroke paints only one.
-    expect(await drawn(two(sa, sb.sublist(0, 19), 1.2)), 19, reason: '没在画的组件的覆盖率先淘汰');
+    expect(await drawn(two(sa, sb.sublist(0, 19), 1.2)), 19, reason: 'the coverage of the component not being painted is evicted first');
     expect(await drawn(two(sa, sb, 1.2)), 1);
   }, timeout: const Timeout(Duration(minutes: 5)));
 
-  test('⑥ 几个画笔组件：覆盖率互不挤占，给哪一个画一笔都只补画一笔（整图、按 tile）', () async {
+  test("several brush components do not displace each other's coverage, and a stroke into any of them paints only one (whole image and tiles)", () async {
     TileLayer.debugTileEdge = 64;
     TileLayer.debugSingleTileMaxEdge = 64;
     addTearDown(() {
@@ -524,9 +524,9 @@ void main() {
       final next = [...base]..[i] = sets[i];
       final before = ex.debugStrokesDrawn;
       final a = await ex.render(req(doc(next)));
-      expect(ex.debugStrokesDrawn - before, 1, reason: '整图：给第 $i 个局部调整画一笔');
+      expect(ex.debugStrokesDrawn - before, 1, reason: 'whole image: a stroke into local adjustment $i');
       final b = await DocRenderExecutor(shaders).render(req(doc(next)));
-      expect(await _pixels(a.image), await _pixels(b.image), reason: '整图 $i');
+      expect(await _pixels(a.image), await _pixels(b.image), reason: 'whole image $i');
       a.dispose();
       b.dispose();
     }
@@ -555,14 +555,14 @@ void main() {
       final drawn = tx.debugStrokesDrawn - before;
       final b = await tiles(DocRenderExecutor(shaders), doc(next));
       for (final id in ids) {
-        expect(a[id], b[id], reason: '按 tile $i：$id');
+        expect(a[id], b[id], reason: 'tiles $i: $id');
       }
       // Only the tiles this stroke touches are drawn again.
-      expect(drawn, 1, reason: '按 tile：给第 $i 个局部调整画一笔');
+      expect(drawn, 1, reason: 'tiles: a stroke into local adjustment $i');
     }
   }, timeout: const Timeout(Duration(minutes: 10)));
 
-  test('⑧ 恢复历史画面：快照里同 id、笔画数不同的组件不把当前文档里正在画的组件挤下来', () async {
+  test('history restore: a snapshot component with the same id and another stroke count does not displace the current component being painted', () async {
     TileLayer.debugTileEdge = 128;
     TileLayer.debugSingleTileMaxEdge = 128;
     addTearDown(() {
@@ -610,11 +610,11 @@ void main() {
     ];
     void expectPainting(String when) {
       expect(priorities(current), isNotEmpty, reason: when);
-      expect(priorities(current), everyElement(CachePriority.pinned), reason: '$when：正在画的还是当前的 c_a');
+      expect(priorities(current), everyElement(CachePriority.pinned), reason: '$when: the current c_a is still the painted component');
       for (final r in cache.coverageRegions(frameKey, current)) {
-        expect(r.strokes.every((s) => s.id.value.startsWith('a_')), isTrue, reason: '$when：当前的 c_a 那里只有它自己的笔画');
+        expect(r.strokes.every((s) => s.id.value.startsWith('a_')), isTrue, reason: '$when: the current c_a has only its own strokes');
       }
-      expect(priorities(inSnapshot), isNotEmpty, reason: '$when：快照子图里的 c_a 记在带快照 id 的那一份下');
+      expect(priorities(inSnapshot), isNotEmpty, reason: '$when: c_a of the snapshot sub-graph is recorded under the snapshot id');
       expect(priorities(inSnapshot), everyElement(CachePriority.bulk), reason: when);
       for (final r in cache.coverageRegions(frameKey, inSnapshot)) {
         expect(r.strokes.every((s) => s.id.value.startsWith('b_')), isTrue, reason: when);
@@ -643,29 +643,29 @@ void main() {
       expect(got.keys.toSet(), ids.toSet());
       final cold = await byTile(DocRenderExecutor(shaders), n);
       for (final id in ids) {
-        expect(listEquals(got[id], cold[id]), isTrue, reason: '$n 笔，${layer.rectOf(id)} ≡ 冷渲染');
+        expect(listEquals(got[id], cold[id]), isTrue, reason: '$n strokes, ${layer.rectOf(id)} matches the cold render');
       }
     }
 
     // Render the document with history restore by tiles; c_a in the snapshot sub-graph has 5
     // strokes.
     final first = await byTile(ex, 12);
-    expectPainting('按 tile 渲染之后');
+    expectPainting('after rendering tiles');
     await expectCold(first, 12);
     // Add a stroke to the current c_a and render the whole layer: it is still the painted
     // component.
     final whole = await ex.render(req(doc(13)));
-    expectPainting('整层渲染之后');
+    expectPainting('after rendering the whole layer');
     final cold = await DocRenderExecutor(shaders).render(req(doc(13)));
-    expect(listEquals(await _pixels(whole.image), await _pixels(cold.image)), isTrue, reason: '整层 ≡ 冷渲染');
+    expect(listEquals(await _pixels(whole.image), await _pixels(cold.image)), isTrue, reason: 'the whole layer matches the cold render');
     whole.dispose();
     cold.dispose();
     // Add another stroke and render tiles: only this stroke is painted, since the picture of the
     // snapshot is cached.
     final drawn = ex.debugStrokesDrawn;
     final more = await byTile(ex, 14);
-    expect(ex.debugStrokesDrawn - drawn, 1, reason: '正在画的组件的覆盖率还在');
-    expectPainting('再画一笔之后');
+    expect(ex.debugStrokesDrawn - drawn, 1, reason: 'the coverage of the painted component is still there');
+    expectPainting('after another stroke');
     await expectCold(more, 14);
   }, timeout: const Timeout(Duration(minutes: 10)));
 }

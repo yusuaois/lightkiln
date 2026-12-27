@@ -203,7 +203,7 @@ class WatermarkExporter {
               throw TextureTooLarge(tile.width, tile.height, GpuLimits.maxTextureSize);
             }
             final bd = await tileImage.toByteData(format: ui.ImageByteFormat.rawRgba);
-            if (bd == null) throw StateError('水印合成：读回失败');
+            if (bd == null) throw StateError('watermark: reading back a tile failed');
             result.writeRect(tile, bd.buffer.asUint8List());
           } finally {
             tileImage.dispose();

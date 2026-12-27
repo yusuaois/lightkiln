@@ -67,7 +67,7 @@ final class _ProxyConfig extends Struct {
     final servers = take(config.ref.proxy), bypass = take(config.ref.bypass);
     return servers.isEmpty ? null : (servers: servers, bypass: bypass);
   } catch (e) {
-    debugPrint('[Update] 读不到系统代理：$e');
+    debugPrint('[Update] cannot read the system proxy: $e');
     return null;
   } finally {
     calloc.free(config);

@@ -112,7 +112,7 @@ void main() {
     }
   }
 
-  test('① 颜色降噪的残余没有稀疏取样的网格', () async {
+  test('the residue of color denoise shows no grid of sparse samples', () async {
     const w = 256, h = 128;
     final rnd = math.Random(7);
     final src = await _image(w, h, (x, y) => _rgb(0.5, 0.03 * _gauss(rnd), 0.03 * _gauss(rnd)));
@@ -128,13 +128,13 @@ void main() {
       ratios.add(hfOut / hfIn);
     }
     // ignore: avoid_print
-    print('① 0.2–0.5 周 / 像素的色噪残余功率：Cb ${(ratios[0] * 100).toStringAsFixed(2)}%，Cr ${(ratios[1] * 100).toStringAsFixed(2)}%');
+    print('residual power of chroma noise at 0.2–0.5 cycles per pixel: Cb ${(ratios[0] * 100).toStringAsFixed(2)}%, Cr ${(ratios[1] * 100).toStringAsFixed(2)}%');
     for (final r in ratios) {
       expect(r, lessThan(0.005));
     }
   }, timeout: const Timeout(Duration(minutes: 5)));
 
-  test('② 彩色边缘不渗：色度的过渡宽度', () async {
+  test('color edges do not bleed: width of the chroma transition', () async {
     const w = 256, h = 96, edge = 129;
     final rnd = math.Random(9);
     final src = await _image(w, h, (x, y) {
@@ -163,12 +163,12 @@ void main() {
 
     final wCb = width(_cb), wCr = width(_cr);
     // ignore: avoid_print
-    print('② 色度 10%–90% 的过渡宽度：Cb $wCb px，Cr $wCr px');
+    print('10%–90% width of the chroma transition: Cb $wCb px, Cr $wCr px');
     expect(wCb, lessThanOrEqualTo(3));
     expect(wCr, lessThanOrEqualTo(3));
   });
 
-  test('③ 平滑的色度渐变上没有台阶', () async {
+  test('no steps on a smooth chroma gradient', () async {
     const w = 512, h = 16;
     // Luma stays at 0.35, Cb goes from −0.05 to +0.05 and Cr from +0.04 to −0.04.
     final src = await _image(w, h, (x, y) => _rgb(0.35, -0.05 + 0.1 * x / w, 0.04 - 0.08 * x / w));
@@ -190,7 +190,7 @@ void main() {
       }
     }
     // ignore: avoid_print
-    print('③ 相邻像素的最大差：输入 $maxStepIn 级，输出 $maxStep 级（开着抖动 $maxStepDithered 级）');
+    print('largest difference between neighboring pixels: input $maxStepIn levels, output $maxStep levels (with dither $maxStepDithered levels)');
     expect(maxStep, lessThanOrEqualTo(math.max(1, maxStepIn)));
     expect(maxStepDithered, lessThanOrEqualTo(math.max(1, maxStepIn) + 1));
   });

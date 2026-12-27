@@ -53,7 +53,7 @@ void main() {
   }
 
   for (final range in LumPreset.values) {
-    test('减淡 / 加深的蒙版（画笔 ∩ ${range.name}）：maskView = 实际作用的覆盖率', () async {
+    test('dodge / burn mask (brush ∩ ${range.name}): maskView equals the coverage of the effect', () async {
       const effect = {'exposure': 1.5};
       // The components of the dodge preset: soft brush (add) ∩ luminance range (intersect).
       final brush = BrushComponent(
@@ -104,8 +104,8 @@ void main() {
         n++;
       }
       expect(n, greaterThan(kW * kH ~/ 2));
-      expect(partial, greaterThan(n ~/ 20), reason: '用例要有足够多的过渡像素');
-      expect(worst, lessThanOrEqualTo(0.04), reason: '${range.name}：maskView 与实际覆盖率最多差 $worst');
+      expect(partial, greaterThan(n ~/ 20), reason: 'there should be enough pixels in transitions');
+      expect(worst, lessThanOrEqualTo(0.04), reason: '${range.name}: maskView differs from the real coverage by at most $worst');
     });
   }
 }

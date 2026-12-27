@@ -26,7 +26,7 @@ const int kW = 768, kH = 512;
 void main() {
   final path = Platform.environment['E4PIX_BASELINE'];
 
-  test('每份文档的像素和记下的一样', () async {
+  test('every document has the recorded pixels', () async {
     final shaders = await loadShaderRegistry();
     final image = await photoLikeSource(kW, kH, sensorNoise: 4);
     final bytes = (await image.toByteData())!.buffer.asUint8List();
@@ -84,5 +84,5 @@ void main() {
       return;
     }
     expect(hashes, file.readAsLinesSync());
-  }, skip: path == null ? '设置 E4PIX_BASELINE 才运行' : null, timeout: const Timeout(Duration(minutes: 10)));
+  }, skip: path == null ? 'runs only when E4PIX_BASELINE is set' : null, timeout: const Timeout(Duration(minutes: 10)));
 }

@@ -107,10 +107,10 @@ void main() {
   }
 
   for (final (name, overlay) in [
-    ('局部画笔', const LocalMaskOverlay(imageDisplaySize: _size) as Widget),
-    ('修复画笔', const RetouchOverlay(imageDisplaySize: _size, tool: RetouchToolKind.spotHeal)),
+    ('local brush', const LocalMaskOverlay(imageDisplaySize: _size) as Widget),
+    ('healing brush', const RetouchOverlay(imageDisplaySize: _size, tool: RetouchToolKind.spotHeal)),
   ]) {
-    testWidgets('$name：两张都没有变，笔迹撤掉', (tester) async {
+    testWidgets('$name: both photos are unchanged and the trace is gone', (tester) async {
       await paint(tester, overlay, () => c.read(activeShotPathProvider.notifier).set(b));
       expect(c.read(documentProvider).path, b);
       expect((strokesIn(a), strokesIn(b)), (0, 0));
@@ -118,7 +118,7 @@ void main() {
       expect(vp.strokes.single.committed, isNull);
     });
 
-    testWidgets('$name：没有换，照常提交', (tester) async {
+    testWidgets('$name: committed as usual when the photo does not change', (tester) async {
       await paint(tester, overlay);
       expect((strokesIn(a), strokesIn(b)), (1, 0));
       expect(vp.strokes.single.committed, isNotNull);

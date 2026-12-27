@@ -38,8 +38,8 @@ LocalAdjustment _local(List<MaskComponent> components) => LocalAdjustment(
 List<String> _ids(List<StrokeHit> hits) => [for (final h in hits) h.stroke.id.value];
 
 void main() {
-  group('离笔的边多远', () {
-    test('一段直线：里面是负的，边上是 0，外面是到边的距离；过了两头按端点算', () {
+  group('distance to the edge of a stroke', () {
+    test('a straight segment: negative inside, 0 on the edge, the distance to the edge outside, and measured from the end point beyond the ends', () {
       final s = _stroke('s', const [Vec2(100, 100), Vec2(200, 100)]);
       expect(strokeGap(s, const Vec2(150, 100)), -10);
       expect(strokeGap(s, const Vec2(150, 110)), closeTo(0, 1e-9));
@@ -48,13 +48,13 @@ void main() {
       expect(strokeGap(s, const Vec2(60, 130)), closeTo(40, 1e-9));
     });
 
-    test('只有一个点的笔是一个圆；重合的两个点不出错；没有点时没有距离', () {
+    test('a stroke with one point is a circle, coincident points do not fail, and without points there is no distance', () {
       expect(strokeGap(_stroke('s', const [Vec2(50, 50)]), const Vec2(53, 54)), closeTo(-5, 1e-9));
       expect(strokeGap(_stroke('s', const [Vec2(50, 50), Vec2(50, 50)]), const Vec2(80, 50)), closeTo(20, 1e-9));
       expect(strokeGap(_stroke('s', const []), const Vec2(0, 0)), isNull);
     });
 
-    test('压力控制大小的一笔：半径逐点算，两点之间线性', () {
+    test('pressure drives the size: the radius is evaluated per point and is linear in between', () {
       const map = PressureMapping(size: true, minSize: 0.2);
       final s = _stroke(
         's',
@@ -70,8 +70,8 @@ void main() {
     });
   });
 
-  group('点中哪几笔', () {
-    test('半个像素的细笔：容差里点得中，容差外点不中', () {
+  group('which strokes are hit', () {
+    test('a stroke half a pixel thin is hit within the tolerance and missed outside', () {
       final l = _local([
         _brush('c', [_stroke('thin', const [Vec2(100, 100), Vec2(300, 100)], radius: 0.5)]),
       ]);
@@ -81,7 +81,7 @@ void main() {
       expect(strokesAt(l, const Vec2(200, 100.3), tolerance: 4).single.covers, isTrue);
     });
 
-    test('压力很小的一头：离折线比那里的半径加容差还远就点不中，粗的一头同样远的地方点得中', () {
+    test('the low-pressure end is missed when the distance exceeds the radius there plus the tolerance, the thick end is hit at the same distance', () {
       const map = PressureMapping(size: true, minSize: 0.2);
       final l = _local([
         _brush('c', [
@@ -93,7 +93,7 @@ void main() {
       expect(_ids(strokesAt(l, const Vec2(300, 109), tolerance: 4)), ['p']);
     });
 
-    test('擦除的笔、只有一个点的笔也点得中', () {
+    test('erase strokes and strokes with one point are hit too', () {
       final l = _local([
         _brush('c', [
           _stroke('paint', const [Vec2(100, 100), Vec2(200, 100)]),
@@ -105,7 +105,7 @@ void main() {
       expect(_ids(strokesAt(l, const Vec2(404, 303), tolerance: 4)), ['dot']);
     });
 
-    test('叠着的几笔：后画的先，后面的组件先；关掉的组件、别的种类的组件不算', () {
+    test('overlapping strokes: the latest first, later components first; disabled components and other component kinds do not count', () {
       final at = [const Vec2(100, 100), const Vec2(200, 100)];
       final l = _local([
         _brush('c_1', [_stroke('a', at), _stroke('b', at)]),
@@ -118,7 +118,7 @@ void main() {
       expect(hits.map((h) => h.component.value), ['c_2', 'c_2', 'c_1', 'c_1']);
     });
 
-    test('盖住这一点的排在只是靠近的前面；靠近的按远近排，一样近的后画的先', () {
+    test('strokes that cover the point come before strokes that are only near; near ones are sorted by distance, then the latest first', () {
       final l = _local([
         _brush('c', [
           _stroke('under', const [Vec2(100, 100), Vec2(300, 100)], radius: 10),
@@ -134,7 +134,7 @@ void main() {
       expect(hits.map((h) => h.covers), [true, false, false, false]);
     });
 
-    test('都盖住这一点的几笔不比谁盖得深：后画的先', () {
+    test('strokes that all cover the point are not compared by depth: the latest first', () {
       final l = _local([
         _brush('c', [
           _stroke('deep', const [Vec2(100, 100), Vec2(300, 100)], radius: 40),
@@ -144,7 +144,7 @@ void main() {
       expect(_ids(strokesAt(l, const Vec2(200, 100), tolerance: 4)), ['shallow', 'deep']);
     });
 
-    test('1000 笔：只对范围碰到这一点的那几笔算距离', () {
+    test('1000 strokes: computes distances only for those whose bounds touch the point', () {
       final rnd = math.Random(3);
       final strokes = [
         for (var i = 0; i < 1000; i++)
@@ -170,11 +170,11 @@ void main() {
     });
   });
 
-  group('同一处再点', () {
+  group('tapping the same place again', () {
     final at = [const Vec2(100, 100), const Vec2(200, 100)];
     final hits = strokesAt(_local([_brush('c', [_stroke('a', at), _stroke('b', at)])]), const Vec2(150, 100), tolerance: 4);
 
-    test('连点三次在两笔之间轮；不是同一处、选中的不在表里、什么都没选中时是第一笔', () {
+    test('three taps alternate between two strokes; starts with the first at another place, when the selection is not in the list or when nothing is selected', () {
       expect(_ids(hits), ['b', 'a']);
       final first = cycleStrokeHit(hits, selected: null, sameSpot: true)!;
       expect(first.stroke.id.value, 'b');
@@ -188,10 +188,10 @@ void main() {
     });
   });
 
-  group('从输出空间点', () {
+  group('tapping in output space', () {
     const src = SourceInfo(600, 400);
 
-    test('没有几何时就是 C 里的点和长度', () {
+    test('without geometry, points and lengths are those of C', () {
       final chain = GeometryChain.of(src, const GeometryParams());
       final l = _local([
         _brush('c', [_stroke('s', const [Vec2(100, 100), Vec2(300, 100)], radius: 0.5)]),
@@ -200,7 +200,7 @@ void main() {
       expect(strokesAtOutput(chain, l, const Vec2(200, 105), toleranceOut: 4), isEmpty);
     });
 
-    test('透视下容差按那一处的局部尺度换到 C', () {
+    test('with perspective, the tolerance is converted to C by the local scale at that point', () {
       // The top edge is narrower, so the local scale differs between the upper and lower half.
       final chain = GeometryChain.of(
         src,
@@ -211,7 +211,7 @@ void main() {
       for (final out in const [Vec2(300, 60), Vec2(300, 340)]) {
         final c = chain.toCanonical(out)!;
         final scale = chain.similarityAt(c)!.scale;
-        expect(scale, isNot(closeTo(1, 0.05)), reason: '这一处的尺度应当和 1 差得开：$scale');
+        expect(scale, isNot(closeTo(1, 0.05)), reason: 'the scale here should differ clearly from 1: $scale');
         // A very thin horizontal line [d] C pixels below the point.
         LocalAdjustment below(double d) => _local([
           _brush('c', [_stroke('s', [Vec2(c.x - 50, c.y + d), Vec2(c.x + 50, c.y + d)], radius: 0.01)]),
@@ -222,14 +222,14 @@ void main() {
       }
     });
 
-    test('没有原像的地方（强桶形的折叠区以外）什么都点不中', () {
+    test('nothing is hit where there is no preimage (beyond the fold of a strong barrel distortion)', () {
       final chain = GeometryChain.of(src, const GeometryParams(lens: LensGeometry(k1: -0.3)));
       Vec2? lost;
       for (var i = 0; i <= 200 && lost == null; i++) {
         final o = Vec2(300 + 600 * i / 200, 200 + 400 * i / 200);
         if (chain.toCanonical(o) == null) lost = o;
       }
-      expect(lost, isNotNull, reason: '这组参数应当有折叠区');
+      expect(lost, isNotNull, reason: 'these parameters should have a fold');
       final everywhere = _local([
         _brush('c', [_stroke('s', const [Vec2(0, 0), Vec2(600, 400)], radius: 5000)]),
       ]);

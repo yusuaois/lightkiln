@@ -128,12 +128,12 @@ void main() {
   tearDownAll(() => _coord.dispose());
 
   const lenses = {
-    '无镜头': LensCorrectionParams(),
-    '桶形': LensCorrectionParams(distortionEnabled: true, distortionK1: -0.08),
+    'no lens': LensCorrectionParams(),
+    'barrel': LensCorrectionParams(distortionEnabled: true, distortionK1: -0.08),
   };
   final perspectives = {
-    '垂直 +30': PerspectiveParams.fromKeystone(vertical: 30),
-    '水平 −20 垂直 +15': PerspectiveParams.fromKeystone(horizontal: -20, vertical: 15),
+    'vertical +30': PerspectiveParams.fromKeystone(vertical: 30),
+    'horizontal −20 vertical +15': PerspectiveParams.fromKeystone(horizontal: -20, vertical: 15),
   };
   const crops = [
     CropParams(x: 0.1, y: 0.05, width: 0.8, height: 0.85),
@@ -142,7 +142,7 @@ void main() {
     CropParams(orientation: 3, straighten: 5, x: 0.15, y: 0.1, width: 0.7, height: 0.75),
   ];
 
-  test('开着透视：裁剪框里看到的 = 实际裁出的（16 种配置）', () async {
+  test('with perspective, the crop box shows what the crop outputs (16 configurations)', () async {
     final bad = <String>[];
     final seen = <String>[];
     for (final lens in lenses.entries) {
@@ -157,17 +157,17 @@ void main() {
           final limit = crop.straighten == 0 ? 1.5 : 2.5;
           seen.add('$tag ${c.maxErr.toStringAsFixed(2)}');
           if (c.n < 1500 || c.maxErr > limit) {
-            bad.add('$tag：样本 ${c.n}，最大偏差 ${c.maxErr.toStringAsFixed(2)}（上限 $limit）');
+            bad.add('$tag: ${c.n} samples, largest deviation ${c.maxErr.toStringAsFixed(2)} (limit $limit)');
           }
         }
       }
     }
     // ignore: avoid_print
-    print('源坐标最大偏差：${seen.join('；')}');
+    print('largest deviation of the source coordinates: ${seen.join('; ')}');
     expect(bad, isEmpty, reason: bad.join('\n'));
   });
 
-  test('反例：编辑画面去掉透视（以前的做法）时，这个检查会失败', () async {
+  test('counterexample: the check fails when the editor drops the perspective', () async {
     for (final persp in perspectives.values) {
       for (final crop in crops.where((c) => c.straighten == 0)) {
         final doc = _doc(perspective: persp, crop: crop);
@@ -177,7 +177,7 @@ void main() {
           purpose: DocPurpose.cropEditor,
         );
         final c = _compare(out, old, crop);
-        expect(c.maxErr, greaterThan(10), reason: 'o=${crop.orientation}：最大偏差 ${c.maxErr}');
+        expect(c.maxErr, greaterThan(10), reason: 'o=${crop.orientation}: largest deviation ${c.maxErr}');
       }
     }
   });

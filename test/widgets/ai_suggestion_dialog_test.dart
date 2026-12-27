@@ -17,7 +17,7 @@ void main() {
     ('zh-CN', '重新生成', '应用', '请求建议'),
     ('en-US', 'Regenerate', 'Apply', 'Request Suggestion'),
   ]) {
-    testWidgets('$lang：三个按钮一行放得下，点图标回到填写要求', (tester) async {
+    testWidgets('$lang: the three buttons fit on one line, and tapping the icon goes back to the request', (tester) async {
       // Roboto has no Chinese characters. All glyphs of the test font are square, which matches
       // their width.
       if (lang == 'en-US' && !await loadRoboto(tester)) return;

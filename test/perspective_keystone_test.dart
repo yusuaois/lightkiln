@@ -39,8 +39,8 @@ PerspectiveParams legacyAxisScale({double h = 0, double v = 0}) {
 }
 
 void main() {
-  group('滑块生成梯形', () {
-    test('垂直 > 0：上边内收，向上收拢的竖线在输出里变成竖直', () {
+  group('sliders produce a keystone', () {
+    test('vertical > 0 narrows the top, and lines converging upward become vertical in the output', () {
       final p = PerspectiveParams.fromKeystone(vertical: 30);
       final chain = chainOf(p);
       // A line converging upward in the source, from the bottom left corner (0, H) to the narrowed
@@ -59,7 +59,7 @@ void main() {
       expect(p.bottomRightX, 0);
     });
 
-    test('垂直 < 0 收下边，水平 > 0 收右边，水平 < 0 收左边', () {
+    test('vertical < 0 narrows the bottom, horizontal > 0 the right, horizontal < 0 the left', () {
       final down = PerspectiveParams.fromKeystone(vertical: -30);
       expect((down.topLeftX, down.bottomLeftX, down.bottomRightX), (0, 0.125, -0.125));
       final right = PerspectiveParams.fromKeystone(horizontal: 30);
@@ -68,7 +68,7 @@ void main() {
       expect((left.topLeftY, left.bottomLeftY, left.topRightY), (0.125, -0.125, 0));
     });
 
-    test('滑块值 ↔ 四角往返；源四边形始终在原图内', () {
+    test('slider values ↔ corners round trip, and the source quadrilateral never leaves the photo', () {
       for (var h = -60.0; h <= 60; h += 7.5) {
         for (var v = -60.0; v <= 60; v += 7.5) {
           final p = PerspectiveParams.fromKeystone(horizontal: h, vertical: v);
@@ -92,7 +92,7 @@ void main() {
       }
     });
 
-    test('恒等不是自定义四角，滑块为 0；不写出 -0.0', () {
+    test('the identity is not custom corners, both sliders are 0, and -0.0 is not written', () {
       expect(PerspectiveParams.identity.isCustom, isFalse);
       expect(PerspectiveParams.identity.keystone, (horizontal: 0.0, vertical: 0.0));
       for (final p in [
@@ -101,14 +101,14 @@ void main() {
       ]) {
         for (final e in p.toJson().entries) {
           final v = e.value as double;
-          expect(v == 0 && v.isNegative, isFalse, reason: '${e.key} 是 -0.0');
+          expect(v == 0 && v.isNegative, isFalse, reason: '${e.key} is -0.0');
         }
       }
     });
   });
 
-  group('已保存的四角照原样渲染', () {
-    test('旧版本「按轴缩放」形状读回后是自定义四角，四角和 JSON 不变', () {
+  group('saved corners render as they are', () {
+    test('the shape of older versions, scaled along an axis, reads back as custom corners with corners and JSON unchanged', () {
       for (final (h, v) in [(60.0, 0.0), (0.0, 60.0), (-30.0, 20.0), (12.5, -45.0)]) {
         final old = legacyAxisScale(h: h, v: v);
         final json = jsonEncode(old.toJson());
@@ -127,13 +127,13 @@ void main() {
       }
     });
 
-    test('任意四角（非滑块形状）是自定义四角', () {
+    test('arbitrary corners that no slider produces are custom corners', () {
       const p = PerspectiveParams(topLeftX: 0.05, topRightY: 0.02);
       expect(p.isCustom, isTrue);
       expect(PerspectiveParams.fromKeystone(vertical: 20).copyWith(bottomLeftX: 0.01).isCustom, isTrue);
     });
 
-    test('在自定义四角上拖滑块：替换为纯梯形，另一个滑块从 0 开始', () {
+    test('dragging a slider on custom corners replaces them with a pure keystone, and the other slider starts at 0', () {
       final old = legacyAxisScale(h: 30, v: 20);
       final p = old.withVerticalKeystone(15);
       expect(p.isCustom, isFalse);

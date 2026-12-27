@@ -94,7 +94,7 @@ void main() {
     release = {
       'tag_name': 'v3.0.1',
       'html_url': 'https://github.com/yusuaois/e4pix/releases/tag/v3.0.1',
-      'body': '* 一处',
+      'body': '* one fix',
       'assets': [
         {
           'name': name,
@@ -107,10 +107,10 @@ void main() {
     open();
   });
 
-  test('有新版本；稍后：这次不再说；跳过：以后也不说，点检查更新照样说', () async {
+  test('new version; "later": not mentioned again this time; "skip": never mentioned again, except when checking for updates by hand', () async {
     await start();
     expect(state(), isA<UpdateFound>().having((s) => s.installs, 'installs', isTrue));
-    expect(package().existsSync(), isFalse, reason: '没有点更新就不下载');
+    expect(package().existsSync(), isFalse, reason: 'nothing is downloaded before the user asks for the update');
     notifier().later();
     expect(state(), isA<UpdateNone>());
 
@@ -125,14 +125,14 @@ void main() {
     expect(state(), isA<UpdateFound>());
   });
 
-  test('启动时检查更新关着：不查', () async {
+  test('checking at startup is off: no check', () async {
     SharedPreferences.setMockInitialValues({'update_check_on_start': false});
     await loadSettings(c);
     await start();
     expect(states, isEmpty);
   });
 
-  test('连不上、已是最新', () async {
+  test('no connection; already up to date', () async {
     await start(version: '3.0.1');
     expect(state(), isA<UpdateNone>());
     expect(await online(notifier().check), UpdateCheck.upToDate);
@@ -141,7 +141,7 @@ void main() {
     expect(states, everyElement(isA<UpdateNone>()));
   });
 
-  test('没有校验和、文件夹写不了：给发布页；不能在应用里装的：给下载地址', () async {
+  test('no checksum, or a folder that is not writable: links to the release page; not installable from the app: links to the download', () async {
     final asset = (release!['assets']! as List).single as Map<String, Object?>;
     installer.writable = false;
     await start();
@@ -159,7 +159,7 @@ void main() {
     expect(state(), isA<UpdateFound>().having((s) => (s.asset?.name, s.installs), '', (asset['name'], false)));
   }, testOn: 'linux');
 
-  test('下载没成：说出来，再点一次；下好以后关掉再开还在', () async {
+  test('failed download: says so, and tapping again retries; a finished one is still there after a restart', () async {
     await start();
     await notifier().download(); // nobody listens at this address
     expect(state(), isA<UpdateFailed>().having((s) => s.problem, 'problem', UpdateProblem.download));
@@ -174,19 +174,19 @@ void main() {
     expect(state(), isA<UpdateReady>());
   });
 
-  group('下好以后', () {
+  group('after the download', () {
     setUp(() async {
       package().parent.createSync(recursive: true);
       package().writeAsBytesSync(bytes);
       package('e4pix_v3.0.0_Windows_Setup.exe').writeAsBytesSync([1]);
       await start();
       expect(state(), isA<UpdateReady>());
-      expect(package('e4pix_v3.0.0_Windows_Setup.exe').existsSync(), isFalse, reason: '旧的安装包删掉');
+      expect(package('e4pix_v3.0.0_Windows_Setup.exe').existsSync(), isFalse, reason: 'the old package is deleted');
     });
 
     Future<bool> install() => notifier().install(reopen: true, language: 'zh');
 
-    test('装上：下次打开说已更新，安装包删掉', () async {
+    test('installed: the next start says it was updated, and the package is deleted', () async {
       expect(await install(), isTrue);
       expect(installer.installed, [(name, true)]);
       open();
@@ -195,10 +195,10 @@ void main() {
       expect(package().existsSync(), isFalse);
       open();
       await start(version: '3.0.1');
-      expect(state(), isA<UpdateNone>(), reason: '只说一次');
+      expect(state(), isA<UpdateNone>(), reason: 'said only once');
     });
 
-    test('下次打开还是旧版：说没有装上，再点回到能装的样子', () async {
+    test('the next start is still the old version: says it was not installed, and tapping again makes it ready to install', () async {
       expect(await install(), isTrue);
       open();
       await start();
@@ -207,10 +207,10 @@ void main() {
       expect(state(), isA<UpdateReady>());
       open();
       await start();
-      expect(state(), isA<UpdateReady>(), reason: '没有再试，就不再说');
+      expect(state(), isA<UpdateReady>(), reason: 'not tried again, so not mentioned again');
     });
 
-    test('装之前再核对：被改过的不装，删掉', () async {
+    test('verified again before the installation: a changed package is deleted, not installed', () async {
       package().writeAsBytesSync([...bytes.sublist(1), 1]);
       expect(await install(), isFalse);
       expect(installer.installed, isEmpty);
@@ -218,7 +218,7 @@ void main() {
       expect(package().existsSync(), isFalse);
     });
 
-    test('安装程序没开起来；用户在系统的窗口里点了取消', () async {
+    test('the installer did not start; the user canceled in the system dialog', () async {
       installer.error = const ProcessException('setup', []);
       expect(await install(), isFalse);
       expect(state(), isA<UpdateFailed>().having((s) => s.problem, 'problem', UpdateProblem.install));
@@ -230,10 +230,10 @@ void main() {
       expect(state(), isA<UpdateReady>());
       open();
       await start();
-      expect(state(), isA<UpdateReady>(), reason: '取消的不算没装上');
+      expect(state(), isA<UpdateReady>(), reason: 'a cancel does not count as a failed installation');
     });
 
-    test('有了更新的版本：换成它，旧的安装包删掉', () async {
+    test('an even newer version replaces it, and the old package is deleted', () async {
       release!['tag_name'] = 'v3.0.2';
       final asset = (release!['assets']! as List).single as Map<String, Object?>;
       asset['name'] = 'e4pix_v3.0.2_Windows_Setup.exe';

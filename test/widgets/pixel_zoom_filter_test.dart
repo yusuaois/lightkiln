@@ -109,7 +109,7 @@ void main() {
     return {for (final (i, q, aa) in canvas.drawn) i: (q, aa)};
   }
 
-  test('门槛是 200 %，只在跨过时变', () {
+  test('the threshold is 200%, and it changes only when crossed', () {
     final c = container(const ViewportRenderState());
     var changes = 0;
     c.listen(pixelZoomProvider, (_, _) => changes++);
@@ -127,7 +127,7 @@ void main() {
     expect(changes, 2);
   });
 
-  testWidgets('图像的 tile：199 % 都平滑；200 % 只有 L0（和实时的 L0）换', (tester) async {
+  testWidgets('image tiles: all smooth at 199%; at 200% only L0 (and the live L0) changes', (tester) async {
     final a = _image(4, 4), b = _image(4, 4), live = _image(4, 4);
     final c = container(ViewportRenderState(tiles: {t0: a, t1: b}, liveTiles: {t0b: live}));
     c.read(zoomScaleProvider.notifier).set(oneToOne * 1.99);
@@ -138,7 +138,7 @@ void main() {
     expect(paints(tester, HiResTileGridLayer), {a: (nearest, false), b: (smooth, true), live: (nearest, false)});
   });
 
-  testWidgets('整图：本身就是 L0 的才换；测量用的钩子给了值时以它为准', (tester) async {
+  testWidgets('whole image: changes only when it is itself L0; a value set by the measuring hook takes precedence', (tester) async {
     final small = _image(800, 600), full = _image(1600, 1200);
     for (final (img, at200) in [(small, smooth), (full, nearest)]) {
       final c = container(ViewportRenderState(base: img));
@@ -161,7 +161,7 @@ void main() {
     expect(tester.widget<RawImage>(find.byType(RawImage)).filterQuality, FilterQuality.low);
   });
 
-  testWidgets('适应窗口时已经是 300 % 的小图：适应窗口时平滑，放大一档之后最近邻，回到适应窗口又平滑', (tester) async {
+  testWidgets('small image that is already at 300% when fit: smooth at fit, nearest neighbor one zoom step in, and smooth again back at fit', (tester) async {
     final w = (_display.width * dpr / 3).round(), h = (w * 0.75).round();
     final c = container(ViewportRenderState(base: _image(w, h)), source: SourceInfo(w, h));
     final frame = PreviewFrame(
@@ -181,7 +181,7 @@ void main() {
     }
   });
 
-  testWidgets('蒙版提示：L0 的 tile、L0 的整图换，粗的不换，都不抗锯齿', (tester) async {
+  testWidgets('mask hint: L0 tiles and a whole L0 image change, coarser ones do not, and none is anti-aliased', (tester) async {
     const low = FilterQuality.low;
     final a = _image(4, 4), b = _image(4, 4), small = _image(800, 600), full = _image(1600, 1200);
     for (final (base, at200) in [(small, low), (full, nearest)]) {

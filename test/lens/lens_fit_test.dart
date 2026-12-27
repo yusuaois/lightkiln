@@ -25,7 +25,7 @@ double _forward(List<double> k, double x) {
 }
 
 void main() {
-  group('Lensfun 的回归测试', () {
+  group('Lensfun regression test', () {
     late final LensfunData db;
     setUpAll(() async => db = await readLensfunDir('assets/lensfun/data/db'));
 
@@ -37,7 +37,7 @@ void main() {
 
     void near(double got, double want, String where) => expect(got, closeTo(want, 0.001), reason: where);
 
-    test('畸变：三种模型', () {
+    test('distortion: three models', () {
       for (final (name, focal, crop, want) in [
         (
           'smc Pentax-DA 50-200mm f/4-5.6 DA ED',
@@ -63,13 +63,13 @@ void main() {
         for (final (i, p) in _points.indexed) {
           final r = radius(p);
           final s = lensfunSourceRadius(cal, r, corner(l, crop)) / r;
-          near(_cx + (p.$1 - _cx) * s, want[i].$1, '$name 的第 $i 个点，x');
-          near(_cy + (p.$2 - _cy) * s, want[i].$2, '$name 的第 $i 个点，y');
+          near(_cx + (p.$1 - _cx) * s, want[i].$1, '$name, point $i, x');
+          near(_cy + (p.$2 - _cy) * s, want[i].$2, '$name, point $i, y');
         }
       }
     });
 
-    test('横向色差', () {
+    test('lateral chromatic aberration', () {
       final l = lens('Olympus Zuiko Digital ED 14-42mm f/3.5-5.6');
       final [vr, vb, cr, cb, br, bb] = interpolateFocal(l.tca, 26.89, plain: 2)!.k;
       const want = [
@@ -82,14 +82,14 @@ void main() {
         final r = radius(p) * corner(l, 2);
         final red = vr + cr * r + br * r * r, blue = vb + cb * r + bb * r * r;
         final (rx, ry, bx, by) = want[i];
-        near(_cx + (p.$1 - _cx) * red, rx, '红，第 $i 个点，x');
-        near(_cy + (p.$2 - _cy) * red, ry, '红，第 $i 个点，y');
-        near(_cx + (p.$1 - _cx) * blue, bx, '蓝，第 $i 个点，x');
-        near(_cy + (p.$2 - _cy) * blue, by, '蓝，第 $i 个点，y');
+        near(_cx + (p.$1 - _cx) * red, rx, 'red, point $i, x');
+        near(_cy + (p.$2 - _cy) * red, ry, 'red, point $i, y');
+        near(_cx + (p.$1 - _cx) * blue, bx, 'blue, point $i, x');
+        near(_cy + (p.$2 - _cy) * blue, by, 'blue, point $i, y');
       }
     });
 
-    test('暗角', () {
+    test('vignetting', () {
       final l = lens('Olympus Zuiko Digital ED 14-42mm f/3.5-5.6');
       final v = interpolateVignetting(l.vignetting, 17.89, 5, focalSpan: l.maxFocal - l.minFocal)!;
       // The original test keeps multiplying one 16-bit number, with the factor truncated to 1/1024.
@@ -104,18 +104,18 @@ void main() {
     });
   });
 
-  group('标定之间插值', () {
+  group('interpolation between calibrations', () {
     const a = FocalCalibration(FocalModel.ptlens, 20, [0.02, -0.05, 0]);
     const b = FocalCalibration(FocalModel.ptlens, 40, [0.01, -0.01, 0.02]);
 
-    test('正好标定过的用它，两头之外用头上的那一条', () {
+    test('an exact match is used as is, and beyond the ends the outermost one', () {
       expect(interpolateFocal(const [a, b], 20), same(a));
       expect(interpolateFocal(const [a, b], 15), same(a));
       expect(interpolateFocal(const [a, b], 50), same(b));
       expect(interpolateFocal(const [], 50), isNull);
     });
 
-    test('只有两条时，系数 × 焦距是线性的；前几个不乘焦距的直接线性', () {
+    test('with only two, coefficient × focal length is linear, and the first few coefficients, which are not multiplied, are linear themselves', () {
       final k = interpolateFocal(const [a, b], 25)!.k;
       for (var i = 0; i < 3; i++) {
         expect(k[i] * 25, closeTo(a.k[i] * 20 * 0.75 + b.k[i] * 40 * 0.25, 1e-12));
@@ -128,34 +128,34 @@ void main() {
       expect(t[4] * 25, closeTo(1e-4 * 20 * 0.75 + 2e-4 * 40 * 0.25, 1e-15));
     });
 
-    test('混着几种模型时只用第一条的那一种', () {
+    test('with several models, only the one of the first calibration is used', () {
       const other = FocalCalibration(FocalModel.poly3, 30, [-0.03]);
       final got = interpolateFocal(const [a, other, b], 30)!;
       expect(got.model, FocalModel.ptlens);
       expect(got.k, hasLength(3));
     });
 
-    test('暗角：正好标定过的用它；离得太远、光圈不知道就不做', () {
+    test('vignetting: an exact match is used as is; too far away or without an aperture there is no correction', () {
       const f28 = VignettingCalibration(24, 2.8, 1000, [-1.0, 0.5, -0.1]);
       const f8 = VignettingCalibration(24, 8, 1000, [-0.3, 0.1, 0]);
       List<double>? at(double focal, double aperture) =>
           interpolateVignetting(const [f28, f8], focal, aperture, focalSpan: 46);
       expect(at(24, 2.8), same(f28.k));
       expect(at(24, 0), isNull);
-      expect(at(24, 0.7), isNull, reason: '光圈差太多');
-      expect(at(100, 8), isNull, reason: '焦距差太多');
+      expect(at(24, 0.7), isNull, reason: 'aperture too far away');
+      expect(at(100, 8), isNull, reason: 'focal length too far away');
       final k = at(24, 5.6)!;
       expect(k[0], inExclusiveRange(-1.0, -0.3));
-      expect((k[0] - f8.k[0]).abs(), lessThan((k[0] - f28.k[0]).abs()), reason: '离 f/8 近');
+      expect((k[0] - f8.k[0]).abs(), lessThan((k[0] - f28.k[0]).abs()), reason: 'closer to f/8');
       expect(interpolateVignetting(const [], 24, 4, focalSpan: 46), isNull);
     });
   });
 
-  group('畸变反过来', () {
+  group('inverting the distortion', () {
     // Calibrated on full frame, used on full frame, 3:2.
     final corner = math.sqrt(1.5 * 1.5 + 1);
 
-    test('桶形往外拉、可以缩小一点；枕形往里收、要放大', () {
+    test('barrel is stretched outward and can shrink a little; pincushion is pulled in and has to be enlarged', () {
       // In the database, content at corrected radius r comes from r·(1 + k1·r² …) in the source.
       // Barrel distortion squeezes the source toward the center.
       final barrel = fitDistortion(const FocalCalibration(FocalModel.poly3, 24, [-0.03]), corner: corner, aspect: 1.5)!;
@@ -170,7 +170,7 @@ void main() {
       expect(pincushion.scale, greaterThan(1));
     });
 
-    test('校正后的位置和库里说的只差一个缩放；画面边上刚好铺满', () {
+    test('corrected positions differ from the database only by a scale, and the picture is filled exactly to its border', () {
       for (final cal in const [
         FocalCalibration(FocalModel.poly3, 24, [-0.03]),
         FocalCalibration(FocalModel.poly5, 24, [-0.02, 0.004]),
@@ -201,7 +201,7 @@ void main() {
       }
     });
 
-    test('源图没有到角上的标定、表示不了的，都不做', () {
+    test('no correction when the calibration does not reach the corners or cannot be represented', () {
       // Folds back before 1 half diagonal after the correction.
       expect(
         fitDistortion(const FocalCalibration(FocalModel.poly5, 8, [-0.3, 0]), corner: corner, aspect: 1.5),
@@ -210,13 +210,13 @@ void main() {
     });
   });
 
-  group('暗角', () {
-    test('同一种传感器、不做畸变：原样', () {
+  group('vignetting', () {
+    test('same sensor and no distortion correction: unchanged', () {
       const v = [-0.5, 0.2, -0.1];
       expect(fitVignetting(v, corner: 1, lensK: _noLens), same(v));
     });
 
-    test('标定的传感器比机身大：半径按比例缩', () {
+    test("calibrated on a larger sensor than the camera's: radii are scaled in proportion", () {
       const v = [-0.5, 0.2, -0.1];
       final got = fitVignetting(v, corner: 0.62, lensK: _noLens);
       expect(got[0], closeTo(-0.5 * math.pow(0.62, 2), 1e-9));
@@ -224,18 +224,18 @@ void main() {
       expect(got[2], closeTo(-0.1 * math.pow(0.62, 6), 1e-9));
     });
 
-    test('同时校正畸变：源图同一点上除的还是库里的那个数', () {
+    test('with distortion corrected too, the same source point is still divided by the number in the database', () {
       const v = [-0.546, -0.2245, -0.0825], k = [0.127388, -0.092313, 0.058389, -0.051415, 0.018623];
       final got = fitVignetting(v, corner: 1, lensK: k);
       double at(List<double> c, double r) => 1 + r * r * (c[0] + r * r * (c[1] + r * r * c[2]));
       for (var i = 1; i <= 20; i++) {
         final x = i / 20;
-        expect(at(got, _forward(k, x)) / at(v, x), closeTo(1, 0.01), reason: '源图半径 $x');
+        expect(at(got, _forward(k, x)) / at(v, x), closeTo(1, 0.01), reason: 'source radius $x');
       }
     });
   });
 
-  test('横向色差并成一个倍数：画面里偏的距离按面积算最小', () {
+  test('lateral chromatic aberration becomes one factor that minimizes the shift over the area of the picture', () {
     const cal = FocalCalibration(FocalModel.tcaPoly3, 24, [1.0011673, 1.000182, 1e-4, 0, -3.36e-5, -8.57e-5]);
     const corner = 1.80277564;
     final (red, blue) = averageTca(cal, corner);

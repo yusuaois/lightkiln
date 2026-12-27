@@ -97,7 +97,7 @@ void main() {
     ),
   );
 
-  group('① 结构', () {
+  group('structure', () {
     const fullPurposes = [
       DocPurpose.viewport,
       DocPurpose.export,
@@ -107,7 +107,7 @@ void main() {
       DocPurpose.aiInput,
     ];
 
-    test('同一份文档在 6 种 full 用途下的清单除 LOD 外完全相同', () {
+    test('manifests of one document for the 6 full purposes are identical except for the LOD', () {
       for (final e in all.entries) {
         final base = DocRenderExecutor.plan(e.value, DocPurpose.viewport);
         for (final p in fullPurposes) {
@@ -116,7 +116,7 @@ void main() {
       }
     });
 
-    test('每种节点都出现在某份文档里', () {
+    test('every node kind occurs in some document', () {
       final kinds = {
         for (final d in docs.values)
           for (final n in DocRenderExecutor.plan(d, DocPurpose.viewport).nodes) n.kind,
@@ -133,7 +133,7 @@ void main() {
       expect(plan.nodes.map((n) => n.kind), contains(DocNodeKind.historyApply));
     });
 
-    test('真正执行的节点 = 清单；各用途渲染出的清单相同', () async {
+    test('executed nodes match the manifest, and all purposes render the same manifest', () async {
       for (final name in ['everything', 'denoise', 'sharpen', 'restore', 'nested']) {
         final doc = all[name]!;
         final v = await render(doc, DocPurpose.viewport, lod: 2);
@@ -149,7 +149,7 @@ void main() {
       }
     });
 
-    test('截断点只截掉末尾：maskView、samGuide 的节点是 full 的前缀', () {
+    test('a tap only cuts off the end: the nodes of maskView and samGuide are a prefix of those of full', () {
       final doc = docs['everything']!;
       final full = DocRenderExecutor.plan(doc, DocPurpose.viewport).nodes;
       for (final l in doc.locals) {
@@ -173,7 +173,7 @@ void main() {
       }
     });
 
-    test('缺 shader 时以 ShaderNotReady 失败，不跳过 pass', () async {
+    test('a missing shader fails with ShaderNotReady and does not skip a pass', () async {
       for (final id in [ShaderId.geometryWarp, ShaderId.dabCoverage, ShaderId.localApply, ShaderId.retouchHeal]) {
         await expectLater(
           render(docs['everything']!, DocPurpose.viewport, lod: 2, registry: shaders.without({id})),
@@ -186,7 +186,7 @@ void main() {
       r.dispose();
     });
 
-    test('源图身份含去马赛克质量（§3.5.10）：PPG 与 AHD 是两份源图', () {
+    test('the source identity includes the demosaic quality: PPG and AHD are two sources', () {
       final ahd = CanonicalSource(image, sourceOf(kW, kH));
       final ppg = CanonicalSource(
         image,
@@ -196,7 +196,7 @@ void main() {
     });
   });
 
-  group('② 同 LOD：export ≡ viewport', () {
+  group('same LOD: export matches viewport', () {
     for (final name in all.keys) {
       test(name, () async {
         for (final k in [0, 2]) {
@@ -205,14 +205,14 @@ void main() {
           final (ratio, maxD) = sameLod(await readback(v.image), await readback(x.image));
           v.dispose();
           x.dispose();
-          expect(ratio, greaterThanOrEqualTo(0.9999), reason: '$name LOD $k：占比 $ratio');
-          expect(maxD, lessThanOrEqualTo(2), reason: '$name LOD $k：max |Δ| $maxD');
+          expect(ratio, greaterThanOrEqualTo(0.9999), reason: '$name LOD $k: share $ratio');
+          expect(maxD, lessThanOrEqualTo(2), reason: '$name LOD $k: max |Δ| $maxD');
         }
       }, timeout: const Timeout(Duration(minutes: 5)));
     }
   });
 
-  group('③ 跨 LOD', () {
+  group('across LODs', () {
     Future<(Rgba8, List<Rgba8>)> ladder(EditDocument doc, {CanonicalSource? src}) async {
       final l0 = await render(doc, DocPurpose.export, src: src);
       final ref = await readback(l0.image);
@@ -237,7 +237,7 @@ void main() {
     // The two documents with history restore sharpen (and their snapshots denoise), and still meet
     // these limits on this source.
     for (final name in [...crossLodDocs, 'restore', 'nested']) {
-      test('$name：PSNR ≥ 38 dB，ΔE00 均值 ≤ 1.0、p99 ≤ 5.0，位移 ≤ 0.25 LOD 像素', () async {
+      test('$name: PSNR ≥ 38 dB, ΔE00 mean ≤ 1.0 and p99 ≤ 5.0, shift ≤ 0.25 LOD pixels', () async {
         final (ref, lods) = await ladder(all[name]!);
         for (var i = 0; i < lods.length; i++) {
           final k = i + 1;
@@ -247,18 +247,18 @@ void main() {
           final s = phaseCorrelation(a, b);
           final shift = math.max(s.dx.abs(), s.dy.abs());
           // ignore: avoid_print
-          print('③ $name k=$k：PSNR ${psnr.toStringAsFixed(1)}，ΔE00 ${de.mean.toStringAsFixed(2)} / '
-              '${de.p99.toStringAsFixed(2)}，位移 ${shift.toStringAsFixed(3)}');
+          print('$name k=$k: PSNR ${psnr.toStringAsFixed(1)}, ΔE00 ${de.mean.toStringAsFixed(2)} /'
+              ' ${de.p99.toStringAsFixed(2)}, shift ${shift.toStringAsFixed(3)}');
           expect(psnr, greaterThanOrEqualTo(38), reason: '$name k=$k PSNR $psnr');
-          expect(de.mean, lessThanOrEqualTo(1.0), reason: '$name k=$k ΔE00 均值 ${de.mean}');
+          expect(de.mean, lessThanOrEqualTo(1.0), reason: '$name k=$k ΔE00 mean ${de.mean}');
           expect(de.p99, lessThanOrEqualTo(5.0), reason: '$name k=$k ΔE00 p99 ${de.p99}');
-          expect(shift, lessThanOrEqualTo(0.25), reason: '$name k=$k 位移 $shift');
+          expect(shift, lessThanOrEqualTo(0.25), reason: '$name k=$k shift $shift');
         }
       }, timeout: const Timeout(Duration(minutes: 5)));
     }
 
     for (final (name, noiseTol, edgeTol) in [('denoise', 0.20, 0.10), ('sharpen', 0.10, 0.10), ('grain', 0.10, 0.10)]) {
-      test('$name：噪声量 ±${(noiseTol * 100).round()}%、边缘陡度 ±${(edgeTol * 100).round()}%', () async {
+      test('$name: noise ±${(noiseTol * 100).round()}%, edge steepness ±${(edgeTol * 100).round()}%', () async {
         // Measure denoise on a source with per-pixel noise. On coarse LODs, band-limited texture
         // looks like noise and would be removed.
         final src = name == 'denoise' ? CanonicalSource(noisyImage, sourceOf(kW, kH)) : null;
@@ -269,9 +269,9 @@ void main() {
           final noise = highPassStd(b) / highPassStd(a);
           final edge = edgeSteepness(b) / edgeSteepness(a);
           // ignore: avoid_print
-          print('③ $name k=$k：噪声量比 ${noise.toStringAsFixed(3)}，边缘陡度比 ${edge.toStringAsFixed(3)}');
-          expect((noise - 1).abs(), lessThanOrEqualTo(noiseTol), reason: '$name k=$k 噪声量比 $noise');
-          expect((edge - 1).abs(), lessThanOrEqualTo(edgeTol), reason: '$name k=$k 边缘陡度比 $edge');
+          print('$name k=$k: noise ratio ${noise.toStringAsFixed(3)}, edge steepness ratio ${edge.toStringAsFixed(3)}');
+          expect((noise - 1).abs(), lessThanOrEqualTo(noiseTol), reason: '$name k=$k noise ratio $noise');
+          expect((edge - 1).abs(), lessThanOrEqualTo(edgeTol), reason: '$name k=$k edge steepness ratio $edge');
         }
       }, timeout: const Timeout(Duration(minutes: 5)));
     }

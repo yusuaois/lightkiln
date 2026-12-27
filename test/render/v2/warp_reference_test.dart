@@ -150,11 +150,11 @@ void main() {
   }
 
   final cases = [
-    (name: '图像，每轴 1 个点，第 0 层 → 输出 L0', lod: 0, level: 0, supersample: false, mode: WarpMode.image),
-    (name: '图像，每轴 2 个点，第 0 层 → 输出 L1', lod: 1, level: 0, supersample: true, mode: WarpMode.image),
-    (name: '图像，每轴 2 个点，第 1 层（uSrcScale = 0.5）→ 输出 L1', lod: 1, level: 1, supersample: true, mode: WarpMode.image),
-    (name: '覆盖率，每轴 2 个点，第 0 层 → 输出 L0', lod: 0, level: 0, supersample: true, mode: WarpMode.coverage),
-    (name: '覆盖率，每轴 1 个点，第 1 层 → 输出 L1', lod: 1, level: 1, supersample: false, mode: WarpMode.coverage),
+    (name: 'image, 1 point per axis, level 0 → output L0', lod: 0, level: 0, supersample: false, mode: WarpMode.image),
+    (name: 'image, 2 points per axis, level 0 → output L1', lod: 1, level: 0, supersample: true, mode: WarpMode.image),
+    (name: 'image, 2 points per axis, level 1 (uSrcScale = 0.5) → output L1', lod: 1, level: 1, supersample: true, mode: WarpMode.image),
+    (name: 'coverage, 2 points per axis, level 0 → output L0', lod: 0, level: 0, supersample: true, mode: WarpMode.coverage),
+    (name: 'coverage, 1 point per axis, level 1 → output L1', lod: 1, level: 1, supersample: false, mode: WarpMode.coverage),
   ];
   for (final (i, c) in cases.indexed) {
     test(c.name, () async {
@@ -202,7 +202,7 @@ void main() {
             values++;
             if (d > farthest) farthest = d;
             if (gv != (v + 0.5).floor()) offRounded++;
-            if (d > limit) first ??= '($x, $y) 通道 $ch：输出 $gv，参照 ${v.toStringAsFixed(3)}';
+            if (d > limit) first ??= '($x, $y) channel $ch: output $gv, reference ${v.toStringAsFixed(3)}';
             final alt = ref.value(x, y, ch, taps: 3 - taps, coverage: coverage) * 255.0;
             if ((alt - v).abs() > 2) wrongTapsApart++;
           }
@@ -216,8 +216,8 @@ void main() {
         'farthest': double.parse(farthest.toStringAsFixed(4)),
         'wrongTapsApart': wrongTapsApart,
       })}');
-      expect(wrongTapsApart, greaterThan(values ~/ 4), reason: '点数换成 ${3 - taps} 的参照应当与真参照差得开（否则这一条量不出循环的错）');
-      expect(first, isNull, reason: '输出离取整之前的参照超过 ${limit.toStringAsFixed(2)} 级：$first');
+      expect(wrongTapsApart, greaterThan(values ~/ 4), reason: 'a reference with ${3 - taps} points should be clearly different, or this case cannot detect a wrong loop');
+      expect(first, isNull, reason: 'the output is more than ${limit.toStringAsFixed(2)} levels away from the reference before rounding: $first');
     });
   }
 }

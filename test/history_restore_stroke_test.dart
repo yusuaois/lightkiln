@@ -167,14 +167,14 @@ void main() {
     await tester.pump(const Duration(milliseconds: 100));
   }
 
-  test('在工具栏上：排在海绵后面，页面有蒙版提示', () {
+  test('toolbar: comes after the sponge, and the page has the mask hint', () {
     expect(kMaskOverlayTools, contains(DevelopTool.historyRestore));
     expect(c.read(activePresetBrushProvider), isNull);
     c.read(developToolProvider.notifier).set(DevelopTool.historyRestore);
     expect(c.read(activePresetBrushProvider), PresetBrush.restore);
   });
 
-  test('哪些是它的项：按效果类型，不看是哪支画笔建的；减淡 / 加深、海绵不认它', () {
+  test('its items are recognized by effect type, whatever brush made them, and dodge / burn and sponge do not claim them', () {
     final l = _restore(_item, _old);
     final noPreset = LocalAdjustment(id: _item, components: l.components, effect: l.effect);
     final params = LocalAdjustment(
@@ -191,8 +191,8 @@ void main() {
     }
   });
 
-  group('① 新建', () {
-    testWithDir('局部调整、快照、它引用的快照在同一次编辑里；撤销一步全没有，再画又写进来；接着画进同一项', (tester) async {
+  group('new', () {
+    testWithDir('the adjustment, the snapshot and the ones it references are one edit; one undo removes them all, painting again writes them again, and further strokes go into the same item', (tester) async {
       await open(tester, locals: [_restore(_item, _inner)], snapshots: {_inner: _snap(2)});
       final withItem = c.read(documentProvider).index;
       // Keep the entry with references in the history, without the snapshot it references in the
@@ -203,7 +203,7 @@ void main() {
       setSource(withItem);
       final src = source()!;
       expect(src.referenced.keys, [_inner]);
-      expect(doc().snapshots, isEmpty, reason: '设源不改文档');
+      expect(doc().snapshots, isEmpty, reason: 'setting a source does not change the document');
       final steps = c.read(documentProvider).history.length;
 
       await paint(tester);
@@ -211,7 +211,7 @@ void main() {
       final created = d.locals.single;
       expect(created.presetId, BrushToolPreset.historyRestoreId);
       expect(created.effect, HistoryRestoreEffect(src.snapshotId));
-      expect(created.name, isEmpty, reason: '不把某种语言的名字写进文件');
+      expect(created.name, isEmpty, reason: 'no name in a particular language is written to the file');
       expect(strokes(created.id), hasLength(1));
       expect(d.snapshots.keys, [src.snapshotId, _inner]);
       expect(selected(), created.id);
@@ -237,7 +237,7 @@ void main() {
       expect(selected(), doc().locals.single.id);
     });
 
-    testWithDir('选中的是别的局部调整：新建一个，不画进它', (tester) async {
+    testWithDir('with another kind of adjustment selected, a new item is created instead of painting into it', (tester) async {
       final other = LocalAdjustment(
         id: const NodeId('l_other'),
         components: const [BrushComponent(id: NodeId('c_other'))],
@@ -246,7 +246,7 @@ void main() {
       await open(tester, locals: [other]);
       select(other.id);
       setSource(0);
-      expect(selected(), other.id, reason: '选中的不是恢复历史画面：设源不动它');
+      expect(selected(), other.id, reason: 'the selected item is not a history restore, so setting a source leaves it selected');
       await paint(tester);
       expect(doc().locals, hasLength(2));
       expect(strokes(other.id), isEmpty);
@@ -254,8 +254,8 @@ void main() {
     });
   });
 
-  group('② 选中的那一项', () {
-    testWithDir('快照能用：没有源也画进它；源是另一个时仍画进它', (tester) async {
+  group('selected item', () {
+    testWithDir('usable snapshot: takes the stroke without a source and also with a different one', (tester) async {
       await open(tester, locals: [_restore(_item, _old)], snapshots: {_old: _snap(3)});
       select(_item);
       await tester.pump();
@@ -268,14 +268,14 @@ void main() {
       await paint(tester, pointer: 2, at: const Offset(100, 220));
       expect(strokes(_item), hasLength(2));
       expect(doc().locals, hasLength(1));
-      expect(doc().snapshots.keys, [_old], reason: '没有用源：它的快照不写');
+      expect(doc().snapshots.keys, [_old], reason: 'the source was not used, so its snapshot is not written');
     });
 
     for (final (name, snapshots) in [
-      ('缺失', const <NodeId, Snapshot>{}),
-      ('读不懂', <NodeId, Snapshot>{_old: UnknownSnapshot(RawJson(const {'v': 9}))}),
+      ('missing', const <NodeId, Snapshot>{}),
+      ('unreadable', <NodeId, Snapshot>{_old: UnknownSnapshot(RawJson(const {'v': 9}))}),
     ]) {
-      testWithDir('快照$name：没有源时不收；有源时新建一个，原来那一项不动', (tester) async {
+      testWithDir('snapshot $name: refused without a source; with one a new item is created and the old one stays', (tester) async {
         await open(tester, locals: [_restore(_item, _old)], snapshots: snapshots);
         select(_item);
         await tester.pump();
@@ -297,7 +297,7 @@ void main() {
     }
   });
 
-  testWithDir('③ 没有源、没有选中：落笔不收——不开始、不出笔迹、不提交；没有备好的东西；设了源就能画', (tester) async {
+  testWithDir('no source and no selection: the stroke does not start, leaves no trace, commits nothing and prepares nothing; it works once a source is set', (tester) async {
     await open(tester);
     expect(vp.armed, isNull);
     final before = doc();
@@ -319,8 +319,8 @@ void main() {
     expect(doc().locals, hasLength(1));
   });
 
-  group('④ 历史面板里设源', () {
-    testWithDir('选中的用的是别的快照：取消选中，下一笔用这个源新建；点已经设着的那一条也一样', (tester) async {
+  group('setting a source in the history panel', () {
+    testWithDir('a selected item with another snapshot is deselected and the next stroke creates one from this source, also when that entry is already the source', (tester) async {
       await open(tester, locals: [_restore(_item, _old)], snapshots: {_old: _snap(3)});
       expose(0.3);
       select(_item);
@@ -353,7 +353,7 @@ void main() {
       expect(snapshotOf(selected()!), source()!.snapshotId);
     });
 
-    testWithDir('局部调整页上不取消选中；别的页（光照）上取消', (tester) async {
+    testWithDir('the selection stays on the Local Adjustments page and is cleared on others (Light)', (tester) async {
       await open(tester, locals: [_restore(_item, _old)], snapshots: {_old: _snap(3)}, pump: false);
       expose(0.3);
       c.read(developToolProvider.notifier).set(DevelopTool.local);
@@ -368,9 +368,9 @@ void main() {
     });
   });
 
-  group('⑤ 涂抹', () {
+  group('painting', () {
     for (final visible in [false, true]) {
-      testWithDir('第一笔新建，蒙版提示${visible ? '开着：显示新建的那一个的' : '关着：不临时显示'}；提交的就是涂抹中用的放法', (tester) async {
+      testWithDir('the first stroke creates an item: ${visible ? 'its mask hint is shown when the switch is on' : 'no temporary mask hint when the switch is off'}, and the commit uses the same placement', (tester) async {
         await open(tester);
         c.read(maskOverlayVisibleProvider.notifier).set(visible);
         setSource(0);
@@ -390,7 +390,7 @@ void main() {
         expect(identical(strokes(created).single, live.committed), isTrue);
         expect(identical(live.docAtCommit, before), isTrue);
         final placed = live.intent.placement.apply(before, live.committed!);
-        expect(placed.locals, doc().locals, reason: '涂抹中的文档就是提交后的文档');
+        expect(placed.locals, doc().locals, reason: 'the document while painting is the committed one');
         expect(placed.snapshots, doc().snapshots);
 
         // Second stroke: the same item.
@@ -402,7 +402,7 @@ void main() {
       });
     }
 
-    testWithDir('换源之后重新备好；清掉源就收回', (tester) async {
+    testWithDir('a new source is prepared again, and clearing the source withdraws what was prepared', (tester) async {
       await open(tester);
       expose(0.3);
       await tester.pump(const Duration(milliseconds: 100));
@@ -422,7 +422,7 @@ void main() {
       expect(vp.armed, isNull);
     });
 
-    testWithDir('备好之后源被改写了：重新报，这一笔写进文档的是改写后的快照', (tester) async {
+    testWithDir('a source rewritten after preparation is reported again, and the stroke writes the rewritten snapshot', (tester) async {
       await open(tester);
       final spot = RetouchStroke(
         stroke: Stroke(id: const NodeId('s_spot'), radius: 10, points: StrokePoints.fromVecs(const [Vec2(10, 10), Vec2(20, 10)])),

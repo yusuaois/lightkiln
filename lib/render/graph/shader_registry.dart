@@ -120,12 +120,12 @@ final _programFloatCount = Expando<int>('floatCount');
 ui.FragmentShader newShader(ui.FragmentProgram program) {
   final shader = program.fragmentShader();
   final count = _programFloatCount[program];
-  assert(count != null, 'FragmentProgram 必须来自 ShaderRegistry');
+  assert(count != null, 'FragmentProgram must come from ShaderRegistry');
   if (count == null) return shader;
   for (var i = 0; i < count; i++) {
     shader.setFloat(i, 0);
   }
-  assert(_hasExactFloatCount(shader, count), 'uniform 个数不是 $count');
+  assert(_hasExactFloatCount(shader, count), 'uniform count is not $count');
   return shader;
 }
 

@@ -580,7 +580,7 @@ final class GeometryChain {
 
   /// Forward homogeneous matrix of a projective stage. Must not be called for the lens stage.
   static Mat3 _stageMatrix(GeoStage st) => switch (st) {
-    LensStage() => throw StateError('镜头段不是射影变换'),
+    LensStage() => throw StateError('the lens stage is not projective'),
     PerspectiveStage p => p.isIdentity ? Mat3.diag(1, 1, 1) : p.forwardMatrix,
     OrientStage o => Mat3(
       Float64List.fromList([

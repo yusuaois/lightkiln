@@ -137,27 +137,27 @@ void main() {
     source.dispose();
   });
 
-  testWidgets('正常：tile 画在它在输出里的位置（1600 px 宽的输出显示成 400 px，tile 400 px → 100 px）', (tester) async {
+  testWidgets('a tile is drawn at its place in the output (1600 px shown as 400 px, so a tile of 400 px covers 100 px)', (tester) async {
     await pumpLayer(tester);
     await tester.pump();
     expect(tester.takeException(), isNull);
     expect(painted, findsOneWidget);
     final px = await shot(tester);
-    expect(alphaAt(px, 50, 50), 255, reason: 'tile (0, 0) 盖住显示的 [0, 100)²');
-    expect(alphaAt(px, 150, 50), 0, reason: '右边那个 tile 还没有');
+    expect(alphaAt(px, 50, 50), 255, reason: 'tile (0, 0) covers [0, 100)² on screen');
+    expect(alphaAt(px, 150, 50), 0, reason: 'the tile to the right is not there yet');
     expect(alphaAt(px, 50, 150), 0);
   });
 
-  testWidgets('tile 被逐出、图已释放：不再画它', (tester) async {
+  testWidgets('an evicted and disposed tile is not drawn', (tester) async {
     await pumpLayer(tester);
     tiles().replace(const {}); // Parameters or source changed: all evicted.
     await tester.pump(); // Build without tiles, then dispose the old images after the frame.
     await tester.pump();
     expect(tester.takeException(), isNull);
-    expect(painted, findsNothing, reason: '没有 tile 时不画');
+    expect(painted, findsNothing, reason: 'draws nothing without tiles');
   });
 
-  testWidgets('逐出之后新 tile 到了：画新的', (tester) async {
+  testWidgets('a new tile that arrives after an eviction is drawn', (tester) async {
     await pumpLayer(tester);
     tiles().replace(const {});
     await tester.pump();
@@ -168,7 +168,7 @@ void main() {
     expect(tester.takeException(), isNull);
     expect(painted, findsOneWidget);
     final px = await shot(tester);
-    expect(alphaAt(px, 150, 50), 255, reason: '新 tile (1, 0) 在 [100, 200) × [0, 100)');
-    expect(alphaAt(px, 50, 50), 0, reason: '逐出的 tile 不再画');
+    expect(alphaAt(px, 150, 50), 255, reason: 'new tile (1, 0) at [100, 200) × [0, 100)');
+    expect(alphaAt(px, 50, 50), 0, reason: 'the evicted tile is no longer drawn');
   });
 }

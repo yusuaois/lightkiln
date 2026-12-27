@@ -12,7 +12,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../helpers/translations.dart';
 
 void main() {
-  testWidgets('点「开源许可」打开许可页', (tester) async {
+  testWidgets('tapping the open-source licenses opens the license page', (tester) async {
     loadTranslations('zh-CN');
     SharedPreferences.setMockInitialValues({});
     LicenseRegistry.reset();

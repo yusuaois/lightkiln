@@ -30,14 +30,14 @@ List<List<int>> _convert(Uint8List icc, List<List<int>> colors) {
 void _near(List<List<int>> actual, List<List<int>> expected) {
   for (var i = 0; i < expected.length; i++) {
     for (var c = 0; c < expected[i].length; c++) {
-      expect(actual[i][c], closeTo(expected[i][c], 1), reason: '$i：$actual，应当是 $expected');
+      expect(actual[i][c], closeTo(expected[i][c], 1), reason: '$i: $actual, expected $expected');
     }
   }
 }
 
 void main() {
   // Expected values computed with lcms2 (relative colorimetric, no black point compensation).
-  test('Display P3、Adobe RGB、ProPhoto RGB 换算成 sRGB', () {
+  test('Display P3, Adobe RGB and ProPhoto RGB convert to sRGB', () {
     _near(_convert(p3, _colors), const [
       [61, 162, 105], [213, 115, 42], [255, 0, 0], [0, 255, 0], [27, 40, 208], [128, 128, 128], [13, 8, 21], //
       [252, 240, 234],
@@ -52,7 +52,7 @@ void main() {
     ]);
   });
 
-  test('灰度的配置（伽马 1.75）', () {
+  test('gray profile (gamma 1.75)', () {
     const levels = [0, 10, 40, 90, 128, 180, 230, 255];
     _near(
       _convert(icc(const [], gamma(1.75), space: 'GRAY'), [
@@ -64,7 +64,7 @@ void main() {
     );
   });
 
-  test('灰的换算之后三个通道仍然相等，黑是黑、白是白', () {
+  test('grays keep three equal channels, black stays black and white stays white', () {
     final grays = [
       for (var v = 0; v < 256; v++) [v, v, v],
     ];
@@ -77,7 +77,7 @@ void main() {
     }
   });
 
-  test('同一条曲线的几种写法，换算出来一样', () {
+  test('different encodings of the same curve convert alike', () {
     double decode(double v) => v <= 0.04045 ? v / 12.92 : math.pow((v + 0.055) / 1.055, 2.4).toDouble();
     final expected = _convert(p3, _colors);
     _near(_convert(icc(p3Primaries, table(1024, decode)), _colors), expected);
@@ -108,7 +108,7 @@ void main() {
     );
   });
 
-  test('para 的偏移：低处是一条直线或者一个常数', () {
+  test('para with an offset: the low end is a straight line or a constant', () {
     // x² + 0.25 from 0.5 on, 0.25 below.
     final out = _convert(icc(srgbPrimaries, para(2, [2, 1, -0.5, 0.25])), [
       [0, 0, 0],
@@ -122,7 +122,7 @@ void main() {
     ]);
   });
 
-  test('透明的按没有预乘的颜色换算', () {
+  test('transparent pixels are converted unpremultiplied', () {
     final opaque = _convert(p3, [
       [90, 160, 110],
     ]).single;
@@ -146,8 +146,8 @@ void main() {
     );
   });
 
-  group('不用换算的', () {
-    test('没有配置、带的就是 sRGB', () {
+  group('no conversion', () {
+    test('no profile, or sRGB itself', () {
       double decode(double v) => v <= 0.04045 ? v / 12.92 : math.pow((v + 0.055) / 1.055, 2.4).toDouble();
       expect(IccToSrgb.of(jpeg(swatches(_colors))), isNull);
       for (final curve in [srgbCurve, table(1024, decode)]) {
@@ -161,7 +161,7 @@ void main() {
       expect(IccToSrgb.of(_file(icc(shifted, srgbCurve))), isNotNull);
     });
 
-    test('查表的、CMYK 的、经过 Lab 的，缺了东西的', () {
+    test('lookup tables, CMYK, Lab, missing parts', () {
       for (final profile in [
         icc(p3Primaries, srgbCurve, more: {'A2B0': List.filled(32, 0)}),
         icc(p3Primaries, srgbCurve, space: 'CMYK'),
@@ -179,10 +179,10 @@ void main() {
     });
   });
 
-  group('从文件里读', () {
+  group('reading from files', () {
     final image = swatches(_colors);
 
-    test('JPEG、PNG、TIFF（两种字节序）、WebP：原样取出来', () {
+    test('JPEG, PNG, TIFF (both byte orders) and WebP return the profile unchanged', () {
       for (final file in [
         jpeg(image, p3),
         png(image, p3),
@@ -197,26 +197,26 @@ void main() {
       }
     });
 
-    test('JPEG 分成几段：次序乱的照段号拼，缺一段的当没有', () {
+    test('JPEG in several segments: joined by number when out of order, treated as absent when one is missing', () {
       expect(embeddedIcc(jpeg(image, p3, [1, 2, 3])), p3);
       expect(embeddedIcc(jpeg(image, p3, [3, 1, 2])), p3);
       expect(embeddedIcc(jpeg(image, p3, [1, 3], 3)), isNull);
       expect(embeddedIcc(jpeg(image, p3, [1, 2], 3)), isNull);
     });
 
-    test('JPEG 里别的 APP2 不算', () {
+    test('other APP2 segments of a JPEG are ignored', () {
       final file = jpeg(image, p3);
       final other = [0xFF, 0xE2, 0, 20, ...'MPF'.codeUnits, ...List.filled(15, 0)];
       expect(embeddedIcc(Uint8List.fromList([...file.take(2), ...other, ...file.skip(2)])), p3);
     });
 
-    test('WebP 里前面有一块长度是奇数的', () {
+    test('WebP with an odd-length chunk before the profile', () {
       final file = webp(image, p3);
       final odd = [...'XMP '.codeUnits, 3, 0, 0, 0, 1, 2, 3, 0];
       expect(embeddedIcc(Uint8List.fromList([...file.take(30), ...odd, ...file.skip(30)])), p3);
     });
 
-    test('PNG 里压着几十 MB 的「配置」：不解开它', () {
+    test('a compressed "profile" of tens of megabytes in a PNG is not unpacked', () {
       final file = png(image, p3);
       final bomb = zlib.encode(Uint8List(64 << 20));
       final chunk = [...ascii.encode('iCCP'), ...ascii.encode('x'), 0, 0, ...bomb];
@@ -224,7 +224,7 @@ void main() {
       expect(embeddedIcc(Uint8List.fromList([...file.take(33), ...length, ...chunk, 0, 0, 0, 0])), isNull);
     });
 
-    test('截断的、随便改坏的：不抛', () {
+    test('truncated or randomly damaged files do not throw', () {
       final files = [
         jpeg(image, p3, [2, 1]),
         png(image, p3),
@@ -248,7 +248,7 @@ void main() {
     });
   });
 
-  group('没有带配置、只在 EXIF 里标着 Adobe RGB 的 JPEG', () {
+  group('JPEG without a profile, tagged Adobe RGB in EXIF only', () {
     Uint8List tagged({
       int? colorSpace = 0xFFFF,
       String? interop = 'R03',
@@ -273,32 +273,32 @@ void main() {
       return [for (var i = 0; i < rgba.length; i += 4) rgba.sublist(i, i + 3)];
     }
 
-    test('和带 Adobe RGB 配置的一样，两种字节序', () {
+    test('same as with an Adobe RGB profile, in both byte orders', () {
       for (final endian in [Endian.little, Endian.big]) {
         _near(converted(tagged(endian: endian)), _convert(adobe, grid));
       }
     });
 
-    test('前面还有别的段', () {
+    test('other segments come first', () {
       final xmp = [0xFF, 0xE1, 0, 8, ...'http:/'.codeUnits];
       final file = tagged();
       _near(converted(withSegments(file, [0xFF, 0xE0, 0, 4, 1, 2, ...xmp])), _convert(adobe, grid));
     });
 
-    test('ColorSpace 是 1 或者没有写、互通标记不是 R03 或者没有写：不换算', () {
+    test('not converted when ColorSpace is 1 or absent, or the interoperability index is absent or not R03', () {
       expect(IccToSrgb.of(tagged(colorSpace: 1)), isNull);
       expect(IccToSrgb.of(tagged(colorSpace: null)), isNull);
       expect(IccToSrgb.of(tagged(interop: 'R98')), isNull);
       expect(IccToSrgb.of(tagged(interop: null)), isNull);
     });
 
-    test('带着配置的以配置为准：认得的照它换算，是 sRGB 的、不认得的不换算', () {
+    test('a profile takes precedence: a supported one converts, sRGB and an unsupported one do not', () {
       _near(converted(tagged(icc: p3)), _convert(p3, grid));
       expect(IccToSrgb.of(tagged(icc: srgb)), isNull);
       expect(IccToSrgb.of(tagged(icc: Uint8List.fromList(p3)..fillRange(36, 40, 0))), isNull);
     });
 
-    test('截断的、随便改坏的：不抛', () {
+    test('truncated or randomly damaged files do not throw', () {
       final file = tagged();
       for (var n = 0; n < file.length; n++) {
         IccToSrgb.of(Uint8List.sublistView(file, 0, n));

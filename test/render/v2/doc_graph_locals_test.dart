@@ -44,18 +44,18 @@ MaskComposeNode _compose(EditDocument doc) =>
     DocGraphBuilder.build(doc).nodes.whereType<MaskComposeNode>().single;
 
 void main() {
-  test('只有空画笔的局部调整（新建后还没画）不进图', () {
+  test('a local adjustment with only an empty brush (new, not painted yet) stays out of the graph', () {
     final doc = _doc([localOf('l_a', [_emptyBrush('c_a')], _exposure)]);
     expect(_kinds(doc), isNot(contains(DocNodeKind.maskCompose)));
     expect(_kinds(doc), isNot(contains(DocNodeKind.localApply)));
   });
 
-  test('反相的空画笔：蒙版处处为 1，照常进图', () {
+  test('an inverted empty brush has a mask of 1 everywhere and enters the graph as usual', () {
     final doc = _doc([localOf('l_a', [_emptyBrush('c_a')], _exposure, invert: true)]);
     expect(_kinds(doc), containsAllInOrder([DocNodeKind.maskCompose, DocNodeKind.localApply]));
   });
 
-  test('相加 / 相减的空画笔、不透明度为 0 的组件不参与组合；相交的空画笔保留', () {
+  test('empty brushes that add or subtract and components with opacity 0 take no part in the fold; an empty brush that intersects stays', () {
     final doc = _doc([
       localOf('l_a', [
         _emptyBrush('c_add'),
@@ -72,7 +72,7 @@ void main() {
     );
   });
 
-  test('蒙版显示：中性效果的局部调整也有蒙版节点（没有 LocalApply）；视图里没有它', () {
+  test('mask view: a local adjustment with a neutral effect also has mask nodes but no LocalApply; the viewport does not have it', () {
     final l = localOf('l_new', [_brush('c_a')], const {});
     final doc = _doc([l]);
     expect(_kinds(doc), isNot(contains(DocNodeKind.maskCompose)));
@@ -81,7 +81,7 @@ void main() {
     expect(m, isNot(contains(DocNodeKind.localApply)));
   });
 
-  test('蒙版显示：关着的、数量为 0 的局部调整也能看；空画笔照原样组合', () {
+  test('mask view: local adjustments that are off or have amount 0 can be shown; an empty brush is folded as is', () {
     final off = localOf('l_off', [_brush('c_a')], _exposure).copyWith(enabled: false);
     final zero = localOf('l_zero', [_brush('c_b')], _exposure, amount: 0);
     final empty = localOf('l_empty', [_emptyBrush('c_c')], _exposure);
@@ -93,7 +93,7 @@ void main() {
     expect(g.nodes.whereType<MaskComposeNode>().single.components.single.id, const NodeId('c_c'));
   });
 
-  test('蒙版显示：组件全关时没有蒙版可显示（maskEnd 里没有它）', () {
+  test('mask view: with all components off there is no mask to show (none in maskEnd)', () {
     final l = localOf('l_a', [_brush('c_a').copyWith(enabled: false)], _exposure);
     expect(DocGraphBuilder.build(_doc([l]), maskLocal: l.id).maskEnd.containsKey(l.id), isFalse);
   });

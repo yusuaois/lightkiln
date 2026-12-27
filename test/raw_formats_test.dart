@@ -5,11 +5,11 @@ import 'package:e4pix/core/constants/raw_formats.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  test('RAW 不分厂商', () {
+  test('RAW is the same for all brands', () {
     expect({for (final ext in RawFormats.extensions) RawFormats.nameOf('/a/b$ext')}, {'RAW'});
   });
 
-  test('别的按类型', () {
+  test('the others go by type', () {
     expect({for (final ext in RawFormats.standardExtensions) ext: RawFormats.nameOf('/a/b$ext')}, {
       '.jpg': 'JPG',
       '.jpeg': 'JPG',
@@ -21,14 +21,14 @@ void main() {
     });
   });
 
-  test('大小写不管，只看最后一段', () {
+  test('case does not matter, and only the last segment counts', () {
     expect(RawFormats.nameOf(r'C:\照片\DSC04512.ARW'), 'RAW');
     expect(RawFormats.nameOf('/a.arw/b.JPEG'), 'JPG');
     expect(RawFormats.nameOf('DSC04512.ARW.Tif'), 'TIFF');
     expect(RawFormats.nameOf('a.WEBP'), 'WebP');
   });
 
-  test('开始页上的列表', () {
+  test('list on the start page', () {
     final names = RawFormats.displayList.split(' · ');
     expect(names.toSet(), {
       for (final ext in RawFormats.extensions) ext.substring(1).toUpperCase(),

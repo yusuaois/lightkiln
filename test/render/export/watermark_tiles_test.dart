@@ -42,8 +42,8 @@ import '../../helpers/render_helpers.dart';
 const _exif = ExifMode.custom;
 
 const _cases = <String, WatermarkConfig>{
-  '默认（模糊背景，原图 0.85）': WatermarkConfig(enabled: true, exifMode: _exif, customExifText: 'e4pix 50mm f/1.8 1/250s ISO 100'),
-  '纯色，原图 1.0': WatermarkConfig(
+  'default (blurred background, photo 0.85)': WatermarkConfig(enabled: true, exifMode: _exif, customExifText: 'e4pix 50mm f/1.8 1/250s ISO 100'),
+  'solid color, photo 1.0': WatermarkConfig(
     enabled: true,
     backgroundType: BackgroundType.solidColor,
     backgroundColor: Color(0xFFF2F2F2),
@@ -51,7 +51,7 @@ const _cases = <String, WatermarkConfig>{
     exifMode: _exif,
     customExifText: 'e4pix',
   ),
-  '纯色，原图 0.5，方形画布，叠加，大圆角 + 阴影': WatermarkConfig(
+  'solid color, photo 0.5, square canvas, overlay, large corners + shadow': WatermarkConfig(
     enabled: true,
     backgroundType: BackgroundType.solidColor,
     imageScale: 0.5,
@@ -62,7 +62,7 @@ const _cases = <String, WatermarkConfig>{
     cornerRadius: 40,
     shadowIntensity: 1.0,
   ),
-  '模糊背景，原图 1.0，无圆角无阴影': WatermarkConfig(enabled: true, imageScale: 1.0, cornerRadius: 0, shadowIntensity: 0, showExif: false),
+  'blurred background, photo 1.0, no corners, no shadow': WatermarkConfig(enabled: true, imageScale: 1.0, cornerRadius: 0, shadowIntensity: 0, showExif: false),
 };
 
 (int differing, int maxDiff) _diff(Uint8List a, Uint8List b) {
@@ -98,7 +98,7 @@ void main() {
     }
   }
 
-  group('块怎么分结果都一样', () {
+  group('the result does not depend on the tiles', () {
     for (final size in [(1536, 1024), (1000, 1500)]) {
       for (final e in _cases.entries) {
         test('${size.$1}×${size.$2} ${e.key}', () async {
@@ -120,15 +120,15 @@ void main() {
             final (b, bw, bh) = await run(edge);
             expect((bw, bh), (w, h));
             final (n, max) = _diff(ref, b);
-            expect(max, lessThanOrEqualTo(2), reason: '边长 $edge：$n 个像素不同，最大差 $max 级');
-            expect(n / (w * h), lessThan(0.03), reason: '边长 $edge：$n 个像素不同');
+            expect(max, lessThanOrEqualTo(2), reason: 'edge $edge: $n pixels differ, by at most $max levels');
+            expect(n / (w * h), lessThan(0.03), reason: 'edge $edge: $n pixels differ');
           }
         });
       }
     }
   });
 
-  test('tileCuts：盖满、每块不超过边长（圆角那一段除外）、没有边界落在圆角里', () {
+  test('tileCuts covers the canvas, respects the edge limit except around corners, and never cuts through a rounded corner', () {
     for (final (size, edge, lo, hi, r) in [
       (1599, 256, 146.3, 1451.9, 21.9),
       (1061, 256, 146.3, 914.3, 73.1),
@@ -147,18 +147,18 @@ void main() {
       final boxes = r > 0.5 ? [(lo, lo + r), (hi - r, hi)] : const <(double, double)>[];
       for (final c in cuts) {
         for (final (a, b) in boxes) {
-          expect(c > a && c < b, isFalse, reason: '$size / $edge：边界 $c 落在圆角 [$a, $b] 里（$cuts）');
+          expect(c > a && c < b, isFalse, reason: '$size / $edge: cut $c lies in the corner [$a, $b] ($cuts)');
         }
       }
       for (var i = 1; i < cuts.length; i++) {
         final p0 = cuts[i - 1], p1 = cuts[i];
         final holdsCorner = boxes.any((b) => b.$1 >= p0 - 2 && b.$2 <= p1 + 2);
-        if (!holdsCorner) expect(p1 - p0, lessThanOrEqualTo(edge), reason: '$size / $edge：$cuts');
+        if (!holdsCorner) expect(p1 - p0, lessThanOrEqualTo(edge), reason: '$size / $edge: $cuts');
       }
     }
   });
 
-  group('原图对齐整像素', () {
+  group('photo aligned to whole pixels', () {
     // A fractional frame width puts the photo at a fractional position in the reference layout.
     const plain = WatermarkConfig(
       enabled: true,
@@ -171,14 +171,14 @@ void main() {
       showExif: false,
     );
     final oneToOne = <String, WatermarkConfig>{
-      '纯色背景': plain,
-      '纯色背景 + 阴影 + EXIF 在下': plain.copyWith(
+      'solid background': plain,
+      'solid background + shadow + EXIF below': plain.copyWith(
         shadowIntensity: 1.0,
         showExif: true,
         exifMode: _exif,
         customExifText: 'aligned',
       ),
-      '模糊背景 + 方形画布 + EXIF 在上': plain.copyWith(
+      'blurred background + square canvas + EXIF above': plain.copyWith(
         backgroundType: BackgroundType.blurredOriginal,
         canvasAspectRatio: CanvasAspectRatio.square,
         infoPlacement: InfoPlacement.above,
@@ -187,10 +187,10 @@ void main() {
         customExifText: 'aligned',
         borderWidth: 61.7,
       ),
-      '圆角 40 + 阴影': plain.copyWith(cornerRadius: 40, shadowIntensity: 0.6),
+      'corners 40 + shadow': plain.copyWith(cornerRadius: 40, shadowIntensity: 0.6),
     };
 
-    test('imagePlacement：整像素、在画布内；缩放 1.0 时宽高就是原图的宽高，其他缩放是四舍五入', () {
+    test("imagePlacement: whole pixels inside the canvas; the photo's own size at scale 1.0, rounded at other scales", () {
       var fractional = 0, total = 0;
       for (final (w, h) in [(1536, 1024), (1000, 1500), (1537, 1023), (6024, 4016), (9504, 6336)]) {
         for (final scale in [1.0, 0.85, 0.637, 0.5]) {
@@ -198,7 +198,7 @@ void main() {
             final config = base.copyWith(imageScale: scale);
             final layout = WatermarkExporter.debugLayout(width: w, height: h, config: config, metadata: null);
             final r = layout.image;
-            final what = '$w×$h × $scale：$r，画布 ${layout.canvasWidth}×${layout.canvasHeight}';
+            final what = '$w×$h × $scale: $r, canvas ${layout.canvasWidth}×${layout.canvasHeight}';
             expect(r.left >= 0 && r.top >= 0, isTrue, reason: what);
             expect(r.right <= layout.canvasWidth && r.bottom <= layout.canvasHeight, isTrue, reason: what);
             expect((r.width, r.height), ((w * scale).round(), (h * scale).round()), reason: what);
@@ -211,18 +211,18 @@ void main() {
               showExif: config.showExif,
             );
             final x = g.imageRect.left * g.exportScale(w), y = g.imageRect.top * g.exportScale(w);
-            expect((r.left - x).abs() <= 0.5 && (r.top - y).abs() <= 0.5, isTrue, reason: '$what，参考位置 ($x, $y)');
+            expect((r.left - x).abs() <= 0.5 && (r.top - y).abs() <= 0.5, isTrue, reason: '$what, reference position ($x, $y)');
             total++;
             if ((x - x.roundToDouble()).abs() > 0.05 || (y - y.roundToDouble()).abs() > 0.05) fractional++;
           }
         }
       }
-      expect(fractional, greaterThan(total ~/ 2), reason: '这些用例里参考位置应当大多是小数，否则测不到对齐');
+      expect(fractional, greaterThan(total ~/ 2), reason: 'most reference positions here should be fractional, otherwise the alignment is not tested');
     });
 
     for (final size in [(1536, 1024), (1000, 1500), (1537, 1023)]) {
       for (final e in oneToOne.entries) {
-        test('缩放 1.0：照片区域与输入逐位相同 ${size.$1}×${size.$2} ${e.key}', () async {
+        test('scale 1.0: the photo area matches the input bit for bit, ${size.$1}×${size.$2} ${e.key}', () async {
           final (w, h) = size;
           final px = await photo(w, h);
           addTearDown(px.dispose);
@@ -251,11 +251,11 @@ void main() {
                       got[i + 1] != want[i + 1] ||
                       got[i + 2] != want[i + 2] ||
                       got[i + 3] != want[i + 3]) {
-                    if (bad++ == 0) first = '($x, $y)：${got.sublist(i, i + 4)} ≠ ${want.sublist(i, i + 4)}';
+                    if (bad++ == 0) first = '($x, $y): ${got.sublist(i, i + 4)} ≠ ${want.sublist(i, i + 4)}';
                   }
                 }
               }
-              expect(bad, 0, reason: '边长 $edge：$bad 个像素不同，第一个 $first');
+              expect(bad, 0, reason: 'edge $edge: $bad pixels differ, first $first');
             } finally {
               out.dispose();
             }
@@ -265,7 +265,7 @@ void main() {
     }
 
     for (final scale in [0.85, 0.637, 0.5]) {
-      test('缩放 $scale：直边落在像素边界上，没有半透明的边', () async {
+      test('scale $scale: straight edges lie on pixel borders, without translucent edges', () async {
         // A solid photo on a solid background: every canvas pixel is one of the two colors, never a
         // blend.
         const w = 1537, h = 1023;
@@ -296,13 +296,13 @@ void main() {
                 final i = (y * out.width + x) * 4;
                 for (var c = 0; c < 4; c++) {
                   if ((got[i + c] - want[c]).abs() > tol) {
-                    if (bad++ == 0) first = '($x, $y)：${got.sublist(i, i + 4)}，应当是 $want（照片在 $r）';
+                    if (bad++ == 0) first = '($x, $y): ${got.sublist(i, i + 4)}, expected $want (photo at $r)';
                     break;
                   }
                 }
               }
             }
-            expect(bad, 0, reason: '边长 $edge：$bad 个像素既不是照片的颜色也不是背景色，第一个 $first');
+            expect(bad, 0, reason: 'edge $edge: $bad pixels are neither the photo color nor the background color, first $first');
           } finally {
             out.dispose();
           }
@@ -311,7 +311,7 @@ void main() {
     }
   });
 
-  test('阴影和预览里那个组件画的一样深、一样宽', () async {
+  test('the shadow is as dark and as wide as the one the preview widget draws', () async {
     const w = 800, h = 600;
     const config = WatermarkConfig(
       enabled: true,
@@ -355,7 +355,7 @@ void main() {
     expect(want[(r.bottom * out.width + x) * 4], lessThan(180));
   });
 
-  test('又细又长的照片：模糊背景的缩略图至少一个像素', () async {
+  test('a long thin photo has a blurred-background thumbnail of at least one pixel', () async {
     final px = ExportPixels.allocate(4000, 2);
     addTearDown(px.dispose);
     final out = await WatermarkExporter.composite(
@@ -367,7 +367,7 @@ void main() {
     expect(out.width, greaterThan(4000 ~/ 2));
   });
 
-  test('画布超过最大纹理边长也能合成，结果与不设上限时相同（只差取整）', () async {
+  test('a canvas larger than the maximum texture size gives the same result as without the limit, up to rounding', () async {
     final px = await photo(1536, 1024);
     addTearDown(px.dispose);
     const config = WatermarkConfig(enabled: true, exifMode: _exif, customExifText: 'limit');
@@ -381,7 +381,7 @@ void main() {
     expect(_diff(ref.bytes, out.bytes).$2, lessThanOrEqualTo(2));
   });
 
-  test('取消：抛 WatermarkCancelled，画布已释放', () async {
+  test('cancelling throws WatermarkCancelled and releases the canvas', () async {
     final px = await photo(900, 600);
     addTearDown(px.dispose);
     WatermarkExporter.debugTileEdge = 128;
@@ -399,7 +399,7 @@ void main() {
     expect(ExportPixels.debugLiveCount, before);
   });
 
-  group('Exporter.exportDocument 带水印', () {
+  group('Exporter.exportDocument with a watermark', () {
     late ShaderRegistry shaders;
     late Directory tmp;
     late String input;
@@ -440,7 +440,7 @@ void main() {
           isCancelled: isCancelled,
         );
 
-    test('输出 = 渲染结果经过合成的画布（清单带 watermark 阶段）', () async {
+    test('the output is the render composited onto the canvas, and the manifest has the watermark stage', () async {
       Exporter.debugBlockEdge = 150;
       WatermarkExporter.debugTileEdge = 160;
       ExportPixels? seen;
@@ -455,7 +455,7 @@ void main() {
           return out;
         },
       );
-      expect(seen!.isDisposed, isTrue, reason: '合成之后渲染结果的缓冲应当已经释放');
+      expect(seen!.isDisposed, isTrue, reason: 'the buffer of the render must be released after compositing');
       final codec = await ui.instantiateImageCodec(f.readAsBytesSync());
       final out = (await codec.getNextFrame()).image;
       addTearDown(out.dispose);
@@ -464,7 +464,7 @@ void main() {
       expect(bytes, expected);
     });
 
-    test('原图缩放 1.0：照片区域与不带水印的导出逐位相同', () async {
+    test('image scale 1.0: the photo area matches the export without a watermark bit for bit', () async {
       Exporter.debugBlockEdge = 150;
       WatermarkExporter.debugTileEdge = 160;
       const aligned = WatermarkConfig(
@@ -512,12 +512,12 @@ void main() {
         expect(
           Uint8List.sublistView(framed, b, b + iw * 4),
           Uint8List.sublistView(bare, a, a + iw * 4),
-          reason: '第 $y 行',
+          reason: 'row $y',
         );
       }
     });
 
-    test('合成失败：导出失败，不写出没有水印的图，缓冲已释放', () async {
+    test('when compositing fails the export fails, writes no image without the watermark and releases the buffer', () async {
       final before = ExportPixels.debugLiveCount;
       await expectLater(
         export('wm_failed', compositor: ({required image, required config, required metadata, isCancelled}) async {
@@ -529,7 +529,7 @@ void main() {
       expect(ExportPixels.debugLiveCount, before);
     });
 
-    test('合成中取消：ExportCancelledException，不写文件，缓冲已释放', () async {
+    test('cancelling while compositing throws ExportCancelledException, writes no file and releases the buffer', () async {
       WatermarkExporter.debugTileEdge = 64;
       final before = ExportPixels.debugLiveCount;
       var inWatermark = false, calls = 0;

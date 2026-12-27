@@ -53,7 +53,7 @@ PointerMoveEvent _move(
 );
 
 void main() {
-  test('N 个事件 → N 个点；第一个点是落点；dt 取事件的时间戳（累计取整，不漂）', () {
+  test('N events give N points, the first at pointer down, and dt comes from the timestamps (rounded cumulatively, without drift)', () {
     final s = StrokeInputSampler(toCanonical: _twice);
     // One event every 8.3 ms (120 Hz), starting at 1 000 000 µs.
     const n = 50;
@@ -64,11 +64,11 @@ void main() {
     expect(s.length, n);
     final pts = s.points;
     expect(pts.length, n);
-    expect(pts[0], const Vec2(200, 300), reason: '第一个点是落点');
+    expect(pts[0], const Vec2(200, 300), reason: 'the first point is where the pointer landed');
     expect(pts[n - 1], const Vec2(2 * (100.0 + 3 * (n - 1)), 2 * (150.0 + n - 1)));
     expect(pts.dt[0], 0);
     for (var i = 1; i < n; i++) {
-      expect(pts.dt[i], anyOf(8, 9), reason: '第 $i 个点');
+      expect(pts.dt[i], anyOf(8, 9), reason: 'point $i');
       // The time since the first point stays within 0.5 ms of the timestamps. Rounding each step
       // separately would be off by more than ten milliseconds after 49 points.
       expect((pts.timeMs(i) - i * 8.3333).abs(), lessThanOrEqualTo(0.51));
@@ -79,7 +79,7 @@ void main() {
     expect(s[3], pts[3]);
   });
 
-  test('时间戳相同、倒退：dt 为 0；间隔很长：钳到 65535', () {
+  test('equal or decreasing timestamps give a dt of 0, and a long gap is clamped to 65535', () {
     final s = StrokeInputSampler(toCanonical: _twice);
     s.add(_down(const Offset(1, 1), 5000));
     s.add(_move(const Offset(2, 1), 5000)); // Equal.
@@ -90,7 +90,7 @@ void main() {
     expect(s.points.dt, [0, 0, 0, 4, 65535, 7]);
   });
 
-  test('手指、鼠标的压力一律写 1（事件里的值不可用）；手写笔按设备的范围归一', () {
+  test('finger and mouse always record a pressure of 1, since their values are unusable; a stylus is normalized to the range of the device', () {
     // Some tablets always report 0.001 for a finger, and a mouse reports 0.
     final finger = StrokeInputSampler(toCanonical: _twice)
       ..add(_down(Offset.zero, 0, pressure: 0.001, pressureMin: 0, pressureMax: 1))
@@ -122,7 +122,7 @@ void main() {
     expect(StrokeInputSampler.pressureOf(_down(Offset.zero, 0, pressure: 0.4, pressureMin: 0, pressureMax: 1)), 1.0);
   });
 
-  test('没有原像的点丢弃；它占的时间算进下一个点的 dt', () {
+  test('points without a preimage are dropped, and their time counts toward the dt of the next point', () {
     // Display positions with x in [10, 20) have no preimage.
     final s = StrokeInputSampler(toCanonical: (d) => d.dx >= 10 && d.dx < 20 ? null : _twice(d));
     s.add(_down(const Offset(0, 0), 0));
@@ -155,7 +155,7 @@ void main() {
     expect(u.isEmpty, isTrue);
   });
 
-  test('追加不拷贝已有的点：重新分配 O(log N) 次；交出去的视图以后不变', () {
+  test('adding points does not copy earlier ones: O(log N) reallocations, and views handed out never change', () {
     final s = StrokeInputSampler(toCanonical: _twice, initialCapacity: 4);
     const n = 10000;
     s.add(_down(const Offset(0, 0), 0));
@@ -187,7 +187,7 @@ void main() {
     expect(s.displayPoints.xy.buffer.lengthInBytes, 16384 * 8);
   });
 
-  test('交给文档的那一份：恰好这么大的拷贝，与 StrokePoints.fromVecs 逐字节相同', () {
+  test('the copy for the document has the exact size and is byte-identical to StrokePoints.fromVecs', () {
     final s = StrokeInputSampler(toCanonical: (d) => Vec2(d.dx * 1.37 + 0.123456789, d.dy * 0.73 - 4.2));
     final vecs = <Vec2>[], pressure = <double>[], dts = <int>[];
     for (var i = 0; i < 37; i++) {
@@ -221,12 +221,12 @@ void main() {
     final stroke = Stroke(id: const NodeId('s_t'), radius: 10, points: out);
     expect(stroke.pressure, PressureMapping.none);
   });
-  group('Windows 上笔落下那个事件的压力不可信：第一个点用下一个事件的压力', () {
+  group('on Windows the pressure of the pen-down event is unreliable, so the first point takes that of the next event', () {
     PointerEvent pen(bool down, Offset at, int us, double pressure) => down
         ? _down(at, us, kind: PointerDeviceKind.stylus, pressure: pressure, pressureMin: 0, pressureMax: 1)
         : _move(at, us, kind: PointerDeviceKind.stylus, pressure: pressure, pressureMin: 0, pressureMax: 1);
 
-    test('落点先留着；第一个 move 到时补成第一个点（落点的位置和时间、move 的压力），再加 move 自己', () {
+    test('the down point is held back; the first move adds it (position and time of the down event, pressure of the move), then the move itself', () {
       debugDefaultTargetPlatformOverride = TargetPlatform.windows;
       try {
         final s = StrokeInputSampler(toCanonical: _twice);
@@ -253,7 +253,7 @@ void main() {
       }
     });
 
-    test('点一下、没有 move：takeHeld 按压力 1 补上这一个点', () {
+    test('a tap without a move: takeHeld adds the point with a pressure of 1', () {
       debugDefaultTargetPlatformOverride = TargetPlatform.windows;
       try {
         final s = StrokeInputSampler(toCanonical: _twice)..add(pen(true, const Offset(10, 20), 1000, 0));
@@ -268,7 +268,7 @@ void main() {
       }
     });
 
-    test('落点没有原像：照旧丢弃、不留着；第一个有原像的 move 是第一个点，用它自己的压力', () {
+    test('a down point without a preimage is dropped, not held; the first move with one is the first point, with its own pressure', () {
       debugDefaultTargetPlatformOverride = TargetPlatform.windows;
       try {
         final s = StrokeInputSampler(toCanonical: (d) => d.dx < 0 ? null : _twice(d));
@@ -282,7 +282,7 @@ void main() {
       }
     });
 
-    test('只在 Windows、只对笔：别的平台笔的落点马上是第一个点、用它自己的压力；Windows 上手指、鼠标照旧写 1', () {
+    test('only on Windows and only for a pen: elsewhere the down point is added at once with its own pressure, and finger and mouse on Windows still record 1', () {
       for (final platform in [TargetPlatform.android, TargetPlatform.macOS, TargetPlatform.linux, TargetPlatform.iOS]) {
         debugDefaultTargetPlatformOverride = platform;
         try {

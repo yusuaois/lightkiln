@@ -14,7 +14,7 @@ import 'package:flutter_test/flutter_test.dart';
 import '../helpers/render_helpers.dart';
 
 void main() {
-  testWidgets('拖得快：读数跟到最后', (tester) async {
+  testWidgets('fast drag: the readout follows to the end', (tester) async {
     late ShaderRegistry shaders;
     late ui.Image photo;
     await tester.runAsync(() async {

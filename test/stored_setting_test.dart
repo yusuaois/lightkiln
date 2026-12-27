@@ -67,16 +67,16 @@ void main() {
     'watermark_config': '{"enabled":true,"imageScale":0.5}',
   };
 
-  test('启动时读完，第一次用到的就是存着的', () async {
+  test('read at startup, so the first use gets the stored value', () async {
     final c = open(stored);
     await loadSettings(c);
     expect({...all(c), 'watermark_config': stored['watermark_config']}, stored);
     expect(c.read(watermarkConfigProvider).imageScale, 0.5);
-    expect(c.read(watermarkConfigProvider).enabled, isFalse, reason: '每次打开都从关着开始');
+    expect(c.read(watermarkConfigProvider).enabled, isFalse, reason: 'starts switched off every time the app opens');
     expect(DecodedImageCache.instance.capacity, 5);
   });
 
-  test('没有存过、存的认不出：默认值', () async {
+  test('never stored, or stored value unknown: the default', () async {
     final fresh = open({});
     final defaults = all(fresh);
     await loadSettings(fresh);
@@ -84,8 +84,8 @@ void main() {
     expect(DecodedImageCache.instance.capacity, defaults['image_cache_capacity']);
 
     final bad = open({
-      for (final k in stored.keys) k: stored[k] is String ? 7 : '坏的',
-      'import_mode': '没有这一种',
+      for (final k in stored.keys) k: stored[k] is String ? 7 : 'broken',
+      'import_mode': 'no such mode',
       'export_template': '',
       'watermark_config': '{',
     });
@@ -94,13 +94,13 @@ void main() {
     expect(bad.read(watermarkConfigProvider).imageScale, const WatermarkConfig().imageScale);
   });
 
-  test('改了就存，重开读回来', () async {
+  test('a change is stored and read back after a restart', () async {
     final c = open({});
     await loadSettings(c);
     await c.read(tetherFolderProvider.notifier).set('/a');
     await c.read(importModeProvider.notifier).set(ImportMode.all);
     await c.read(exportQualityProvider.notifier).set(10);
-    expect(c.read(exportQualityProvider), 50, reason: '收到能选的范围里');
+    expect(c.read(exportQualityProvider), 50, reason: 'clamped to the allowed range');
     await c.read(watermarkConfigProvider.notifier).set(const WatermarkConfig(enabled: true, customExifText: '字'));
     await c.read(imageCacheCapacityProvider.notifier).set(2);
     expect(DecodedImageCache.instance.capacity, 2);
@@ -118,7 +118,7 @@ void main() {
     expect((await SharedPreferences.getInstance()).containsKey('tether_default_folder'), isFalse);
   });
 
-  test('读完之前改过的：读回来的旧值不盖上去', () async {
+  test('changed before it was read: the old value that is read later does not overwrite it', () async {
     final c = open(stored);
     // The preferences are already in memory, so the old value is read before the new one is stored.
     await SharedPreferences.getInstance();
@@ -129,20 +129,20 @@ void main() {
     expect(c.read(importModeProvider), ImportMode.all);
   });
 
-  test('存着的超出范围的：收进来', () async {
+  test('stored value out of range: clamped', () async {
     final c = open({'export_jpeg_quality': 300});
     await loadSettings(c);
     expect(c.read(exportQualityProvider), 100);
   });
 
-  test('没读完就释放：不出错', () async {
+  test('disposed before it was read: no error', () async {
     final c = ProviderContainer();
     final StoredSetting<bool> n = c.read(sidecarEnabledProvider.notifier);
     c.dispose();
     await n.loaded;
   });
 
-  group('快捷键', () {
+  group('shortcuts', () {
     final j = LogicalKeyboardKey.keyJ.keyId, k = LogicalKeyboardKey.keyK.keyId;
 
     /// Opens and waits until it is read.
@@ -155,11 +155,11 @@ void main() {
 
     Future<Object?> onDisk() async => (await SharedPreferences.getInstance()).get('keybindings_v1');
 
-    test('一项读不出：那一项用默认键，别的照旧，改一个键之后也还在', () async {
-      final c = await openKeys(jsonEncode({'rate1': j, 'rate2': 'Ctrl+2', 'enterCrop': null, 'flagPick': 1.5, '别的': []}));
+    test('one item unreadable: it gets the default key and the others stay, also after a key is changed', () async {
+      final c = await openKeys(jsonEncode({'rate1': j, 'rate2': 'Ctrl+2', 'enterCrop': null, 'flagPick': 1.5, 'something else': []}));
       final keys = c.read(keybindingServiceProvider.notifier);
       expect(keys.keyFor(AppAction.rate1), LogicalKeyboardKey.keyJ);
-      expect(keys.keyFor(AppAction.enterCrop), isNull, reason: '清掉的还是空着');
+      expect(keys.keyFor(AppAction.enterCrop), isNull, reason: 'a cleared key stays empty');
       expect(keys.keyFor(AppAction.rate2), LogicalKeyboardKey.digit2);
       expect(keys.keyFor(AppAction.flagPick), LogicalKeyboardKey.keyP);
 
@@ -168,7 +168,7 @@ void main() {
       expect((saved['rate1'], saved['rate3'], saved['enterCrop']), (j, k, null));
     });
 
-    test('整份读不出：用默认键；只打开、关掉时存着的原样还在', () async {
+    test('everything unreadable: the default keys are used, and the stored text is unchanged when the app is only opened and closed', () async {
       const damaged = '{"rate1": 10';
       final c = await openKeys(damaged);
       expect(c.read(keybindingServiceProvider).bindings, kDefaultBindings);
@@ -178,10 +178,10 @@ void main() {
     });
   });
 
-  test('水印：读不出的几项用默认值，别的照读；数收进滑块的范围', () {
+  test('watermark: unreadable items get the default, the others are read, and numbers are clamped to the slider range', () {
     const mine = WatermarkConfig(borderWidth: 40, logoBrand: 'sony', customExifText: '文字', fontWeightIndex: 4);
     final json = mine.toJson();
-    expect(WatermarkConfig.fromJson({...json, 'backgroundType': '以后才有的一种', 'showExif': 'yes', 'fontSize': const []}), mine);
+    expect(WatermarkConfig.fromJson({...json, 'backgroundType': 'a kind added later', 'showExif': 'yes', 'fontSize': const []}), mine);
     expect(WatermarkConfig.fromJson(json), mine);
 
     const huge = 1e300;
@@ -189,7 +189,7 @@ void main() {
       ...json,
       for (final key in json.keys)
         if (json[key] is num && key != 'version' && key != 'backgroundColor') key: huge,
-      'enabledExifFields': const ['iso', '没有这一项', 3],
+      'enabledExifFields': const ['iso', 'no such field', 3],
     });
     expect(far.enabledExifFields, {ExifField.iso});
     expect((far.borderWidth, far.fontSize, far.fontWeightIndex, far.textPadding), (200.0, 36.0, 4, 60.0));

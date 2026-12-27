@@ -34,7 +34,7 @@ void main() {
     null,
   );
 
-  testWidgets('一串变化只看一次；插着别的东西不说；同一个型号不再说', (tester) async {
+  testWidgets('a burst of changes leads to one look, other devices are not announced, and the same model is not announced again', (tester) async {
     await start();
     camera.found = const [_s5];
     for (var i = 0; i < 5; i++) {
@@ -60,7 +60,7 @@ void main() {
     expect(arrived, ['DC-S5', 'Canon EOS R10']);
   });
 
-  testWidgets('不合适的时候不看、不算说过；已经在用的不说；看不了的时候不出声', (tester) async {
+  testWidgets('at a bad moment nothing is looked up or counted as announced; a camera in use is not announced; a failed look is silent', (tester) async {
     await start();
     camera.found = const [_s5, _r10];
     isWanted = false;
@@ -87,7 +87,7 @@ void main() {
     expect(camera.detects, 2);
   });
 
-  testWidgets('页面重建：新的接上之后旧的才拆，照样说', (tester) async {
+  testWidgets('when the page is rebuilt, the new listener attaches before the old one detaches, and cameras are still announced', (tester) async {
     await start();
     final old = arrivals;
     await start();

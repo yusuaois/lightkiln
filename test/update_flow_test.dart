@@ -131,7 +131,7 @@ void main() {
     c.dispose();
   }
 
-  testWidgets('重启并更新：编辑先写盘，再装，然后退出', (tester) async {
+  testWidgets('restart and update: writes the edits first, then installs, then exits', (tester) async {
     await open(tester);
     await tester.tap(find.text('updateRestart'));
     expect(await until(tester, () => exits > 0), isTrue);
@@ -141,7 +141,7 @@ void main() {
     await close(tester);
   });
 
-  testWidgets('编辑写不进去：不装、不退出，说出来', (tester) async {
+  testWidgets('edits cannot be written: neither installs nor exits, and says so', (tester) async {
     await open(tester);
     Directory(SidecarService.sidecarPath(photo)).createSync();
     await tester.tap(find.text('updateRestart'));
@@ -163,7 +163,7 @@ void main() {
     await close(tester);
   });
 
-  testWidgets('正在导出、正在联机：不装，说是哪一样', (tester) async {
+  testWidgets('exporting or tethering: does not install, and says which', (tester) async {
     await open(tester);
     (c.read(exportQueueProvider.notifier) as _Exports).fill([
       ExportJob(
@@ -198,7 +198,7 @@ void main() {
     await close(tester);
   });
 
-  testWidgets('正常退出：写完盘趁这时装上，不重新打开', (tester) async {
+  testWidgets('normal exit: installs after writing to disk, without opening again', (tester) async {
     await open(tester);
     AppExitResponse? response;
     tester.binding.handleRequestAppExit().then((r) => response = r);

@@ -89,7 +89,7 @@ void main() {
     }
   }
 
-  testWidgets('记住上次的格式和文件夹；文件夹没有了就不从它开始', (tester) async {
+  testWidgets('remembers the last format and folder; does not start from a folder that is gone', (tester) async {
     final h = await DevelopHarness.pump(tester);
     final out = Directory.systemTemp.createTempSync('e4pix_out_');
     picker.folder = out.path;
@@ -104,7 +104,7 @@ void main() {
     await h.finish();
   });
 
-  testWidgets('开着水印：设置和界面的语言一起排进去', (tester) async {
+  testWidgets('watermark on: its settings are queued together with the language of the UI', (tester) async {
     // The UI is in English and the system is not.
     tester.platformDispatcher.localeTestValue = const Locale('ja', 'JP');
     addTearDown(tester.platformDispatcher.clearLocaleTestValue);
@@ -122,7 +122,7 @@ void main() {
     await h.finish();
   });
 
-  testWidgets('导出了、选区数据缺失：说是哪一张或者有几张，「查看」打开队列，那一行标着', (tester) async {
+  testWidgets('exported without selection data: names the photo or gives the number, View opens the queue, and its row is marked', (tester) async {
     final h = await DevelopHarness.pump(tester, overrides: [exportQueueProvider.overrideWith(_Done.new)]);
     Future<void> said(String text, {int count = 0, String? name}) async {
       EditNotices.add(EditNoticeKind.exportSelectionMissing, count: count, name: name);
@@ -153,7 +153,7 @@ void main() {
     expect(find.text('1 张照片未能导出'), findsOneWidget);
   }
 
-  testWidgets('没有导出的说一声，「查看」打开队列；过一会儿自己收起', (tester) async {
+  testWidgets('reports what was not exported, and its button opens the queue; closes itself after a while', (tester) async {
     final h = await DevelopHarness.pump(tester);
     picker.folder = Directory.systemTemp.path;
     // The photo is broken.
@@ -173,7 +173,7 @@ void main() {
     await h.finish();
   });
 
-  group('导出前说超分要多久', () {
+  group('says before the export how long super-resolution will take', () {
     const plain = EditDocument(source: SourceInfo(6000, 4000));
     final sr = plain.copyWith(output: const OutputParams(srEnabled: true));
     // 31.3 million pixels of inference.
@@ -209,7 +209,7 @@ void main() {
       return c;
     }
 
-    testWidgets('按这台设备上次的快慢；一批的加起来，没开超分的不算', (tester) async {
+    testWidgets('uses the last speed of this device; adds up a batch and leaves out photos without super-resolution', (tester) async {
       await open(tester, [sr], pace: 60e6 * 8.5 / pixels);
       expect(find.text('超分辨率预计需要约 9 分钟'), findsOneWidget);
       await tester.pumpWidget(const SizedBox());
@@ -220,13 +220,13 @@ void main() {
       expect(find.textContaining('超分'), findsNothing);
     });
 
-    testWidgets('裁掉的不算', (tester) async {
+    testWidgets('the part that is cropped away does not count', (tester) async {
       final half = sr.copyWith(geometry: sr.geometry.copyWith(crop: const CropBox(width: 0.5)));
       await open(tester, [half], pace: 60e6 * 60 / pixels);
       expect(find.text('超分辨率预计需要约 30 分钟'), findsOneWidget);
     });
 
-    testWidgets('还没量过：先量一小块，量到的记下来；量不出来就不说', (tester) async {
+    testWidgets('not measured yet: measures a small piece first and stores the result; says nothing if it cannot measure', (tester) async {
       final c = await open(tester, [sr]);
       expect(find.text('正在估算超分辨率用时…'), findsOneWidget);
       SrService.instance.pace.value = 60e6 * 5.5 / pixels;

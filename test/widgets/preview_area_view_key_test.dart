@@ -146,7 +146,7 @@ void main() {
       ),
     );
     await settle(tester);
-    expect(find.byType(PreviewZoomView), findsOneWidget, reason: 'PreviewArea 把主预览摆出来了');
+    expect(find.byType(PreviewZoomView), findsOneWidget, reason: 'PreviewArea shows the main preview');
     return (a, b);
   }
 
@@ -160,8 +160,8 @@ void main() {
   /// The transform on screen and the one in the providers are the same.
   void expectConsistent(WidgetTester tester, String where) {
     final m = controller(tester);
-    expect(published(), m, reason: '$where：viewportTransformProvider 与控制器不一致');
-    expect(zoom(), closeTo(m.getMaxScaleOnAxis(), 1e-9), reason: '$where：zoomScaleProvider 与控制器不一致');
+    expect(published(), m, reason: '$where: viewportTransformProvider differs from the controller');
+    expect(zoom(), closeTo(m.getMaxScaleOnAxis(), 1e-9), reason: '$where: zoomScaleProvider differs from the controller');
   }
 
   /// Zooms by [factor] with the mouse wheel at [at] (viewport coordinates).
@@ -172,41 +172,41 @@ void main() {
     await tester.pump();
   }
 
-  testWidgets('放大 3× → 同一张照片换 uiImage（PPG → AHD、像素挂上）：缩放和平移保持；换照片：复位', (tester) async {
+  testWidgets('zoomed in 3×, then a new uiImage for the same photo (PPG → AHD, pixels attached): zoom and pan are kept; another photo: resets', (tester) async {
     final (a, b) = await start(tester);
     expect(controller(tester), Matrix4.identity());
 
     await zoomAt(tester, const Offset(300, 120), 3);
     final zoomed = controller(tester).clone();
     expect(zoomed.getMaxScaleOnAxis(), closeTo(3, 1e-6));
-    expect(zoomed.getTranslation().x, lessThan(-100), reason: '放大的中心不在左上角：有平移');
-    expectConsistent(tester, '放大之后');
+    expect(zoomed.getTranslation().x, lessThan(-100), reason: 'the zoom center is not the top left corner, so there is a pan');
+    expectConsistent(tester, 'after zooming in');
 
     // The same photo with a new uiImage object: the key of _PreviewContent changes, and
     // PreviewZoomView is rebuilt.
     final before = zoomViewState(tester);
     images.show(decoded(a, await newImage(tester)));
     await settle(tester);
-    expect(identical(zoomViewState(tester), before), isFalse, reason: '控件确实重建了（新的控制器）');
-    expect(controller(tester), zoomed, reason: '同一张照片换图：缩放和平移原样保留');
-    expectConsistent(tester, '同一张照片换图之后');
-    expect(viewKey(tester), ('view', a, 800.0, 600.0), reason: '还是同一个画面');
+    expect(identical(zoomViewState(tester), before), isFalse, reason: 'the widget was rebuilt (new controller)');
+    expect(controller(tester), zoomed, reason: 'new image of the same photo: zoom and pan are kept exactly');
+    expectConsistent(tester, 'after a new image of the same photo');
+    expect(viewKey(tester), ('view', a, 800.0, 600.0), reason: 'still the same picture');
 
     // Another change (AHD after the pixels were attached): still kept.
     images.show(decoded(a, await newImage(tester)));
     await settle(tester);
     expect(controller(tester), zoomed);
-    expectConsistent(tester, '第二次换图之后');
+    expectConsistent(tester, 'after the second new image');
 
     // Another photo.
     c.read(selectShotProvider)(c.read(shotsNotifierProvider.notifier).shotByPath(b)!);
     c.read(documentProvider.notifier).applyLoaded(const EditDocument(source: _grid));
     images.show(decoded(b, await newImage(tester)));
     await settle(tester);
-    expect(controller(tester), Matrix4.identity(), reason: '换照片：适应窗口');
+    expect(controller(tester), Matrix4.identity(), reason: 'another photo: fit');
     expect(zoom(), 1.0);
     expect(published(), Matrix4.identity());
-    expectConsistent(tester, '换照片之后');
+    expectConsistent(tester, 'after changing the photo');
     expect(viewKey(tester), ('view', b, 800.0, 600.0));
 
     // Back to the first photo. That is a change of the photo too, so the earlier 3× does not come
@@ -215,11 +215,11 @@ void main() {
     images.show(decoded(a, await newImage(tester)));
     await settle(tester);
     expect(controller(tester), Matrix4.identity());
-    expectConsistent(tester, '换回第一张之后');
+    expectConsistent(tester, 'after returning to the first photo');
     await tester.pump(const Duration(seconds: 1));
   });
 
-  testWidgets('放大 3× → 提交裁剪（输出尺寸变了，控件没有重建）：复位并发布；之后同一张照片换图不把 3× 带回来', (tester) async {
+  testWidgets('zoomed in 3×, then a crop is committed (the output size changes without a rebuild): resets and publishes; a new image of the same photo later does not bring back 3×', (tester) async {
     final (a, _) = await start(tester);
     await zoomAt(tester, const Offset(300, 120), 3);
     expect(zoom(), closeTo(3, 1e-6));
@@ -231,10 +231,10 @@ void main() {
       (d) => d.copyWith(geometry: d.geometry.copyWith(crop: const CropBox(x: 0.25, y: 0, width: 0.5, height: 1))),
     );
     await settle(tester);
-    expect(identical(zoomViewState(tester), before), isTrue, reason: '同一个 uiImage：控件没有重建，只是 viewKey 变了');
-    expect(controller(tester), Matrix4.identity(), reason: '输出尺寸变了：适应窗口');
+    expect(identical(zoomViewState(tester), before), isTrue, reason: 'same uiImage: the widget was not rebuilt, only viewKey changed');
+    expect(controller(tester), Matrix4.identity(), reason: 'the output size changed: fit');
     expect(zoom(), 1.0);
-    expectConsistent(tester, '提交裁剪之后');
+    expectConsistent(tester, 'after committing the crop');
     expect(viewKey(tester), ('view', a, 400.0, 600.0));
 
     // Zooms in on the cropped picture and then changes the image (AHD). What is kept is the
@@ -245,13 +245,13 @@ void main() {
     images.show(decoded(a, await newImage(tester)));
     await settle(tester);
     expect(controller(tester), zoomed);
-    expectConsistent(tester, '裁剪之后换图');
+    expectConsistent(tester, 'new image after the crop');
 
     // Undoing the crop returns to the previous output size, which is another picture too.
     c.read(documentProvider.notifier).undo();
     await settle(tester);
-    expect(controller(tester), Matrix4.identity(), reason: '撤销裁剪：输出尺寸变回去，也是另一个画面');
-    expectConsistent(tester, '撤销裁剪之后');
+    expect(controller(tester), Matrix4.identity(), reason: 'crop undone: the output size returns, which is another picture too');
+    expectConsistent(tester, 'after undoing the crop');
     expect(viewKey(tester), ('view', a, 800.0, 600.0));
     await tester.pump(const Duration(seconds: 1));
   });

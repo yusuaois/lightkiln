@@ -119,10 +119,10 @@ Iterable<Vec2> _grid(double w, double h, {int n = 9}) sync* {
 void main() {
   final names = v1FixtureNames();
 
-  test('fixtures 齐全：28 个', () => expect(names, hasLength(28)));
+  test('all 28 fixtures are there', () => expect(names, hasLength(28)));
 
   // ── M1 ──
-  group('M1 编解码幂等：encode(migrate(v1)) 解码后再编码逐字节相同', () {
+  group('idempotent codec: encode(migrate(v1)) decoded and encoded again gives identical bytes', () {
     for (final name in names) {
       test(name, () {
         final bytes1 = SidecarV2Codec.toBytes(migrateFixture(name));
@@ -145,8 +145,8 @@ void main() {
   });
 
   // ---- Migrated content, kind by kind ----
-  group('迁移内容', () {
-    test('全局参数、几何、星级旗标原样复制；v1 orientation → quarterTurns', () {
+  group('migrated content', () {
+    test('global parameters, geometry, rating and flag are copied, and v1 orientation becomes quarterTurns', () {
       final f = migrateFixtureModel('global_tone');
       final v1 = v1FixtureJson('global_tone')['params'] as Map;
       expect(f.document.develop.exposure, v1['exposure']);
@@ -173,7 +173,7 @@ void main() {
       expect(t.extras.keys['futureTopLevel'], {'note': 'kept verbatim'});
     });
 
-    test('v1 里畸变的缩放：正数照用，0 和负数当没有写，迁移出来的文件读得回来', () {
+    test('scale of a v1 distortion: positive values are used, 0 and negative count as absent, and the migrated file can be read back', () {
       SidecarV2 withScale(Object? scale) {
         final json = v1FixtureJson('geom_lens_barrel_keystone');
         ((json['params'] as Map)['lensCorrection'] as Map)['distortionScale'] = scale;
@@ -188,7 +188,7 @@ void main() {
       }
     });
 
-    test('全局黑色取反（v1「正 = 压暗」→ v2「正 = 提亮」，Lightroom 方向）；局部黑色不变', () {
+    test('global blacks change sign (v1 positive = darker, v2 positive = lighter, as in Lightroom), local blacks do not', () {
       // global_tone: v1 blacks of −15, which lightens the shadows in v1 → +15 in v2.
       final v1 = v1FixtureJson('global_tone')['params'] as Map;
       expect(v1['blacks'], -15.0);
@@ -222,7 +222,7 @@ void main() {
       }
     });
 
-    test('线性 / 径向渐变：等值线族与 v1 相同（含 270° + 翻转 + 拉直 + 裁剪）', () {
+    test('linear and radial gradients: the same isolines as v1, also with 270°, flip, straighten and crop', () {
       for (final crop in [
         null,
         {'x': 0.05, 'y': 0.1, 'width': 0.8, 'height': 0.8, 'orientation': 3, 'straighten': -4.0, 'flipH': true, 'flipV': false},
@@ -253,7 +253,7 @@ void main() {
       }
     });
 
-    test('线性渐变在透视下：锚点处的 t 与 v1 相同（锚点之外是近似）', () {
+    test('linear gradient under perspective: t at the anchors matches v1 (elsewhere it is an approximation)', () {
       final json = v1FixtureJson('local_gradients_geometry');
       final doc = V1ToV2.toModel(json, kFixtureSource, const {}).document;
       final chain = doc.chain;
@@ -265,7 +265,7 @@ void main() {
       expect(_v2LinearT(g, chain, s), closeTo(0, 1e-9));
     });
 
-    test('局部画笔：点经输出空间回到 v1 的位置，半径 = r·outW，flow → opacity', () {
+    test('local brush: points map through output space to their v1 positions, radius = r·outW, flow → opacity', () {
       for (final name in ['local_brush', 'local_brush_rot90']) {
         final json = v1FixtureJson(name);
         final doc = migrateFixtureModel(name).document;
@@ -298,7 +298,7 @@ void main() {
       }
     });
 
-    test('v1 GPU 路径笔尖的换算：0.5 等值线在 r，边缘与高斯模糊的圆相差 ≤ 0.04', () {
+    test('converting the tip of the v1 GPU path: the 0.5 isoline is at r, and the edge is within 0.04 of a circle with Gaussian blur', () {
       for (final h in [0.0, 0.2, 0.6, 0.8, 0.95]) {
         const r = 60.0;
         final sigma = 0.5 * r * (1 - h);
@@ -325,7 +325,7 @@ void main() {
       expect((auto.components.first as BrushComponent).strokes.single.hardness, v1Auto['hardness']);
     });
 
-    test('减淡 / 海绵的一笔：v2 笔尖与 v1 一串模糊圆累积后的横截面 0.5 位置、斜率相同，端点缩进', () {
+    test('a dodge or sponge stroke: the v2 tip matches the accumulated row of blurred v1 circles in the 0.5 position and slope of its cross section, with the ends trimmed', () {
       // Independent derivation of v1: a circle of radius r with a Gaussian blur of σ, integrated in
       // two dimensions on a 0.25 px grid.
       for (final (r, h, spacing) in [(20.0, 0.6, 3.0), (30.0, 0.4, 4.5), (12.0, 0.8, 1.8)]) {
@@ -386,8 +386,8 @@ void main() {
         final (rr, hh, trim) = v1EffectStrokeTip(r, h, spacing);
         final mid = rr * (1 + hh) / 2;
         final v2Slope = 1.5 / (rr * (1 - hh));
-        final why = 'r $r h $h 间距 $spacing：v1 d50 $d50 斜率 $slope 端点 $e50，v2 中点 $mid 斜率 $v2Slope 缩进 $trim';
-        expect(d50, greaterThan(r + 0.1 * sigma), reason: '$why（累积应当让 0.5 等值线外扩）');
+        final why = 'r $r h $h spacing $spacing: v1 d50 $d50 slope $slope end $e50, v2 midpoint $mid slope $v2Slope trim $trim';
+        expect(d50, greaterThan(r + 0.1 * sigma), reason: '$why (accumulation should move the 0.5 isoline outward)');
         expect((mid - d50).abs(), lessThan(0.25), reason: why);
         expect(v2Slope / slope, inInclusiveRange(0.9, 1.1), reason: why);
         // The round cap of v2 (radius = midpoint), drawn from the trimmed end, reaches the 0.5
@@ -402,7 +402,7 @@ void main() {
       expect(h1, closeTo(hw, 1e-9));
     });
 
-    test('仿制 / 修复 / 历史画笔的一笔：v2 笔尖与 v1 一串 smoothstep mark 累积后的横截面 0.5 位置、斜率相同，端点缩进', () {
+    test('a clone, heal or history brush stroke: the v2 tip matches the accumulated row of v1 smoothstep marks in the 0.5 position and slope of its cross section, with the ends trimmed', () {
       // Independent derivation of v1 (spot_remove.frag, healing.frag, history_brush.frag): each
       // mark is mix(color, source, 1 − smoothstep(h·r, r, d)) with the same offset along the
       // stroke, so the original has the weight ∏(1 − gᵢ). The spacing is 0.15·r as in v1, with 16
@@ -452,8 +452,8 @@ void main() {
         final mid = rr * (1 + hh) / 2;
         final v2Slope = 1.5 / (rr * (1 - hh));
         final single = r * (1 + h) / 2;
-        final why = 'r $r h $h：v1 d50 $d50 斜率 $slope 端点 $e50，v2 中点 $mid 斜率 $v2Slope 缩进 $trim，单个 mark 的中点 $single';
-        expect(d50, greaterThan(single + 0.05 * r * (1 - h)), reason: '$why（累积应当让 0.5 等值线外扩）');
+        final why = 'r $r h $h: v1 d50 $d50 slope $slope end $e50, v2 midpoint $mid slope $v2Slope trim $trim, midpoint of one mark $single';
+        expect(d50, greaterThan(single + 0.05 * r * (1 - h)), reason: '$why (accumulation should move the 0.5 isoline outward)');
         expect((mid - d50).abs(), lessThan(0.15), reason: why);
         expect(v2Slope / slope, inInclusiveRange(0.85, 1.15), reason: why);
         expect((mid - trim - e50).abs(), lessThan(0.2), reason: why);
@@ -467,7 +467,7 @@ void main() {
       expect(v1StampStrokeTip(30, 0.8, null), (30.0, 0.8, 0.0));
     });
 
-    test('局部画笔组件：栅格基底在前；基底之后的擦除变成 subtract 组件；autoMask → EdgeRefine', () {
+    test('local brush component: the raster base comes first, erasing after the base becomes a subtract component, autoMask → EdgeRefine', () {
       final sam = migrateFixtureModel('local_sam_source').document.locals.single;
       expect(sam.components[0], isA<RasterComponent>());
       final erase = sam.components[1] as BrushComponent;
@@ -492,7 +492,7 @@ void main() {
       expect((brush.effect as ParamsEffect).params.values, {'exposure': 1.0, 'saturation': -30.0});
     });
 
-    test('像素 marks（含镜头 + 梯形 + 270° 翻转）：C 中的点经新链渲染到 v1 的位置', () {
+    test('pixel marks with lens, keystone and 270° flip: points in C render to their v1 positions through the new chain', () {
       for (final name in ['pixel_clone', 'pixel_rot90', 'pixel_lens_keystone', 'pixel_mixed_order', 'everything']) {
         final json = v1FixtureJson(name);
         final doc = migrateFixtureModel(name).document;
@@ -544,9 +544,9 @@ void main() {
           }
 
           for (final p in got) {
-            expect(toLine(p), lessThan(5e-3), reason: '$name ${keys[k]}：端点不在 v1 折线上');
+            expect(toLine(p), lessThan(5e-3), reason: '$name ${keys[k]}: an end is not on the v1 polyline');
           }
-          expect(got.length, greaterThanOrEqualTo(2), reason: '$name ${keys[k]}：缩成了一个点');
+          expect(got.length, greaterThanOrEqualTo(2), reason: '$name ${keys[k]}: shrunk to a point');
           if (got.length > 2) {
             final first = want.indexWhere((p) => p.distanceTo(got[1]) < 5e-3);
             expect(first, greaterThanOrEqualTo(1), reason: '$name ${keys[k]}');
@@ -555,13 +555,13 @@ void main() {
             }
           }
           final rOut = s.radius * (chain.similarityAt(s.points[s.points.length ~/ 2])?.scale ?? 1);
-          expect(got.first.distanceTo(want.first), lessThan(0.5 * rOut), reason: '$name ${keys[k]}：起点缩进');
-          expect(got.last.distanceTo(want.last), lessThan(0.5 * rOut), reason: '$name ${keys[k]}：终点缩进');
+          expect(got.first.distanceTo(want.first), lessThan(0.5 * rOut), reason: '$name ${keys[k]}: trim at the start');
+          expect(got.last.distanceTo(want.last), lessThan(0.5 * rOut), reason: '$name ${keys[k]}: trim at the end');
         }
       }
     });
 
-    test('仿制 / 修复：offset = L⁻¹(source) − L⁻¹(target)；半径按镜头局部尺度换算', () {
+    test('clone and heal: offset = L⁻¹(source) − L⁻¹(target), and the radius is converted by the local scale of the lens', () {
       final json = v1FixtureJson('pixel_lens_keystone');
       final doc = migrateFixtureModel('pixel_lens_keystone').document;
       final chain = doc.chain;
@@ -592,7 +592,7 @@ void main() {
       expect((rs.stroke.flow, rs.stroke.opacity), (1.0, 1.0));
     });
 
-    test('污点修复：autoSource = pending；历史画笔：snapshotId = null（快照缺失）', () {
+    test('spot heal: autoSource = pending; history brush: snapshotId = null (missing snapshot)', () {
       final spot = migrateFixtureModel('pixel_spot_heal').document.retouch.layers.single;
       // Two clicks, each with its own createdAt, and one stroke.
       expect(spot.strokes, hasLength(3));
@@ -605,7 +605,7 @@ void main() {
       expect(hist.snapshots, isEmpty);
     });
 
-    test('减淡 / 加深：按 (模式, 范围, 强度) 分组成局部调整，范围组件 + 中灰等效 EV；海绵 → 饱和度', () {
+    test('dodge and burn: grouped by (mode, range, strength) into local adjustments with a range component and an EV equivalent at middle gray; sponge → saturation', () {
       final db = migrateFixtureModel('pixel_dodge_burn').document.locals;
       expect([for (final l in db) l.presetId], ['dodge', 'burn', 'dodge']);
       // First group: two strokes of dodge / midtones / 0.5.
@@ -631,14 +631,14 @@ void main() {
       expect(sp.every((l) => l.components.single is BrushComponent), isTrue);
     });
 
-    test('像素画笔的局部调整排在 v1 局部调整之前（v1 的像素画笔在局部蒙版之前合成）', () {
+    test('local adjustments from pixel brushes come before the v1 local adjustments, as v1 composited them first', () {
       final doc = migrateFixtureModel('everything').document;
       expect([for (final l in doc.locals) l.presetId], [
         'dodge', 'burn', 'dodge', 'sponge', 'sponge', null, null, null, null,
       ]);
     });
 
-    test('lensCorrected 栅格经 L⁻¹ 重采样到 C：物体 A 的覆盖跟着内容走', () {
+    test('a lensCorrected raster is resampled to C through L⁻¹, and the coverage of object A follows the content', () {
       final doc = migrateFixtureModel('local_sam_lenscorrected').document;
       final r = doc.locals.single.components.single as RasterComponent;
       expect(r.provenance!.guideTap, 'v1:lensCorrected');
@@ -673,8 +673,8 @@ void main() {
   });
 
   // ── M4 ──
-  group('M4 未知项（模型层；写回文件见 sidecar_v2_io_test.dart）', () {
-    test('v2 里的未知组件、未知效果、更新版本的组件往返后逐字节相同', () {
+  group('unknown entries in the model (sidecar_v2_io_test.dart covers writing them back)', () {
+    test('unknown components, unknown effects and newer components in v2 are byte-identical after a round trip', () {
       final base = SidecarV2Codec.encodeEmbedded(migrateFixtureModel('local_linear_radial'), writer: kTestWriter);
       final locals = (base['document'] as Map)['locals'] as List;
       final future = {'id': 'c_future1', 'type': 'depthRange', 'v': 1, 'op': 'intersect', 'enabled': true, 'opacity': 0.5, 'hue': 0.3, 'nested': {'a': [1, 2, 3]}};
@@ -696,7 +696,7 @@ void main() {
   });
 
   // ── M5 ──
-  test('M5 丢失栅格的占位：只有 baseRaster 的 v1 local 迁移后存在，带 v1RasterNotSaved 标记', () {
+  test('placeholder for a lost raster: a v1 local adjustment with only a baseRaster exists after the migration and is marked v1RasterNotSaved', () {
     final f = migrateFixtureModel('local_missing_raster');
     final lost = f.document.locals[1];
     expect(lost.isPlaceholder, isFalse);
@@ -721,8 +721,8 @@ void main() {
   });
 
   // ── M6 ──
-  group('M6 旧数据的渲染位置 = v1 黄金样本里的渲染位置', () {
-    test('orientation = 1（90° + 拉直 7.5° + 偏心裁剪）的像素 marks', () {
+  group('old data renders where it does in the v1 golden samples', () {
+    test('pixel marks with orientation = 1 (90°, straightened by 7.5°, off-center crop)', () {
       // pixel_rot90 has the same geometry as geom_rot90_straighten_crop, so the difference of their
       // golden samples is what the v1 pipeline rendered for the marks. The crop removes nearly all
       // of the two clone strokes (only a strip of the second remains), and mostly the dodge stroke
@@ -733,7 +733,7 @@ void main() {
     });
 
     for (final name in ['pixel_clone', 'pixel_healing', 'pixel_dodge_burn']) {
-      test('$name（无几何；对照组 pixel_history_no_snapshot 等于中性渲染）', () {
+      test('$name (no geometry; the control pixel_history_no_snapshot equals the neutral render)', () {
         _goldenFootprintCheck(
           name,
           'pixel_history_no_snapshot',
@@ -746,7 +746,7 @@ void main() {
     }
   });
 
-  test('迁移需要源图尺寸；params 结构不对时整份迁移失败（与 v1 的 invalidContent 相同）', () {
+  test('the migration needs the source size, and fails as a whole when params has a wrong structure (invalidContent, as in v1)', () {
     expect(
       () => const V1ToV2().migrate(v1FixtureJson('global_tone'), const MigrationContext()),
       throwsStateError,
@@ -817,7 +817,7 @@ void _goldenFootprintCheck(
   expect(
     coverage((c) => mirrorControl ? center * 2 - c : c + Vec2(0, 3 * rMax)),
     lessThan(0.3),
-    reason: '$withName：反例',
+    reason: '$withName: counterexample',
   );
   if (!centersMustChange) return;
 
@@ -829,5 +829,5 @@ void _goldenFootprintCheck(
     if (changed[y * w + x]) hit++;
   }
   expect(visible, greaterThan(10), reason: withName);
-  expect(hit / visible, greaterThan(0.9), reason: '$withName：dab 中心处有变化的比例');
+  expect(hit / visible, greaterThan(0.9), reason: '$withName: share of dab centers that changed');
 }

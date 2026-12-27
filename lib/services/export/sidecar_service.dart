@@ -91,7 +91,7 @@ class SidecarService {
       case _DecodeOk(:final data, :final missingAssets):
         if (missingAssets.isNotEmpty) {
           debugPrint(
-            '[Sidecar] $rawPath: 选区数据缺失（资产 $missingAssets 读不出），引用原样保留',
+            '[Sidecar] $rawPath: selection data is missing (cannot read assets $missingAssets), references are kept',
           );
         }
         return data;
@@ -104,7 +104,7 @@ class SidecarService {
     String detail, {
     SidecarFingerprint? fingerprint,
   }) {
-    debugPrint('[Sidecar] 读取失败 $rawPath（${failure.name}）：$detail；原文件不会被覆盖');
+    debugPrint('[Sidecar] cannot read $rawPath (${failure.name}): $detail; the file will not be overwritten');
     final data = SidecarData.failed(failure, detail, fingerprint: fingerprint);
     _notices.add(
       SidecarReadFailedNotice(
@@ -204,7 +204,7 @@ class SidecarService {
   /// Reports a conflict found by the state layer, for example edits made while saving was off when
   /// the disk holds edits too.
   static void reportConflict(String rawPath, SidecarConflictKind kind) {
-    debugPrint('[Sidecar] 不写入 $rawPath：${kind.name}');
+    debugPrint('[Sidecar] not writing $rawPath: ${kind.name}');
     _notices.add(SidecarConflictNotice(rawPath, kind));
   }
 
@@ -216,13 +216,13 @@ class SidecarService {
   static void _report(String rawPath, SidecarWriteResult result) {
     switch (result) {
       case SidecarWriteFailed(:final message):
-        debugPrint('[Sidecar] 写入失败 $rawPath：$message');
+        debugPrint('[Sidecar] cannot write $rawPath: $message');
         if (_lastWriteFailure[rawPath] != message) {
           _lastWriteFailure[rawPath] = message;
           _notices.add(SidecarWriteFailedNotice(rawPath, result));
         }
       case SidecarWriteSkipped(:final reason):
-        debugPrint('[Sidecar] 跳过写入 $rawPath：$reason');
+        debugPrint('[Sidecar] skipped writing $rawPath: $reason');
       case SidecarWriteConflict(:final found):
         reportConflict(
           rawPath,
@@ -233,14 +233,14 @@ class SidecarService {
       case SidecarWritten(:final quarantinedTo):
         _lastWriteFailure.remove(rawPath);
         if (quarantinedTo != null) {
-          debugPrint('[Sidecar] $rawPath 的原文件读不出，已改名为 $quarantinedTo');
+          debugPrint('[Sidecar] the original file of $rawPath is unreadable and was renamed to $quarantinedTo');
           _notices.add(SidecarQuarantinedNotice(rawPath, quarantinedTo));
         }
       case SidecarDeleted():
         _lastWriteFailure.remove(rawPath);
       case SidecarDiscarded(:final movedTo):
         _lastWriteFailure.remove(rawPath);
-        debugPrint('[Sidecar] 放弃读不懂的 $rawPath，原文件已改名为 $movedTo');
+        debugPrint('[Sidecar] discarded the unreadable file of $rawPath, renamed to $movedTo');
         _notices.add(SidecarQuarantinedNotice(rawPath, movedTo));
     }
   }
@@ -295,7 +295,7 @@ class SidecarService {
       case EnvelopeTooNew(:final version):
         return _DecodeFailed(
           SidecarReadFailure.newerVersion,
-          '文件版本 v$version，本版本只认识到 v$kSidecarVersion',
+          'the file has version v$version, this app supports up to v$kSidecarVersion',
         );
       case EnvelopeOk(:final json, :final fileVersion):
         try {
@@ -334,16 +334,16 @@ class SidecarService {
     final known = <String, List<StampMark>>{};
     final unknown = <String, List<UnknownJson>>{};
     if (raw == null) return (known, unknown);
-    if (raw is! Map) throw FormatException('brushMarks 应为对象：$raw');
+    if (raw is! Map) throw FormatException('brushMarks should be an object: $raw');
     for (final entry in raw.entries) {
       final id = entry.key as String;
       final list = entry.value;
-      if (list is! List) throw FormatException('brushMarks.$id 应为列表');
+      if (list is! List) throw FormatException('brushMarks.$id should be a list');
       if (list.isEmpty) continue;
       final parse = manifestForId(id)?.marksFromJson;
       for (final item in list) {
         try {
-          if (parse == null) throw FormatException('未知画笔 $id');
+          if (parse == null) throw FormatException('unknown brush $id');
           final marks = parse([item as Map<String, dynamic>]);
           (known[id] ??= []).addAll(marks);
         } catch (e) {
@@ -385,10 +385,10 @@ class SidecarService {
       String? quarantinedTo;
       if (old case _DecodeFailed(:final failure, :final detail)) {
         if (isDefault) {
-          return SidecarWriteSkipped('原文件读不出（${failure.name}），没有要保存的内容，原文件保留');
+          return SidecarWriteSkipped('the file is unreadable (${failure.name}) and there is nothing to save, so it is kept');
         }
         if (failure == SidecarReadFailure.newerVersion) {
-          return SidecarWriteFailed('sidecar 由更新的版本写出（$detail），不覆盖');
+          return SidecarWriteFailed('the sidecar was written by a newer version ($detail) and is not overwritten');
         }
         quarantinedTo = await _quarantine(path, now);
         old = null;
@@ -463,7 +463,7 @@ class SidecarService {
             if (e.value is Map && (e.value as Map).containsKey('file')) e.key,
         });
       } catch (e) {
-        debugPrint('[Sidecar] 清理资产失败 $path：$e');
+        debugPrint('[Sidecar] cannot clean up the assets of $path: $e');
       }
       return SidecarWritten(
         SidecarFingerprint.ofBytes(bytes),

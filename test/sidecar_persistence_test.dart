@@ -57,14 +57,14 @@ void main() {
   List<String> siblings() =>
       dir.listSync().map((e) => p.basename(e.path)).toList()..sort();
 
-  group('① 损坏的 sidecar', () {
+  group('damaged sidecar', () {
     const corrupt = '{"version": 1, "params": {"exposure": 1.0,';
 
-    test('读失败状态；切图时的默认值写入不碰原文件；编辑后原文件改名为 .corrupt-*', () async {
+    test('state of a failed read; the defaults written when the photo changes leave the original alone; an edit renames it to .corrupt-*', () async {
       File(sidecar).writeAsStringSync(corrupt);
 
       final d = await SidecarService.read(rawPath);
-      expect(d, isNotNull, reason: '读失败不能当成「没有 sidecar」');
+      expect(d, isNotNull, reason: 'a failed read must not count as "no sidecar"');
       expect(d!.readFailed, isTrue);
       expect(d.failure, SidecarReadFailure.corrupt);
 
@@ -84,14 +84,14 @@ void main() {
         p.basename(moved!),
         startsWith('IMG_0001.ARW.e4pix.json.corrupt-'),
       );
-      expect(File(moved).readAsStringSync(), corrupt, reason: '原文件内容要原样保留');
+      expect(File(moved).readAsStringSync(), corrupt, reason: 'the content of the original must be kept as it is');
 
       final after = await SidecarService.read(rawPath);
       expect(after!.readFailed, isFalse);
       expect(after.params.exposure, 0.7);
     });
 
-    test('结构不对的已知字段（JSON 合法）同样不覆盖', () async {
+    test('known fields with a wrong structure (valid JSON) are not overwritten either', () async {
       final content = jsonEncode({
         'version': 1,
         'params': {'exposure': 'abc'},
@@ -105,7 +105,7 @@ void main() {
       expect(File(sidecar).readAsStringSync(), content);
     });
 
-    test('更新版本写出的 sidecar：只读，编辑时返回错误，不覆盖', () async {
+    test('sidecar written by a newer version: read-only, an edit returns an error, and it is not overwritten', () async {
       final content = jsonEncode({'version': 99, 'document': {}});
       File(sidecar).writeAsStringSync(content);
 
@@ -119,8 +119,8 @@ void main() {
     });
   });
 
-  group('② 写入中断', () {
-    test('残留的半截 tmp 文件不影响读取，原文件完好，下一次写入正常', () async {
+  group('interrupted write', () {
+    test('a leftover half written tmp file does not affect reading, the original is intact, and the next write works', () async {
       await write(const AdjustmentParams(exposure: 1.0));
       final original = File(sidecar).readAsBytesSync();
       // The process was killed halfway through the last write: the tmp file is half written and was
@@ -138,18 +138,18 @@ void main() {
         isA<SidecarWritten>(),
       );
       expect((await SidecarService.read(rawPath))!.params.exposure, 2.0);
-      expect(leftover.existsSync(), isTrue, reason: '别的写入留下的 tmp 不由这次写入删除');
+      expect(leftover.existsSync(), isTrue, reason: 'this write does not delete the tmp file left by another');
       expect(
         siblings().where(
           (n) => n.contains('.tmp-') && n != p.basename(leftover.path),
         ),
         isEmpty,
-        reason: '这次写入自己的 tmp 不能残留',
+        reason: 'the tmp file of this write must not remain',
       );
     });
 
     test(
-      'rename 失败时（Windows：目标被别的句柄占用）原文件完好、tmp 不残留、返回错误',
+      'failed rename (Windows: the target is open elsewhere): the original is intact, no tmp file remains, and an error is returned',
       () async {
         await write(const AdjustmentParams(exposure: 1.0));
         final original = File(sidecar).readAsBytesSync();
@@ -166,11 +166,11 @@ void main() {
         expect(File(sidecar).readAsBytesSync(), original);
         expect(siblings(), ['IMG_0001.ARW.e4pix.json']);
       },
-      skip: Platform.isWindows ? false : 'POSIX 上打开的句柄不阻塞 rename（S6）',
+      skip: Platform.isWindows ? false : 'an open handle does not block a rename on POSIX',
     );
   });
 
-  group('③ 栅格资产', () {
+  group('raster assets', () {
     Uint8List noise(int w, int h, int seed) {
       final rnd = Random(seed);
       return Uint8List.fromList(List.generate(w * h, (_) => rnd.nextInt(256)));
@@ -191,7 +191,7 @@ void main() {
 
     String sha(Uint8List b) => sha256.convert(b).toString();
 
-    test('总量超过 2MB：写旁路文件，读回像素哈希一致；去掉后清理文件和目录', () async {
+    test('more than 2 MB in total: side files whose pixels read back with the same hash; removing them deletes files and folder', () async {
       // Random noise is nearly incompressible: two rasters of 1100² make about 2.4 MB of PNG.
       final a = noise(1100, 1100, 1), b = noise(1100, 1100, 2);
       final params = AdjustmentParams(
@@ -212,7 +212,7 @@ void main() {
       expect(
         File(sidecar).lengthSync(),
         lessThan(64 * 1024),
-        reason: 'JSON 里不应再有像素',
+        reason: 'the JSON must not contain pixels any more',
       );
       final assetDir = Directory(p.join(dir.path, 'IMG_0001.ARW.e4pix.assets'));
       expect(assetDir.listSync(), hasLength(2));
@@ -246,7 +246,7 @@ void main() {
       );
     });
 
-    test('旁路文件缺失：选区不生效，但引用原样保留、下次写入照样写回', () async {
+    test('missing side file: the selection has no effect, but its reference is kept and written back', () async {
       final a = noise(1100, 1100, 1), b = noise(1100, 1100, 2);
       await write(
         AdjustmentParams(
@@ -282,13 +282,13 @@ void main() {
       expect(
         (after['assets'] as Map).containsKey(idA),
         isTrue,
-        reason: '资产表条目也保留',
+        reason: 'the asset entry is kept too',
       );
     });
   });
 
-  group('④ 未知项往返', () {
-    test('读 → 编辑 → 写之后，每个读不懂的部分逐字节不变、位置不变', () async {
+  group('round trip of unknown entries', () {
+    test('after reading, editing and writing, every unreadable part is byte-identical and in the same place', () async {
       final unknownTop = {
         'futureTopLevel': {
           'a': [1, 2.5, 'x'],
@@ -389,7 +389,7 @@ void main() {
       expect(
         d.params.locals[0].params.exposure,
         -0.5,
-        reason: '蒙版读不懂，局部调整的其余内容照常读出',
+        reason: 'the mask is unreadable, the rest of the local adjustment is read as usual',
       );
       expect(d.params.locals[1].unparsed, isNotNull);
       expect(d.params.brushMarks['dodge_burn'], hasLength(1));
@@ -404,33 +404,33 @@ void main() {
       void sameBytes(Object? before, Object? afterValue, String what) {
         final enc = jsonEncode(before);
         expect(jsonEncode(afterValue), enc, reason: what);
-        expect(text.contains(enc), isTrue, reason: '$what 应逐字节出现在文件里');
+        expect(text.contains(enc), isTrue, reason: '$what must be in the file byte for byte');
       }
 
       final ap = after['params'] as Map<String, dynamic>;
       expect(ap['exposure'], 1.5);
-      sameBytes(unknownTop['futureTopLevel'], after['futureTopLevel'], '未知顶层键');
-      sameBytes(unknownParam['dehaze'], ap['dehaze'], '未知 params 键');
+      sameBytes(unknownTop['futureTopLevel'], after['futureTopLevel'], 'unknown top-level key');
+      sameBytes(unknownParam['dehaze'], ap['dehaze'], 'unknown params key');
       sameBytes(
         futureBrush,
         (ap['brushMarks'] as Map)['future_brush'],
-        '未知画笔 marks',
+        'marks of an unknown brush',
       );
       final db = (ap['brushMarks'] as Map)['dodge_burn'] as List;
       expect(db, hasLength(2));
-      sameBytes(badEnumMark, db[1], '未知枚举值的 mark');
+      sameBytes(badEnumMark, db[1], 'mark with an unknown enum value');
       final locals = ap['locals'] as List;
-      sameBytes(polygonMask, (locals[0] as Map)['mask'], '未知类型的蒙版');
-      sameBytes(brokenLocal, locals[1], '读不懂的整项局部调整');
+      sameBytes(polygonMask, (locals[0] as Map)['mask'], 'mask of an unknown type');
+      sameBytes(brokenLocal, locals[1], 'unreadable local adjustment');
       sameBytes(
         missingAssetBase,
         (locals[2] as Map)['mask']['base'],
-        '资产缺失的 base 引用',
+        'base reference with a missing asset',
       );
       sameBytes(
         futureGuideBase,
         (locals[3] as Map)['mask']['base'],
-        '未知 guideSpace 的 base 引用',
+        'base reference with an unknown guideSpace',
       );
 
       // Read and write once more: the result is stable.
@@ -443,13 +443,13 @@ void main() {
     });
   });
 
-  group('⑤ 只读目录', () {
-    test('写入失败时返回错误并发出提示，原文件不变', () async {
+  group('read-only folder', () {
+    test('a failed write returns an error and shows a notice, and the original is unchanged', () async {
       await write(const AdjustmentParams(exposure: 1.0));
       final original = File(sidecar).readAsBytesSync();
       final restore = await _denyWrites(dir);
       if (restore == null) {
-        markTestSkipped('无法在本平台 / 当前用户下构造只读目录');
+        markTestSkipped('cannot create a read-only folder on this platform or as this user');
         return;
       }
       final notices = <SidecarNotice>[];
@@ -476,8 +476,8 @@ void main() {
     });
   });
 
-  group('写入调度与外层', () {
-    test('SidecarWriter：写入进行中连续来的请求只保留最新一次', () async {
+  group('write scheduling and the outer layer', () {
+    test('SidecarWriter: of the requests arriving during a write only the latest is kept', () async {
       // The request is only a carrier here. The rating tells the requests apart, and the write
       // still goes through the v1 write.
       final written = <double>[];
@@ -490,11 +490,11 @@ void main() {
       }
       await writer.flush(rawPath);
       writer.dispose();
-      expect(written, [0.1, 0.5], reason: '第一次进行中，中间三次被最新一次取代');
+      expect(written, [0.1, 0.5], reason: 'during the first write, the three in between are replaced by the latest');
       expect((await SidecarService.read(rawPath))!.params.exposure, 0.5);
     });
 
-    test('迁移链骨架：缺 version 按 1；逐步迁移；版本更高时 TooNew；备份从不覆盖，内容相同的不重复', () async {
+    test('migration chain: a missing version counts as 1; migrates step by step; a higher version gives TooNew; a backup is never overwritten, and equal content is not backed up twice', () async {
       final v1 = utf8.encode(
         '﻿${jsonEncode({
           'params': {'exposure': 1.0},
@@ -522,18 +522,18 @@ void main() {
           currentVersion: 3,
         ),
         isA<EnvelopeCorrupt>(),
-        reason: '迁移链断了不能当成读成功',
+        reason: 'a broken migration chain must not count as a successful read',
       );
 
-      File(sidecar).writeAsStringSync('v1 原文');
+      File(sidecar).writeAsStringSync('v1 original');
       await SidecarEnvelope.backupOnce(sidecar, 1);
-      File(sidecar).writeAsStringSync('v2 内容');
+      File(sidecar).writeAsStringSync('v2 content');
       await SidecarEnvelope.backupOnce(sidecar, 1);
       expect(
         File(SidecarEnvelope.backupPath(sidecar, 1)).readAsStringSync(),
-        'v1 原文',
+        'v1 original',
       );
-      expect(File(SidecarEnvelope.backupPath(sidecar, 1, 2)).readAsStringSync(), 'v2 内容');
+      expect(File(SidecarEnvelope.backupPath(sidecar, 1, 2)).readAsStringSync(), 'v2 content');
       await SidecarEnvelope.backupOnce(sidecar, 1);
       expect(File(SidecarEnvelope.backupPath(sidecar, 1, 3)).existsSync(), isFalse);
     });

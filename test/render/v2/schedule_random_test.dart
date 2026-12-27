@@ -147,7 +147,7 @@ void main() {
     final warm = await ViewportHarness.create(image: image, display: _display, idleEdge: 130, draggingEdge: 70);
     warm.setDoc(start(restore: restore));
     warm.view(2);
-    await warm.quiet(what: '预热');
+    await warm.quiet(what: 'warmup');
     SourcePixels? px;
     ui.Image? level;
     if (raw) {
@@ -204,13 +204,13 @@ void main() {
     final sinceUndone = Stopwatch();
 
     String where(int i) =>
-        '种子 $seed，第 $i 步（${s.log.isEmpty ? '开始' : s.log.last}）\n'
-        '最近的操作：${s.log.skip(math.max(0, s.log.length - 14)).join(' → ')}';
+        'seed $seed, step $i (${s.log.isEmpty ? 'start' : s.log.last})\n'
+        'last edits: ${s.log.skip(math.max(0, s.log.length - 14)).join(' → ')}';
 
     // Whenever the preview reports that it is complete, it shows the current document.
     String? violation;
     final sub = h.container.listen(viewportRenderProvider, (_, st) {
-      if (st.complete && !identical(st.shownDoc, h.doc)) violation ??= '画面报告到齐，但显示的不是当前文档（${s.log.length} 个操作之后）';
+      if (st.complete && !identical(st.shownDoc, h.doc)) violation ??= 'the preview reports complete but does not show the current document (after ${s.log.length} edits)';
     });
 
     h.setDoc(s.doc);
@@ -257,7 +257,7 @@ void main() {
         }
         s.doc = s.history[s.at];
         gone ? spotsGone++ : spotsResolved++;
-        s.log.add(gone ? '污点修复搜不到：撤掉' : '污点修复的源点写回');
+        s.log.add(gone ? 'no source found for the spot heal: removed' : 'spot heal source written back');
         h.setDoc(s.doc);
       }
     }
@@ -267,7 +267,7 @@ void main() {
       // searches finish first.
       resolveSpots(all: true);
       if (retouchSeed) {
-        expect(s.doc.pendingSpotHeals, isEmpty, reason: '${where(i)}：还有没有源点的污点修复（修饰层或历史快照里）');
+        expect(s.doc.pendingSpotHeals, isEmpty, reason: '${where(i)}: some spot heals have no source (retouch layers or snapshots)');
       }
       await h.quiet(what: where(i));
       expect(violation, isNull, reason: where(i));
@@ -281,10 +281,10 @@ void main() {
       final ml = h.state.maskLocal;
       if (maskSeed && ml != null) {
         if (DocGraphBuilder.build(s.doc, maskLocal: ml).maskEnd.containsKey(ml)) {
-          await h.expectMaskShows(s.doc, ml, '${where(i)}：蒙版提示');
+          await h.expectMaskShows(s.doc, ml, '${where(i)}: mask hint');
           maskViewsChecked++;
         } else {
-          expect(h.state.maskTiles.isEmpty && h.state.maskBase == null, isTrue, reason: '${where(i)}：没有可显示的蒙版，却有图');
+          expect(h.state.maskTiles.isEmpty && h.state.maskBase == null, isTrue, reason: '${where(i)}: no mask to show, but there is an image');
         }
       }
       // A stroke undone right after commit: both changes fall into the same turn, so the preview
@@ -297,7 +297,7 @@ void main() {
       }
       sinceUndone.stop();
       // Fallback to the trace: at rest no trace is on screen.
-      expect(h.state.liveTraces, isEmpty, reason: '${where(i)}：还有笔迹（${h.notifier.debugBusy}）');
+      expect(h.state.liveTraces, isEmpty, reason: '${where(i)}: a trace is still there (${h.notifier.debugBusy})');
       maxTiles = math.max(maxTiles, h.state.tiles.length);
       checked++;
     }
@@ -408,7 +408,7 @@ void main() {
           // Background decode is done: the pixels are attached to the same image, whose handle and
           // identity stay, and it can render full size from now on.
           attached = attachedInStroke = true;
-          s.log.add('涂抹中全尺寸的像素挂上');
+          s.log.add('full-size pixels attached while painting');
           SourcePixels.attach(level!, px);
           h.setFullSource(true);
         }
@@ -424,11 +424,11 @@ void main() {
           // The viewport changes on the way.
           zoom = const [1.0, 2.0, 4.0][rnd.nextInt(3)];
           center = Offset(0.2 + 0.6 * rnd.nextDouble(), 0.2 + 0.6 * rnd.nextDouble());
-          s.log.add('涂抹中缩放 ×$zoom');
+          s.log.add('zoom ×$zoom while painting');
           h.view(zoom, center);
         } else if (e == 1) {
           // The document changes on the way (develop is changed elsewhere).
-          s.commit('涂抹中改调色', s.doc.copyWith(develop: s.doc.develop.copyWith(exposure: s.doc.develop.exposure + 0.07)));
+          s.commit('develop changed while painting', s.doc.copyWith(develop: s.doc.develop.copyWith(exposure: s.doc.develop.exposure + 0.07)));
           h.setDoc(s.doc);
         }
       }
@@ -441,11 +441,11 @@ void main() {
       final end = rnd.nextInt(10);
       if (end < 2) {
         h.notifier.liveCancel();
-        s.log.add('实时的一笔：放弃');
+        s.log.add('live stroke: cancelled');
       } else {
         final fin = strokeCommitted(stroke);
         h.notifier.liveCommit(fin);
-        s.commit('实时的一笔（$points 点）', p.apply(s.doc, fin));
+        s.commit('live stroke ($points points)', p.apply(s.doc, fin));
         h.setDoc(s.doc);
         lives++;
         // Retouch seeds: the source arrives only after five steps. Meanwhile a history brush can
@@ -455,7 +455,7 @@ void main() {
           // Undo right after commit.
           s.at -= 1;
           s.doc = s.history[s.at];
-          s.log.add('马上撤销');
+          s.log.add('undone at once');
           h.setDoc(s.doc);
           sinceUndone
             ..reset()
@@ -469,9 +469,9 @@ void main() {
         // with their keys) matches the cold render of the committed mask. Strokes that were not
         // promoted (only the trace at release, or other request properties) keep their last frame
         // until a normal render replaces it, so they are not compared.
-        await h.quiet(what: '${where(s.log.length)}：实时的一笔之后');
+        await h.quiet(what: '${where(s.log.length)}: after the live stroke');
         if (h.state.maskLocal == at!.local && LiveSession.debugUnpromoted == unpromoted) {
-          await h.expectMaskShows(s.doc, at.local, '${where(s.log.length)}：松手后的蒙版提示');
+          await h.expectMaskShows(s.doc, at.local, '${where(s.log.length)}: mask hint after release');
           masksChecked++;
         }
       }
@@ -524,16 +524,16 @@ void main() {
         step: 2 * k,
       );
       final comp = l.components.whereType<BrushComponent>().first.id;
-      s.commit('视口外的一笔', placeInto(l.id, comp).apply(before, strokeCommitted(st)));
+      s.commit('stroke outside the viewport', placeInto(l.id, comp).apply(before, strokeCommitted(st)));
       h.setDoc(s.doc);
       h.notifier.showMask(l.id);
       zoom = z;
       center = c0;
       h.view(z, c0);
-      await h.quiet(what: '${where(i)}：正中的一屏');
+      await h.quiet(what: '${where(i)}: centered view');
       center = away;
       h.view(z, away);
-      s.commit('平移、撤销视口外的那一笔', before);
+      s.commit('pan, undo the stroke outside the viewport', before);
       h.setDoc(s.doc);
       h.setDragging(true);
       var d = before;
@@ -542,12 +542,12 @@ void main() {
         h.setDoc(d);
         await Future<void>.delayed(Duration(milliseconds: rnd4.nextInt(40)));
       }
-      s.commit('拖滑块松手', d);
+      s.commit('slider released', d);
       h.setDoc(s.doc);
       h.setDragging(false);
       if (rnd4.nextBool()) await Future<void>.delayed(Duration(milliseconds: rnd4.nextInt(300)));
       center = c0;
-      s.log.add('平移回去');
+      s.log.add('pan back');
       h.view(z, c0);
       await check(i);
       panBacks++;
@@ -562,7 +562,7 @@ void main() {
     var spotWritten = false;
     void writeSnapshotSpot() {
       spotWritten = true;
-      s.commit('快照里的污点修复写回', s.doc.withSpotHealOffset(_restoreSpot, const Vec2(60, -30)));
+      s.commit('spot heal in the snapshot written back', s.doc.withSpotHealOffset(_restoreSpot, const Vec2(60, -30)));
     }
 
     void restoreEdit() {
@@ -576,25 +576,25 @@ void main() {
         case 0: // Delete / put back (in the middle).
           if (target != null && rnd5.nextBool()) {
             removedRestores.add(d.localById(target)!);
-            s.commit('删掉恢复历史画面 ${target.value}', d.removeLocal(target));
+            s.commit('history restore ${target.value} deleted', d.removeLocal(target));
           } else if (removedRestores.isNotEmpty) {
             final l = removedRestores.removeLast();
-            s.commit('放回恢复历史画面 ${l.id.value}', d.copyWith(locals: [...d.locals]..insert(math.min(1, d.locals.length), l)));
+            s.commit('history restore ${l.id.value} put back', d.copyWith(locals: [...d.locals]..insert(math.min(1, d.locals.length), l)));
           }
         case 1: // Use another snapshot.
           if (target != null) {
             final snaps = [for (final e in d.snapshots.entries) if (e.value is HistorySnapshot) e.key];
             final next = snaps[rnd5.nextInt(snaps.length)];
-            s.commit('换快照 ${target.value} → ${next.value}', mapTarget((l) => l.copyWith(effect: HistoryRestoreEffect(next))));
+            s.commit('snapshot ${target.value} → ${next.value}', mapTarget((l) => l.copyWith(effect: HistoryRestoreEffect(next))));
           }
         case 2: // Change the current develop.
-          s.commit('改当前的曝光', d.copyWith(develop: d.develop.copyWith(exposure: rnd5.nextDouble() * 2 - 1)));
+          s.commit('current exposure changed', d.copyWith(develop: d.develop.copyWith(exposure: rnd5.nextDouble() * 2 - 1)));
         case 3: // Add a stroke to its brush.
           if (target != null) {
             final p = Vec2(rnd5.nextDouble() * _w, rnd5.nextDouble() * _h);
             final stroke = strokeOf('s_hr_x${restoreStrokes++}', [p, p + const Vec2(40, 25)], radius: 20 + rnd5.nextDouble() * 30);
             s.commit(
-              '往 ${target.value} 的画笔里加一笔',
+              'stroke added to the brush of ${target.value}',
               mapTarget((l) {
                 final i = l.components.indexWhere((c) => c is BrushComponent);
                 if (i < 0) return l.addComponent(BrushComponent(id: NodeId('c_hr_x$restoreStrokes'), strokes: [stroke]));
@@ -634,7 +634,7 @@ void main() {
         final ids = [for (final l in s.doc.locals) if (!l.isPlaceholder) l.id];
         final pick = ids.isEmpty || rnd3.nextInt(3) == 0 ? null : ids[rnd3.nextInt(ids.length)];
         h.notifier.showMask(pick);
-        s.log.add('蒙版提示 → ${pick?.value}');
+        s.log.add('mask hint → ${pick?.value}');
         maskToggles++;
       }
       if ((liveNow || attachNow) && await liveStroke(attachNow: attachNow)) {
@@ -650,16 +650,16 @@ void main() {
       } else if (n < 67) {
         zoom = const [1.0, 1.4, 2.0, 2.6, 4.0, 5.0][rnd.nextInt(6)];
         center = Offset(0.2 + 0.6 * rnd.nextDouble(), 0.2 + 0.6 * rnd.nextDouble());
-        s.log.add('缩放 ×$zoom');
+        s.log.add('zoom ×$zoom');
         h.view(zoom, center);
       } else if (n < 82) {
         center = Offset(0.15 + 0.7 * rnd.nextDouble(), 0.15 + 0.7 * rnd.nextDouble());
-        s.log.add('平移');
+        s.log.add('pan');
         h.view(zoom, center);
       } else if (n < 92) {
         // Drag a slider: several changes during the drag (preview and tiles follow), then the last
         // value at release.
-        s.log.add('拖滑块');
+        s.log.add('drag a slider');
         h.setDragging(true);
         final base = s.doc;
         var d = base;
@@ -669,7 +669,7 @@ void main() {
         final mLocal = ml == null ? null : base.localById(ml);
         final dragMask = mLocal != null && !mLocal.isPlaceholder;
         if (dragMask) {
-          s.log.add('拖的是 ${ml!.value} 的强度');
+          s.log.add('drags the strength of ${ml!.value}');
           maskDrags++;
         }
         for (var k = 0, m = 3 + rnd.nextInt(4); k < m; k++) {
@@ -679,12 +679,12 @@ void main() {
           h.setDoc(d);
           await Future<void>.delayed(Duration(milliseconds: rnd.nextInt(45)));
         }
-        s.commit('拖滑块松手', d);
+        s.commit('slider released', d);
         h.setDoc(s.doc);
         h.setDragging(false);
       } else {
         // Brush interaction: pointer down … up, which commits a stroke.
-        s.log.add('画笔交互');
+        s.log.add('brush interaction');
         h.scheduler.interactionBegan();
         await Future<void>.delayed(Duration(milliseconds: 10 + rnd.nextInt(90)));
         final before = s.doc;
@@ -704,29 +704,29 @@ void main() {
       }
     }
     await check(steps);
-    if (raw) expect(attachedInStroke, isTrue, reason: '种子 $seed：全尺寸的像素没有在一笔的中途挂上（这份文档一直没有画笔组件？）');
+    if (raw) expect(attachedInStroke, isTrue, reason: 'seed $seed: the full-size pixels were not attached in the middle of a stroke (no brush component in the document?)');
     if (maskSeed) {
-      expect(maskToggles, greaterThanOrEqualTo(8), reason: '种子 $seed：只开关了 $maskToggles 次蒙版提示');
-      expect(maskViewsChecked, greaterThanOrEqualTo(3), reason: '种子 $seed：静止时只核对了 $maskViewsChecked 次蒙版提示');
+      expect(maskToggles, greaterThanOrEqualTo(8), reason: 'seed $seed: toggled the mask hint only $maskToggles times');
+      expect(maskViewsChecked, greaterThanOrEqualTo(3), reason: 'seed $seed: checked the mask hint at rest only $maskViewsChecked times');
     }
-    if (maskDragSeed) expect(maskDrags, greaterThanOrEqualTo(2), reason: '种子 $seed：只拖了 $maskDrags 次蒙版');
+    if (maskDragSeed) expect(maskDrags, greaterThanOrEqualTo(2), reason: 'seed $seed: dragged a mask only $maskDrags times');
     if (restore != null) {
-      expect(restoreEdits, greaterThanOrEqualTo(5), reason: '种子 $seed：恢复历史画面的编辑只做了 $restoreEdits 次');
-      expect(restoreChecks, greaterThanOrEqualTo(3), reason: '种子 $seed：带生效的恢复历史画面只核对了 $restoreChecks 次');
-      expect(restoreSessions, greaterThanOrEqualTo(3), reason: '种子 $seed：带生效的恢复历史画面只开出了 $restoreSessions 次实时会话');
-      expect(restoreOwn, greaterThanOrEqualTo(1), reason: '种子 $seed：没有一笔实时画进恢复历史画面自己的蒙版');
+      expect(restoreEdits, greaterThanOrEqualTo(5), reason: 'seed $seed: only $restoreEdits edits of history restore');
+      expect(restoreChecks, greaterThanOrEqualTo(3), reason: 'seed $seed: only $restoreChecks checks with an active history restore');
+      expect(restoreSessions, greaterThanOrEqualTo(3), reason: 'seed $seed: only $restoreSessions live sessions with an active history restore');
+      expect(restoreOwn, greaterThanOrEqualTo(1), reason: 'seed $seed: no live stroke painted in the mask of a history restore');
       // ignore: avoid_print
-      print('种子 $seed：带生效的恢复历史画面开出实时会话 $restoreSessions 笔，其中画进它的蒙版 $restoreOwn 笔');
+      print('seed $seed: $restoreSessions live sessions with an active history restore, $restoreOwn of them painting in its mask');
       expect(spotWritten, isTrue);
     }
-    if (maskPanSeed) expect(panBacks, greaterThanOrEqualTo(3), reason: '种子 $seed：「平移、撤销、拖滑块、平移回去」只做了 $panBacks 次');
+    if (maskPanSeed) expect(panBacks, greaterThanOrEqualTo(3), reason: 'seed $seed: only $panBacks runs of pan, undo, drag a slider, pan back');
     if (retouchSeed) {
-      for (final (name, n) in [('仿制', clones), ('历史画笔', histories), ('修复', heals), ('污点修复', spots)]) {
-        expect(n, greaterThanOrEqualTo(5), reason: '种子 $seed：$name只画了 $n 笔');
+      for (final (name, n) in [('clone', clones), ('history brush', histories), ('heal', heals), ('spot heal', spots)]) {
+        expect(n, greaterThanOrEqualTo(5), reason: 'seed $seed: $name has only $n strokes');
       }
-      expect(spotsThenNext, greaterThan(0), reason: '种子 $seed：没有在污点修复的源点搜回来之前接着做下一步');
-      expect(spotsInSnapshots, greaterThan(0), reason: '种子 $seed：没有一笔污点修复在写回时历史快照里也有（快照里的 pending 笔没有测到）');
-      expect(s.doc.pendingSpotHeals, isEmpty, reason: '种子 $seed：结束时还有没有源点的污点修复（修饰层或历史快照里）');
+      expect(spotsThenNext, greaterThan(0), reason: 'seed $seed: no step went on before the source of a spot heal arrived');
+      expect(spotsInSnapshots, greaterThan(0), reason: 'seed $seed: no spot heal was in a snapshot when its source was written back (strokes without a source in snapshots are not tested)');
+      expect(s.doc.pendingSpotHeals, isEmpty, reason: 'seed $seed: some spot heals still have no source at the end (retouch layers or snapshots)');
     }
     final traceFrames = h.notifier.debugTraceFrames;
 
@@ -734,81 +734,81 @@ void main() {
     sub.close();
     final scheduler = h.scheduler;
     await h.dispose();
-    expect(scheduler.debugActiveTasks, 0, reason: '调度器里还有任务');
-    expect(scheduler.debugWaiting, 0, reason: '还有等在检查点上的任务');
-    expect(DocRenderExecutor.debugLiveRuns, runs0, reason: '还有没结束的渲染');
-    expect(GpuPacer.debugOutstanding, 0, reason: '节流器还有悬着的标记');
+    expect(scheduler.debugActiveTasks, 0, reason: 'the scheduler still has tasks');
+    expect(scheduler.debugWaiting, 0, reason: 'some tasks still wait at a checkpoint');
+    expect(DocRenderExecutor.debugLiveRuns, runs0, reason: 'some renders are still running');
+    expect(GpuPacer.debugOutstanding, 0, reason: 'the pacer still has outstanding marks');
     await live.settle();
     expect(live.created, greaterThan(100));
-    expect(live.count, 0, reason: '还有 ${live.count} 个图句柄没有释放（一共建过 ${live.created} 个）\n${live.describe()}');
+    expect(live.count, 0, reason: '${live.count} image handles not disposed (of ${live.created} created)\n${live.describe()}');
     // ignore: avoid_print
-    print('种子 $seed：$steps 步（实时的一笔提交了 $lives 次：其中修饰笔画开了 $retouches 笔（仿制 $clones 笔，历史画笔 $histories 笔，修复 $heals 笔，污点修复 $spots 笔：源点写回 $spotsResolved、搜不到 $spotsGone，'
-        '源点搜回来之前接着做了 $spotsThenNext 步，写回时历史快照里也有它 $spotsInSnapshots 笔）；带显示坐标 $withDisplay 笔、出了 $traceFrames 帧笔迹、松手时留着笔迹 '
-        '$keptTraces 次；带蒙版提示 $withMask 笔、比了 $masksChecked 张；开关蒙版提示 $maskToggles 次、静止时核对蒙版提示 $maskViewsChecked 次'
-        '${maskDragSeed ? '、拖动中改蒙版 $maskDrags 次' : ''}；'
-        '没有晋升 ${LiveSession.debugUnpromoted - unpromoted0} 次'
-        '${raw ? '；像素在一笔的中途挂上' : ''}），其中 $interrupted 步没等渲染完就接着做；核对了 $checked 次，'
-        '画面上最多 $maxTiles 个 tile；'
-        '建过 ${live.created} 个图句柄');
+    print('seed $seed: $steps steps ($lives live strokes committed; $retouches retouch strokes (clone $clones, history brush $histories, heal $heals, spot heal $spots: source written back $spotsResolved, not found $spotsGone,'
+        ' $spotsThenNext steps before the source arrived, $spotsInSnapshots also in a snapshot when written back); $withDisplay with display coordinates, $traceFrames frames with a trace, trace kept at release'
+        ' $keptTraces times; $withMask with the mask hint, $masksChecked compared; mask hint toggled $maskToggles times and checked $maskViewsChecked times at rest'
+        '${maskDragSeed ? ', $maskDrags drags that change a mask' : ''};'
+        ' not promoted ${LiveSession.debugUnpromoted - unpromoted0} times'
+        '${raw ? '; pixels attached in the middle of a stroke' : ''}), $interrupted steps went on before the render was done; $checked checks,'
+        ' at most $maxTiles tiles on screen;'
+        ' ${live.created} image handles created');
   }
 
   for (final (seed, coarse, ringLimit) in [(1, true, false), (2, false, true), (3, true, true)]) {
-    test('随机的编辑 / 缩放 / 平移，中途打断（种子 $seed，拖动降层 ${coarse ? '开' : '关'}，'
-        '预加载的上限 ${ringLimit ? '默认' : '不设'}）：静止后的画面 ≡ 冷渲染，没有泄漏', () async {
+    test('random edits / zoom / pan with interruptions (seed $seed, coarser tiles during a drag ${coarse ? 'on' : 'off'},'
+        ' prefetch limit ${ringLimit ? 'default' : 'none'}): the picture at rest matches the cold render, nothing leaks', () async {
       ViewportRenderNotifier.dragCoarserTiles = coarse;
       ViewportRenderNotifier.prefetchMaxTileMs = ringLimit ? maxTileMsDefault : double.infinity;
       await session(seed);
     }, timeout: const Timeout(Duration(minutes: 30)));
   }
 
-  test('随机的编辑 / 缩放 / 平移，中途打断（种子 4，源图像 RAW：全尺寸的像素在一笔的中途才挂上）：'
-      '静止后的画面 ≡ 冷渲染，没有泄漏', () async {
+  test('random edits / zoom / pan with interruptions (seed 4, source like a RAW: full-size pixels attached in the middle of a stroke):'
+      ' the picture at rest matches the cold render, nothing leaks', () async {
     ViewportRenderNotifier.dragCoarserTiles = true;
     ViewportRenderNotifier.prefetchMaxTileMs = maxTileMsDefault;
     await session(4, raw: true);
   }, timeout: const Timeout(Duration(minutes: 30)));
 
-  test('随机的编辑 / 缩放 / 平移，中途打断（种子 5，修饰笔画：仿制、历史画笔、修复、污点修复轮着）：'
-      '静止后的画面 ≡ 冷渲染，没有泄漏', () async {
+  test('random edits / zoom / pan with interruptions (seed 5, retouch strokes: clone, history brush, heal and spot heal in turn):'
+      ' the picture at rest matches the cold render, nothing leaks', () async {
     ViewportRenderNotifier.dragCoarserTiles = true;
     ViewportRenderNotifier.prefetchMaxTileMs = maxTileMsDefault;
     await session(5, retouchSeed: true);
   }, timeout: const Timeout(Duration(minutes: 30)));
 
   for (final (seed, coarse) in [(7, true), (8, false)]) {
-    test('随机的编辑 / 缩放 / 平移，中途打断（种子 $seed，蒙版提示：随机地开关、换显示哪个局部调整的，拖动降层 ${coarse ? '开' : '关'}）：'
-        '静止后的画面和蒙版提示 ≡ 冷渲染，没有泄漏', () async {
+    test('random edits / zoom / pan with interruptions (seed $seed, mask hint toggled and switched at random, coarser tiles during a drag ${coarse ? 'on' : 'off'}):'
+        ' picture and mask hint at rest match the cold render, nothing leaks', () async {
       ViewportRenderNotifier.dragCoarserTiles = coarse;
       ViewportRenderNotifier.prefetchMaxTileMs = maxTileMsDefault;
       await session(seed, maskSeed: true);
     }, timeout: const Timeout(Duration(minutes: 30)));
   }
 
-  test('随机的编辑 / 缩放 / 平移，中途打断（种子 16，蒙版提示：随机地开关、换显示哪个局部调整的，拖滑块拖的是显示着的那个局部调整的强度、'
-      '拖动降层开）：静止后的画面和蒙版提示 ≡ 冷渲染，没有泄漏', () async {
+  test('random edits / zoom / pan with interruptions (seed 16, mask hint toggled and switched at random, the slider drags the strength of the shown local adjustment,'
+      ' coarser tiles during a drag): picture and mask hint at rest match the cold render, nothing leaks', () async {
     ViewportRenderNotifier.dragCoarserTiles = true;
     ViewportRenderNotifier.prefetchMaxTileMs = maxTileMsDefault;
     await session(16, maskSeed: true, maskDragSeed: true);
   }, timeout: const Timeout(Duration(minutes: 30)));
 
-  test('随机的编辑 / 缩放 / 平移，中途打断（种子 17，蒙版提示：每几步来一次「平移到看得见的 tile 只剩一部分的位置、撤销视口外的一笔、'
-      '拖曝光，都不等；松手之后平移回去」）：静止后的画面和蒙版提示 ≡ 冷渲染，没有泄漏', () async {
+  test('random edits / zoom / pan with interruptions (seed 17, mask hint, every few steps: pan until only some tiles stay visible, undo a stroke outside the viewport,'
+      ' drag the exposure, all without waiting, and pan back after release): picture and mask hint at rest match the cold render, nothing leaks', () async {
     ViewportRenderNotifier.dragCoarserTiles = false;
     ViewportRenderNotifier.prefetchMaxTileMs = maxTileMsDefault;
     await session(17, maskSeed: true, maskPanSeed: true);
   }, timeout: const Timeout(Duration(minutes: 30)));
 
   for (final (seed, masks) in [(9, false), (13, true)]) {
-    test('随机的编辑 / 缩放 / 平移，中途打断（种子 $seed，画笔组件带颜色门${masks ? '，蒙版提示随机地开关' : '，修饰笔画'}）：'
-        '静止后的画面 ≡ 冷渲染，没有泄漏', () async {
+    test('random edits / zoom / pan with interruptions (seed $seed, brush component with a color gate${masks ? ', mask hint toggled at random' : ', retouch strokes'}):'
+        ' the picture at rest matches the cold render, nothing leaks', () async {
       ViewportRenderNotifier.dragCoarserTiles = true;
       ViewportRenderNotifier.prefetchMaxTileMs = maxTileMsDefault;
       await session(seed, maskSeed: masks, retouchSeed: !masks, gateSeed: true);
     }, timeout: const Timeout(Duration(minutes: 30)));
   }
 
-  test('随机的编辑 / 缩放 / 平移，中途打断（种子 6，修饰笔画，源图像 RAW：全尺寸的像素在一笔修饰的中途才挂上）：'
-      '静止后的画面 ≡ 冷渲染，没有泄漏', () async {
+  test('random edits / zoom / pan with interruptions (seed 6, retouch strokes, source like a RAW: full-size pixels attached in the middle of a retouch stroke):'
+      ' the picture at rest matches the cold render, nothing leaks', () async {
     ViewportRenderNotifier.dragCoarserTiles = false;
     ViewportRenderNotifier.prefetchMaxTileMs = double.infinity;
     await session(6, raw: true, retouchSeed: true);
@@ -819,8 +819,8 @@ void main() {
   // rest is as usual, including live strokes in its mask, with parametric brushes and with retouch
   // tools. Seed 21 uses two levels of nested snapshots.
   for (final (seed, doc, coarse) in [(20, 'restore', true), (21, 'nested', false)]) {
-    test('随机的编辑 / 缩放 / 平移，中途打断（种子 $seed，恢复历史画面「$doc」，拖动降层 ${coarse ? '开' : '关'}）：'
-        '静止后的画面 ≡ 冷渲染，没有泄漏', () async {
+    test('random edits / zoom / pan with interruptions (seed $seed, history restore "$doc", coarser tiles during a drag ${coarse ? 'on' : 'off'}):'
+        ' the picture at rest matches the cold render, nothing leaks', () async {
       ViewportRenderNotifier.dragCoarserTiles = coarse;
       ViewportRenderNotifier.prefetchMaxTileMs = maxTileMsDefault;
       await session(seed, restore: doc, steps: 2 * _steps);

@@ -34,13 +34,13 @@ class _Counting implements Allocator {
 
   @override
   void free(Pointer pointer) {
-    expect(live.remove(pointer.address), isTrue, reason: '放了两次，或者不是这里分配的');
+    expect(live.remove(pointer.address), isTrue, reason: 'freed twice, or not allocated here');
     malloc.free(pointer);
   }
 }
 
 void main() {
-  test('一个 worker 算细节图的一带时出错：搜索带着错结束（不卡住）；别的带、粗搜照常时结果不变', () async {
+  test('a worker fails on a band of the detail map: the search ends with that error instead of hanging; without a failure the result is unchanged', () async {
     const w = 320, h = 320;
     final rnd = math.Random(7);
     final rgba = Uint8List(w * h * 4);
@@ -60,9 +60,9 @@ void main() {
       } catch (e) {
         error = e;
       }
-      expect(error, isNotNull, reason: '第 $band 带出错：搜索要带着错结束');
-      expect(error, isNot(isA<TimeoutException>()), reason: '第 $band 带出错：搜索卡住了（20 s 没有结束）');
-      expect(memory.live, isEmpty, reason: '第 $band 带出错：像素没有放掉');
+      expect(error, isNotNull, reason: 'band $band failed: the search must end with the error');
+      expect(error, isNot(isA<TimeoutException>()), reason: 'band $band failed: the search hangs (not done after 20 s)');
+      expect(memory.live, isEmpty, reason: 'band $band failed: the pixels were not released');
     }
     expect(memory.allocated, 3);
 

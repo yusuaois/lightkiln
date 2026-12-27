@@ -312,11 +312,11 @@ final class StrokeRasterizer {
           (gate.guide.width == gate.guideRect.width &&
               gate.guide.height == gate.guideRect.height &&
               gate.guideRect.intersect(gate.neededFor(canvasRect)) == gate.neededFor(canvasRect)),
-      '导向图 ${gate.guideRect} 没有盖住 $canvasRect 要读的 ${gate.neededFor(canvasRect)}（规范层 ${gate.layerRect}）',
+      'guide image ${gate.guideRect} does not contain what $canvasRect reads: ${gate.neededFor(canvasRect)} (canonical layer ${gate.layerRect})',
     );
     assert(
       canvasRect == _pixelAligned(canvasRect) && canvasRect.width >= 1 && canvasRect.height >= 1,
-      'region 要在整像素上：$canvasRect',
+      'region must lie on whole pixels: $canvasRect',
     );
     final width = canvasRect.width.toInt(), height = canvasRect.height.toInt();
     assert(base == null || baseOrigin != null || (base.width == width && base.height == height));
@@ -327,7 +327,7 @@ final class StrokeRasterizer {
               (baseOrigin & ui.Size(base.width.toDouble(), base.height.toDouble())).contains(canvasRect.topLeft) &&
               baseOrigin.dx + base.width >= canvasRect.right &&
               baseOrigin.dy + base.height >= canvasRect.bottom),
-      'base（左上角 $baseOrigin，${base.width}×${base.height}）没有盖住 $canvasRect',
+      'base (top-left $baseOrigin, ${base.width}×${base.height}) does not contain $canvasRect',
     );
     final baseAt = baseOrigin ?? canvasRect.topLeft;
     debugLastIntermediatePasses = 0;
@@ -944,7 +944,7 @@ final class _GatedStroke {
 
   factory _GatedStroke.of(StrokeGate gate, Stroke s) {
     final refs = gate.refsOf(s);
-    assert(refs.length == s.points.length * 3, '参照色 ${refs.length} 个字节，这一笔 ${s.points.length} 个点');
+    assert(refs.length == s.points.length * 3, '${refs.length} bytes of reference colors for a stroke of ${s.points.length} points');
     return _GatedStroke._(gate, refs);
   }
 

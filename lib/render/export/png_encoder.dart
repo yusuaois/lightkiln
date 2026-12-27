@@ -10,7 +10,7 @@ import 'dart:typed_data';
 /// fixed Average filter at [level] 4 is close in size to picking filters per row and much faster.
 Uint8List encodePng(Uint8List rgba, int width, int height, {int level = 4}) {
   if (rgba.length != width * height * 4) {
-    throw ArgumentError('像素数 ${rgba.length} 与 $width×$height 不符');
+    throw ArgumentError('${rgba.length} bytes do not match $width×$height');
   }
   final opaque = _isOpaque(rgba);
   final bpp = opaque ? 3 : 4;

@@ -142,11 +142,11 @@ void main() {
     required ShotFlag flag,
   }) {
     final shot = c.read(shotsNotifierProvider).single;
-    expect((shot.rating, shot.flag), (rating, flag), reason: '状态');
-    expect(starsIn(strip), rating, reason: '缩略图条的星级');
-    expect(starsIn(bar), rating, reason: '星级条的星级');
-    expect(stripFlag(), flag, reason: '缩略图条的旗标');
-    expect(barFlag(tester), flag, reason: '星级条的旗标');
+    expect((shot.rating, shot.flag), (rating, flag), reason: 'state');
+    expect(starsIn(strip), rating, reason: 'rating in the thumbnail strip');
+    expect(starsIn(bar), rating, reason: 'rating in the rating bar');
+    expect(stripFlag(), flag, reason: 'flag in the thumbnail strip');
+    expect(barFlag(tester), flag, reason: 'flag in the rating bar');
   }
 
   /// Waits until the save is done. It runs in an isolate and its result comes from the real event
@@ -164,7 +164,7 @@ void main() {
       );
       await tester.pump();
     }
-    expect(finished, isTrue, reason: '保存没有完成');
+    expect(finished, isTrue, reason: 'the save did not finish');
   }
 
   bool unsavedMark() => find
@@ -172,7 +172,7 @@ void main() {
       .evaluate()
       .isNotEmpty;
 
-  testWidgets('正常的图：点星级 / 旗标，两处一致并保存', (tester) async {
+  testWidgets('normal photo: after tapping a star or flag both places agree, and it is saved', (tester) async {
     final path = await openPhoto(tester);
     expectSame(tester, rating: 0, flag: ShotFlag.none);
 
@@ -193,7 +193,7 @@ void main() {
     expect((saved['rating'], saved['flag']), (2, 'reject'));
   });
 
-  testWidgets('文件里的星级大得离谱：两处都是五颗，照样能改', (tester) async {
+  testWidgets('an absurdly high rating in the file: both places show five stars, and it can still be changed', (tester) async {
     final file = SidecarV2(document: const EditDocument(source: SourceInfo(600, 400)), rating: 300);
     await openPhoto(tester, sidecar: jsonEncode(SidecarV2Codec.encodeEmbedded(file)));
     expect(starsIn(strip), 5);
@@ -203,7 +203,7 @@ void main() {
     await settleWrites(tester);
   });
 
-  testWidgets('读取失败的图：可以改，两处一致，标出未保存，文件不动', (tester) async {
+  testWidgets('a photo whose edit file cannot be read: it can be changed, both places agree, it is marked as unsaved, and the file is untouched', (tester) async {
     const corrupt = '{"version": 1, "params": {"exposure": 1.0,';
     final path = await openPhoto(tester, sidecar: corrupt);
     expect(
@@ -215,7 +215,7 @@ void main() {
     await tapStar(tester, 4);
     await tapFlag(tester, Icons.flag);
     expectSame(tester, rating: 4, flag: ShotFlag.pick);
-    expect(unsavedMark(), isTrue, reason: '修改了也仍然标出未保存');
+    expect(unsavedMark(), isTrue, reason: 'still marked as unsaved after the change');
 
     await settleWrites(tester);
     expect(File(SidecarService.sidecarPath(path)).readAsStringSync(), corrupt);

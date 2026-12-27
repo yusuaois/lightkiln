@@ -55,7 +55,7 @@ class UpdateDownloader {
       try {
         await entry.delete(recursive: true);
       } on FileSystemException catch (e) {
-        debugPrint('[Update] 删不掉 ${entry.path}：$e');
+        debugPrint('[Update] cannot delete ${entry.path}: $e');
       }
     }
   }
@@ -108,7 +108,7 @@ class UpdateDownloader {
     try {
       if (await part.exists()) await part.delete();
     } on FileSystemException catch (e) {
-      debugPrint('[Update] 删不掉 ${part.path}：$e');
+      debugPrint('[Update] cannot delete ${part.path}: $e');
     }
   }
 

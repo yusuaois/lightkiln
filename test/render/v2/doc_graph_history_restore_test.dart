@@ -62,14 +62,14 @@ EditDocument _doc({LocalAdjustment? b, Map<NodeId, Snapshot>? snapshots, bool sh
 List<(DocNodeKind, String)> _nodes(List<DocNode> nodes) => [for (final n in nodes) (n.kind, n.id)];
 
 void main() {
-  group('进图的规则', () {
-    test('HistoryApply 紧跟在它的 MaskCompose 之后，在局部调整的列表里按顺序', () {
+  group('rules of the graph', () {
+    test('HistoryApply comes right after its MaskCompose, in the order of the local adjustments', () {
       final g = DocGraphBuilder.build(_doc(b: _restore('l_b', _snapId)));
       final ids = [for (final n in g.nodes) n.id];
       final at = ids.indexOf('history:l_b');
       expect(at, greaterThan(0));
       expect(ids[at - 1], 'compose:l_b');
-      expect(g.maskEnd[const NodeId('l_b')], at, reason: '蒙版的截断点在它之前');
+      expect(g.maskEnd[const NodeId('l_b')], at, reason: 'the tap of the mask is before it');
       expect(ids.indexOf('apply:l_a'), lessThan(ids.indexOf('compose:l_b')));
       expect(ids.indexOf('compose:l_c'), greaterThan(at));
       final node = g.nodes[at] as HistoryApplyNode;
@@ -78,7 +78,7 @@ void main() {
       expect(DocGraphBuilder.localApplies(node.local, g.doc), isTrue);
     });
 
-    test('截断点 localsApplied：锐化之前的全部节点；没有锐化时就是全部；用途 historyRestoreSource 截到那里', () {
+    test('the tap localsApplied keeps all nodes before sharpen, or all nodes without sharpen, and the purpose historyRestoreSource cuts there', () {
       final doc = _doc(b: _restore('l_b', _snapId));
       final g = DocGraphBuilder.build(doc);
       expect(g.nodes.last, isA<DocSharpenNode>());
@@ -92,7 +92,7 @@ void main() {
       expect(DocPurpose.historyRestoreSource.spec.tiles, isTrue);
     });
 
-    test('快照能用才进图；不存在、读不懂的不进图（数据原样）', () {
+    test('only a usable snapshot enters the graph, missing and unreadable ones do not (the data stays as it is)', () {
       final unknown = UnknownSnapshot(RawJson(const {'label': 'u'}));
       final cases = <String, (NodeId, bool)>{
         'ok': (_snapId, true),
@@ -107,12 +107,12 @@ void main() {
         expect(DocGraphBuilder.localApplies(b, doc), e.value.$2, reason: e.key);
         if (!e.value.$2) {
           expect(_nodes(DocGraphBuilder.build(doc).nodes), _nodes(DocGraphBuilder.build(_doc(snapshots: doc.snapshots)).nodes),
-              reason: '${e.key}：与去掉它时相同');
+              reason: '${e.key}: same as without it');
         }
       }
     });
 
-    test('快照的子文档里：嵌套的引用早于所在快照的进图，不早于的（可能成环）是缺失、不进图', () {
+    test('sub-document of a snapshot: a nested reference older than the snapshot enters the graph, one that is not (a possible cycle) counts as missing', () {
       const early = NodeId('h_early'), late = NodeId('h_late'), outer = NodeId('h_outer');
       final inner = [_restore('l_in_early', early), _restore('l_in_late', late, x: 300)];
       final doc = _doc(
@@ -128,7 +128,7 @@ void main() {
       expect(ids, isNot(contains('compose:l_in_late')));
     });
 
-    test('指纹随快照 id、数量、反相、快照的内容、更早的快照变；组件、名字、当前的调色、更晚的快照都不改变它', () {
+    test('the fingerprint changes with the snapshot id, the amount, invert, the content of the snapshot and earlier snapshots, but not with components, name, the current develop parameters or later snapshots', () {
       int fp(EditDocument doc) => DocGraphBuilder.build(doc).nodes.whereType<HistoryApplyNode>().single.fp;
       const early = NodeId('h_early'), other = NodeId('h_other');
       final spot = RetouchStroke(
@@ -172,14 +172,14 @@ void main() {
       expect(fp(_doc(b: base, snapshots: {...snaps, const NodeId('h_early2'): _snap(2)})), isNot(f0));
       // Changes that keep the fingerprint.
       expect(fp(_doc(b: base.copyWith(components: [_brush('c_other', x: 250)]), snapshots: snaps)), f0);
-      expect(fp(_doc(b: base.copyWith(name: '别的名字'), snapshots: snaps)), f0);
+      expect(fp(_doc(b: base.copyWith(name: 'another name'), snapshots: snaps)), f0);
       expect(fp(d.copyWith(develop: d.develop.copyWith(exposure: 1.5))), f0);
       expect(fp(_doc(b: base, snapshots: {...snaps, other: _snap(6, exposure: 1)})), f0);
       expect(fp(_doc(b: base, snapshots: {...snaps, const NodeId('h_late'): _snap(9)})), f0);
     });
   });
 
-  test('蒙版显示：有它的蒙版节点，截到 MaskCompose；界面上生效的恢复历史画面不是中性的，快照缺失的是', () {
+  test('mask view: has the mask nodes of the local adjustment and cuts at MaskCompose; in the UI an active history restore is not neutral, one with a missing snapshot is', () {
     final restore = _restore('l_b', _snapId);
     final doc = _doc(b: restore);
     final shown = DocGraphBuilder.build(doc, maskLocal: restore.id).nodesFor(DocTap.mask(restore.id));

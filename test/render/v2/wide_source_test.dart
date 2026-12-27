@@ -113,7 +113,7 @@ void main() {
     ],
   );
 
-  test('① 收成 8 位：四舍五入，比白亮的都是白', () async {
+  test('reducing to 8 bits: rounds, everything brighter than white is white', () async {
     await shaders.loadWide();
     double value(int x, int y, int c) => (y * 64 + x + c * 7) * kWideTop / (64 * 32 + 14);
     final pixels = SourcePixels.copyOf(
@@ -135,7 +135,7 @@ void main() {
     pixels.release();
   });
 
-  test('② 不比白亮的照片：几何、降噪、修饰、锐化与普通照片只差取整', () async {
+  test('nothing brighter than white: geometry, denoise, retouch and sharpen differ from a standard photo only by rounding', () async {
     final docs = sampleDocs(kW, kH);
     final wide = wideSource(widened(photo, kW, kH), kW, kH);
     for (final name in ['neutral', 'lens', 'perspective', 'crop', 'retouch', 'denoise', 'sharpen']) {
@@ -152,15 +152,15 @@ void main() {
     wide.pixels!.release();
   });
 
-  group('③ 白以上的内容', () {
-    test('整张亮 3 EV，曝光 −3 等于原来那张', () async {
+  group('content above white', () {
+    test('3 EV brighter with exposure −3 equals the original', () async {
       final wide = wideSource(brighter(3), kW, kH);
       final back = await render(wideDoc(develop: const DevelopParams(exposure: -3)), wide);
       expect(worst(back, photo), lessThanOrEqualTo(1));
       wide.pixels!.release();
     });
 
-    test('全局 +2 EV 之后，局部 −2 EV 拉得回来', () async {
+    test('local −2 EV recovers global +2 EV', () async {
       final wide = wideSource(widened(photo, kW, kH), kW, kH);
       final locals = [
         localOf('l', [everywhere('c')], {'exposure': -2}),
@@ -170,7 +170,7 @@ void main() {
       wide.pixels!.release();
     });
 
-    test('高光 −100：比白亮 16 倍的也看得见层次', () async {
+    test('highlights −100: detail is visible up to 16 times white', () async {
       // From white to 16 times white from left to right, even in stops.
       final ramp = wideSource(
         wideBytes(kW, kH, (x, y) {
@@ -181,7 +181,7 @@ void main() {
         kH,
       );
       final flat = await render(wideDoc(), ramp);
-      expect(flat.every((v) => v == 255), isTrue, reason: '不压时都是白');
+      expect(flat.every((v) => v == 255), isTrue, reason: 'all white without it');
       final out = await render(wideDoc(develop: const DevelopParams(highlights: -100)), ramp);
       int at(int x) => out[x * 4 + 1];
       expect(at(0), lessThan(200));
@@ -192,7 +192,7 @@ void main() {
       ramp.pixels!.release();
     });
 
-    test('仿制、修复、恢复历史画面搬的是白以上的内容', () async {
+    test('clone, heal and history restore carry content above white', () async {
       // The left half is 8 times white, the right half middle gray.
       final halves = wideSource(
         wideBytes(kW, kH, (x, y) {
@@ -273,7 +273,7 @@ void main() {
   });
 
   for (final name in ['develop', 'everything', 'refine', 'denoise', 'grain', 'restore', 'nested']) {
-    test('④ $name：整层、一块一块、只拿着缩小的一层，逐位相同', () async {
+    test('$name: whole layer, by tiles and holding only a reduced level are bit-identical', () async {
       final bytes = widened(photo, kW, kH, gain: 1.7);
       final doc = onWide({...sampleDocs(kW, kH), ...historyRestoreDocs(kW, kH)}[name]!);
       final wide = wideSource(bytes, kW, kH);
@@ -302,7 +302,7 @@ void main() {
             }
           },
         );
-        expect(listEquals(joined, whole), isTrue, reason: 'L$lod，一块一块');
+        expect(listEquals(joined, whole), isTrue, reason: 'L$lod, by tiles');
 
         // Preview: holds a level of half the size, with the full-size pixels attached.
         final shown = await wideShown(shaders, bytes, kW, kH, level: 1);
@@ -312,7 +312,7 @@ void main() {
             whole,
           ),
           isTrue,
-          reason: 'L$lod，拿着缩小的一层',
+          reason: 'L$lod, holding a reduced level',
         );
         SourcePixels.of(shown)!.release();
         shown.dispose();
@@ -321,12 +321,12 @@ void main() {
     });
   }
 
-  group('⑤ 涂抹中的画面 ≡ 提交之后从头渲染', () {
+  group('the live picture while painting matches the cold render after the commit', () {
     for (final (name, place) in [
-      ('局部画笔', placeInto(const NodeId('l_brush'), const NodeId('c_brush'))),
-      ('仿制', placeClone(const Vec2(90, -40))),
-      ('修复', placeHeal(const Vec2(90, -40))),
-      ('历史画笔', placeHistory(const NodeId('h_before'))),
+      ('local brush', placeInto(const NodeId('l_brush'), const NodeId('c_brush'))),
+      ('clone', placeClone(const Vec2(90, -40))),
+      ('heal', placeHeal(const Vec2(90, -40))),
+      ('history brush', placeHistory(const NodeId('h_before'))),
     ]) {
       test(name, () async {
         LiveSession.debugWaitForCoverage = true;
@@ -371,12 +371,12 @@ void main() {
           purpose: DocPurpose.viewport,
           lod: 0,
         );
-        expect(listEquals(await bytesOf(shown!), want), isTrue, reason: '最后一帧');
+        expect(listEquals(await bytesOf(shown!), want), isTrue, reason: 'last frame');
         final promo = await session.commit(strokeCommitted(stroke));
         await promo.coverageStored;
         promo.dispose();
         final after = await ex.render(req(place.apply(base, strokeCommitted(stroke))));
-        expect(listEquals(await bytesOf(after.image), want), isTrue, reason: '提交之后');
+        expect(listEquals(await bytesOf(after.image), want), isTrue, reason: 'after the commit');
         shown.dispose();
         before.dispose();
         after.dispose();
@@ -389,18 +389,18 @@ void main() {
     }
   });
 
-  test('⑥ 像素放掉了：不出图', () async {
+  test('no picture when the pixels are gone', () async {
     final shown = await wideShown(shaders, widened(photo, kW, kH), kW, kH);
     SourcePixels.of(shown)!.release();
     expect(render(wideDoc(), CanonicalSource(shown, wideSourceOf(kW, kH))), throwsA(isA<DocRenderCancelled>()));
     shown.dispose();
   });
 
-  group('⑦ 编辑记录里写的是别的解码器', () {
+  group('another decoder in the edit record', () {
     final docs = sampleDocs(kW, kH);
 
     for (final level in [0, 1]) {
-      test('宽照片，拿着第 $level 层', () async {
+      test('wide-range photo, holding level $level', () async {
         final shown = await wideShown(shaders, widened(photo, kW, kH, gain: 1.7), kW, kH, level: level);
         final want = onWide(docs['everything']!);
         final recorded = docs['everything']!;
@@ -419,7 +419,7 @@ void main() {
       });
     }
 
-    test('普通照片，记录里写着宽的', () async {
+    test('standard photo, recorded as wide', () async {
       final pixels = SourcePixels.copyOf(photo, kW, kH);
       final doc = docs['everything']!;
       expect(
@@ -433,7 +433,7 @@ void main() {
     }, skip: kWideGain != null);
   });
 
-  group('⑧ 整层放不进一张纹理', () {
+  group('the whole layer does not fit in a texture', () {
     // Source regions align to 512: three cells fit, the whole layer does not.
     const w = 1600, h = 300, limit = 3100;
     late Uint8List bytes;
@@ -477,7 +477,7 @@ void main() {
     );
 
     for (final (name, gated) in [('everything', false), ('refine', false), ('denoise', false), ('everything', true)]) {
-      test('$name${gated ? '（画笔带颜色门）' : ''} 的 tile', () async {
+      test('tiles of $name${gated ? ' (brush with a color gate)' : ''}', () async {
         final doc = far(gated ? withAutoMask(uncropped(name)) : uncropped(name));
         final req = DocRenderRequest(document: doc, purpose: DocPurpose.viewport, source: big, outputLod: 1);
         final tiles = DocRenderExecutor.outputLayer(doc, DocPurpose.viewport, 1).tiles;
@@ -505,13 +505,13 @@ void main() {
           final got = await draw(limit, ahead: ahead);
           expect(got.keys.toSet(), want.keys.toSet());
           for (final id in tiles) {
-            expect(listEquals(got[id], want[id]), isTrue, reason: '$id，先备料：$ahead');
+            expect(listEquals(got[id], want[id]), isTrue, reason: '$id, prepared first: $ahead');
           }
         }
       });
     }
 
-    test('画进带颜色门的组件、到处都看得见：导向图放不进一张纹理，不开会话；只看得见一边时照常', () async {
+    test('painting into a component with a color gate while everything is visible: the guide does not fit in a texture and no session opens; it opens when only one side is visible', () async {
       GpuLimits.debugMaxTextureSize = limit;
       final place = placeInto(const NodeId('l_brush'), const NodeId('c_brush'));
       final base = withAutoMask(uncropped('everything'));
@@ -525,7 +525,7 @@ void main() {
       (await open(layer.tiles.where((id) => id.ix < 2))).cancel();
     });
 
-    test('涂抹中：各处的 tile 都看得见', () async {
+    test('while painting: tiles everywhere are visible', () async {
       LiveSession.debugWaitForCoverage = true;
       addTearDown(() => LiveSession.debugWaitForCoverage = false);
       GpuLimits.debugMaxTextureSize = limit;

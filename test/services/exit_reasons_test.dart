@@ -30,7 +30,7 @@ void main() {
     'description': description,
   };
 
-  test('早的在前；原因写成字，认不得的写号', () async {
+  test('the oldest first; reasons are words, unknown ones numbers', () async {
     answer = () => [
       exit(DateTime(2026, 3, 5, 9), 3),
       exit(DateTime(2026, 3, 4, 9), 5, ' crash '),
@@ -46,7 +46,7 @@ void main() {
     );
   });
 
-  test('排在它发生的那个地方，说明里的路径也去掉', () async {
+  test('goes where it happened, and paths in the description are removed too', () async {
     final log = DebugLogService.instance;
     await log.clear();
     log.add('[Test] this time');
@@ -63,7 +63,7 @@ void main() {
     ]);
   });
 
-  test('读不到、别的平台：没有', () async {
+  test('unreadable, or another platform: none', () async {
     answer = () => throw PlatformException(code: 'x');
     expect(await recentExits(), isEmpty);
     answer = () => [exit(DateTime(2026), 3)];

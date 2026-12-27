@@ -59,8 +59,8 @@ void main() {
 
   List<String> listed(ProviderContainer c) => [for (final s in c.read(shotsNotifierProvider)) s.filename];
 
-  for (final (name, size) in const [('横的', Size(1400, 900)), ('竖的', Size(420, 900))]) {
-    testWidgets('$name布局上的按钮：选了的加进列表，取消不动', (tester) async {
+  for (final (name, size) in const [('horizontal', Size(1400, 900)), ('vertical', Size(420, 900))]) {
+    testWidgets('button in the $name layout: adds the chosen photos to the list, and nothing changes on cancel', (tester) async {
       final h = await DevelopHarness.pump(tester, size: size);
       final button = find.byIcon(Icons.add_photo_alternate_outlined);
       pick(tester, null);
@@ -106,7 +106,7 @@ void main() {
     return (c, at);
   }
 
-  testWidgets('开始页：支持的格式一行放得下时画面停着，放不下时滚动', (tester) async {
+  testWidgets('start page: the picture stands still when the supported formats fit on one line, and scrolls when they do not', (tester) async {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     tester.view.physicalSize = const Size(1400, 900);
@@ -124,8 +124,8 @@ void main() {
     expect(tester.binding.hasScheduledFrame, isFalse);
   });
 
-  for (final (name, error) in [('开始页', null), ('打不开的提示', StateError('打不开'))]) {
-    testWidgets('$name上的按钮', (tester) async {
+  for (final (name, error) in [('start page', null), ('message for a photo that cannot be opened', StateError('cannot open'))]) {
+    testWidgets('button on the $name', (tester) async {
       final (c, at) = await preview(tester, error: error, files: ['a.jpg']);
       pick(tester, [at('a.jpg')]);
       await tapImport(tester, find.byIcon(Icons.folder_open));
@@ -136,32 +136,32 @@ void main() {
 
   for (final (name, mode, picked, added, notice) in const [
     (
-      'RAW 优先，和 RAW 同名的',
+      'RAW first, same name as a RAW',
       ImportMode.rawPriority,
       ['a.arw', 'a.JPG', 'b.jpg'],
       ['a.arw', 'b.jpg'],
       '已跳过 1 张与 RAW 同名的照片',
     ),
-    ('仅 RAW，别的', ImportMode.rawOnly, ['a.arw', 'a.jpg', 'b.png'], ['a.arw'], '导入模式为「仅 RAW」，已跳过 2 张照片'),
-    ('仅 RAW，一张 RAW 都没有', ImportMode.rawOnly, ['b.png'], <String>[], '导入模式为「仅 RAW」，已跳过 1 张照片'),
-    ('打不开的格式', ImportMode.all, ['a.heic', 'b.mov', 'c.jpg'], ['c.jpg'], '已跳过 2 个无法打开的文件'),
+    ('RAW only, other files', ImportMode.rawOnly, ['a.arw', 'a.jpg', 'b.png'], ['a.arw'], '导入模式为「仅 RAW」，已跳过 2 张照片'),
+    ('RAW only, without any RAW', ImportMode.rawOnly, ['b.png'], <String>[], '导入模式为「仅 RAW」，已跳过 1 张照片'),
+    ('formats that cannot be opened', ImportMode.all, ['a.heic', 'b.mov', 'c.jpg'], ['c.jpg'], '已跳过 2 个无法打开的文件'),
     (
-      '两种原因都有',
+      'both reasons',
       ImportMode.rawPriority,
       ['a.heic', 'b.arw', 'b.jpg'],
       ['b.arw'],
       '已跳过 1 张与 RAW 同名的照片\n已跳过 1 个无法打开的文件',
     ),
-    ('都导入了', ImportMode.all, ['a.arw', 'a.jpg', 'b.tif'], ['a.arw', 'a.jpg', 'b.tif'], null),
+    ('everything imported', ImportMode.all, ['a.arw', 'a.jpg', 'b.tif'], ['a.arw', 'a.jpg', 'b.tif'], null),
     (
-      '整个文件夹全选，编辑文件不算',
+      'whole folder selected, edit files do not count',
       ImportMode.all,
       ['a.arw', 'a.arw.e4pix.json', 'a.arw.e4pix.json.v1.bak', 'a.XMP'],
       ['a.arw'],
       null,
     ),
   ]) {
-    testWidgets('没导入的：$name', (tester) async {
+    testWidgets('not imported: $name', (tester) async {
       final (c, at) = await preview(tester, files: picked, mode: mode);
       pick(tester, [for (final name in picked) at(name)]);
       await tapImport(tester, find.byIcon(Icons.folder_open));
@@ -171,7 +171,7 @@ void main() {
     });
   }
 
-  testWidgets('没导入的：已经在列表里的不算', (tester) async {
+  testWidgets('not imported: files already in the list do not count', (tester) async {
     final (c, at) = await preview(tester, files: ['a.arw', 'a.jpg']);
     await tester.runAsync(() => c.read(shotsNotifierProvider.notifier).addFiles([at('a.jpg')]));
     pick(tester, [at('a.arw'), at('a.jpg')]);
@@ -180,8 +180,8 @@ void main() {
     expect(find.byType(SnackBar), findsNothing);
   });
 
-  testWidgets('选文件的时候按钮那一块换掉了：照样导入，照样说', (tester) async {
-    final (c, at) = await preview(tester, error: StateError('打不开'), files: ['a.arw', 'a.jpg']);
+  testWidgets('the area with the button is replaced while files are being chosen: still imports and still says what was left out', (tester) async {
+    final (c, at) = await preview(tester, error: StateError('cannot open'), files: ['a.arw', 'a.jpg']);
     expect(find.byIcon(Icons.warning_amber_rounded), findsOneWidget);
     final chosen = Completer<void>();
     pick(tester, [at('a.arw'), at('a.jpg')], until: chosen.future);

@@ -94,7 +94,7 @@ void main() {
     ];
   }
 
-  group('① 一小块的平均 ≡ 整层上那几个像素的平均', () {
+  group('the mean of a patch matches the mean of those pixels in the whole layer', () {
     for (final lod in [0, 1, 2]) {
       test('LOD $lod', () async {
         final layer = layerOf(full, lod);
@@ -112,7 +112,7 @@ void main() {
       });
     }
 
-    test('伸到照片外面的那一部分不算；整块都在外面的没有结果', () async {
+    test('the part of a patch outside the photo does not count, and a patch entirely outside has no result', () async {
       final layer = layerOf(full, 1);
       final px = await whole(full, 1);
       final ex = DocRenderExecutor(shaders);
@@ -125,7 +125,7 @@ void main() {
       expect(await averageOverTiles(ex, req(full, 1), layer, TileRect.fromLTWH(w + 4, 0, 3, 3)), isNull);
     });
 
-    test('它是调色之后、局部调整和锐化之前的：改局部调整、改锐化不变，改曝光变', () async {
+    test('it is the image after develop and before local adjustments and sharpen: changing those keeps it, changing the exposure does not', () async {
       final layer = layerOf(full, 0);
       final ex = DocRenderExecutor(shaders);
       const patch = TileRect.fromLTWH(200, 150, 6, 6);
@@ -157,27 +157,27 @@ void main() {
     });
   });
 
-  group('② 一小块取哪几个像素', () {
+  group('which pixels a patch takes', () {
     const bounds = TileRect.fromLTWH(0, 0, 1500, 1000);
     TileRect patch(double x, double y, double side, int lod, [TileRect b = bounds]) =>
         ViewportRenderNotifier.samplePatch(ui.Offset(x, y), side, lod, b);
 
-    test('适应窗口：6000 宽的图显示成 1000 宽，3 个逻辑像素 = 18 个 L0 像素；LOD 2 上是 4 × 4', () {
+    test('fit: 6000 px shown at 1000, so 3 logical pixels = 18 L0 pixels, or 4 × 4 at LOD 2', () {
       // Pixel i has its center at 4i + 2: [2991, 3009) contains 2994, 2998, 3002 and 3006.
       expect(patch(3000, 2000, 18, 2), const TileRect(748, 498, 752, 502));
     });
-    test('1:1：3 × 3', () {
+    test('1:1: 3 × 3', () {
       expect(patch(100.5, 50.5, 3, 0), const TileRect(99, 49, 102, 52));
       // On the corner shared by four pixels: the left and top side count, the right and bottom do
       // not, so it is still 3 × 3.
       expect(patch(100, 50, 3, 0), const TileRect(98, 48, 101, 51));
     });
-    test('8:1：3 个逻辑像素不到半个像素，取这一点所在的那一个', () {
+    test('8:1: 3 logical pixels are less than half a pixel, so take the pixel that contains the point', () {
       expect(patch(100.5, 50.5, 3 / 8, 0), const TileRect(100, 50, 101, 51));
       expect(patch(100.1, 50.9, 3 / 8, 0), const TileRect(100, 50, 101, 51));
       expect(patch(100.99, 50.01, 0, 0), const TileRect(100, 50, 101, 51));
     });
-    test('在照片边上截掉外面的；点在外面时取最近的那个像素', () {
+    test('at the edge of the photo the outside is cut off, and a point outside takes the nearest pixel', () {
       expect(patch(0.2, 0.2, 3, 0), const TileRect(0, 0, 2, 2));
       expect(patch(1499.8, 999.9, 3, 0), const TileRect(1498, 998, 1500, 1000));
       expect(patch(-50, 10.5, 3, 0), const TileRect(0, 9, 1, 12));
@@ -187,7 +187,7 @@ void main() {
     });
   });
 
-  group('③ 带缓存：画面刚渲染完就取', () {
+  group('with the cache, sampling right after the picture was rendered', () {
     const mid = TileRect.fromLTWH(30, 31, 3, 3), elsewhere = TileRect.fromLTWH(10, 40, 3, 3);
     const cross = TileRect.fromLTWH(62, 126, 4, 4);
 
@@ -205,7 +205,7 @@ void main() {
       final layer = layerOf(d, lod);
       final got = await averageOverTiles(ex, req(d, lod), layer, patch);
       final cold = await averageOverTiles(DocRenderExecutor(shaders), req(d, lod), layer, patch);
-      expect(got, cold, reason: '带缓存取到的和不带缓存的不同');
+      expect(got, cold, reason: 'sampling with the cache differs from sampling without it');
       return {
         for (final k in DocNodeKind.values)
           if ((ex.debugNodeRuns[k] ?? 0) != (before[k] ?? 0)) k: (ex.debugNodeRuns[k] ?? 0) - (before[k] ?? 0),
@@ -214,18 +214,18 @@ void main() {
 
     final denoised = everything.copyWith(develop: everything.develop.copyWith(denoiseLuma: 40));
     for (final lod in [0, 1]) {
-      test('LOD $lod，没有锐化：只重算调色，几何和它前面的（降噪也是）不再跑；再取同一处什么都不跑', () async {
+      test('LOD $lod without sharpen: runs only develop again, neither geometry nor what precedes it (denoise included), and nothing for the same place again', () async {
         for (final d in [everything, denoised]) {
           final ex = await shown(d, lod);
           expect(await sample(ex, d, lod, mid), {DocNodeKind.develop: 1});
           expect(await sample(ex, d, lod, mid), isEmpty);
-          expect(await sample(ex, d, lod, elsewhere), isEmpty, reason: '同一块 tile 上的另一处');
+          expect(await sample(ex, d, lod, elsewhere), isEmpty, reason: 'another place on the same tile');
           expect(await sample(ex, d, lod, cross), {DocNodeKind.develop: 4});
           expect(await sample(ex, d, lod, cross), isEmpty);
         }
       });
 
-      test('LOD $lod，有锐化：降噪不再跑，几何那一步重跑', () async {
+      test('LOD $lod with sharpen: denoise does not run again, the geometry does', () async {
         final ex = await shown(full, lod);
         expect(await sample(ex, full, lod, mid), {
           DocNodeKind.source: 1,
@@ -242,14 +242,14 @@ void main() {
       });
     }
 
-    test('没有局部调整、没有锐化：画面上的 tile 就是它，什么都不跑', () async {
+    test('without local adjustments and sharpen the tiles on screen are the image, and nothing runs', () async {
       final plain = denoised.copyWith(locals: const []);
       final ex = await shown(plain, 0);
       expect(await sample(ex, plain, 0, mid), isEmpty);
       expect(await sample(ex, plain, 0, cross), isEmpty);
     });
 
-    test('画面还没有渲染过：只画碰到的 tile', () async {
+    test('when the picture has not been rendered yet, only the tiles the patch touches are drawn', () async {
       final ex = DocRenderExecutor(shaders, cache: TileCache());
       addTearDown(ex.cache!.clear);
       final runs = await sample(ex, denoised, 0, cross);

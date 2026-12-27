@@ -5,7 +5,7 @@ import 'package:e4pix/render/graph/shader_registry.dart';
 Future<ShaderRegistry> loadShaderRegistry() async {
   final r = await ShaderRegistry.load(ShaderId.all);
   if (r.failures.isNotEmpty) {
-    throw StateError('shader 加载失败：${r.failures}');
+    throw StateError('shaders failed to load: ${r.failures}');
   }
   return r;
 }

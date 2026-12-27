@@ -266,7 +266,7 @@ void main() {
       final over = math.max(255 * span.lo - _levelSlack - got, got - 255 * span.hi - _levelSlack);
       if (over > 0) {
         first ??=
-            '(${i % kW}, ${i ~/ kW})：蒙版 $got，该在 ${(255 * span.lo).toStringAsFixed(3)}–${(255 * span.hi).toStringAsFixed(3)} 之间';
+            '(${i % kW}, ${i ~/ kW}): mask $got, expected ${(255 * span.lo).toStringAsFixed(3)}–${(255 * span.hi).toStringAsFixed(3)}';
       }
       outside = math.max(outside, over);
       farthest = math.max(farthest, (got - 255 * exact(i)).abs());
@@ -287,15 +287,15 @@ void main() {
     };
     // ignore: avoid_print
     print('COLORREF|${jsonEncode(stats)}');
-    expect(first, isNull, reason: '$name：$first（最远超出 ${outside.toStringAsFixed(3)} 级）');
+    expect(first, isNull, reason: '$name: $first (outside by up to ${outside.toStringAsFixed(3)} levels)');
     return stats;
   }
 
-  test('没有局部调整时，渲染出来的就是色卡', () async {
+  test('without local adjustments the render is the chart', () async {
     expect(await render(docOf(const [])), chartPx);
   });
 
-  group('① 蒙版 ≡ 按定义算的', () {
+  group('mask matches the definition', () {
     for (final (metric, picks, range) in const [
       (ColorMetric.ycc, [0], 0.0),
       (ColorMetric.ycc, [0], 0.25),
@@ -315,7 +315,7 @@ void main() {
       (ColorMetric.srgb, [1], 1.0),
       (ColorMetric.srgb, [3, 4, 5, 7], 0.5),
     ]) {
-      test('${metric.name}，颜色 $picks，范围 $range', () async {
+      test('${metric.name}, colors $picks, range $range', () async {
         final c = color('col', picks, range: range, metric: metric);
         final doc = docOf([localOf('l', [c], {'exposure': 0.9})]);
         final band = colorRangeBand(metric, range);
@@ -327,13 +327,13 @@ void main() {
         );
         // With a small range, only pixels within a few levels of the sampled color are selected.
         final few = range < 0.3 ? 0 : 300;
-        expect(stats['full'] as int, greaterThan(few), reason: '用例里要有选满的像素');
-        expect(stats['between'] as int, greaterThan(few), reason: '用例里要有过渡的像素');
-        expect(stats['none'] as int, greaterThan(kW * kH ~/ 4), reason: '用例里要有没选上的像素');
+        expect(stats['full'] as int, greaterThan(few), reason: 'the case needs fully selected pixels');
+        expect(stats['between'] as int, greaterThan(few), reason: 'the case needs transition pixels');
+        expect(stats['none'] as int, greaterThan(kW * kH ~/ 4), reason: 'the case needs unselected pixels');
       });
     }
 
-    test('取的颜色本身一定选满，范围是 0 时也一样', () async {
+    test('a sampled color itself is always fully selected, even with range 0', () async {
       for (final metric in ColorMetric.values) {
         final c = color('col', const [0, 1, 2, 3], range: 0, metric: metric);
         final shown = await render(docOf([localOf('l', [c], {'exposure': 0.9})]), mask: const NodeId('l'));
@@ -343,18 +343,18 @@ void main() {
           for (var i = 0; i < kW * kH; i++) {
             if (chartPx[i * 4] != r || chartPx[i * 4 + 1] != g || chartPx[i * 4 + 2] != b) continue;
             seen++;
-            expect(shown[i * 4 + 3], 255, reason: '${metric.name}：颜色 $pick 在 (${i % kW}, ${i ~/ kW})');
+            expect(shown[i * 4 + 3], 255, reason: '${metric.name}: color $pick at (${i % kW}, ${i ~/ kW})');
           }
-          expect(seen, greaterThan(0), reason: '色卡上要有颜色 $pick');
+          expect(seen, greaterThan(0), reason: 'the chart must contain color $pick');
         }
       }
     });
   });
 
-  group('② 几个组件叠在一起 ≡ 按定义折叠', () {
+  group('stacked components match a fold by definition', () {
     final stacks = <String, List<MaskComponent>>{
-      '整张图 ∩ 颜色': [everywhere, color('a', const [0, 1], op: MaskOp.intersect, opacity: 0.8)],
-      '四个颜色范围': [
+      'whole image ∩ color': [everywhere, color('a', const [0, 1], op: MaskOp.intersect, opacity: 0.8)],
+      'four color ranges': [
         color('a', const [0, 1], opacity: 0.8),
         color('b', const [2], range: 0.7),
         color('c', const [4], range: 1, metric: ColorMetric.srgb, op: MaskOp.subtract, opacity: 0.6),
@@ -363,7 +363,7 @@ void main() {
     };
     for (final e in stacks.entries) {
       for (final (amount, invert) in const [(1.0, false), (0.9, true)]) {
-        test('${e.key}，数量 $amount${invert ? '，反相' : ''}', () async {
+        test('${e.key}, amount $amount${invert ? ', inverted' : ''}', () async {
           final doc = docOf([localOf('l', e.value, {'exposure': 0.9}, amount: amount, invert: invert)]);
           _Span at(int i, {required bool exact}) => _fold([
             for (final c in e.value)
@@ -386,17 +386,17 @@ void main() {
             (i) => at(i, exact: false),
             (i) => at(i, exact: true).lo,
           );
-          expect(stats['between'] as int, greaterThan(kW * kH ~/ 50), reason: '用例里要有过渡的像素');
+          expect(stats['between'] as int, greaterThan(kW * kH ~/ 50), reason: 'the case needs transition pixels');
         });
       }
     }
   });
 
-  group('③ 效果', () {
+  group('effect', () {
     final stroke = brush('b', const [Vec2(40, 60), Vec2(240, 160), Vec2(440, 250)], radius: 110);
     final picked = color('col', const [0, 1, 2, 7], range: 0.7, op: MaskOp.intersect);
 
-    test('效果里用的覆盖率与蒙版显示一致', () async {
+    test('the coverage used by the effect matches the mask view', () async {
       final doc = docOf([localOf('l', [stroke, picked], {'exposure': 0.9})]);
       final shown = await render(doc, mask: const NodeId('l'));
       final out = await render(doc);
@@ -418,8 +418,8 @@ void main() {
         if (shown[i * 4 + 3] > 128) selected++;
       }
       expect(n, greaterThan(kW * kH ~/ 3));
-      expect(selected, greaterThan(kW * kH ~/ 50), reason: '用例里要有选上的像素');
-      expect(worst, lessThanOrEqualTo(0.04), reason: '效果里的覆盖率与蒙版显示最多差 $worst');
+      expect(selected, greaterThan(kW * kH ~/ 50), reason: 'the case needs selected pixels');
+      expect(worst, lessThanOrEqualTo(0.04), reason: 'coverage in the effect and mask view differ by up to $worst');
     });
 
     // Develop parameters plus an earlier local adjustment that changes the picture, so that the
@@ -481,7 +481,7 @@ void main() {
         for (var k = 0; k < 3; k++) {
           // A mask shown as 255 can be slightly below 1, and the output of the previous local
           // adjustment is not dithered when none follows.
-          expect((out[i * 4 + k] - same[i * 4 + k]).abs(), lessThanOrEqualTo(1), reason: '(${i % kW}, ${i ~/ kW}) 通道 $k');
+          expect((out[i * 4 + k] - same[i * 4 + k]).abs(), lessThanOrEqualTo(1), reason: '(${i % kW}, ${i ~/ kW}) channel $k');
         }
         identical(same, all) ? asAll++ : asBase++;
       }
@@ -489,7 +489,7 @@ void main() {
       expect(asBase, greaterThan(kW * kH ~/ 4));
     }
 
-    test('调过色的照片：比的是调色之后的颜色，不是原图的', () async {
+    test('developed photo: compares the developed colors, not those of the source', () async {
       final (developed, c) = await pickOnDeveloped();
       final doc = of([c]);
       expect(await render(doc, purpose: DocPurpose.developedSample), developed);
@@ -507,7 +507,7 @@ void main() {
       for (var i = 0; i < kW * kH; i++) {
         if ((shown[i * 4 + 3] - 255 * colorRangeSelect(distanceAt(c, i), band)).abs() > 64) apart++;
       }
-      expect(apart, greaterThan(300), reason: '拿原图的颜色比，结果应当差得开');
+      expect(apart, greaterThan(300), reason: 'comparing the source colors should give a clearly different result');
 
       // The effect uses the same image.
       expectFollows(
@@ -518,7 +518,7 @@ void main() {
       );
     });
 
-    test('恢复历史画面的局部调整：蒙版用的也是调色之后的图', () async {
+    test('history restore: its mask uses the developed image too', () async {
       final (_, c) = await pickOnDeveloped();
       final doc = of([c], restore: true);
       final all = await render(of(const [everywhere], restore: true));
@@ -527,11 +527,11 @@ void main() {
       for (var i = 0; i < kW * kH * 4; i++) {
         if ((all[i] - base[i]).abs() > 8) changed++;
       }
-      expect(changed, greaterThan(kW * kH), reason: '快照的画面要和现在的差得开');
+      expect(changed, greaterThan(kW * kH), reason: 'the picture of the snapshot must differ clearly from the current one');
       expectFollows(await render(doc), await render(doc, mask: l), all, base);
     });
 
-    test('组件多到一个 pass 折叠不完：先折叠的那一组用的也是调色之后的图', () async {
+    test('more components than one pass can fold: the group folded first uses the developed image too', () async {
       final (_, c) = await pickOnDeveloped();
       // Gradients that are 0 everywhere (the whole image lies before their start). Adding them
       // keeps the mask and only pushes the number of components beyond one pass.
@@ -548,15 +548,15 @@ void main() {
       // than 1.
       void close(Uint8List a, Uint8List b, String what) {
         for (var i = 0; i < a.length; i++) {
-          if ((a[i] - b[i]).abs() > 1) fail('$what：(${(i ~/ 4) % kW}, ${(i ~/ 4) ~/ kW}) 通道 ${i % 4}，${a[i]} 对 ${b[i]}');
+          if ((a[i] - b[i]).abs() > 1) fail('$what: (${(i ~/ 4) % kW}, ${(i ~/ 4) ~/ kW}) channel ${i % 4}, ${a[i]} against ${b[i]}');
         }
       }
 
-      close(await render(many, mask: l), await render(one, mask: l), '蒙版显示');
-      close(await render(many), await render(one), '效果');
+      close(await render(many, mask: l), await render(one, mask: l), 'mask view');
+      close(await render(many), await render(one), 'effect');
     });
 
-    test('tile ≡ 整图（效果和蒙版显示）', () async {
+    test('tiles match the whole image (effect and mask view)', () async {
       final doc = docOf([localOf('l', [stroke, picked], {'exposure': 0.9})]);
       TileLayer.debugTileEdge = 96;
       TileLayer.debugSingleTileMaxEdge = 96;
@@ -567,7 +567,7 @@ void main() {
     });
   });
 
-  group('④ 还没有取颜色', () {
+  group('without colors', () {
     const l = NodeId('l');
     const empty = ColorRangeComponent(id: NodeId('col'));
     final stroke = brush('b', const [Vec2(60, 80), Vec2(300, 160), Vec2(420, 260)]);
@@ -577,7 +577,7 @@ void main() {
 
     for (final op in MaskOp.values) {
       for (final invert in [false, true]) {
-        test('和画笔在一起（${op.name}${invert ? '，反相' : ''}）：图、键、画面、蒙版显示都和没有它一样', () async {
+        test('next to a brush (${op.name}${invert ? ', inverted' : ''}): graph, keys, picture and mask view are as if it did not exist', () async {
           final withIt = docOf([localOf('l', [stroke, empty.copyWith(op: op)], {'exposure': 0.9}, invert: invert)]);
           final without = docOf([localOf('l', [stroke], {'exposure': 0.9}, invert: invert)]);
           expect(nodesOf(withIt), nodesOf(without));
@@ -587,29 +587,29 @@ void main() {
           expect(await ex.tileKeys(request(withIt), layer.tiles), await ex.tileKeys(request(without), layer.tiles));
           final out = await render(withIt);
           expect(out, await render(without));
-          expect(out, isNot(chartPx), reason: '画笔的效果还在');
+          expect(out, isNot(chartPx), reason: 'the effect of the brush is still there');
           expect(await render(withIt, mask: l), await render(without, mask: l));
         });
       }
     }
 
     for (final invert in [false, true]) {
-      test('只有它${invert ? '，反相' : ''}：整个局部调整不生效', () async {
+      test('alone${invert ? ', inverted' : ''}: the whole local adjustment has no effect', () async {
         final doc = docOf([localOf('l', [empty.copyWith(op: MaskOp.add)], {'exposure': 0.9}, invert: invert)]);
         expect(nodesOf(doc), nodesOf(docOf(const [])));
         expect(await render(doc), chartPx);
-        expect(DocGraphBuilder.build(doc, maskLocal: l).maskEnd, isEmpty, reason: '没有蒙版可以显示');
+        expect(DocGraphBuilder.build(doc, maskLocal: l).maskEnd, isEmpty, reason: 'there is no mask to show');
       });
     }
 
-    test('取了一个颜色就生效', () async {
+    test('takes effect with the first color', () async {
       final doc = docOf([localOf('l', [color('col', const [0])], {'exposure': 0.9})]);
       expect(nodesOf(doc).map((n) => n.$1), contains('range:l:col'));
       expect(await render(doc), isNot(chartPx));
     });
   });
 
-  test('⑤ 缓存：改范围、加颜色、换运算，画笔不重画、不重新 warp；结果 ≡ 冷渲染', () async {
+  test('cache: changing the range, adding a color or switching the operation neither paints nor warps the brush again, and the result matches the cold render', () async {
     TileLayer.debugTileEdge = 96;
     TileLayer.debugSingleTileMaxEdge = 96;
     final cache = TileCache(availableMemory: () => null);
@@ -623,16 +623,16 @@ void main() {
       final w0 = ex.debugRunsOf(DocNodeKind.coverageWarp), s0 = ex.debugStrokesDrawn;
       final t = await tiles(ex, doc);
       expect(differing(await render(doc), layer, t), 0, reason: what);
-      expect(ex.debugStrokesDrawn - s0, what == '冷' ? greaterThan(0) : 0, reason: '$what：笔画不重画');
+      expect(ex.debugStrokesDrawn - s0, what == 'cold' ? greaterThan(0) : 0, reason: '$what: strokes are not painted again');
       return ex.debugRunsOf(DocNodeKind.coverageWarp) - w0;
     }
 
     final n = DocRenderExecutor.outputLayer(docOf(const []), DocPurpose.viewport, 0).tiles.length;
     final first = color('col', const [0], op: MaskOp.intersect);
-    expect(await step('冷', first), n, reason: '画笔在每个 tile 上 warp 一次');
-    expect(await step('范围', first.copyWith(range: 0.8)), 0);
-    expect(await step('加颜色', first.copyWith(samples: [_sample(0), _sample(2)])), 0);
-    expect(await step('运算和不透明度', first.copyWith(op: MaskOp.subtract, opacity: 0.6)), 0);
-    expect(await step('改回来', first), 0);
+    expect(await step('cold', first), n, reason: 'the brush is warped once per tile');
+    expect(await step('range', first.copyWith(range: 0.8)), 0);
+    expect(await step('add a color', first.copyWith(samples: [_sample(0), _sample(2)])), 0);
+    expect(await step('operation and opacity', first.copyWith(op: MaskOp.subtract, opacity: 0.6)), 0);
+    expect(await step('change back', first), 0);
   });
 }

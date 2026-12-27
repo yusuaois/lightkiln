@@ -26,7 +26,7 @@ Rgba8 _scene(int w, int h, {int dx = 0, int dy = 0}) {
 }
 
 void main() {
-  test('CIEDE2000 与 Sharma 等人的参考数据一致', () {
+  test('CIEDE2000 matches the reference data of Sharma et al.', () {
     // (L1, a1, b1, L2, a2, b2, ΔE00) from Sharma, Wu, Dalal (2005), table 1.
     const pairs = [
       [50.0, 2.6772, -79.7751, 50.0, 0.0, -82.7485, 2.0425],
@@ -45,7 +45,7 @@ void main() {
     }
   });
 
-  test('相同的图：PSNR 为无穷、ΔE00 为 0、相位相关平移为 0、同 LOD 全部一致', () {
+  test('identical images: infinite PSNR, ΔE00 of 0, phase correlation shift of 0, consistent at the same LOD', () {
     final a = _scene(256, 192);
     expect(psnrLuma(a, a), double.infinity);
     expect(deltaE00Stats(a, a).max, 0);
@@ -56,7 +56,7 @@ void main() {
     expect((s.ratio, s.maxDelta), (1.0, 0));
   });
 
-  test('相位相关测得已知平移（b 相对 a）', () {
+  test('phase correlation measures a known shift (b relative to a)', () {
     final a = _scene(320, 320);
     final b = _scene(320, 320, dx: 3, dy: -2);
     final pc = phaseCorrelation(a, b, maxSize: 256);
@@ -64,20 +64,20 @@ void main() {
     expect(pc.dy, closeTo(-2, 0.15));
   });
 
-  test('盒式降采样：常数块不变，尺寸取 floor', () {
+  test('box downsampling keeps constant blocks and rounds the size down', () {
     final px = Uint8List(5 * 4 * 4)..fillRange(0, 5 * 4 * 4, 200);
     final d = boxDownsample(Rgba8(px, 5, 4), 2);
     expect((d.w, d.h), (2, 2));
     expect(d.px.every((v) => v == 200), isTrue);
   });
 
-  test('面积平均缩放到 1/2 等于盒式降采样', () {
+  test('area averaging to 1/2 equals box downsampling', () {
     final a = _scene(64, 48);
     final x = areaResize(a, 32, 24), y = boxDownsample(a, 2);
     expect(sameLodStats(x, y).maxDelta, lessThanOrEqualTo(1));
   });
 
-  test('噪声越大 highPassStd 越大；模糊后 edgeSteepness 变小', () {
+  test('more noise raises highPassStd, blurring lowers edgeSteepness', () {
     final a = _scene(128, 128);
     final noisy = Rgba8(Uint8List.fromList(a.px), a.w, a.h);
     var seed = 1;

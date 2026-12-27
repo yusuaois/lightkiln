@@ -138,14 +138,14 @@ void main() {
   const slopes = [0.03, 0.37, 1.0];
 
   for (final hardness in [1.0, 0.7]) {
-    group('硬度 $hardness', () {
-      test('① 半径 ≥ ${_trueFrom(hardness).toStringAsFixed(2)} 个层像素：面积 = r·(1 + 硬度)，连续、沿线均匀', () async {
+    group('hardness $hardness', () {
+      test('radius ≥ ${_trueFrom(hardness).toStringAsFixed(2)} layer pixels: area = r·(1 + hardness), continuous and even', () async {
         for (final r in [0.5, 0.6, 0.75, 1.0, 2.0, 4.0]) {
           if (r < _trueFrom(hardness)) continue;
           for (final slope in slopes) {
             final (a, b) = _ends(slope);
             final s = stats(await coverage(_frame, [_line(a, b, r, hardness)]), _w, _h, slope);
-            final why = '半径 $r，斜率 $slope：$s';
+            final why = 'radius $r, slope $slope: $s';
             expect(s.area, closeTo(r * (1 + hardness), 0.02 * r * (1 + hardness) + 0.005), reason: why);
             expect(s.empty, 0, reason: why);
             expect(s.minOverMean, greaterThan(0.8), reason: why);
@@ -158,13 +158,13 @@ void main() {
   }
 
   for (final hardness in [0.0, 0.7, 1.0]) {
-    test('② 硬度 $hardness、半径 < ${_trueFrom(hardness).toStringAsFixed(2)}：按面积变淡，面积 = r·(1 + 硬度)，沿线均匀、没有空列', () async {
+    test('hardness $hardness, radius < ${_trueFrom(hardness).toStringAsFixed(2)}: fades by area, area = r·(1 + hardness), even, no empty columns', () async {
       for (final slope in slopes) {
         final (a, b) = _ends(slope);
         for (final r in [0.05, 0.1, 0.2, 0.3, 0.4, 0.5, 0.55]) {
           if (r >= _trueFrom(hardness)) continue;
           final s = stats(await coverage(_frame, [_line(a, b, r, hardness)]), _w, _h, slope);
-          final why = '半径 $r，斜率 $slope：$s';
+          final why = 'radius $r, slope $slope: $s';
           final area = r * (1 + hardness);
           // The sum of a column adds a few 8-bit values: allow ±5% plus one level of quantization,
           // as with a small k a column has only one or two very faint pixels.
@@ -177,7 +177,7 @@ void main() {
     });
   }
 
-  test('③ 同一笔在粗的层上：直接在 L2 上画与「L0 上画好再 4 × 4 平均缩小」的面积之比在 0.9–1.1', () async {
+  test('the same stroke on a coarse level: the area drawn at L2 is 0.9–1.1 of the one drawn at L0 and averaged 4 × 4', () async {
     const l2 = RasterFrame(ui.Rect.fromLTWH(0, 0, 240, 120), _w ~/ 4, _h ~/ 4);
     const slope = 0.37;
     final (a, b) = _ends(slope);
@@ -200,16 +200,16 @@ void main() {
           }
         }
         final ref = stats(down, l2.width, l2.height, slope, scale: 0.25);
-        final why = '硬度 $hardness，C 里的半径 $rC（L2 上 ${rC / 4}）：直接画 ${direct.area.toStringAsFixed(3)}，'
-            'L0 缩小 ${ref.area.toStringAsFixed(3)}';
-        expect(ref.area, closeTo((1 + hardness) * rC / 4, 0.02), reason: 'L0 上是按面积的：$why');
+        final why = 'hardness $hardness, radius $rC in C (${rC / 4} at L2): drawn at L2 ${direct.area.toStringAsFixed(3)},'
+            ' downsampled from L0 ${ref.area.toStringAsFixed(3)}';
+        expect(ref.area, closeTo((1 + hardness) * rC / 4, 0.02), reason: 'at L0 it goes by area: $why');
         expect(direct.empty, 0, reason: why);
         expect(direct.area / ref.area, inInclusiveRange(0.9, 1.1), reason: why);
       }
     }
   });
 
-  test('④ 流量 0.3、r < r*：覆盖率 = k × 同一笔在 r* 上的（逐像素 ±1 级；一块的直线、101 个点四块的折线）', () async {
+  test('flow 0.3, r < r*: coverage = k × the same stroke at r* (±1 level per pixel; a line of one block, a polyline of 101 points in four blocks)', () async {
     for (final hardness in [0.0, 0.7, 1.0]) {
       final rs = _trueFrom(hardness);
       for (final slope in slopes) {
@@ -230,9 +230,9 @@ void main() {
                 at = i;
               }
             }
-            final why = '硬度 $hardness，斜率 $slope，半径 $r（k = ${k.toStringAsFixed(3)}）${many ? '，四块' : ''}：'
-                '最大差 ${(worst * 255).toStringAsFixed(2)} 级，在 (${at % _w}, ${at ~/ _w})';
-            expect(lit, greaterThan(100), reason: '线画出来了：$why');
+            final why = 'hardness $hardness, slope $slope, radius $r (k = ${k.toStringAsFixed(3)})${many ? ', four blocks' : ''}:'
+                ' largest difference ${(worst * 255).toStringAsFixed(2)} levels at (${at % _w}, ${at ~/ _w})';
+            expect(lit, greaterThan(100), reason: 'the line is drawn: $why');
             // Both sides quantize after every block. One block differs by at most one level; at the
             // seams of four blocks two of them contribute, at most 1 + k levels.
             expect(worst * 255, lessThanOrEqualTo((many ? 1 + k : 1.0) + 1e-6), reason: why);
@@ -242,7 +242,7 @@ void main() {
     }
   });
 
-  test('⑤ 逐点半径从 0.1 线性变到 2 个层像素：覆盖率随半径不减，跨过 r* 的地方不跳', () async {
+  test('radius growing from 0.1 to 2 layer pixels: the coverage does not decrease and does not jump at r*', () async {
     const hardness = 0.7;
     final rs = _trueFrom(hardness);
     for (final flow in [1.0, 0.3]) {
@@ -266,13 +266,13 @@ void main() {
           final d = (sums[i] - sums[i - 1]) * 255;
           final r0 = radiusAt(x - 0.5), r1 = radiusAt(x + 0.5);
           final crossing = r0 < rs + 0.05 && r1 > rs - 0.05;
-          final why = '流量 $flow，y $y0，第 $x 列（半径约 ${r1.toStringAsFixed(2)}）：列和差 ${d.toStringAsFixed(2)} 级';
+          final why = 'flow $flow, y $y0, column $x (radius about ${r1.toStringAsFixed(2)}): column sums differ by ${d.toStringAsFixed(2)} levels';
           if (flow >= 1 || r1 < rs + 0.1) {
-            expect(d, greaterThanOrEqualTo(-1.0 - 1e-9), reason: '变淡了：$why');
+            expect(d, greaterThanOrEqualTo(-1.0 - 1e-9), reason: 'got fainter: $why');
           } else {
             // In the thick part (radius ≥ r*) the accumulation uses the radius at the middle of
             // each segment, so neighboring columns can differ a little.
-            expect(d, greaterThanOrEqualTo(-2.0 - 1e-9), reason: '变淡了：$why');
+            expect(d, greaterThanOrEqualTo(-2.0 - 1e-9), reason: 'got fainter: $why');
           }
           if (crossing) {
             cross = math.max(cross, d.abs());
@@ -280,12 +280,12 @@ void main() {
             other = math.max(other, d.abs());
           }
         }
-        expect(cross, lessThanOrEqualTo(other + 1.0), reason: '流量 $flow，y $y0：跨 r* 处 $cross 级，别处最大 $other 级');
+        expect(cross, lessThanOrEqualTo(other + 1.0), reason: 'flow $flow, y $y0: $cross levels across r*, at most $other levels elsewhere');
       }
     }
   });
 
-  group('半径 0.1 的笔画压在 tile 的边界上', () {
+  group('strokes with radius 0.1 on a tile edge', () {
     const w = 768, h = 512;
     late ui.Image image;
     late CanonicalSource source;
@@ -357,7 +357,7 @@ void main() {
     }
 
     for (final flow in [1.0, 0.3]) {
-      test('流量 $flow：tile ≡ 整图（L0、L1；效果和蒙版显示）', () async {
+      test('flow $flow: tiles match the whole image (L0, L1; effect and mask view)', () async {
         final d = doc(thin(flow));
         for (final lod in [0, 1]) {
           for (final purpose in [DocPurpose.viewport, DocPurpose.maskView]) {
@@ -379,19 +379,19 @@ void main() {
                   for (var ch = 0; ch < 4; ch++) {
                     if (wb[a + ch] != e.value[b + ch]) {
                       differing++;
-                      first ??= '${e.key} 层里 (${rect.left + x}, ${rect.top + y})';
+                      first ??= '${e.key} at (${rect.left + x}, ${rect.top + y}) of the layer';
                       break;
                     }
                   }
                 }
               }
             }
-            expect(differing, 0, reason: 'L$lod ${purpose.name}：$differing 个像素不同，第一处 $first');
+            expect(differing, 0, reason: 'L$lod ${purpose.name}: $differing pixels differ, first $first');
           }
         }
       });
 
-      test('流量 $flow：带缓存 ≡ 冷渲染（同一份文档再渲染一次、再加一笔细线）', () async {
+      test('flow $flow: cached matches cold (render the same document again, add another thin line)', () async {
         final ex = DocRenderExecutor(shaders, cache: TileCache());
         final d1 = doc(thin(flow));
         final d2 = doc([
@@ -399,12 +399,12 @@ void main() {
           _stroke([for (var i = 0; i <= 60; i++) Vec2(100 + 10.0 * i, 420 - 5.0 * i)], 0.3, 0.7, flow: flow, id: 's_more'),
         ]);
         for (final lod in [0, 1]) {
-          for (final (step, d) in [('第一次', d1), ('再一次', d1), ('加一笔', d2)]) {
+          for (final (step, d) in [('first', d1), ('again', d1), ('add a stroke', d2)]) {
             final warm = await tiles(ex, d, DocPurpose.viewport, lod);
             final cold = await tiles(DocRenderExecutor(shaders), d, DocPurpose.viewport, lod);
             expect(warm.keys.toSet(), cold.keys.toSet());
             for (final id in cold.keys) {
-              expect(warm[id], cold[id], reason: 'L$lod $step：$id 带缓存与冷渲染不同');
+              expect(warm[id], cold[id], reason: 'L$lod $step: $id differs between cached and cold');
             }
           }
         }
@@ -412,7 +412,7 @@ void main() {
     }
   });
 
-  test('放大的图（E4PIX_SMALL_RADIUS_FIGURE）', () async {
+  test('enlarged figures (E4PIX_SMALL_RADIUS_FIGURE)', () async {
     final dir = Platform.environment['E4PIX_SMALL_RADIUS_FIGURE'];
     if (dir == null) return;
     const radii = [0.1, 0.2, 0.3, 0.5, 1.0, 2.0, 4.0];

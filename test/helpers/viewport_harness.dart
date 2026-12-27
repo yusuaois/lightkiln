@@ -84,12 +84,12 @@ class LiveImages {
     for (final e in _live.entries) {
       final st = e.value;
       final lines = st == null
-          ? const ['（没有记调用栈）']
+          ? const ['(no stack trace recorded)']
           : st.toString().split('\n').where((l) => l.contains('e4pix') || l.contains('test')).take(frames).map((l) => l.trim());
       final key = '${e.key.width}×${e.key.height}\n    ${lines.join('\n    ')}';
       groups[key] = (groups[key] ?? 0) + 1;
     }
-    return [for (final g in groups.entries) '${g.value} 个 ${g.key}'].join('\n');
+    return [for (final g in groups.entries) '${g.value} × ${g.key}'].join('\n');
   }
 
   void stop() {
@@ -279,9 +279,9 @@ class ViewportHarness {
       }
       if (sw.elapsedMilliseconds > timeoutMs) {
         fail(
-          '$what：$timeoutMs ms 内没有静止（还没完的：${notifier.debugBusy}；调度器里的任务 ${scheduler.debugActiveTasks}，'
-          '没结束的渲染 ${DocRenderExecutor.debugLiveRuns}，节流器的标记 ${GpuPacer.debugOutstanding}；'
-          '调度器：${scheduler.debugDescribe}）',
+          '$what: not at rest within $timeoutMs ms (still busy: ${notifier.debugBusy}; scheduler tasks ${scheduler.debugActiveTasks},'
+          ' unfinished renders ${DocRenderExecutor.debugLiveRuns}, pacer markers ${GpuPacer.debugOutstanding};'
+          ' scheduler: ${scheduler.debugDescribe})',
         );
       }
       // Report every 5 seconds what it is waiting for: on a device the test's own timeout comes
@@ -289,8 +289,8 @@ class ViewportHarness {
       if (sw.elapsedMilliseconds >= nextReport) {
         nextReport += 5000;
         debugPrint(
-          '[quiet $what] ${sw.elapsedMilliseconds} ms：${notifier.debugBusy}；调度器 ${scheduler.debugActiveTasks} 个任务、'
-          '${scheduler.debugWaiting} 个在等；渲染 ${DocRenderExecutor.debugLiveRuns}；标记 ${GpuPacer.debugOutstanding}',
+          '[quiet $what] ${sw.elapsedMilliseconds} ms: ${notifier.debugBusy}; scheduler: ${scheduler.debugActiveTasks} tasks,'
+          ' ${scheduler.debugWaiting} waiting; renders ${DocRenderExecutor.debugLiveRuns}; markers ${GpuPacer.debugOutstanding}',
         );
       }
       await Future<void>.delayed(const Duration(milliseconds: 10));
@@ -371,27 +371,27 @@ class ViewportHarness {
   /// it, the screen decides.
   Future<void> expectMaskShows(EditDocument d, NodeId local, String where, {String? via}) async {
     final st = state;
-    expect(st.maskLocal, local, reason: '$where：显示的不是 ${local.value} 的蒙版提示');
+    expect(st.maskLocal, local, reason: '$where: the mask hint shown is not that of ${local.value}');
     final baseLod = notifier.baseLodFor(d, dragging: false);
     final lod = displayLod(d, container.read(zoomScaleProvider));
     final byTiles = lod < baseLod && (st.maskTiles.isNotEmpty || st.liveMaskTiles.isNotEmpty);
-    if (via != null) expect(byTiles ? 'tiles' : 'whole', via, reason: '$where：蒙版提示应当按 $via 显示');
+    if (via != null) expect(byTiles ? 'tiles' : 'whole', via, reason: '$where: the mask hint should be shown via $via');
     if (!byTiles) {
       if (lod < baseLod) {
-        expect(notifier.debugMaskWhole || st.liveMask != null, isTrue, reason: '$where：放大着、没有蒙版 tile，却不是只按整图显示');
+        expect(notifier.debugMaskWhole || st.liveMask != null, isTrue, reason: '$where: zoomed in without mask tiles, but not in whole-image mode');
       }
       final img = st.liveMask ?? st.maskBase;
-      expect(img, isNotNull, reason: '$where：没有整图的蒙版提示');
+      expect(img, isNotNull, reason: '$where: no whole-image mask hint');
       final cold = await coldMask(d, local, ViewportRenderNotifier.maskBaseLodFor(d));
-      if (!_same(await pixelsOf(img!), cold)) fail('$where：整图的蒙版提示与冷渲染不同');
+      if (!_same(await pixelsOf(img!), cold)) fail('$where: the whole-image mask hint differs from the cold render');
       return;
     }
     final want = visible(d, lod);
     final cold = await coldMaskTiles(d, local, lod, want);
     for (final id in want) {
       final img = st.liveMaskTiles[id] ?? st.maskTiles[id];
-      expect(img, isNotNull, reason: '$where：蒙版提示的 tile $id 没有图');
-      if (!_same(await pixelsOf(img!), cold[id]!)) fail('$where：蒙版提示的 tile $id（LOD $lod）与冷渲染不同');
+      expect(img, isNotNull, reason: '$where: mask hint tile $id has no image');
+      if (!_same(await pixelsOf(img!), cold[id]!)) fail('$where: mask hint tile $id (LOD $lod) differs from the cold render');
     }
   }
 
@@ -429,31 +429,31 @@ class ViewportHarness {
     final d = doc!;
     final st = state;
     final baseLod = notifier.baseLodFor(d, dragging: false);
-    expect(st.base, isNotNull, reason: '$where：没有基层');
-    expect(identical(st.baseDoc, d), isTrue, reason: '$where：基层不是当前文档的');
+    expect(st.base, isNotNull, reason: '$where: no base');
+    expect(identical(st.baseDoc, d), isTrue, reason: '$where: the base does not belong to the current document');
     expect((st.base!.width, st.base!.height), () {
       final l = DocRenderExecutor.outputLayer(d, DocPurpose.viewport, baseLod).bounds;
       return (l.width, l.height);
-    }(), reason: '$where：基层的尺寸不是 LOD $baseLod');
+    }(), reason: '$where: the base does not have the size of LOD $baseLod');
     final base = await pixelsOf(st.base!);
     final coldBase = await coldWhole(d, baseLod);
-    if (!_same(base, coldBase)) fail('$where：基层（LOD $baseLod）与冷渲染不同');
+    if (!_same(base, coldBase)) fail('$where: the base (LOD $baseLod) differs from the cold render');
     final zoom = container.read(zoomScaleProvider);
     final lod = displayLod(d, zoom);
     if (lod >= baseLod) return; // The base is fine enough. Tiles may linger for the grace period; ignore them.
     // Without full-size pixels (a RAW whose pixels have not arrived, `fullSource: false`) there is
     // only the base, also when zoomed in.
     if (container.read(hiResSourceProvider) == null) {
-      expect(st.tiles, isEmpty, reason: '$where：全尺寸的像素还没有到，不该有 tile');
+      expect(st.tiles, isEmpty, reason: '$where: there must be no tiles before the full-size pixels arrive');
       return;
     }
     final want = visible(d, lod);
-    expect(st.complete, isTrue, reason: '$where：可见的 tile 没有到齐');
-    expect(st.tiles.keys.toSet(), want.toSet(), reason: '$where：画面上的 tile 不是可见的那些（LOD $lod）');
-    expect(identical(st.shownDoc, d), isTrue, reason: '$where：shownDoc 不是当前文档');
+    expect(st.complete, isTrue, reason: '$where: visible tiles are missing');
+    expect(st.tiles.keys.toSet(), want.toSet(), reason: '$where: the tiles on screen are not the visible ones (LOD $lod)');
+    expect(identical(st.shownDoc, d), isTrue, reason: '$where: shownDoc is not the current document');
     final cold = await coldTiles(d, lod, want);
     for (final id in want) {
-      if (!_same(await pixelsOf(st.tiles[id]!), cold[id]!)) fail('$where：tile $id（LOD $lod）与冷渲染不同');
+      if (!_same(await pixelsOf(st.tiles[id]!), cold[id]!)) fail('$where: tile $id (LOD $lod) differs from the cold render');
     }
   }
 
@@ -462,7 +462,7 @@ class ViewportHarness {
     final sw = Stopwatch()..start();
     do {
       await pumpFrame();
-      if (sw.elapsedMilliseconds > timeoutMs) fail('实时会话 $timeoutMs ms 内没有把这一帧算完（${notifier.debugBusy}）');
+      if (sw.elapsedMilliseconds > timeoutMs) fail('the live session did not finish the frame within $timeoutMs ms (${notifier.debugBusy})');
     } while (!notifier.debugLiveSettled);
   }
 
@@ -477,16 +477,16 @@ class ViewportHarness {
     final lod = displayLod(d, container.read(zoomScaleProvider));
     if (lod >= baseLod) {
       final img = st.liveBase ?? st.base;
-      expect(img, isNotNull, reason: '$where：没有基层');
-      if (!_same(await pixelsOf(img!), await coldWhole(d, baseLod))) fail('$where：涂抹中的基层（LOD $baseLod）与冷渲染不同');
+      expect(img, isNotNull, reason: '$where: no base');
+      if (!_same(await pixelsOf(img!), await coldWhole(d, baseLod))) fail('$where: the base while painting (LOD $baseLod) differs from the cold render');
       return;
     }
     final want = visible(d, lod);
     final cold = await coldTiles(d, lod, want);
     for (final id in want) {
       final img = st.liveTiles[id] ?? st.tiles[id];
-      expect(img, isNotNull, reason: '$where：tile $id 没有图');
-      if (!_same(await pixelsOf(img!), cold[id]!)) fail('$where：涂抹中的 tile $id（LOD $lod）与冷渲染不同');
+      expect(img, isNotNull, reason: '$where: tile $id has no image');
+      if (!_same(await pixelsOf(img!), cold[id]!)) fail('$where: tile $id while painting (LOD $lod) differs from the cold render');
     }
   }
 

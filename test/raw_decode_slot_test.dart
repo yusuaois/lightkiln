@@ -57,7 +57,7 @@ class _FakeDecoder {
     inFlight++;
     started++;
     if (inFlight > peak) peak = inFlight;
-    log.add('开始 $name');
+    log.add('start $name');
     this.ahd.add(ahd);
     var cancelRequested = false;
     final done = Completer<RawFullDecoded>();
@@ -70,19 +70,19 @@ class _FakeDecoder {
           await Future<void>.delayed(const Duration(milliseconds: 20));
           inFlight--;
           cancelled++;
-          log.add('取消 $name');
+          log.add('cancel $name');
           done.completeError(const RawDecodeCancelled());
           return;
         }
       }
       inFlight--;
       if (fails?.call(name, ahd) ?? false) {
-        log.add('出错 $name');
-        done.completeError(StateError('假的解码错误'));
+        log.add('error $name');
+        done.completeError(StateError('fake decode error'));
         return;
       }
       finished++;
-      log.add('解完 $name');
+      log.add('done $name');
       done.complete((pixels: SourcePixels.copyOf(_bytes(), _w, _h), metadata: ImageLoader.emptyMetadata));
     }();
     return (result: done.future, cancel: () => cancelRequested = true);
@@ -117,7 +117,7 @@ void main() {
   Future<void> until(bool Function() cond, String what, {int ms = 5000}) async {
     final sw = Stopwatch()..start();
     while (!cond()) {
-      if (sw.elapsedMilliseconds > ms) fail('$what：$ms ms 内没有等到（解码记录：${fake.log}）');
+      if (sw.elapsedMilliseconds > ms) fail('$what: not reached within $ms ms (decode log: ${fake.log})');
       await _wait(10);
     }
   }
@@ -165,7 +165,7 @@ void main() {
     addTearDown(() async {
       // Switch to "no photo", which ends the wait loops in the background.
       await select(null);
-      await until(() => fake.inFlight == 0 && notifier().debugDecodesInFlight == 0, '收尾');
+      await until(() => fake.inFlight == 0 && notifier().debugDecodesInFlight == 0, 'cleanup');
       await _wait(150);
       c.dispose();
       DecodedImageCache.instance.clear();
@@ -176,193 +176,193 @@ void main() {
     });
   });
 
-  test('连着换图：上一张的解码在原生侧返回之后下一张才开始，任何时刻只有一次在解', () async {
+  test('changing photos in a row: the next decode starts only after the previous one returned from the native side, and only one runs at any time', () async {
     fake.ms = 250;
     unawaited(select(raw('a')));
-    await until(() => fake.started == 1, 'a 开始解');
+    await until(() => fake.started == 1, 'a starts decoding');
     unawaited(select(raw('b')));
     await _wait(15);
     unawaited(select(raw('c')));
-    await until(() => st()?.path == raw('c') && st()?.pixels != null, 'c 出图');
+    await until(() => st()?.path == raw('c') && st()?.pixels != null, 'c is shown');
     expect(fake.peak, 1, reason: '${fake.log}');
-    expect(fake.log.first, '开始 a.ARW');
-    expect(fake.log, contains('取消 a.ARW'));
-    expect(fake.log.indexOf('开始 c.ARW'), greaterThan(fake.log.indexOf('取消 a.ARW')), reason: '${fake.log}');
-    expect(fake.log.last, '解完 c.ARW');
+    expect(fake.log.first, 'start a.ARW');
+    expect(fake.log, contains('cancel a.ARW'));
+    expect(fake.log.indexOf('start c.ARW'), greaterThan(fake.log.indexOf('cancel a.ARW')), reason: '${fake.log}');
+    expect(fake.log.last, 'done c.ARW');
   });
 
-  test('导出在解码时打开一张 RAW：等导出的解完，不叠加', () async {
+  test('opening a RAW while an export decodes: waits for the export instead of running beside it', () async {
     fake.ms = 300;
     final export = exportDecode('exp');
-    await until(() => fake.started == 1, '导出开始解');
+    await until(() => fake.started == 1, 'the export starts decoding');
     unawaited(select(raw('a')));
     await _wait(120);
-    expect(fake.started, 1, reason: '导出还在解：a 的解码不开始（${fake.log}）');
+    expect(fake.started, 1, reason: 'the export is still decoding, so a does not start (${fake.log})');
     await export;
-    await until(() => st()?.path == raw('a') && st()?.pixels != null, 'a 出图');
+    await until(() => st()?.path == raw('a') && st()?.pixels != null, 'a is shown');
     expect(fake.peak, 1);
-    expect(fake.log, ['开始 exp.ARW', '解完 exp.ARW', '开始 a.ARW', '解完 a.ARW']);
+    expect(fake.log, ['start exp.ARW', 'done exp.ARW', 'start a.ARW', 'done a.ARW']);
   });
 
-  test('导出在解码时，空闲取回像素的那一次不开始；导出解完、空闲了才开始', () async {
+  test('while an export decodes, the idle decode that fetches pixels back does not start; it starts once the export is done and the app is idle', () async {
     await cached('r');
     fake.ms = 900;
     final export = exportDecode('exp');
-    await until(() => fake.started == 1, '导出开始解');
+    await until(() => fake.started == 1, 'the export starts decoding');
     await select(raw('r'));
-    await until(() => st()?.path == raw('r'), 'r 从解码缓存出图');
+    await until(() => st()?.path == raw('r'), 'r is shown from the decode cache');
     expect(st()!.pixels, isNull);
     // Fetching the pixels would normally start after 300 ms plus 150 ms of idle time.
     await _wait(650);
-    expect(fake.started, 1, reason: '导出还在解：空闲的解码不开始（${fake.log}）');
+    expect(fake.started, 1, reason: 'the export is still decoding, so the idle decode does not start (${fake.log})');
     await export;
     fake.ms = 100;
-    await until(() => st()?.pixels != null, 'r 的像素取回来');
+    await until(() => st()?.pixels != null, 'the pixels of r are back');
     expect(fake.peak, 1);
-    expect(fake.log, ['开始 exp.ARW', '解完 exp.ARW', '开始 r.ARW', '解完 r.ARW']);
+    expect(fake.log, ['start exp.ARW', 'done exp.ARW', 'start r.ARW', 'done r.ARW']);
   });
 
-  test('空闲的解码进行中导出来了：它被取消，导出先解；之后它重新等空闲、把像素取回来', () async {
+  test('an export arrives during an idle decode: that one is canceled and the export goes first; later it waits for idle time again and fetches the pixels', () async {
     await cached('r');
     fake.ms = 600;
     await select(raw('r'));
-    await until(() => fake.started == 1, '空闲的解码开始');
+    await until(() => fake.started == 1, 'the idle decode starts');
     final export = exportDecode('exp');
-    await until(() => fake.cancelled == 1, '空闲的解码被取消');
+    await until(() => fake.cancelled == 1, 'the idle decode is canceled');
     await export;
     fake.ms = 100;
-    await until(() => st()?.pixels != null, 'r 的像素取回来');
+    await until(() => st()?.pixels != null, 'the pixels of r are back');
     expect(fake.peak, 1);
-    expect(fake.log, ['开始 r.ARW', '取消 r.ARW', '开始 exp.ARW', '解完 exp.ARW', '开始 r.ARW', '解完 r.ARW']);
+    expect(fake.log, ['start r.ARW', 'cancel r.ARW', 'start exp.ARW', 'done exp.ARW', 'start r.ARW', 'done r.ARW']);
   });
 
-  test('放大要用像素（requestFullSource）时导出在解码：等它解完就开始，不叠加，也不被导出取消', () async {
+  test('zooming in needs the pixels (requestFullSource) while an export decodes: starts once the export is done, not beside it, and the export does not cancel it', () async {
     await cached('r');
     await cached('q');
     // Idle time never comes, so only an immediate need can start it.
     pixelReloadIdle = const Duration(seconds: 30);
     fake.ms = 500;
     final export = exportDecode('exp');
-    await until(() => fake.started == 1, '导出开始解');
+    await until(() => fake.started == 1, 'the export starts decoding');
     await select(raw('r'));
-    await until(() => st()?.path == raw('r'), 'r 出图');
+    await until(() => st()?.path == raw('r'), 'r is shown');
     notifier().requestFullSource();
     await _wait(150);
-    expect(fake.started, 1, reason: '导出还在解（${fake.log}）');
+    expect(fake.started, 1, reason: 'the export is still decoding (${fake.log})');
     await export;
-    await until(() => st()?.pixels != null, 'r 的像素取回来', ms: 2000);
+    await until(() => st()?.pixels != null, 'the pixels of r are back', ms: 2000);
     expect(fake.peak, 1);
-    expect(fake.log, ['开始 exp.ARW', '解完 exp.ARW', '开始 r.ARW', '解完 r.ARW']);
+    expect(fake.log, ['start exp.ARW', 'done exp.ARW', 'start r.ARW', 'done r.ARW']);
 
     // The other way round: an export arrives while a decode that is needed at once is running. It
     // waits instead of canceling it.
     fake.log.clear();
     await select(raw('q'));
-    await until(() => st()?.path == raw('q'), 'q 出图');
+    await until(() => st()?.path == raw('q'), 'q is shown');
     notifier().requestFullSource();
-    await until(() => fake.log.contains('开始 q.ARW'), 'q 的解码开始');
+    await until(() => fake.log.contains('start q.ARW'), 'q starts decoding');
     await exportDecode('exp2');
-    expect(fake.log, ['开始 q.ARW', '解完 q.ARW', '开始 exp2.ARW', '解完 exp2.ARW']);
+    expect(fake.log, ['start q.ARW', 'done q.ARW', 'start exp2.ARW', 'done exp2.ARW']);
     expect(fake.peak, 1);
     expect(fake.cancelled, 0);
   });
 
-  test('应用在后台：空闲的解码不开始；回到前台重新计时', () async {
+  test('app in the background: idle decodes do not start, and their timer starts again in the foreground', () async {
     await cached('r');
     c.read(appForegroundProvider.notifier).set(false);
     await select(raw('r'));
-    await until(() => st()?.path == raw('r'), 'r 出图');
+    await until(() => st()?.path == raw('r'), 'r is shown');
     await _wait(900);
-    expect(fake.started, 0, reason: '后台不开始空闲的解码');
+    expect(fake.started, 0, reason: 'no idle decode starts in the background');
     c.read(appForegroundProvider.notifier).set(true);
     final sw = Stopwatch()..start();
-    await until(() => fake.started == 1, '回到前台之后开始');
-    expect(sw.elapsedMilliseconds, greaterThanOrEqualTo(130), reason: '回到前台重新计时（空闲 150 ms）');
-    await until(() => st()?.pixels != null, '像素取回来');
+    await until(() => fake.started == 1, 'starts after the return to the foreground');
+    expect(sw.elapsedMilliseconds, greaterThanOrEqualTo(130), reason: 'the timer starts again in the foreground (150 ms idle)');
+    await until(() => st()?.pixels != null, 'the pixels are back');
   });
 
-  test('空闲的解码进行中应用进了后台：取消，回到前台再取；现在就要用的不取消', () async {
+  test('the app goes to the background during an idle decode: canceled, and fetched again in the foreground; one that is needed at once is not canceled', () async {
     await cached('r');
     await cached('q');
     fake.ms = 600;
     await select(raw('r'));
-    await until(() => fake.started == 1, '空闲的解码开始');
+    await until(() => fake.started == 1, 'the idle decode starts');
     c.read(appForegroundProvider.notifier).set(false);
-    await until(() => fake.cancelled == 1, '进后台：取消');
+    await until(() => fake.cancelled == 1, 'canceled in the background');
     await _wait(500);
-    expect(fake.started, 1, reason: '后台不重新开始');
+    expect(fake.started, 1, reason: 'does not restart in the background');
     expect(st()!.pixels, isNull);
     fake.ms = 100;
     c.read(appForegroundProvider.notifier).set(true);
-    await until(() => st()?.pixels != null, '回到前台之后取回来');
+    await until(() => st()?.pixels != null, 'fetched after the return to the foreground');
     expect(fake.started, 2);
 
     // Needed at once (the user zoomed in): not canceled in the background.
     fake.ms = 400;
     await select(raw('q'));
-    await until(() => st()?.path == raw('q'), 'q 出图');
+    await until(() => st()?.path == raw('q'), 'q is shown');
     notifier().requestFullSource();
-    await until(() => fake.started == 3, 'q 的解码开始');
+    await until(() => fake.started == 3, 'q starts decoding');
     c.read(appForegroundProvider.notifier).set(false);
-    await until(() => st()?.pixels != null, 'q 的像素取回来');
-    expect(fake.cancelled, 1, reason: '没有再取消');
+    await until(() => st()?.pixels != null, 'the pixels of q are back');
+    expect(fake.cancelled, 1, reason: 'nothing else was canceled');
     c.read(appForegroundProvider.notifier).set(true);
   });
 
-  test('桌面（不限制）：解码不排队，空闲的那一次不让导出', () async {
+  test('desktop (no limit): decodes do not queue, and the idle one does not give way to an export', () async {
     RawDecodeSlot.enabled = false;
     fake.ms = 200;
     final a = exportDecode('x'), b = exportDecode('y');
-    await until(() => fake.started == 2, '两次都开始');
+    await until(() => fake.started == 2, 'both start');
     expect(fake.peak, 2);
     await Future.wait([a, b]);
     expect(RawDecodeSlot.instance.busy, isFalse);
   });
 
-  test('名额：先来先得；轮到空闲的那一次时后面有人在等，它让出去', () async {
+  test('slot: first come, first served; an idle decode whose turn comes while others wait gives way', () async {
     final slot = RawDecodeSlot.instance;
     final order = <String>[];
     final gate = Completer<void>();
     final first = slot.run(() async {
-      order.add('甲 开始');
+      order.add('A start');
       await gate.future;
-      order.add('甲 结束');
+      order.add('A end');
     });
     // The idle one is queued before the export. When its turn comes the export is waiting, so it
     // gives way.
-    final idle = slot.run(() async => order.add('空闲 开始'), idle: () => true);
-    final export = slot.run(() async => order.add('导出 开始'), preemptsIdle: true);
+    final idle = slot.run(() async => order.add('idle start'), idle: () => true);
+    final export = slot.run(() async => order.add('export start'), preemptsIdle: true);
     expect(slot.busy, isTrue);
     gate.complete();
     await first;
     await expectLater(idle, throwsA(isA<RawDecodeCancelled>()));
     await export;
-    expect(order, ['甲 开始', '甲 结束', '导出 开始']);
+    expect(order, ['A start', 'A end', 'export start']);
     expect(slot.busy, isFalse);
   });
 
   // ---- Background decodes of ImageNotifier, in the desktop branch without a slot limit ----
 
-  test('PPG → AHD 换图：旧的缩小图上不再挂着已经放手的像素（第 14 项 d）', () async {
+  test('from the PPG image to the AHD image: the old reduced image no longer holds pixels that were released', () async {
     RawDecodeSlot.enabled = false;
     upgradeRawToAhd = true;
     pixelReloadIdle = null;
     fake.ms = 40;
     await select(raw('a'));
-    await until(() => st()?.path == raw('a') && st()?.pixels != null, 'a 的 PPG 出图');
+    await until(() => st()?.path == raw('a') && st()?.pixels != null, 'the PPG image of a is shown');
     final ppgImage = st()!.uiImage, ppgPixels = st()!.pixels!;
     expect(st()!.demosaic, Demosaic.ppg);
     expect(identical(SourcePixels.of(ppgImage), ppgPixels), isTrue);
     // A render still holds the PPG pixels, so they are not really freed when the image changes.
     ppgPixels.retain();
     addTearDown(ppgPixels.release);
-    await until(() => st()?.demosaic == Demosaic.ahd, '换成 AHD', ms: 8000);
+    await until(() => st()?.demosaic == Demosaic.ahd, 'changes to AHD', ms: 8000);
     expect(identical(st()!.uiImage, ppgImage), isFalse);
     expect(SourcePixels.of(st()!.uiImage), isNotNull);
-    expect(SourcePixels.of(ppgImage), isNull, reason: 'ImageNotifier 已经放手的像素要从旧图上摘下来');
+    expect(SourcePixels.of(ppgImage), isNull, reason: 'pixels that ImageNotifier released must be detached from the old image');
   });
 
-  test('后台取回像素的 PPG 解码出错（不是取消）：不接着安排 AHD（第 14 项 e）', () async {
+  test('the PPG decode that fetches pixels back fails (not canceled): no AHD decode is scheduled', () async {
     RawDecodeSlot.enabled = false;
     upgradeRawToAhd = true;
     pixelReloadIdle = null;
@@ -370,30 +370,30 @@ void main() {
     fake.fails = (name, ahd) => !ahd;
     await cached('r');
     await select(raw('r'));
-    await until(() => fake.log.contains('出错 r.ARW'), 'PPG 解码出错');
+    await until(() => fake.log.contains('error r.ARW'), 'the PPG decode fails');
     // AHD would normally start after 1.5 s.
     await _wait(kAhdUpgradeDelay.inMilliseconds + 500);
-    expect(fake.ahd.where((a) => a), isEmpty, reason: 'PPG 没解出来：不该再解一次 AHD（${fake.log}）');
+    expect(fake.ahd.where((a) => a), isEmpty, reason: 'PPG failed, so AHD must not be decoded (${fake.log})');
     expect(st()!.pixels, isNull);
-    expect(st()!.path, raw('r'), reason: '缩小图照常显示着');
+    expect(st()!.path, raw('r'), reason: 'the reduced image is still shown');
   });
 
-  test('取回像素的解码还在等那 300 ms 时「现在就要用」：不再等（第 14 项 f）', () async {
+  test('the pixels are needed at once while their decode is still in its 300 ms delay: it starts without waiting', () async {
     RawDecodeSlot.enabled = false;
     pixelReloadIdle = null;
     await cached('r');
     await select(raw('r'));
-    await until(() => st()?.path == raw('r'), 'r 从解码缓存出图');
+    await until(() => st()?.path == raw('r'), 'r is shown from the decode cache');
     expect(fake.started, 0);
     final sw = Stopwatch()..start();
     notifier().requestFullSource();
-    await until(() => fake.started == 1, '解码开始');
-    expect(sw.elapsedMilliseconds, lessThan(150), reason: '用到不等：不把 kPixelReloadDelay（300 ms）等完');
-    await until(() => st()?.pixels != null, '像素取回来');
-    expect(fake.started, 1, reason: '同一张图只解一次');
+    await until(() => fake.started == 1, 'the decode starts');
+    expect(sw.elapsedMilliseconds, lessThan(150), reason: 'does not wait out kPixelReloadDelay (300 ms)');
+    await until(() => st()?.pixels != null, 'the pixels are back');
+    expect(fake.started, 1, reason: 'one photo is decoded only once');
   });
 
-  test('Exporter.exportDocument 的解码走同一个名额', () async {
+  test('Exporter.exportDocument decodes through the same slot', () async {
     final shaders = await loadShaderRegistry();
     final dir = await Directory.systemTemp.createTemp('e4pix_slot_export_');
     addTearDown(() async {
@@ -404,7 +404,7 @@ void main() {
     fake.ms = 300;
     // The UI is decoding a photo the user waits for, so the export waits.
     unawaited(select(raw('a')));
-    await until(() => fake.started == 1, 'a 开始解');
+    await until(() => fake.started == 1, 'a starts decoding');
     final file = await Exporter.exportDocument(
       inputPath: raw('exp'),
       outputDir: dir.path,
@@ -417,7 +417,7 @@ void main() {
     );
     expect(file.existsSync(), isTrue);
     expect(fake.peak, 1, reason: '${fake.log}');
-    expect(fake.log, ['开始 a.ARW', '解完 a.ARW', '开始 exp.ARW', '解完 exp.ARW']);
-    expect(fake.ahd, [false, true], reason: '导出用 AHD');
+    expect(fake.log, ['start a.ARW', 'done a.ARW', 'start exp.ARW', 'done exp.ARW']);
+    expect(fake.ahd, [false, true], reason: 'the export uses AHD');
   });
 }

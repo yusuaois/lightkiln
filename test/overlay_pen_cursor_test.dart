@@ -100,7 +100,7 @@ void main() {
     }
 
     group(name, () {
-      testWithDir('① 笔悬停之后不再有事件：150 ms 后光标消失', (tester) async {
+      testWithDir('pen hover without further events: the cursor disappears after 150 ms', (tester) async {
         await pump(tester);
         final pen = await tester.createGesture(kind: PointerDeviceKind.stylus);
         await pen.addPointer(location: const Offset(60, 60));
@@ -108,9 +108,9 @@ void main() {
         await tester.pump();
         expect(cursorOf(tester), const Offset(120, 110));
         await tester.pump(const Duration(milliseconds: 100));
-        expect(cursorOf(tester), const Offset(120, 110), reason: '不到 150 ms：还在');
+        expect(cursorOf(tester), const Offset(120, 110), reason: 'less than 150 ms: still there');
         await tester.pump(const Duration(milliseconds: 60));
-        expect(cursorOf(tester), isNull, reason: '150 ms 没有新的笔事件：隐藏');
+        expect(cursorOf(tester), isNull, reason: '150 ms without a pen event: hidden');
         // The pen comes near again: the cursor is back.
         await pen.moveTo(const Offset(130, 115));
         await tester.pump();
@@ -118,7 +118,7 @@ void main() {
         await tester.pump(const Duration(milliseconds: 200));
       });
 
-      testWithDir('② 笔的悬停事件一直在来：光标一直在', (tester) async {
+      testWithDir('as long as pen hover events keep coming, the cursor stays', (tester) async {
         await pump(tester);
         final pen = await tester.createGesture(kind: PointerDeviceKind.stylus);
         await pen.addPointer(location: const Offset(60, 60));
@@ -126,13 +126,13 @@ void main() {
           final at = Offset(100.0 + 3 * i, 100);
           await pen.moveTo(at);
           await tester.pump(const Duration(milliseconds: 100));
-          expect(cursorOf(tester), at, reason: '第 $i 个悬停事件之后 100 ms');
+          expect(cursorOf(tester), at, reason: '100 ms after hover event $i');
         }
         await tester.pump(const Duration(milliseconds: 200));
         expect(cursorOf(tester), isNull);
       });
 
-      testWithDir('③ 鼠标悬停之后不动：光标一直在', (tester) async {
+      testWithDir('the cursor of a mouse that stops moving stays', (tester) async {
         await pump(tester);
         final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
         await mouse.addPointer(location: const Offset(60, 60));
@@ -141,7 +141,7 @@ void main() {
         await tester.pump();
         expect(cursorOf(tester), const Offset(120, 110));
         await tester.pump(const Duration(seconds: 2));
-        expect(cursorOf(tester), const Offset(120, 110), reason: '鼠标不受影响');
+        expect(cursorOf(tester), const Offset(120, 110), reason: 'the mouse is not affected');
         // Pen first, then mouse: the timer left by the pen does not hide the mouse cursor.
         final pen = await tester.createGesture(kind: PointerDeviceKind.stylus, pointer: 7);
         await pen.addPointer(location: const Offset(60, 60));
@@ -152,7 +152,7 @@ void main() {
         expect(cursorOf(tester), const Offset(140, 120));
       });
 
-      testWithDir('④ 笔按着不动：光标不消失；抬起之后没有事件，150 ms 后消失', (tester) async {
+      testWithDir('a pen held down without moving keeps the cursor, which disappears 150 ms after the release', (tester) async {
         await pump(tester);
         final pen = await tester.createGesture(kind: PointerDeviceKind.stylus);
         await pen.down(const Offset(100, 150), timeStamp: const Duration(milliseconds: 1000));
@@ -162,16 +162,16 @@ void main() {
         expect(cursorOf(tester), const Offset(120, 150));
         // Held still for 400 ms: the stroke has not ended, so the cursor stays.
         await tester.pump(const Duration(milliseconds: 400));
-        expect(cursorOf(tester), const Offset(120, 150), reason: '笔还按着');
+        expect(cursorOf(tester), const Offset(120, 150), reason: 'the pen is still down');
         await pen.up(timeStamp: const Duration(milliseconds: 1500));
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 160));
-        expect(cursorOf(tester), isNull, reason: '抬起之后 150 ms 没有笔事件：隐藏');
+        expect(cursorOf(tester), isNull, reason: '150 ms after the release without a pen event: hidden');
         await tester.pump(const Duration(seconds: 1));
       });
 
       if (stylusMode) {
-        testWithDir('⑤ 手指按下、拖动：不出光标（手指不进 overlay）；之后笔悬停照常', (tester) async {
+        testWithDir('finger down and drag: no cursor, since fingers do not enter the overlay; pen hover works as usual afterwards', (tester) async {
           await pump(tester);
           final finger = await tester.startGesture(const Offset(100, 150), kind: PointerDeviceKind.touch);
           await tester.pump();
@@ -196,7 +196,7 @@ void main() {
   }
 
   cases(
-    '局部调整',
+    'local adjustment',
     (tester) async {
       await open(
         tester,
@@ -219,7 +219,7 @@ void main() {
   );
 
   cases(
-    '修饰工具（污点修复）',
+    'retouch tool (spot heal)',
     (tester) async {
       await open(tester, const EditDocument(source: _grid));
       await tester.pumpWidget(host(const RetouchOverlay(imageDisplaySize: _size, tool: RetouchToolKind.spotHeal)));
@@ -228,7 +228,7 @@ void main() {
   );
 
   cases(
-    '局部调整（触控笔模式）',
+    'local adjustment (stylus mode)',
     (tester) async {
       await open(
         tester,
@@ -252,7 +252,7 @@ void main() {
   );
 
   cases(
-    '修饰工具（污点修复，触控笔模式）',
+    'retouch tool (spot heal, stylus mode)',
     (tester) async {
       await open(tester, const EditDocument(source: _grid));
       await tester.pumpWidget(host(const RetouchOverlay(imageDisplaySize: _size, tool: RetouchToolKind.spotHeal)));

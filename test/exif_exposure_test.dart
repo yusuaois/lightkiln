@@ -32,7 +32,7 @@ Uint8List _jpeg(RawMetadata metadata, {void Function(img.IfdDirectory exif)? edi
 int? _raw(Uint8List jpeg, int tag) => img.decodeJpgExif(jpeg)!.exifIfd[tag]?.toInt();
 
 void main() {
-  test('快门：一秒以上、和整的几分之一差得远的写成小数的秒，其余几分之一', () {
+  test('shutter: decimal seconds from one second up and when far from a whole fraction, a fraction otherwise', () {
     for (final (seconds, text) in [
       (30.0, '30.0s'),
       (2.5, '2.5s'),
@@ -56,7 +56,7 @@ void main() {
     }
   });
 
-  test('快门写进 JPEG 再读回来', () {
+  test('the shutter time survives a JPEG round trip', () {
     for (final seconds in [0.4, 0.8, 1 / 3, 1 / 250, 2.5]) {
       final read = ImageLoader.readExif(_jpeg(_shot(shutter: seconds)))!;
       expect(read.shutter, closeTo(seconds, seconds * 1e-3));
@@ -65,7 +65,7 @@ void main() {
   });
 
   group('ISO', () {
-    test('写得下的：和以前一样', () {
+    test('values that fit are written as is', () {
       for (final iso in [800, 65535]) {
         final jpeg = _jpeg(_shot(iso: iso));
         expect(_raw(jpeg, 0x8827), iso);
@@ -75,7 +75,7 @@ void main() {
       }
     });
 
-    test('超过 65535：那一格写满，真的数写在旁边', () {
+    test('above 65535: the ISO tag holds its maximum and another tag the real value', () {
       for (final iso in [65536, 102400, 204800]) {
         final jpeg = _jpeg(_shot(iso: iso));
         expect(_raw(jpeg, 0x8827), 65535);
@@ -85,7 +85,7 @@ void main() {
       }
     });
 
-    test('别的相机、软件写的：那一格没有或者写满了，看旁边几格', () {
+    test('files from other cameras and software: with the ISO tag missing or at its maximum, the other tags are read', () {
       int? read(void Function(img.IfdDirectory exif) edit) =>
           ImageLoader.readExif(_jpeg(_shot(shutter: 1), edit: edit))!.iso;
       expect(
@@ -117,7 +117,7 @@ void main() {
     });
   });
 
-  test('快门、光圈、焦距是 NaN、无穷、负数：当作没有写，照样能显示、能导出', () {
+  test('NaN, infinite or negative shutter, aperture and focal length count as absent, and display and export still work', () {
     for (final value in [double.nan, double.infinity, double.negativeInfinity, -1.0]) {
       final read = ImageLoader.readExif(
         _jpeg(
@@ -135,5 +135,5 @@ void main() {
     }
   });
 
-  test('写明是 sRGB', () => expect(_raw(_jpeg(_shot(iso: 100)), 0xA001), 1));
+  test('tagged as sRGB', () => expect(_raw(_jpeg(_shot(iso: 100)), 0xA001), 1));
 }

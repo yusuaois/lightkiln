@@ -107,7 +107,7 @@ final class NamedUniforms {
   /// the part it uses.
   void vec4Array(String name, List<double> values) {
     final s = _slot(name, vec4Array: true);
-    assert(values.length <= s.size, '$name 只有 ${s.size ~/ 4} 个元素');
+    assert(values.length <= s.size, '$name has only ${s.size ~/ 4} elements');
     final n = values.length;
     for (var i = 0; i < n; i++) {
       shader.setFloat(s.offset + i, _finite(name, values[i]));
@@ -127,7 +127,7 @@ final class NamedUniforms {
   }) {
     assert(
       filterQuality == ui.FilterQuality.none || filterQuality == ui.FilterQuality.low,
-      '渲染节点只允许 none / low 采样（$name 用了 $filterQuality）',
+      'render nodes may only sample with none or low ($name uses $filterQuality)',
     );
     shader.setImageSampler(samplerIndexOf(id, name), image, filterQuality: filterQuality);
     _set.add(name);
@@ -137,7 +137,7 @@ final class NamedUniforms {
   /// textures in declaration order, see the class comment.
   static int samplerIndexOf(ShaderId id, String name) {
     final i = shaderSamplerNames[id]?.indexOf(name) ?? -1;
-    if (i < 0) throw ArgumentError('${id.asset} 没有 sampler $name');
+    if (i < 0) throw ArgumentError('${id.asset} has no sampler $name');
     return i;
   }
 
@@ -147,14 +147,14 @@ final class NamedUniforms {
     assert(() {
       final missing = [for (final n in names) if (!_set.contains(n)) n];
       if (missing.isNotEmpty) {
-        throw StateError('uniform 没有设置：${missing.join(', ')}');
+        throw StateError('uniforms not set: ${missing.join(', ')}');
       }
       return true;
     }());
   }
 
   static double _finite(String name, double v) {
-    assert(v.isFinite, 'uniform $name 不是有限数：$v');
+    assert(v.isFinite, 'uniform $name is not finite: $v');
     return v.isFinite ? v : 0.0;
   }
 }

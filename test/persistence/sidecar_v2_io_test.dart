@@ -48,8 +48,8 @@ void main() {
 
   SidecarV2 empty() => SidecarV2(document: const EditDocument(source: kSampleSource));
 
-  group('没有 sidecar', () {
-    test('读到「不存在」；全默认写入什么都不动；有内容时写出，返回新指纹', () async {
+  group('no sidecar', () {
+    test('reads as missing; writing defaults touches nothing; writing content creates it and returns the new fingerprint', () async {
       expect(await read(), isA<SidecarV2Absent>());
       expect(await write(empty(), SidecarFingerprint.absent), isA<SidecarDeleted>());
       expect(sidecar.existsSync(), isFalse);
@@ -63,8 +63,8 @@ void main() {
     });
   });
 
-  group('指纹（§3.5.9）：磁盘上的文件与读到时不一致就不写也不删', () {
-    test('读之后被修改：不覆盖', () async {
+  group('fingerprint: a file on disk that differs from what was read is neither written nor deleted', () {
+    test('changed after the read: not overwritten', () async {
       final w = await write(sampleFile(), SidecarFingerprint.absent) as SidecarWritten;
       final edited = sidecar.readAsStringSync().replaceFirst('"rating":3', '"rating":5');
       sidecar.writeAsStringSync(edited);
@@ -74,7 +74,7 @@ void main() {
       expect(sidecar.readAsStringSync(), edited);
     });
 
-    test('读之后被删除：不重新创建；全默认请求也不算「已删除」', () async {
+    test('deleted after the read: not created again, and a request with defaults does not count as deleted', () async {
       final w = await write(sampleFile(), SidecarFingerprint.absent) as SidecarWritten;
       sidecar.deleteSync();
       final r = await write(sampleFile().copyWith(rating: 1), w.fingerprint);
@@ -83,7 +83,7 @@ void main() {
       expect(await write(empty(), w.fingerprint), isA<SidecarWriteConflict>());
     });
 
-    test('读的时候不存在、之后才出现（晚挂载的存储、同步盘）：既不覆盖也不删除', () async {
+    test('missing at the read and appearing later (storage mounted late, synced drive): neither overwritten nor deleted', () async {
       final other = SidecarV2Codec.toBytes(SidecarV2Codec.encodeEmbedded(sampleFile(), writer: kTestWriter));
       sidecar.writeAsBytesSync(other);
       expect(await write(sampleFile().copyWith(rating: 1), SidecarFingerprint.absent), isA<SidecarWriteConflict>());
@@ -91,14 +91,14 @@ void main() {
       expect(sidecar.readAsBytesSync(), other);
     });
 
-    test('全默认：只在指纹一致时删除 sidecar 和它的资产目录', () async {
+    test('all defaults: deletes the sidecar and its asset folder only when the fingerprint matches', () async {
       final w = await write(sampleFile(), SidecarFingerprint.absent) as SidecarWritten;
       expect(await write(empty(), w.fingerprint), isA<SidecarDeleted>());
       expect(sidecar.existsSync(), isFalse);
       expect(Directory(AssetStore(sidecar.path).dirPath).existsSync(), isFalse);
     });
 
-    test('读到的文件里有读不懂的顶层键：用户改回默认后仍然写入（不删除）', () async {
+    test('a file with unknown top-level keys is still written, not deleted, when the user returns to defaults', () async {
       final j = jsonDecode(utf8.decode(encodeV2Bytes(empty(), writer: kTestWriter))) as Map<String, dynamic>;
       j['futureTopLevel'] = {'keep': true};
       sidecar.writeAsStringSync(jsonEncode(j));
@@ -109,8 +109,8 @@ void main() {
     });
   });
 
-  group('读不出来的原文件：不覆盖、不删除', () {
-    test('JSON 损坏：读失败带指纹（可以放弃）；全默认写入跳过；有内容时先改名为 .corrupt-*', () async {
+  group('an unreadable file is neither overwritten nor deleted', () {
+    test('damaged JSON: the failed read has a fingerprint, so the file can be discarded; writing defaults is skipped, and writing content first renames it to .corrupt-*', () async {
       sidecar.writeAsStringSync('{"schema": "e4pix.sidecar", "version": 2, ');
       final bad = sidecar.readAsBytesSync();
       final r = await read() as SidecarV2Failed;
@@ -128,7 +128,7 @@ void main() {
       expect((await read() as SidecarV2Loaded).file.document, sampleDocument());
     });
 
-    test('已知结构不对（JSON 合法）：invalidContent，同样不覆盖', () async {
+    test('valid JSON with a wrong known structure: invalidContent, not overwritten either', () async {
       final j = jsonDecode(utf8.decode(encodeV2Bytes(sampleFile()))) as Map<String, dynamic>;
       j['document']['develop'] = 'not-an-object';
       sidecar.writeAsStringSync(jsonEncode(j));
@@ -139,7 +139,7 @@ void main() {
       expect(sidecar.readAsBytesSync(), before);
     });
 
-    test('更新的版本写出：只读，编辑时返回错误，不覆盖、不能放弃', () async {
+    test('written by a newer version: read-only, an edit returns an error, and it is neither overwritten nor discarded', () async {
       sidecar.writeAsStringSync('{"schema": "e4pix.sidecar", "version": 3, "document": {}}');
       final before = sidecar.readAsBytesSync();
       final r = await read() as SidecarV2Failed;
@@ -148,11 +148,11 @@ void main() {
       expect(sidecar.readAsBytesSync(), before);
     });
 
-    test('暂时读不出（被其他程序独占）：unreadable，不给指纹，不能放弃', () async {
+    test('temporarily unreadable (locked by another program): unreadable, without a fingerprint, and it cannot be discarded', () async {
       await write(sampleFile(), SidecarFingerprint.absent);
       final unlock = await lockForRead(sidecar.path);
       if (unlock == null) {
-        markTestSkipped('无法构造读不出的文件');
+        markTestSkipped('cannot create an unreadable file here');
         return;
       }
       try {
@@ -163,7 +163,7 @@ void main() {
       }
     });
 
-    test('放弃损坏的文件：只改名读失败时的那一份（资产目录一起改名）；之后变了就不动', () async {
+    test('discarding a damaged file renames only the version that failed to read, with its asset folder, and leaves it alone if it has changed since', () async {
       final big = _noiseFile(2);
       await write(big, SidecarFingerprint.absent);
       final assetsDir = Directory(AssetStore(sidecar.path).dirPath);
@@ -188,8 +188,8 @@ void main() {
     });
   });
 
-  group('基础设施（阶段 2 的用例在 v2 上的版本）', () {
-    test('写到一半中断：残留的 tmp 文件不影响读取，原文件完好，下一次写入正常', () async {
+  group('infrastructure', () {
+    test('an interrupted write: the leftover temp file does not affect reading, the original is intact, and the next write works', () async {
       final w = await write(sampleFile(), SidecarFingerprint.absent) as SidecarWritten;
       final good = sidecar.readAsBytesSync();
       File('${sidecar.path}.tmp-deadbeef').writeAsStringSync('{"schema": "e4pix.side');
@@ -199,7 +199,7 @@ void main() {
       expect((await read() as SidecarV2Loaded).file.rating, 5);
     });
 
-    test('栅格总量超过 2MB：写旁路文件，读回像素哈希一致；去掉后清理文件和目录', () async {
+    test('more than 2 MB of rasters go to side files whose pixels read back with the same hash, and removing them deletes files and folder', () async {
       final f = _noiseFile(2);
       final w = await write(f, SidecarFingerprint.absent) as SidecarWritten;
       final json = jsonDecode(sidecar.readAsStringSync()) as Map;
@@ -229,7 +229,7 @@ void main() {
       expect(assetsDir.existsSync(), isFalse);
     });
 
-    test('全默认：编辑文件删掉了、旁路的资产清理不掉：算删掉了', () async {
+    test('all defaults: a deleted edit file counts as deleted even if its side assets cannot be removed', () async {
       final w = await write(_noiseFile(2), SidecarFingerprint.absent) as SidecarWritten;
       final assets = Directory(AssetStore(sidecar.path).dirPath);
       // Make the removal fail: a file open on Windows, a read-only folder elsewhere.
@@ -240,7 +240,7 @@ void main() {
         restore = await denyWrites(assets);
       }
       if (restore == null) {
-        markTestSkipped('无法在本平台 / 当前用户下构造只读目录');
+        markTestSkipped('cannot create a read-only folder on this platform or as this user');
         return;
       }
       try {
@@ -249,10 +249,10 @@ void main() {
         await restore();
       }
       expect(sidecar.existsSync(), isFalse);
-      expect(assets.existsSync(), isTrue, reason: '确实没有清理掉');
+      expect(assets.existsSync(), isTrue, reason: 'it was indeed not removed');
     });
 
-    test('读的时候盘断开、马上又接上：读失败或者读到，不算没有', () async {
+    test('a drive that drops out and is back at once during a read: the read fails or succeeds, but never reports a missing file', () async {
       final card = p.join(dir.path, 'card'), away = p.join(dir.path, 'away');
       Directory(card).createSync();
       final raw = p.join(card, 'a.ARW');
@@ -265,16 +265,16 @@ void main() {
           await Future<void>.delayed(Duration.zero);
         }
         expect(moveFolder(away, card), isTrue);
-        expect(await reading, isNot(isA<SidecarV2Absent>()), reason: '第 ${i + 1} 次');
+        expect(await reading, isNot(isA<SidecarV2Absent>()), reason: 'run ${i + 1}');
       }
     });
 
-    test('只读目录：写入失败时返回错误，原文件不变', () async {
+    test('read-only folder: a failed write returns an error and the original stays', () async {
       final w = await write(sampleFile(), SidecarFingerprint.absent) as SidecarWritten;
       final before = sidecar.readAsBytesSync();
       final restore = await denyWrites(dir);
       if (restore == null) {
-        markTestSkipped('无法在本平台 / 当前用户下构造只读目录');
+        markTestSkipped('cannot create a read-only folder on this platform or as this user');
         return;
       }
       try {
@@ -288,7 +288,7 @@ void main() {
     });
   });
 
-  test('Q8：sidecar 记录的 S0 尺寸与这次解码的源图不符时标记出来（不改数据）', () async {
+  test('a recorded S0 size that differs from the decoded source is flagged, without changing data', () async {
     await write(sampleFile(), SidecarFingerprint.absent);
     final r = await SidecarV2Io.read(raw, source: kSampleSource.copyWith(width: 6024, height: 4016))
         as SidecarV2Loaded;
@@ -302,21 +302,21 @@ void main() {
     expect(ppg.sourceMismatch, isFalse);
   });
 
-  test('星级、旗标往返', () async {
+  test('rating and flag round trip', () async {
     final w = await write(empty().copyWith(rating: 2, flag: ShotFlag.reject), SidecarFingerprint.absent);
     expect(w, isA<SidecarWritten>());
     final r = await read() as SidecarV2Loaded;
     expect((r.file.rating, r.file.flag), (2, ShotFlag.reject));
   });
   // ---- v1 files ----
-  group('v1 文件', () {
-    group('M3 备份', () {
+  group('v1 files', () {
+    group('backup', () {
     late Directory dir;
     setUp(() => dir = Directory.systemTemp.createTempSync('e4pix_v2_m3_'));
     tearDown(() => dir.deleteSync(recursive: true));
 
     for (final name in ['everything', 'tolerant_unknowns', 'local_sam_lenscorrected']) {
-      test('$name：第一次写入后 .v1.bak 与原文件逐字节相同；第二次写入不再动 .bak', () async {
+      test('$name: after the first write .v1.bak is byte-identical to the original, and the second write leaves it alone', () async {
         final raw = p.join(dir.path, 'IMG.ARW');
         final sidecar = SidecarV2Io.sidecarPath(raw);
         final original = v1FixtureBytes(name);
@@ -358,7 +358,7 @@ void main() {
       });
     }
 
-    test('已有的备份读不出（被别的程序占着）：用下一个名字，照样写成', () async {
+    test('an existing backup that cannot be read (locked by another program): the next name is used and the write succeeds', () async {
       final raw = p.join(dir.path, 'IMG.ARW');
       final sidecar = SidecarV2Io.sidecarPath(raw);
       final original = v1FixtureBytes('everything');
@@ -375,14 +375,14 @@ void main() {
       );
       expect(written, isA<SidecarWritten>());
       expect(File('$sidecar.v1-2.bak').readAsBytesSync(), original);
-    }, skip: Platform.isWindows ? false : '只有 Windows 上锁住的文件别人读不出');
+    }, skip: Platform.isWindows ? false : 'only Windows keeps others from reading a locked file');
 
     for (final (what, existing, backups) in [
-      ('还没有备份', null, ['.v1.bak']),
-      ('已有的备份内容相同', v1FixtureBytes('everything'), ['.v1.bak']),
-      ('已有的备份内容不同', [1, 2, 3], ['.v1.bak', '.v1-2.bak']),
+      ('no backup yet', null, ['.v1.bak']),
+      ('existing backup with the same content', v1FixtureBytes('everything'), ['.v1.bak']),
+      ('existing backup with other content', [1, 2, 3], ['.v1.bak', '.v1-2.bak']),
     ]) {
-      test('全部重置、文件要删掉之前也备份；$what', () async {
+      test('a file about to be deleted after a full reset is backed up too; $what', () async {
         final raw = p.join(dir.path, 'IMG.ARW');
         final sidecar = SidecarV2Io.sidecarPath(raw);
         final original = v1FixtureBytes('everything');
@@ -410,8 +410,8 @@ void main() {
   });
 
 
-    group('M4 未知项写回', () {
-    test('v1 的未知画笔 id、读不懂的 marks 迁移后在 extras 里，写回后还在（逐字节）', () async {
+    group('unknown entries written back', () {
+    test('unknown v1 brush ids and unreadable marks are in extras after the migration and still there after a write, byte for byte', () async {
       final v1 = v1FixtureJson('tolerant_unknowns');
       final marks = (v1['params'] as Map)['brushMarks'] as Map;
       final overlay = (marks['dodge_burn'] as List).where((m) => m['mode'] == 'overlay').toList();
@@ -450,7 +450,7 @@ void main() {
 
     });
 
-  test('读取 v1：读失败的分类与 v1 相同（JSON 损坏 → corrupt，结构不对 → invalidContent）', () async {
+  test('reading v1: failures are classified as before (damaged JSON → corrupt, wrong structure → invalidContent)', () async {
     final dir = Directory.systemTemp.createTempSync('e4pix_v2_read_');
     addTearDown(() => dir.deleteSync(recursive: true));
     final raw = p.join(dir.path, 'IMG.ARW');

@@ -45,7 +45,7 @@ void main() {
     return h;
   }
 
-  testWidgets('适应窗口时没有；放大后是按 1:1 算的百分比；缩回去就没了', (tester) async {
+  testWidgets('not there at fit; when zoomed in, a percentage relative to 1:1; gone after zooming out', (tester) async {
     final h = await DevelopHarness.pump(tester);
     expect(find.byType(ZoomReadout), findsOneWidget);
     expect(icon, findsNothing);
@@ -67,7 +67,7 @@ void main() {
     await h.settle();
   });
 
-  testWidgets('点它：马上回到适应窗口；原地再留一会儿才消失', (tester) async {
+  testWidgets('tap: returns to fit at once, and the readout stays a moment before it goes away', (tester) async {
     final h = await DevelopHarness.pump(tester);
     await ctrl(tester, one);
     final at = tester.getCenter(icon);
@@ -84,7 +84,7 @@ void main() {
     expect(h.c.read(fullscreenPreviewProvider), isFalse);
   });
 
-  testWidgets('留着的时候又放大了：照常显示，留完之后点它照常复位', (tester) async {
+  testWidgets('zoomed in again while it stays: shown as usual, and a tap afterwards resets as usual', (tester) async {
     final h = await DevelopHarness.pump(tester);
     await ctrl(tester, one);
     await tester.tapAt(tester.getCenter(icon));
@@ -101,7 +101,7 @@ void main() {
   });
 
   for (final kind in [PointerDeviceKind.mouse, PointerDeviceKind.touch]) {
-    testWidgets('连点两下（$kind）：第二下不进全屏、不出笔画；全屏里也不退出', (tester) async {
+    testWidgets('double tap ($kind): the second tap neither enters full screen nor paints; in full screen it does not leave it either', (tester) async {
       Future<void> twice(DevelopHarness h) async {
         final at = tester.getCenter(icon);
         await tester.tapAt(at, kind: kind);
@@ -115,7 +115,7 @@ void main() {
       final h = await withBrush(tester);
       final before = h.c.read(documentProvider).doc!;
       await twice(h);
-      expect(identical(h.c.read(documentProvider).doc, before), isTrue, reason: '没有笔画');
+      expect(identical(h.c.read(documentProvider).doc, before), isTrue, reason: 'no strokes');
       h.c.read(developToolProvider.notifier).set(DevelopTool.light);
       await ctrl(tester, one);
       await twice(h);
@@ -129,7 +129,7 @@ void main() {
     });
   }
 
-  testWidgets('触控笔模式、画笔在手：笔刚用过时手指碰到不算，停下一会儿之后算；笔点它一直算', (tester) async {
+  testWidgets('pen mode with a brush in hand: a finger touch right after the pen was used does not count, and does after a pause; a pen tap always counts', (tester) async {
     final h = await withBrush(tester);
     await h.c.read(stylusModeProvider.notifier).set(true);
     await h.settle();
@@ -141,7 +141,7 @@ void main() {
     await tester.pump();
     await tester.tapAt(tester.getCenter(icon));
     await tester.pump();
-    expect(h.transform, m, reason: '笔刚动过');
+    expect(h.transform, m, reason: 'the pen has just moved');
     // The palm is down first, and then the pen comes.
     await tester.pump(const Duration(milliseconds: 400));
     final palm = await tester.startGesture(tester.getCenter(icon), pointer: 91);
@@ -149,7 +149,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 20));
     await palm.up();
     await tester.pump();
-    expect(h.transform, m, reason: '压着的时候笔来了');
+    expect(h.transform, m, reason: 'the pen came while it was down');
     await tester.pump(const Duration(milliseconds: 400));
     await tester.tapAt(tester.getCenter(icon));
     await tester.pump();
@@ -164,7 +164,7 @@ void main() {
     await h.finish();
   });
 
-  testWidgets('裁剪编辑里没有', (tester) async {
+  testWidgets('not there while cropping', (tester) async {
     final h = await DevelopHarness.pump(tester);
     await ctrl(tester, one);
     expect(icon, findsOneWidget);
@@ -175,7 +175,7 @@ void main() {
     await h.settle();
   });
 
-  testWidgets('双指缩放途中它跟着数字重建，预览区不重建；平移时它不重建', (tester) async {
+  testWidgets('during a pinch zoom it is rebuilt with the number and the preview area is not; during a pan it is not rebuilt', (tester) async {
     final h = await DevelopHarness.pump(tester);
     await ctrl(tester, one);
     await h.settle();

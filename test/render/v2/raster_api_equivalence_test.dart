@@ -93,7 +93,7 @@ void main() {
     }
   }
 
-  group('① toImageSync ≡ toImage（逐字节）', () {
+  group('toImageSync matches toImage (byte for byte)', () {
     tearDown(() => debugUseSyncRaster = null);
 
     for (final name in docs.keys) {
@@ -109,15 +109,15 @@ void main() {
         for (final (label, run) in cases) {
           final before = await run(true);
           final after = await run(false);
-          expect(after.length, before.length, reason: '$name $label：尺寸不同');
-          expect(_firstDiff(before, after), -1, reason: '$name $label：两种栅化方式的结果不同');
+          expect(after.length, before.length, reason: '$name $label: sizes differ');
+          expect(_firstDiff(before, after), -1, reason: '$name $label: the two ways to rasterize give different results');
         }
       }, timeout: const Timeout(Duration(minutes: 5)));
     }
   });
 
-  group('② shader 用完就释放', () {
-    test('每份样例文档渲染之后，没有还活着的 NamedUniforms', () async {
+  group('shaders are released after use', () {
+    test('no NamedUniforms is alive after rendering each sample document', () async {
       var counted = false;
       assert(() {
         counted = true;
@@ -129,13 +129,13 @@ void main() {
         for (final k in [0, 2]) {
           (await render(docs[name]!, DocPurpose.viewport, lod: k, async: false));
         }
-        expect(NamedUniforms.debugLiveCount, live, reason: '$name：渲染后还有没释放的 shader');
+        expect(NamedUniforms.debugLiveCount, live, reason: '$name: some shaders were not released after the render');
       }
     }, timeout: const Timeout(Duration(minutes: 5)));
   });
 
-  group('③ 超过最大纹理边长', () {
-    test('渲染目标超限：rasterizePass 抛 TextureTooLarge，不给出一张错的图', () async {
+  group('beyond the maximum texture size', () {
+    test('target too large: rasterizePass throws TextureTooLarge instead of returning a wrong image', () async {
       GpuLimits.debugMaxTextureSize = 64;
       addTearDown(() => GpuLimits.debugMaxTextureSize = null);
       await expectLater(
@@ -148,7 +148,7 @@ void main() {
       ok.dispose();
     });
 
-    test('整次渲染因此失败（不跳过、不输出黑图）', () async {
+    test('the whole render fails (no pass is skipped, no black image)', () async {
       GpuLimits.debugMaxTextureSize = 256;
       addTearDown(() => GpuLimits.debugMaxTextureSize = null);
       await expectLater(
@@ -161,7 +161,7 @@ void main() {
       expect(NamedUniforms.debugLiveCount, live);
     });
 
-    test('按像素建图：引擎给回的尺寸不是请求的尺寸时失败', () async {
+    test('image from pixels: fails when the engine returns another size than requested', () async {
       final c = Completer<ui.Image>();
       ui.decodeImageFromPixels(Uint8List(8 * 4 * 4), 8, 4, ui.PixelFormat.rgba8888, c.complete);
       final img = await c.future;
@@ -170,14 +170,14 @@ void main() {
     });
   });
 
-  group('⑥ 不等的 pass 的结果：栅格化失败要等任务执行过才查得出来（verifyDeferredPasses）', () {
+  group('results of deferred passes: a failure to rasterize shows only after the task has run (verifyDeferredPasses)', () {
     tearDown(() {
       debugUseSyncRaster = null;
       debugFailDeferredPass = null;
     });
 
     for (final sync in [true, false]) {
-      test('${sync ? 'toImageSync' : 'toImage'} 的路径：排在核对前面的 pass 里失败的查得出来，好的不报', () async {
+      test('${sync ? 'toImageSync' : 'toImage'} path: finds failures among the passes queued before the check and does not report good ones', () async {
         debugUseSyncRaster = sync;
         expect(deferredResultsNeedMark, !sync);
         // A deferred pass; [fail] makes it really fail to rasterize (debugFailDeferredPass).
@@ -196,16 +196,16 @@ void main() {
         // run.
         final check = verifyDeferredPasses([good, bad]);
         final later = await pass();
-        expect(isRasterizationFailure(await check), isTrue, reason: '有一张失败的');
+        expect(isRasterizationFailure(await check), isTrue, reason: 'one of them failed');
         expect(isRasterizationFailure(await verifyDeferredPasses([bad])), isTrue);
         expect(isRasterizationFailure(await verifyDeferredPasses([bad, good])), isTrue);
-        expect(await verifyDeferredPasses([good]), isNull, reason: '好的不报');
+        expect(await verifyDeferredPasses([good]), isNull, reason: 'good ones are not reported');
         // A fully transparent image is not a failed one.
         final blank = await drawToImage(8, 8, deferred: true, (c) {});
         // A pass that draws a good image, and a pass queued after the previous check.
         final merged = await drawToImage(8, 8, deferred: true, (c) => c.drawImage(good, ui.Offset.zero, ui.Paint()));
         expect(await verifyDeferredPasses([merged, later, blank, good]), isNull);
-        expect(await rasterMark(), isNull, reason: '标记自己没有出错');
+        expect(await rasterMark(), isNull, reason: 'the marker itself did not fail');
         if (ui.ImageFilter.isShaderFilterSupported) {
           // On Impeller (engine 3.44.1) `drawImage` does not report failures
           // (`DlDeferredImageGPUImpeller` does not override `get_error`), so verifyDeferredPasses
@@ -227,13 +227,13 @@ void main() {
     }
   });
 
-  group('⑤ 链的切断', () {
+  group('cutting chains', () {
     // Tested on the toImageSync path. On the toImage path detachImage returns the image unchanged
     // and the counts below do not apply.
     setUp(() => debugUseSyncRaster = true);
     tearDown(() => debugUseSyncRaster = null);
 
-    test('toImage 的路径：detachImage 原样返回同一张图', () async {
+    test('toImage path: detachImage returns the same image', () async {
       debugUseSyncRaster = false;
       final a = await drawToImage(64, 64, (c) => c.drawPaint(ui.Paint()..color = const ui.Color(0xFF336699)));
       final n = debugDetachCount;
@@ -243,7 +243,7 @@ void main() {
       b.dispose();
     });
 
-    test('detachImage：图的栅化已经失败（引擎在录制时就报出来）时照样抛出、照样释放原图', () async {
+    test('detachImage: when the image already failed to rasterize (the engine reports it while recording), it still throws and releases the original', () async {
       addTearDown(() => debugFailDeferredPass = null);
       // Make a deferred pass really fail (with a size for which the engine cannot create a render
       // target), then wait for a pass queued behind it, so that its task has run.
@@ -255,12 +255,12 @@ void main() {
       later.dispose();
       expect(() => throwIfRasterizationFailed(bad), throwsA(isA<ui.PictureRasterizationException>()));
       await expectLater(detachImage(bad), throwsA(isA<ui.PictureRasterizationException>()));
-      expect(bad.debugDisposed, isTrue, reason: '另存不成时原图没有释放');
+      expect(bad.debugDisposed, isTrue, reason: 'the original was not released when detaching failed');
       // Impeller does not report failures in `drawImage` (see above), so this path exists only on
       // Skia.
-    }, skip: ui.ImageFilter.isShaderFilterSupported ? 'Impeller 不在 drawImage 时报栅格化失败' : null);
+    }, skip: ui.ImageFilter.isShaderFilterSupported ? 'Impeller does not report failed rasterization in drawImage' : null);
 
-    test('detachImage 的副本逐字节相同，原图被释放', () async {
+    test('detachImage returns a copy with the same bytes and releases the original', () async {
       final a = await drawToImage(300, 200, (c) {
         c.drawPaint(ui.Paint()..color = const ui.Color(0x80336699));
         c.drawRect(const ui.Rect.fromLTWH(10, 20, 100, 50), ui.Paint()..color = const ui.Color(0xFFEEDDCC));
@@ -276,15 +276,15 @@ void main() {
       b.dispose();
     });
 
-    test('每次渲染交出的结果都经过 detachImage', () async {
+    test('every render detaches its result with detachImage', () async {
       final n = debugDetachCount;
       (await render(docs['locals']!, DocPurpose.viewport, lod: 1, async: false));
       debugUseSyncRaster = true;
       expect(debugDetachCount, greaterThan(n));
-      expect(debugChainBytes, 0, reason: '渲染结束时链已经切断');
+      expect(debugChainBytes, 0, reason: 'the chain should be cut at the end of a render');
     });
 
-    test('累计超过 kChainBudgetBytes 时在链中间切断', () async {
+    test('the chain is cut midway when it exceeds kChainBudgetBytes', () async {
       // A pass of 2048² is 16 MB, so with a budget of 256 MB the result of pass 16 is detached.
       const size = 2048;
       await detachImage(await drawToImage(8, 8, (c) {})).then((i) => i.dispose()); // Resets the count.
@@ -301,7 +301,7 @@ void main() {
       cur.dispose();
     }, timeout: const Timeout(Duration(minutes: 3)));
 
-    test('缓存的覆盖率、检查点是独立的图：连续画 40 笔，每次渲染另存的次数不随笔数增长', () async {
+    test('cached coverage and checkpoints are independent images: over 40 strokes in a row, the number of detaches per render does not grow', () async {
       final ex = DocRenderExecutor(shaders, cache: TileCache());
       addTearDown(ex.cache!.clear);
       var doc = docs['locals']!;
@@ -337,8 +337,8 @@ void main() {
     }, timeout: const Timeout(Duration(minutes: 5)));
   });
 
-  group('④ settlePass / 探测', () {
-    test('settlePass 之后内容正确、可以读回', () async {
+  group('settlePass and detection', () {
+    test('after settlePass the content is right and can be read back', () async {
       final r = ui.PictureRecorder();
       ui.Canvas(r).drawPaint(ui.Paint()..color = const ui.Color(0xFF204060));
       final pic = r.endRecording();
@@ -351,7 +351,7 @@ void main() {
       img.dispose();
     });
 
-    test('最大纹理边长探测得到 4096 / 8192 / 16384 之一', () async {
+    test('the detected maximum texture size is 4096, 8192 or 16384', () async {
       final max = await GpuLimits.probe();
       expect([4096, 8192, 16384], contains(max));
       expect(GpuLimits.maxTextureSize, max);

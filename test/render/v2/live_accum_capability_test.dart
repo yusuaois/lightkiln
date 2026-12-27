@@ -216,14 +216,14 @@ Stroke _pressed(Stroke s, {double minSize = 0.2}) {
 typedef _Case = ({String name, Stroke Function(math.Random r, double scale) make, double scale});
 
 final _cases = <_Case>[
-  (name: '普通的一笔', scale: 1.0, make: (r, s) => _walk(r, 's_live', 180, radius: 12)),
+  (name: 'ordinary stroke', scale: 1.0, make: (r, s) => _walk(r, 's_live', 180, radius: 12)),
   (
-    name: '压力控制大小',
+    name: 'pressure controls the size',
     scale: 1.0,
     make: (r, s) => _walk(r, 's_live', 200, radius: 16, pressure: const PressureMapping(size: true, minSize: 0.2)),
   ),
   (
-    name: '流量 < 1，压力控制大小和流量',
+    name: 'flow < 1, pressure controls size and flow',
     scale: 1.0,
     make: (r, s) => _walk(
       r, 's_live', 220, //
@@ -231,12 +231,12 @@ final _cases = <_Case>[
     ),
   ),
   (
-    name: '擦除、不透明度 0.6、软边',
+    name: 'erase, opacity 0.6, soft edge',
     scale: 1.0,
     make: (r, s) => _walk(r, 's_live', 160, radius: 22, hardness: 0.15, opacity: 0.6, mode: StrokeMode.erase),
   ),
   (
-    name: '在一小块地方来回涂 600 个点（很多块叠在一起）',
+    name: '600 points scribbled in a small area (many blocks overlap)',
     scale: 1.0,
     make: (r, s) => _walk(
       r, 's_live', 600, //
@@ -245,27 +245,27 @@ final _cases = <_Case>[
     ),
   ),
   (
-    name: '点很密（相邻点被合并），画布是一半的分辨率',
+    name: 'dense points (neighbors merged), canvas at half the resolution',
     scale: 2.0,
     make: (r, s) => _walk(r, 's_live', 900, radius: 14, step: 0.35, scale: s, pressure: const PressureMapping(size: true)),
   ),
   (
-    name: '笔尖比画布上的区域还大',
+    name: 'brush tip larger than the region on the canvas',
     scale: 1.0,
     make: (r, s) => _walk(r, 's_live', 150, radius: 90, hardness: 0.3, flow: 0.6, step: 8),
   ),
   (
-    name: '画布是两倍的分辨率（点稀）',
+    name: 'canvas at twice the resolution (sparse points)',
     scale: 0.5,
     make: (r, s) => _walk(r, 's_live', 120, radius: 9, step: 4, scale: s, pressure: const PressureMapping(size: true, flow: true)),
   ),
   (
-    name: '笔的一笔：gamma 曲线、流量的下限，压力 0.2 → 0.8 → 0.2',
+    name: 'pen stroke: gamma curve, minimum flow, pressure 0.2 → 0.8 → 0.2',
     scale: 1.0,
     make: (r, s) => _pressed(_walk(r, 's_live', 240, radius: 14, hardness: 0.6)),
   ),
   (
-    name: '笔的一笔，小画笔：最轻的两头是细线、中间不是',
+    name: 'pen stroke with a small brush: thin lines at the light ends, not in the middle',
     scale: 1.0,
     make: (r, s) => _pressed(_walk(r, 's_live', 240, radius: 1.5, hardness: 0.2, step: 2), minSize: 0.05),
   ),
@@ -278,7 +278,7 @@ void main() {
     shaders = await loadShaderRegistry();
   });
 
-  test('finalChunks：点数与定下来的块数', () {
+  test('finalChunks: number of points and number of final blocks', () {
     expect(finalChunks(1), 0);
     expect(finalChunks(33), 0);
     expect(finalChunks(34), 1); // Block 0 [0, 32): 32 ≤ 34 − 2.
@@ -294,7 +294,7 @@ void main() {
       final line = StrokePolyline.of(_prefix(s, n), frame);
       final stable = 31 * finalChunks(line.length) + (finalChunks(line.length) > 0 ? 1 : 0);
       for (var i = 0; i < stable; i++) {
-        expect(line.x[i], full.x[i], reason: '前 $n 个点，折线的第 $i 个点');
+        expect(line.x[i], full.x[i], reason: 'first $n points, point $i of the polyline');
         expect(line.y[i], full.y[i]);
         expect(line.r[i], full.r[i]);
         expect(line.logFlow[i], full.logFlow[i]);
@@ -302,7 +302,7 @@ void main() {
     }
   });
 
-  test('peek：只问不动——给出的矩形、之后的状态都和直接 advance 的一样', () {
+  test('peek changes nothing: the rectangle it returns and the state afterwards match calling advance directly', () {
     final frame = RasterFrame.covering(_w.toDouble(), _h.toDouble(), _w, _h);
     for (var seed = 0; seed < 12; seed++) {
       final r = math.Random(seed);
@@ -319,8 +319,8 @@ void main() {
         if (r.nextBool()) expect(asked.peek(p), got);
         final all = r.nextInt(12) == 0;
         final want = plain.advance(p, all: all);
-        if (!all) expect(got, want, reason: '第 $seed 笔，前 $n 个点');
-        expect(asked.advance(p, all: all), want, reason: '第 $seed 笔，前 $n 个点，问过之后往前走');
+        if (!all) expect(got, want, reason: 'stroke $seed, first $n points');
+        expect(asked.advance(p, all: all), want, reason: 'stroke $seed, first $n points, advance after peek');
         expect(asked.bounds, plain.bounds);
         // No new points: neither call has anything to redraw and the state stays.
         expect(asked.peek(p), isNull);
@@ -330,7 +330,7 @@ void main() {
     }
   });
 
-  test('压力控制流量、开头满压力、后来变轻：已经画过的地方也换成带累积的算法', () async {
+  test('pressure controls flow, full at the start and lighter later: areas already drawn also switch to the formula with accumulation', () async {
     // With a flow of 1 everywhere the coverage of a stroke is fMax; with a flow below 1 anywhere it
     // is min(fMax, accumulated). In the faintest levels at the edge of a very large hard brush the
     // two differ.
@@ -365,7 +365,7 @@ void main() {
           if (d > 0) diff++;
           most = math.max(most, d);
         }
-        expect(diff, 0, reason: '前 $have 个点：有 $diff 个像素不同，最多差 $most 级');
+        expect(diff, 0, reason: 'first $have points: $diff pixels differ, by at most $most levels');
       }
     } finally {
       live.dispose();
@@ -374,7 +374,7 @@ void main() {
   });
 
   for (final cs in _cases) {
-    test('每帧只重画脏矩形 ≡ 从头画：${cs.name}', () async {
+    test('redrawing only the dirty rectangle per frame matches drawing from the start: ${cs.name}', () async {
       final raster = StrokeRasterizer(shaders);
       final frame = RasterFrame.covering(_w * cs.scale, _h * cs.scale, _w, _h);
       final committed = _committed(cs.scale);
@@ -400,17 +400,17 @@ void main() {
                 final scratch = await raster.rasterize(frame, [...committed, _prefix(stroke, have)]);
                 final a = await _pixels(live.live), b = await _pixels(scratch);
                 scratch.dispose();
-                expect(listEquals(a, b), isTrue, reason: '${cs.name}，种子 $seed，第 $frameNo 帧（$have / $n 个点）');
+                expect(listEquals(a, b), isTrue, reason: '${cs.name}, seed $seed, frame $frameNo ($have / $n points)');
               }
             }
             // No more points: another update does not change the canvas.
             final before = await _pixels(live.live);
             await live.update(stroke);
-            expect(listEquals(before, await _pixels(live.live)), isTrue, reason: '${cs.name}：重复更新');
+            expect(listEquals(before, await _pixels(live.live)), isTrue, reason: '${cs.name}: repeated update');
             // It also matches continuing on the committed coverage with the whole stroke, as the
             // coverage cache does.
             final cont = await raster.rasterize(frame, [stroke], base: base);
-            expect(listEquals(before, await _pixels(cont)), isTrue, reason: '${cs.name}：base 接着画');
+            expect(listEquals(before, await _pixels(cont)), isTrue, reason: '${cs.name}: continued on base');
             cont.dispose();
             if (seed == 1) {
               final sorted = [...live.areas]..sort();
@@ -438,10 +438,10 @@ void main() {
   }
 
   for (final (name, w, h, box, step) in [
-    ('3000 个点在一小块地方来回涂', 400, 300, const ui.Rect.fromLTWH(150, 100, 90, 70), 7.0),
-    ('3000 个点大片扫（跨着格子线）', 1300, 700, const ui.Rect.fromLTWH(200, 50, 900, 600), 24.0),
+    ('3000 points scribbled in a small area', 400, 300, const ui.Rect.fromLTWH(150, 100, 90, 70), 7.0),
+    ('3000 points over a large area (across cell lines)', 1300, 700, const ui.Rect.fromLTWH(200, 50, 900, 600), 24.0),
   ]) {
-    test('$name：第一帧之后每帧最多 3 个中间 pass，总数不超过帧数的 5 %', () async {
+    test('$name: after the first frame at most 3 intermediate passes per frame, and in total at most 5% of the number of frames', () async {
       final raster = StrokeRasterizer(shaders);
       final frame = RasterFrame.covering(w.toDouble(), h.toDouble(), w, h);
       final base = await raster.rasterize(frame, const []);
@@ -454,7 +454,7 @@ void main() {
           final scratch = await raster.rasterize(frame, [_prefix(stroke, have)]);
           final a = await _pixels(live.live), b = await _pixels(scratch);
           scratch.dispose();
-          expect(listEquals(a, b), isTrue, reason: '$name：前 $have 个点');
+          expect(listEquals(a, b), isTrue, reason: '$name: first $have points');
         }
         final mid = live.midPasses.skip(1).toList();
         final total = mid.reduce((a, b) => a + b);

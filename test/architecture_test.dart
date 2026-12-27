@@ -130,23 +130,23 @@ const _uniformDivisionAllowed = <String, Map<String, String>>{
     // computing it in Dart matches both the phone and the Windows GPU, which divide by a constant
     // differently, so grain would change visibly on one of them.
     'float cellPx = max(uGrainSize * sizeRatio * CELL * (max(uGrainRefHeight, 1.0) / REF), 0.5);':
-        '挪到 Dart 的两种算法各在一台设备上超过界限（Windows 0.95% / 手机 0.52% 的像素差 1 级），没有改',
+        'neither way of computing it in Dart matches both the phone and the Windows GPU',
   },
   'assets/shaders/raster/dab_coverage.frag': {
     // Direction of a segment, normalized. One draw has 8 chunks of 32 points; a vec2 for the
     // direction of every segment would exceed the size limit of the uniform block. An error in the
     // last bit is not amplified: it only scales the offset from the pixel to the segment's end, and
     // the functions compared with io.x and io.y are continuous at the boundary.
-    'vec2 dir = ab / len;': '方向放不进 uniform 块；误差不乘层的坐标',
+    'vec2 dir = ab / len;': 'the directions do not fit in the uniform block, and the error is not multiplied by layer coordinates',
     // Clamps the texture coordinates that read uPrev to half a texel from its edge. uPrev is read
     // nearest-neighbor at 1:1, so the coordinates lie on texel centers and an error in the last bit
     // is far smaller than the half texel to the edge.
-    'vec2 uv = clamp((p - uPrevRect.xy) / size, 0.5 / size, 1.0 - 0.5 / size);': '只做最近邻取样的纹理坐标',
+    'vec2 uv = clamp((p - uPrevRect.xy) / size, 0.5 / size, 1.0 - 0.5 / size);': 'texture coordinates for nearest-neighbor sampling only',
   },
   // dab_coverage.frag plus the color gate: the same two lines, for the same reasons.
   'assets/shaders/raster/dab_coverage_gated.frag': {
-    'vec2 dir = ab / len;': '方向放不进 uniform 块；误差不乘层的坐标',
-    'vec2 uv = clamp((p - uPrevRect.xy) / size, 0.5 / size, 1.0 - 0.5 / size);': '只做最近邻取样的纹理坐标',
+    'vec2 dir = ab / len;': 'the directions do not fit in the uniform block, and the error is not multiplied by layer coordinates',
+    'vec2 uv = clamp((p - uPrevRect.xy) / size, 0.5 / size, 1.0 - 0.5 / size);': 'texture coordinates for nearest-neighbor sampling only',
   },
 };
 
@@ -168,70 +168,70 @@ final _wallClock = RegExp(r'\bDateTime\.(now|timestamp)\(\)');
 /// Key: a piece of the line. Value: what it is used for.
 const _wallClockAllowed = <String, Map<String, String>>{
   'lib/core/document/node_id.dart': {
-    '(now ?? DateTime.now()).millisecondsSinceEpoch': '新建对象的 id 里的时间戳',
+    '(now ?? DateTime.now()).millisecondsSinceEpoch': 'timestamp in the id of a new object',
   },
   'lib/persistence/codec_v2/sidecar_v2.dart': {
-    "'at': (at ?? DateTime.now())": '写进 sidecar 的保存时刻（writer.at）',
+    "'at': (at ?? DateTime.now())": 'time of saving, written to the sidecar (writer.at)',
   },
   'lib/persistence/codec_v2/sidecar_v2_io.dart': {
-    'quarantineWithAssets(path, DateTime.now())': '读不懂的 sidecar 改名保留时，文件名里的时间戳',
+    'quarantineWithAssets(path, DateTime.now())': 'timestamp in the file name when an unreadable sidecar is set aside',
   },
   'lib/services/export/sidecar_service.dart': {
-    '_quarantine(path, DateTime.now())': 'v1：读不懂的 sidecar 改名保留时，文件名里的时间戳',
-    'final now = DateTime.now();': 'v1：写进 sidecar 的 savedAt',
+    '_quarantine(path, DateTime.now())': 'v1: timestamp in the file name when an unreadable sidecar is set aside',
+    'final now = DateTime.now();': 'v1: savedAt in the sidecar',
   },
   'lib/services/app/preferences_file.dart': {
-    'quarantine(path, DateTime.now())': '坏了的设置文件改名保留时，文件名里的时间戳',
+    'quarantine(path, DateTime.now())': 'timestamp in the file name when a damaged settings file is set aside',
   },
   'lib/screens/debug_log_screen.dart': {
-    'final now = DateTime.now();': '显示日志的时间：是今天的只显示时分秒',
+    'final now = DateTime.now();': 'display of log times: entries from today show only the time of day',
     '_timeFilterCutoff = DateTime.now().subtract(':
-        '「最近 1 / 5 分钟的日志」：与日志条目的时间戳比，两边是同一个钟；只影响调试界面显示哪些条目',
+        'log of the last 1 or 5 minutes: compared with the timestamps of the entries, which use the same clock; decides only which entries the debug page shows',
   },
   'lib/services/debug/debug_log_service.dart': {
-    'final now = DateTime.now();': '日志行的时间戳（子 isolate 直接写文件）、导出的日志文件名',
-    'LogEntry(DateTime.now(), message': '日志条目的时间戳',
-    'final from = (now ?? DateTime.now()).subtract(': '反馈问题带上最近两天的日志：与日志条目的时间戳比，两边是同一个钟',
+    'final now = DateTime.now();': 'timestamps of log lines (a child isolate writes the file directly) and the name of the exported log',
+    'LogEntry(DateTime.now(), message': 'timestamp of a log entry',
+    'final from = (now ?? DateTime.now()).subtract(': 'a problem report includes the log of the last two days: compared with the timestamps of the entries, which use the same clock',
   },
   'lib/screens/develop_screen.dart': {
-    'final baseId = DateTime.now().microsecondsSinceEpoch;': '导出任务的 id',
+    'final baseId = DateTime.now().microsecondsSinceEpoch;': 'id of an export job',
   },
   'lib/services/ai/ai_color_service.dart': {
-    'final ts = DateTime.now().millisecondsSinceEpoch;': 'AI 建议生成的局部调整的 id',
+    'final ts = DateTime.now().millisecondsSinceEpoch;': 'ids of the local adjustments made from an AI suggestion',
   },
   'lib/services/ai/ai_input_renderer.dart': {
-    r'e4pix_ai_${DateTime.now().millisecondsSinceEpoch}.jpg': '给 AI 的输入图的临时文件名',
+    r'e4pix_ai_${DateTime.now().millisecondsSinceEpoch}.jpg': 'name of the temporary file with the input image for the AI',
   },
   'lib/services/camera/gphoto2_camera_controller.dart': {
-    'now ?? (() => DateTime.now())': '联机收件夹的名字；以前留下的收件夹是不是一天没有动过（和文件的修改时间比）',
+    'now ?? (() => DateTime.now())': 'name of a tether inbox; also whether a leftover inbox has been untouched for a day (compared with file modification times)',
   },
   'lib/services/app/upgrade_backup.dart': {
-    'final time = DateTime.now().toIso8601String()': '备份文件夹的名字',
+    'final time = DateTime.now().toIso8601String()': 'name of the backup folder',
   },
   'lib/services/feedback/feedback_log.dart': {
-    'final now = DateTime.now();': '反馈日志的文件名',
+    'final now = DateTime.now();': 'file name of the feedback log',
   },
   'lib/services/hdr/raw_merge_job.dart': {
-    r'$pid-${DateTime.now().microsecondsSinceEpoch}-': '合成 RAW 时临时文件名里的时间：只为不和别的一次重名',
+    r'$pid-${DateTime.now().microsecondsSinceEpoch}-': 'time in the names of temporary files of a RAW merge, only to avoid clashes with another run',
   },
   'lib/services/watermark/watermark_asset_manager.dart': {
-    'final stamp = DateTime.now().millisecondsSinceEpoch;': '导入的水印素材的文件名',
+    'final stamp = DateTime.now().millisecondsSinceEpoch;': 'file name of an imported watermark image',
   },
   'lib/state/document/document_state.dart': {
-    'time: DateTime.now(),': '历史记录条目的时间（历史面板显示「多久以前」）',
+    'time: DateTime.now(),': 'time of a history entry (the history panel shows its age)',
   },
   'lib/state/params/history_panel_state.dart': {
-    'var at = DateTime.now().toUtc();': '快照的创建时间（写进 sidecar）',
+    'var at = DateTime.now().toUtc();': 'creation time of a snapshot (written to the sidecar)',
   },
   'lib/state/tether/tether_state.dart': {
-    'lastShotAt: DateTime.now()': '联机拍摄：最近一张的时间（界面显示「多久以前」）',
-    'detectedAt: DateTime.now(),': '联机拍摄：发现这张照片的时间（排序、显示）',
+    'lastShotAt: DateTime.now()': 'tethering: time of the latest photo (the UI shows its age)',
+    'detectedAt: DateTime.now(),': 'tethering: when the photo was detected (sorting, display)',
   },
   'lib/widgets/develop/sections/history_panel_sheet.dart': {
-    'final diff = DateTime.now().difference(dt);': '历史面板显示「多久以前」：只是显示，系统时间变了显示跟着变',
+    'final diff = DateTime.now().difference(dt);': 'age in the history panel: display only, and it follows a changed system time',
   },
   'lib/widgets/tether/tether_widgets.dart': {
-    'final s = DateTime.now().difference(t).inSeconds;': '联机面板显示「多久以前」：只是显示',
+    'final s = DateTime.now().difference(t).inSeconds;': 'age in the tethering panel: display only',
   },
 };
 
@@ -341,28 +341,28 @@ List<String> _checkCounts(
   for (final e in hits.entries) {
     final max = allowed[e.key] ?? 0;
     if (e.value.length > max) {
-      bad.add('${e.key}：${e.value.length} 处（白名单 $max）\n  ${e.value.join('\n  ')}');
+      bad.add('${e.key}: ${e.value.length} hits (allowed: $max)\n  ${e.value.join('\n  ')}');
     }
   }
   for (final e in allowed.entries) {
     final n = hits[e.key]?.length ?? 0;
-    if (n < e.value) bad.add('${e.key}：只剩 $n 处，把白名单收紧到 $n');
+    if (n < e.value) bad.add('${e.key}: only $n left, lower the allowed count to $n');
   }
   return bad;
 }
 
 void main() {
-  test('几何模块之外没有新的「± 0.5」像素中心算式', () {
+  test('no new `± 0.5` pixel center arithmetic outside the geometry module', () {
     final bad = _checkCounts(_scan(_halfPixel), _halfPixelAllowed);
     expect(bad, isEmpty, reason: bad.join('\n'));
   });
 
-  test('几何模块之外不用 canvas.rotate / rotateZ 旋转图像内容', () {
+  test('no canvas.rotate or rotateZ on image content outside the geometry module', () {
     final bad = _checkCounts(_scan(_rotate), _rotateAllowed);
     expect(bad, isEmpty, reason: bad.join('\n'));
   });
 
-  test('旧换算函数只剩 shim，没有调用方', () {
+  test('the removed conversion functions do not come back', () {
     final hits = _scan(_shimCall);
     final bad = [
       for (final e in hits.entries)
@@ -371,7 +371,7 @@ void main() {
     expect(bad, isEmpty, reason: bad.join('\n'));
   });
 
-  test('单应求解只在几何模块', () {
+  test('homographies are solved only in the geometry module', () {
     final hits = _scan(_homography);
     final bad = [
       for (final e in hits.entries)
@@ -380,7 +380,7 @@ void main() {
     expect(bad, isEmpty, reason: bad.join('\n'));
   });
 
-  test('shader 只从 ShaderRegistry 取', () {
+  test('shaders come only from ShaderRegistry', () {
     final hits = _scan(_shaderCreation);
     final bad = [
       for (final e in hits.entries)
@@ -389,7 +389,7 @@ void main() {
     expect(bad, isEmpty, reason: bad.join('\n'));
   });
 
-  test('develop uniform 只由 applyDocDevelopUniforms 写，只在新管线的 develop 节点调用', () {
+  test('develop uniforms are written only by applyDocDevelopUniforms, called only by the develop node', () {
     final hits = _scan(_developUniforms);
     final bad = [
       for (final e in hits.entries)
@@ -398,14 +398,14 @@ void main() {
     expect(bad, isEmpty, reason: bad.join('\n'));
   });
 
-  test('pubspec 的 shaders 与 ShaderId.all、ShaderId.wide 一一对应（探针除外）', () {
+  test('the shaders in pubspec match ShaderId.all and ShaderId.wide, probes aside', () {
     expect(
       _pubspecShaders().difference(_probeShaders),
       {for (final id in ShaderId.all) id.asset, for (final id in ShaderId.wide) id.wideAsset},
     );
   });
 
-  test('宽版的 shader 就是普通版加 #define WIDE', () {
+  test('the wide version of a shader is the standard one plus #define WIDE', () {
     for (final id in ShaderId.wide.where((id) => id.wideAsset != id.asset)) {
       expect(
         _codeLines(File(id.wideAsset).readAsStringSync()).map((line) => line.trim()).where((line) => line.isNotEmpty),
@@ -415,7 +415,7 @@ void main() {
     }
   });
 
-  test('shader 的 #include 里没有 ..（Windows 的着色器编译器不认）', () {
+  test('shaders include no path with .., which the shader compiler does not resolve on Windows', () {
     final bad = [
       for (final file in Directory('assets/shaders').listSync(recursive: true).whereType<File>())
         if (RegExp(r'#include\s*"[^"]*\.\.').hasMatch(file.readAsStringSync())) file.path,
@@ -423,26 +423,26 @@ void main() {
     expect(bad, isEmpty);
   });
 
-  test('每个 shader 声明的 float uniform 个数与 .frag 一致', () {
+  test('every shader registers as many float uniforms as its .frag declares', () {
     final bad = [
       for (final id in {...ShaderId.all, ...ShaderId.wide})
         if (_declaredFloats(id.asset) != id.floatCount)
-          '${id.asset}：.frag 里 ${_declaredFloats(id.asset)} 个，登记 ${id.floatCount} 个',
+          '${id.asset}: ${_declaredFloats(id.asset)} in the .frag, ${id.floatCount} registered',
     ];
     expect(bad, isEmpty, reason: bad.join('\n'));
   });
 
-  test('编解码器的每个字段要么参与指纹，要么在 renderIrrelevant 里', () {
+  test('every codec field changes the fingerprint or is listed in renderIrrelevant', () {
     final r = auditCodecFields();
     expect(r.violations, isEmpty, reason: r.violations.join('\n'));
     expect(
       r.unverifiable,
       isEmpty,
-      reason: '没有找到被解码器原样接受的改动：\n${r.unverifiable.join('\n')}',
+      reason: 'no change found that the decoder accepts as is:\n${r.unverifiable.join('\n')}',
     );
     // Every entry of renderIrrelevant occurs in the encoding, so none is outdated.
     final missing = renderIrrelevantEntries().difference(r.changed.keys.toSet());
-    expect(missing, isEmpty, reason: '编码里没有这些键：$missing');
+    expect(missing, isEmpty, reason: 'keys missing from the encoding: $missing');
     // Every kind of object has been checked, with at least one field.
     expect(r.changed.keys.map((e) => e.$1).toSet(), {
       FpKind.document, FpKind.local, FpKind.component, FpKind.stroke,
@@ -451,12 +451,12 @@ void main() {
     expect(r.changed.length, greaterThan(100));
   });
 
-  test('渲染节点只用 FilterQuality.none / low 采样（§3.5.10）', () {
+  test('render nodes sample only with FilterQuality.none or low', () {
     final bad = _checkCounts(_scan(_highFilter, onlyDirs: _filterScanDirs), _highFilterAllowed);
     expect(bad, isEmpty, reason: bad.join('\n'));
   });
 
-  test('渲染节点不用高级混合和 saveLayer（阶段 6 子步骤 b）', () {
+  test('render nodes use neither advanced blend modes nor saveLayer', () {
     final bad = _checkCounts(
       _scan(_slowCompositing, onlyDirs: _filterScanDirs),
       _slowCompositingAllowed,
@@ -464,7 +464,7 @@ void main() {
     expect(bad, isEmpty, reason: bad.join('\n'));
   });
 
-  test('光栅化器的常量与 dab_coverage.frag 一致；uniform 不超过 Impeller 的上限', () {
+  test("the constants of the rasterizer match dab_coverage.frag, and the uniforms stay within Impeller's limit", () {
     final frag = File('assets/shaders/raster/dab_coverage.frag').readAsStringSync();
     int constant(String name) =>
         int.parse(RegExp('const int $name = (\\d+);').firstMatch(frag)!.group(1)!);
@@ -497,7 +497,7 @@ void main() {
     }
   });
 
-  test('几何逆只在 geometry_warp.frag；牛顿次数与 kWarpNewtonIterations 相同', () {
+  test('the inverse geometry exists only in geometry_warp.frag, with kWarpNewtonIterations Newton steps', () {
     final bad = <String>[];
     for (final f in Directory('assets/shaders').listSync(recursive: true).whereType<File>()) {
       final path = f.path.replaceAll('\\', '/');
@@ -515,15 +515,15 @@ void main() {
     expect(int.parse(m!.group(1)!), kWarpNewtonIterations);
   });
 
-  test('shader 按名字绑定：shaderUniformNames 与 .frag 的声明逐一对应', () {
+  test('shaders are bound by name: shaderUniformNames matches the declarations in each .frag', () {
     expect(shaderUniformNames.keys.toSet(), {...ShaderId.v2, ...ShaderId.wide});
     for (final e in shaderUniformNames.entries) {
       expect(e.value.toSet(), _declaredUniformNames(e.key.asset).toSet(), reason: e.key.asset);
-      expect(e.value.length, e.value.toSet().length, reason: '${e.key.asset}：名字重复');
+      expect(e.value.length, e.value.toSet().length, reason: '${e.key.asset}: duplicate names');
     }
   });
 
-  test('sampler 按声明顺序的下标绑定：shaderSamplerNames 与 .frag 的 sampler 声明顺序相同', () {
+  test('samplers are bound by declaration index: shaderSamplerNames has the order of the .frag', () {
     // On Impeller (Vulkan), getImageSampler(name) of dart:ui does not return the declaration index,
     // although the engine binds by it (see named_uniforms.dart). The index may come only from this
     // table, so lib/ must not use getImageSampler.
@@ -545,7 +545,7 @@ void main() {
     expect(uses, isEmpty);
   });
 
-  test('影调曲线：develop.frag 与 local_apply.frag 的实现逐字相同，表的常量与 ToneCurve 一致', () {
+  test('tone curve: develop.frag and local_apply.frag contain the same text, and the table constants match ToneCurve', () {
     String block(String asset) {
       final src = File(asset).readAsStringSync().replaceAll('\r\n', '\n');
       final a = src.indexOf('// ---- Tone curve: ');
@@ -571,7 +571,7 @@ void main() {
     }
   });
 
-  test('蒙版折叠、颜色的距离：mask_compose.frag、local_apply.frag、history_apply.frag 的实现逐字相同，容量与 Dart 的常量一致', () {
+  test('mask fold and color distance: mask_compose.frag, local_apply.frag and history_apply.frag contain the same text, and the capacity matches the Dart constants', () {
     const assets = [
       'assets/shaders/mask/mask_compose.frag',
       'assets/shaders/core/local_apply.frag',
@@ -615,7 +615,7 @@ void main() {
     expect(File('assets/shaders/mask/range_mask.frag').existsSync(), isFalse);
   });
 
-  test('8 位量化的抖动：写图像的六个 shader 里的实现逐字相同，输出都经过它', () {
+  test('8-bit dither: the six shaders that write an image contain the same text, and all their output goes through it', () {
     const assets = [
       'assets/shaders/denoise.frag',
       'assets/shaders/core/pyramid_down.frag',
@@ -656,7 +656,7 @@ void main() {
     }
   });
 
-  test('渲染缓存的键是 64 位的内容键，不用 Object.hash（阶段 6 子步骤 g）', () {
+  test('render cache keys are 64-bit content keys, never Object.hash', () {
     // Object.hash has only 29 bits in Dart. With many cache entries, a collision would silently
     // show the wrong content. All keys go through contentKey or retouchKey (64-bit FNV-1a). In
     // these files Object.hash may occur only in hashCode, for Map and Set.
@@ -685,7 +685,7 @@ void main() {
     expect(audit.contains('auditCodecFields('), isTrue);
   });
 
-  test('shader 里没有只依赖 uniform 的除法：在 Dart 里算好传进去（阶段 6 审查的收尾，第 13 项）', () {
+  test('no shader divides values that depend only on uniforms: Dart computes the quotient', () {
     // Division on a GPU may not round correctly: phone and desktop GPUs compute a · rcp(b). The
     // software rasterizer on the host rounds correctly, so render tests there cannot catch this.
     // Only the source can be checked.
@@ -707,17 +707,17 @@ void main() {
     expect(
       bad,
       isEmpty,
-      reason: '这些除法的两边都只来自 uniform：商在 Dart 里算（f32Div）当 uniform 传进去\n${bad.join('\n')}',
+      reason: 'both operands of these divisions come only from uniforms: compute the quotient in Dart (f32Div) and pass it as a uniform\n${bad.join('\n')}',
     );
     final stale = [
       for (final e in _uniformDivisionAllowed.entries)
         for (final code in e.value.keys)
           if (!used.contains('${e.key}: $code')) '${e.key}: $code',
     ];
-    expect(stale, isEmpty, reason: '白名单里这些行已经不存在，删掉：\n${stale.join('\n')}');
+    expect(stale, isEmpty, reason: 'these allowed lines no longer exist, delete them:\n${stale.join('\n')}');
   });
 
-  test('除法的扫描能分清常量、只依赖 uniform、逐像素（反例）', () {
+  test('the division scan tells constants, uniform-only and per-pixel values apart (counterexamples)', () {
     const src = '''
 uniform vec2 uSize;
 uniform float uA;
@@ -765,7 +765,7 @@ void main() {
     );
   });
 
-  test('shader 的循环体里不拿循环偏移的 abs / max / 自乘当分支的条件', () {
+  test('no loop in a shader branches on abs, max or the square of a loop offset', () {
     // The GPU compiler of some Adreno phones gets such a branch wrong without an error. Count from
     // 0 and leave with break, or compare the offset with both limits.
     final bad = <String>[];
@@ -775,10 +775,10 @@ void main() {
       if (!asset.endsWith('.frag')) continue;
       bad.addAll(scanLoopBranchesIn(asset).map((b) => '$b'));
     }
-    expect(bad, isEmpty, reason: '循环里的这些条件含 abs( / max( / 自乘和循环变量：\n${bad.join('\n')}');
+    expect(bad, isEmpty, reason: 'these conditions in loops contain abs(, max( or a square of the loop variable:\n${bad.join('\n')}');
   });
 
-  test('循环的扫描能分清对称函数的条件和单向的比较（反例）', () {
+  test('the loop scan tells symmetric conditions from one-sided comparisons (counterexamples)', () {
     const src = '''
 uniform float uR;
 uniform vec2 uGrid;
@@ -819,11 +819,11 @@ void main() {
     );
   });
 
-  test('lib/ 里不用 scheduleTask', () {
+  test('lib/ does not use scheduleTask', () {
     expect(_scan(_idleTask, everywhere: true), isEmpty);
   });
 
-  test('lib/ 里的 DateTime.now() 只当时间戳用，逐处在白名单里；量间隔用 monotonicNow()', () {
+  test('DateTime.now() in lib/ is only a timestamp, listed one by one; elapsed time uses monotonicNow()', () {
     final hits = _scan(_wallClock, withLine: true, everywhere: true);
     final bad = <String>[];
     final used = <String>{};
@@ -842,21 +842,21 @@ void main() {
       bad,
       isEmpty,
       reason:
-          '量「过了多久」「到没到点」用 lib/utils/monotonic.dart 的 monotonicNow()；确实是时间戳的，'
-          '列进 _wallClockAllowed 并写明用途\n${bad.join('\n')}',
+          'measure elapsed time with monotonicNow() from lib/utils/monotonic.dart; if it is a timestamp, '
+          ' list it in _wallClockAllowed with its use\n${bad.join('\n')}',
     );
     final stale = [
       for (final e in _wallClockAllowed.entries)
         for (final key in e.value.keys)
           if (!used.contains('${e.key}: $key')) '${e.key}: $key',
     ];
-    expect(stale, isEmpty, reason: '白名单里这些已经不存在，删掉：\n${stale.join('\n')}');
+    expect(stale, isEmpty, reason: 'these allowed entries no longer exist, delete them:\n${stale.join('\n')}');
     // The monotonic clock itself does not read the system time.
     expect(File('lib/utils/monotonic.dart').readAsStringSync(), contains('Stopwatch()'));
     expect(hits.keys, isNot(contains('lib/utils/monotonic.dart')));
   });
 
-  test('扫描本身能发现违例（反例）', () {
+  test('the scans find violations (counterexamples)', () {
     expect(_wallClock.hasMatch('if (DateTime.now().difference(_last) > interval) {'), isTrue);
     expect(_wallClock.hasMatch('final t = DateTime.timestamp();'), isTrue);
     expect(_wallClock.hasMatch('final t = monotonicNow();'), isFalse);

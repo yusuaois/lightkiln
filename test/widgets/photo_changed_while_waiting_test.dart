@@ -203,7 +203,7 @@ void main() {
   }
 
   for (final switches in [true, false]) {
-    final when = switches ? '照片换了' : '没有换';
+    final when = switches ? 'photo changed' : 'not changed';
 
     /// It has started. Changes the photo while it waits and then lets it go on. Pass [done] when
     /// real file access follows: waits until it holds and then runs a bit longer.
@@ -219,7 +219,7 @@ void main() {
     /// The message that nothing was applied is shown.
     bool told() => find.text(_changed).evaluate().isNotEmpty;
 
-    testWidgets('镜头「自动」，$when', (tester) async {
+    testWidgets('auto lens correction, $when', (tester) async {
       gate = Completer<void>();
       await show(tester, const LensSection());
       await tester.tap(find.text('自动'));
@@ -227,7 +227,7 @@ void main() {
       expect(both((d) => d.geometry.lens.distortionEnabled), (!switches, false));
     });
 
-    testWidgets('选 LUT，$when', (tester) async {
+    testWidgets('choose a LUT, $when', (tester) async {
       await show(tester, const LutSection());
       await tester.tap(find.text('未选择').first);
       await tester.pumpAndSettle();
@@ -244,7 +244,7 @@ void main() {
       expect(find.text(_changed), findsNothing);
     });
 
-    testWidgets('导入 LUT，$when', (tester) async {
+    testWidgets('import a LUT, $when', (tester) async {
       final file = File(p.join(p.dirname(a), 'mine.cube'))
         ..writeAsStringSync(['LUT_3D_SIZE 2', for (var i = 0; i < 8; i++) '0 0 0'].join('\n'));
       await show(tester, const LutSection());
@@ -256,10 +256,10 @@ void main() {
       );
       expect(both((d) => d.develop.lutNameA), (switches ? '' : 'mine', ''));
       expect(find.text(_changed), switches ? findsOneWidget : findsNothing);
-      expect(c.read(lutLibraryNotifierProvider).value!.map((e) => e.name), contains('mine'), reason: '照样进库');
+      expect(c.read(lutLibraryNotifierProvider).value!.map((e) => e.name), contains('mine'), reason: 'goes into the library all the same');
     });
 
-    testWidgets('导入 XMP，$when', (tester) async {
+    testWidgets('import an XMP, $when', (tester) async {
       final file = File(p.join(p.dirname(a), 'mine.xmp'))
         ..writeAsStringSync(
           '<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">'
@@ -283,7 +283,7 @@ void main() {
       expect(find.text(_changed), switches ? findsOneWidget : findsNothing);
     });
 
-    testWidgets('局部调整改名，$when', (tester) async {
+    testWidgets('rename a local adjustment, $when', (tester) async {
       await show(tester, const LocalPanel());
       await tester.tap(find.byIcon(Icons.edit_outlined));
       await tester.pumpAndSettle();
@@ -295,7 +295,7 @@ void main() {
   }
 
   for (final (fields, imported) in [('crs:Exposure2012="+0.50" ', true), ('', false)]) {
-    testWidgets('导入 XMP，丢下了白平衡：说一声${imported ? '' : '，别的一项都没有'}', (tester) async {
+    testWidgets('import an XMP and drop its white balance: says so${imported ? '' : ', without any other setting'}', (tester) async {
       final file = File(p.join(p.dirname(a), 'lr.xmp'))
         ..writeAsStringSync(
           '<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">'
@@ -322,7 +322,7 @@ void main() {
     });
   }
 
-  testWidgets('镜头「自动」：文档已经是后一张、画面还是前一张时点的，两张都不写', (tester) async {
+  testWidgets('auto lens correction tapped while the document is already the next photo and the picture still the previous one: writes to neither', (tester) async {
     await show(tester, const LensSection());
     switchPhoto();
     await tester.pump();
@@ -331,7 +331,7 @@ void main() {
     expect(both((d) => d.geometry.lens.distortionEnabled), (false, false));
   });
 
-  testWidgets('LUT 的菜单开着时照片换了：菜单关掉', (tester) async {
+  testWidgets('photo changed while the LUT menu is open: the menu closes', (tester) async {
     await show(tester, const LutSection());
     await tester.tap(find.text('未选择').first);
     await tester.pumpAndSettle();
@@ -342,13 +342,13 @@ void main() {
   });
 
   for (final switches in [true, false]) {
-    testWidgets('AI 的建议，${switches ? '照片换了' : '没有换'}', (tester) async {
+    testWidgets('AI suggestion, ${switches ? 'photo changed' : 'not changed'}', (tester) async {
       final h = await DevelopHarness.pump(tester, prefs: {'ai_key_anthropic': 'key'});
       await tester.tap(find.byIcon(Icons.auto_awesome).first);
       await h.settle();
       if (switches) h.c.read(activeShotPathProvider.notifier).set(h.b);
       Navigator.of(tester.element(find.byType(AISuggestionDialog))).pop(
-        AIColorSuggestion(reasoning: '', mood: '暖', raw: const {'exposure': 0.5}),
+        AIColorSuggestion(reasoning: '', mood: 'warm', raw: const {'exposure': 0.5}),
       );
       await h.settle();
       expect(h.c.read(documentProvider).doc!.develop.exposure, switches ? 0 : 0.5);

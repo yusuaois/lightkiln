@@ -93,7 +93,7 @@ void main() {
     expect(native.cancels.single.disposed, isTrue);
   }
 
-  test('次序：先都看一遍，一张一张解，定参考张，对齐，合成，放掉；结果存在第一张旁边', () async {
+  test('order: check all, decode one by one, choose the reference, align, merge, release; the result is saved next to the first photo', () async {
     final j = job(['a.dng', 'b.dng', 'c.dng']);
     final values = <double>[];
     j.progress.addListener(() => values.add(j.progress.value.value));
@@ -140,7 +140,7 @@ void main() {
     expect(j.cancel(), isFalse);
   });
 
-  test('名字被占了往下排；旁边有同名的编辑文件也算占了', () async {
+  test('a name in use moves on to the next one; an edit file of that name next to it counts as in use too', () async {
     File(p.join(dir.path, 'photos', 'a_HDR.dng')).writeAsBytesSync([0]);
     final output = await job(['a.dng', 'b.dng'], deghost: RawMergeDeghost.off).run();
     expect(p.basename(output!.file.path), 'a_HDR_1.dng');
@@ -149,8 +149,8 @@ void main() {
     expect(photos(), ['a_HDR.dng', 'a_HDR_1.dng']);
   });
 
-  group('开始之前', () {
-    test('有不收的种类：不解码，说明是哪一种、哪一张', () async {
+  group('before the start', () {
+    test('an unsupported kind: nothing is decoded, and the error names the kind and the photo', () async {
       native.fails['probe b.dng'] = const RawMergeUnsupportedException(RawMergeKind.downsized, 'downsized');
       await expectLater(
         job(['a.dng', 'b.dng', 'c.dng']).run(),
@@ -165,7 +165,7 @@ void main() {
       expectNothingLeft();
     });
 
-    test('打不开的那一张：说是哪一张', () async {
+    test('a photo that cannot be opened: the error names it', () async {
       native.fails['probe b.dng'] = const RawMergeException(-100009, 'Input/output error');
       await expectLater(
         job(['a.dng', 'b.dng']).run(),
@@ -175,11 +175,11 @@ void main() {
     });
 
     for (final (name, other) in [
-      ('尺寸', FakeRawMergeNative.info(width: _w - 2)),
-      ('机身', FakeRawMergeNative.info(model: 'Y')),
-      ('种类', FakeRawMergeNative.info(kind: RawMergeKind.mono)),
+      ('size', FakeRawMergeNative.info(width: _w - 2)),
+      ('camera', FakeRawMergeNative.info(model: 'Y')),
+      ('kind', FakeRawMergeNative.info(kind: RawMergeKind.mono)),
     ]) {
-      test('$name不一样：不解码', () async {
+      test('$name differs: nothing is decoded', () async {
         native.infos['c.dng'] = other;
         await expectLater(job(['a.dng', 'b.dng', 'c.dng']).run(), throwsA(isA<RawMergeMismatchException>()));
         expect(native.log.where((l) => l.startsWith('decode')), isEmpty);
@@ -187,7 +187,7 @@ void main() {
       });
     }
 
-    test('内存不够：不解码；够的时候照常', () async {
+    test('not enough memory: nothing is decoded; with enough it runs as usual', () async {
       final required = RawMergeJob.estimateBytes(_w, _h, 3, 4);
       const reserve = SrService.kSrMemoryReserveDesktop;
       await expectLater(
@@ -204,7 +204,7 @@ void main() {
       expect(await job(['a.dng', 'b.dng', 'c.dng'], availableMemory: () => required + reserve).run(), isNotNull);
     });
 
-    test('内存的估计：解一张的峰值加上已经解好的几张的小图，和合成时的，取大的', () {
+    test('memory estimate: the larger of the peak while decoding one photo plus the small images of those already decoded, and the peak while merging', () {
       const pixels = _w * _h;
       const small = pixels * 3 ~/ 4 + (12 << 20);
       // Few photos: the peak is while decoding.
@@ -214,7 +214,7 @@ void main() {
       expect(RawMergeJob.estimateBytes(_w, _h, 5, 4) - RawMergeJob.estimateBytes(_w, _h, 4, 4), small);
     });
 
-    test('盘上放不下临时文件：不解码，说清楚要多少、有多少', () async {
+    test('no room on the disk for the temp files: nothing is decoded, and the error says how much is needed and how much there is', () async {
       const need = _w * _h * 6 * 3;
       native.freeTemp = need - 1;
       native.freeOutput = 1 << 40;
@@ -231,7 +231,7 @@ void main() {
       expectNothingLeft();
     });
 
-    test('盘上放不下结果；两处剩的一样多时当作同一个盘，要放得下两样', () async {
+    test('no room on the disk for the result; with equal free space in both places they count as one disk, which must hold both', () async {
       const output = _w * _h * 6, temp = _w * _h * 6 * 2;
       native.freeTemp = 1 << 40;
       native.freeOutput = output - 1;
@@ -252,7 +252,7 @@ void main() {
       expect(await job(['a.dng', 'b.dng']).run(), isNotNull);
     });
 
-    test('照片所在的文件夹里建不了文件：不解码', () async {
+    test('no files can be created in the folder of the photos: nothing is decoded', () async {
       final photos = Directory(p.join(dir.path, 'photos'))..deleteSync();
       await expectLater(job(['a.dng', 'b.dng']).run(), throwsA(isA<FileSystemException>()));
       expect(native.log, ['probe a.dng', 'probe b.dng']);
@@ -260,7 +260,7 @@ void main() {
       expectNothingLeft();
     });
 
-    test('上一次留下的临时文件先扫掉：只扫自己的文件夹里带前缀的', () async {
+    test('temp files left by an earlier run are removed first: only those with the prefix in the own folder', () async {
       final temp = Directory(p.join(dir.path, 'tmp', RawMergeJob.kTempFolder))..createSync(recursive: true);
       File(p.join(temp.path, '${RawMergeJob.kTempPrefix}1-2-0.tmp')).writeAsBytesSync([1]);
       File(p.join(temp.path, 'something-else.bin')).writeAsBytesSync([1]);
@@ -271,7 +271,7 @@ void main() {
     });
   });
 
-  group('应用在写结果的时候被杀掉，留在照片旁边的', () {
+  group('left next to the photos when the app was killed while writing the result', () {
     late Directory temp;
     late String photo;
     File note(String name) => File(p.join(temp.path, '${RawMergeJob.kTempPrefix}77-1-$name'));
@@ -280,7 +280,7 @@ void main() {
       photo = p.join(dir.path, 'photos', 'a_HDR');
     });
 
-    test('占着的空名字和写了一半的：下一次开始前都删掉，名字不往下排', () async {
+    test('a reserved empty name and a half written file: both are deleted before the next start, and the name is free again', () async {
       File('$photo.dng').createSync();
       File('$photo.part.dng').writeAsBytesSync([5, 5]);
       note(RawMergeJob.kNoteSuffix).writeAsStringSync('$photo.dng\n$photo.part.dng\n');
@@ -291,7 +291,7 @@ void main() {
       expect(temps(), isEmpty);
     });
 
-    test('已经改过名的是成品：不动，只删掉那个小文件', () async {
+    test('an already renamed file is finished: it stays, and only the small note is deleted', () async {
       File('$photo.dng').writeAsBytesSync([7, 7, 7]);
       note(RawMergeJob.kNoteSuffix).writeAsStringSync('$photo.dng\n$photo.part.dng\n');
       await RawMergeJob.clearLeftovers(tempDir: () async => Directory(p.join(dir.path, 'tmp')));
@@ -304,7 +304,7 @@ void main() {
       expect(File('$photo.dng').readAsBytesSync(), [7, 7, 7]);
     });
 
-    test('没写全的、对不上的小文件：照片旁边什么都不动', () async {
+    test('incomplete or mismatching notes: nothing next to the photos is touched', () async {
       File('$photo.dng').createSync();
       File('$photo.part.dng').writeAsBytesSync([5, 5]);
       File(p.join(dir.path, 'photos', 'keep.dng')).createSync();
@@ -318,7 +318,7 @@ void main() {
       expect(temps(), isEmpty);
     });
 
-    test('正在跑的那一次的不动', () async {
+    test('the job that is running is not touched', () async {
       native.held['run a_HDR.part.dng deghost 2'] = Completer();
       final j = job(['a.dng', 'b.dng']);
       final result = j.run();
@@ -333,8 +333,8 @@ void main() {
     });
   });
 
-  group('出错', () {
-    test('解到一半有一张解不出：前面解好的放掉，说是哪一张', () async {
+  group('errors', () {
+    test('one photo fails halfway through decoding: those already decoded are released, and the error names it', () async {
       native.fails['decode b.dng'] = const RawMergeException(-4, 'Corrupted data');
       await expectLater(
         job(['a.dng', 'b.dng', 'c.dng']).run(),
@@ -345,7 +345,7 @@ void main() {
       expectNothingLeft();
     });
 
-    test('合成时出错：占着的名字和半个结果都删掉', () async {
+    test('the merge fails: the reserved name and the half written result are deleted', () async {
       native.fails['run a_HDR.part.dng deghost 2'] = const RawMergeException(kRawErrMergeIo, 'Cannot write');
       await expectLater(
         job(['a.dng', 'b.dng']).run(),
@@ -355,8 +355,8 @@ void main() {
     });
   });
 
-  group('取消', () {
-    test('解码的时候：原生的调用停下来，不解后面的', () async {
+  group('cancel', () {
+    test('while decoding: the native call stops, and the rest is not decoded', () async {
       native.held['decode b.dng'] = Completer();
       final j = job(['a.dng', 'b.dng', 'c.dng']);
       final result = j.run();
@@ -368,7 +368,7 @@ void main() {
       expectNothingLeft();
     });
 
-    test('开始之前就取消了', () async {
+    test('canceled before the start', () async {
       final j = job(['a.dng', 'b.dng']);
       expect(j.cancel(), isTrue);
       expect(await j.run(), isNull);
@@ -376,7 +376,7 @@ void main() {
       expectNothingLeft();
     });
 
-    test('合成的时候', () async {
+    test('while merging', () async {
       native.held['run a_HDR.part.dng deghost 2'] = Completer();
       final j = job(['a.dng', 'b.dng']);
       final result = j.run();
@@ -388,8 +388,8 @@ void main() {
     });
   });
 
-  group('没能对齐', () {
-    test('问一句，回答继续就照原样合', () async {
+  group('alignment failed', () {
+    test('asks, and merges the photos as they are when the answer is to go on', () async {
       aligned = [null, identity, null];
       final j = job(['a.dng', 'b.dng', 'c.dng']);
       final result = j.run();
@@ -404,7 +404,7 @@ void main() {
       expect(photos(), ['a_HDR.dng']);
     });
 
-    test('不继续：取消，什么都不留', () async {
+    test('not going on: canceled, nothing is left', () async {
       aligned = [null, identity];
       final j = job(['a.dng', 'b.dng']);
       final result = j.run();
@@ -415,21 +415,21 @@ void main() {
       expectNothingLeft();
     });
 
-    test('没有在问的时候「继续」什么都不做', () async {
+    test('"go on" does nothing when nothing is asked', () async {
       final j = job(['a.dng', 'b.dng']);
       j.goOn();
       expect(await j.run(), isNotNull);
     });
   });
 
-  group('曝光都一样', () {
+  group('all exposures are the same', () {
     // 1/100 s f/2.8 and 1/50 s f/4 differ by 2 %.
     void same() {
       native.infos['a.dng'] = FakeRawMergeNative.info(iso: 100, shutter: 1 / 100, aperture: 2.8);
       native.infos['b.dng'] = FakeRawMergeNative.info(iso: 100, shutter: 1 / 50, aperture: 4);
     }
 
-    test('解码之前问一句；继续就照常合', () async {
+    test('asks before decoding, and merges as usual when the answer is to go on', () async {
       same();
       final j = job(['a.dng', 'b.dng']);
       final result = j.run();
@@ -442,7 +442,7 @@ void main() {
       expect(photos(), ['a_HDR.dng']);
     });
 
-    test('不继续：不解码，什么都不留', () async {
+    test('not going on: nothing is decoded, nothing is left', () async {
       same();
       final j = job(['a.dng', 'b.dng']);
       final result = j.run();
@@ -453,7 +453,7 @@ void main() {
       expectNothingLeft();
     });
 
-    test('又合不了：只说合不了，不问', () async {
+    test('cannot be merged either: only says so, without asking', () async {
       same();
       native.freeTemp = 0;
       final j = job(['a.dng', 'b.dng']);
@@ -461,7 +461,7 @@ void main() {
       await expectLater(j.run(), throwsA(isA<RawMergeNotEnoughDiskException>()));
     });
 
-    test('差 1/3 EV 就不算一样；不知道的不算', () {
+    test('a difference of 1/3 EV is not the same, and an unknown exposure does not count as the same', () {
       RawMergeInfo info(double shutter, {double iso = 100, double aperture = 8}) =>
           FakeRawMergeNative.info(iso: iso, shutter: shutter, aperture: aperture);
       expect(RawMergeJob.sameExposure([info(1 / 100), info(1 / 100), info(1 / 100)]), isTrue);
@@ -474,7 +474,7 @@ void main() {
     });
   });
 
-  test('能不能放在一起：种类、尺寸、机身、马赛克的排列都一样才行', () {
+  test('photos fit together only when kind, size, camera and mosaic layout are all the same', () {
     final a = FakeRawMergeNative.info();
     expect(a.matches(FakeRawMergeNative.info()), isTrue);
     expect(a.matches(FakeRawMergeNative.info(height: _h - 2)), isFalse);

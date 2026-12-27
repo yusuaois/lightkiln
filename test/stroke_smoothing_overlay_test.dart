@@ -169,7 +169,7 @@ void main() {
             return (cursor: p.cursor, tip: p.tip, leash: p.leash, source: p.source, sourceTip: p.sourceTip);
         }
       }
-      fail('没有画光标的 painter');
+      fail('no painter draws a cursor');
     }
 
     /// Goes down, then moves to the next position of [path] every [stepMs] milliseconds, without a
@@ -222,7 +222,7 @@ void main() {
     }
 
     for (final brush in _Brush.values) {
-      testWidgets('强度 50（${brush.name}）：交出去的每一版都是提交的前缀；松手时补到指针那里，先交给预览区再提交', (tester) async {
+      testWidgets('strength 50 (${brush.name}): every version sent is a prefix of the committed stroke; the release catches up to the pointer, sent to the preview area before the commit', (tester) async {
         await open(tester, brush);
         await strength(0.5);
         final path = line(8);
@@ -255,7 +255,7 @@ void main() {
       });
     }
 
-    testWidgets('启动后的第一笔就用存下来的强度', (tester) async {
+    testWidgets('the first stroke after startup uses the stored strength', (tester) async {
       SharedPreferences.setMockInitialValues({'sidecar_enabled': false, 'stroke_smoothing': 0.5});
       await tester.runAsync(() => loadSettings(c));
       await open(tester, _Brush.local);
@@ -266,7 +266,7 @@ void main() {
       await tester.pump(const Duration(seconds: 1));
     });
 
-    testWidgets('同样的位置，画得慢的笔尖离指针更近', (tester) async {
+    testWidgets('for the same positions, painted more slowly, the tip is closer to the pointer', (tester) async {
       await open(tester, _Brush.local);
       await strength(0.5);
       // The path is short, so neither stroke reaches the limit of the lag.
@@ -284,7 +284,7 @@ void main() {
       await tester.pump(const Duration(seconds: 1));
     });
 
-    testWidgets('画到一半改强度：这一笔不变，下一笔才变', (tester) async {
+    testWidgets('the strength changes in the middle of a stroke: this stroke is unaffected, the next one uses it', (tester) async {
       await open(tester, _Brush.local);
       await strength(0.5);
       final path = line(10);
@@ -323,7 +323,7 @@ void main() {
       await tester.pump(const Duration(seconds: 1));
     });
 
-    testWidgets('放大 4 倍：落后按屏幕上的距离算', (tester) async {
+    testWidgets('zoomed in 4×: the lag is measured in screen distance', (tester) async {
       await open(tester, _Brush.local);
       await strength(0.5);
       c.read(zoomScaleProvider.notifier).set(4);
@@ -337,7 +337,7 @@ void main() {
     });
 
     for (final brush in [_Brush.local, _Brush.clone]) {
-      testWidgets('认定之前第二根手指落下、指针被取消（${brush.name}）：不提交', (tester) async {
+      testWidgets('second finger before confirmation, or pointer canceled (${brush.name}): not committed', (tester) async {
         await open(tester, brush);
         await strength(0.5);
         const touch = PointerDeviceKind.touch;
@@ -359,7 +359,7 @@ void main() {
         await tester.pump(const Duration(seconds: 1));
       });
 
-      testWidgets('画到一半被卸载（${brush.name}）：按画到的地方提交，不补', (tester) async {
+      testWidgets('unmounted in the middle of a stroke (${brush.name}): committed as far as painted, without catching up', (tester) async {
         await open(tester, brush);
         await strength(0.5);
         await drag(tester, line(6));
@@ -370,7 +370,7 @@ void main() {
         await tester.pump(const Duration(seconds: 1));
       });
 
-      testWidgets('画到一半离开应用（${brush.name}）：提交，补到最后一个事件那里', (tester) async {
+      testWidgets('leaving the app in the middle of a stroke (${brush.name}): committed, catching up to the last event', (tester) async {
         addTearDown(() => tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed));
         await open(tester, brush);
         await strength(0.5);
@@ -384,7 +384,7 @@ void main() {
       });
     }
 
-    testWidgets('画到一半换了修饰工具：按画到的地方提交，不补', (tester) async {
+    testWidgets('retouch tool changed in the middle of a stroke: committed as far as painted, without catching up', (tester) async {
       await open(tester, _Brush.clone);
       await strength(0.5);
       await drag(tester, line(6));
@@ -396,7 +396,7 @@ void main() {
       await tester.pump(const Duration(seconds: 1));
     });
 
-    testWidgets('仿制的偏移按落点定，和不平滑时一样', (tester) async {
+    testWidgets('the offset of clone is fixed by the pointer down, as without smoothing', (tester) async {
       await open(tester, _Brush.clone);
       await strength(0.5);
       final path = line(6);
@@ -407,7 +407,7 @@ void main() {
       await tester.pump(const Duration(seconds: 1));
     });
 
-    testWidgets('从没有原像的角上落笔再拖进来：从第一个有原像的事件那一点开始', (tester) async {
+    testWidgets('pointer down in a corner without a preimage, then dragged in: starts at the first event with a preimage', (tester) async {
       const geometry = DocumentGeometry(lens: LensCorrectionParams(distortionEnabled: true, distortionK1: -0.3));
       await open(tester, _Brush.clone, geometry: geometry);
       await strength(0.5);
@@ -433,7 +433,7 @@ void main() {
     });
 
     for (final brush in [_Brush.local, _Brush.clone]) {
-      testWidgets('光标和笔尖之间的线（${brush.name}）：落后超过 2 个屏幕像素才有，两头是圈心和最后一个点；松手、放弃之后没有', (tester) async {
+      testWidgets('line between cursor and tip (${brush.name}): only when the lag exceeds 2 screen pixels, from the circle center to the last point; none after the release or after giving up', (tester) async {
         await open(tester, brush);
         // None without smoothing.
         final path = line(6);
@@ -461,7 +461,7 @@ void main() {
           for (final (away, shown) in [(1.9, false), (2.1, true)]) {
             final to = down + Offset(away / zoom, 0);
             await drag(tester, [down, to], stepMs: 0);
-            expect(cursorOf(tester).leash, shown ? down : null, reason: '缩放 $zoom、落后 $away');
+            expect(cursorOf(tester).leash, shown ? down : null, reason: 'zoom $zoom, lag $away');
             await up(tester, to);
           }
         }
@@ -479,7 +479,7 @@ void main() {
         await tester.pump(const Duration(seconds: 1));
       });
 
-      testWidgets('Windows 的落点还留着、一个点都没有时没有线（${brush.name}）', (tester) async {
+      testWidgets('no line while the pointer down on Windows is held back and there are no points (${brush.name})', (tester) async {
         debugDefaultTargetPlatformOverride = TargetPlatform.windows;
         try {
           await open(tester, brush);
@@ -495,7 +495,7 @@ void main() {
         }
       });
 
-      testWidgets('光标走到没有原像的地方（${brush.name}）：圈不画，线也不画', (tester) async {
+      testWidgets('the cursor moves to a place without a preimage (${brush.name}): neither circle nor line is drawn', (tester) async {
         const geometry = DocumentGeometry(lens: LensCorrectionParams(distortionEnabled: true, distortionK1: -0.3));
         await open(tester, brush, geometry: geometry);
         await strength(0.5);
@@ -512,7 +512,7 @@ void main() {
       });
     }
 
-    testWidgets('仿制涂抹中，取样处在笔尖加偏移的地方；不平滑时在光标加偏移的地方', (tester) async {
+    testWidgets('while painting with clone the sample point is at tip + offset, without smoothing at cursor + offset', (tester) async {
       await open(tester, _Brush.clone);
       // Sample point (600, 120), pointer down (200, 300) in C: the offset is half of that in
       // display coordinates.
@@ -536,7 +536,7 @@ void main() {
       await tester.pump(const Duration(seconds: 1));
     });
 
-    testWidgets('仿制涂抹中指针走到没有原像的地方：取样处的圈还是镜头校正下的形状', (tester) async {
+    testWidgets('while painting with clone the pointer moves to a place without a preimage: the circle at the sample point keeps its shape under lens correction', (tester) async {
       const geometry = DocumentGeometry(lens: LensCorrectionParams(distortionEnabled: true, distortionK1: -0.3));
       await open(tester, _Brush.clone, geometry: geometry);
       c.read(retouchToolProvider.notifier).setSource(const Vec2(560, 420));
@@ -544,7 +544,7 @@ void main() {
       final path = line(24, from: const Offset(2, 2), step: const Offset(6, 4.5)).reversed.toList();
       await drag(tester, path);
       final at = cursorOf(tester);
-      expect(at.tip, isNull, reason: '光标处没有原像');
+      expect(at.tip, isNull, reason: 'no preimage at the cursor');
       expect(at.source, isNotNull);
       expect(at.sourceTip!.outer, isNotNull);
       await up(tester, path.last);
@@ -552,7 +552,7 @@ void main() {
     });
   });
 
-  group('设置', () {
+  group('settings', () {
     Future<double> loaded(ProviderContainer c) async {
       await c.read(strokeSmoothingProvider.notifier).loaded;
       return c.read(strokeSmoothingProvider);
@@ -564,7 +564,7 @@ void main() {
       return c;
     }
 
-    test('默认 0；存下来、重新读回来一样；取整到 0.01；超出的收到两头，不是有限数的当 0', () async {
+    test('default 0; stored and read back the same; rounded to 0.01; out of range is clamped, and non-finite counts as 0', () async {
       SharedPreferences.setMockInitialValues({});
       final c = fresh();
       expect(await loaded(c), 0);
@@ -587,7 +587,7 @@ void main() {
       }
     });
 
-    test('读完之前改过的不被旧值盖掉', () async {
+    test('a change made before it is read is not overwritten by the old value', () async {
       SharedPreferences.setMockInitialValues({'stroke_smoothing': 0.8});
       final c = fresh();
       final n = c.read(strokeSmoothingProvider.notifier);
@@ -598,7 +598,7 @@ void main() {
     });
   });
 
-  group('滑块', () {
+  group('slider', () {
     Widget panel(ProviderContainer c, Widget child, {double width = 400}) => UncontrolledProviderScope(
       container: c,
       child: MaterialApp(
@@ -611,7 +611,7 @@ void main() {
       ),
     );
 
-    testWidgets('局部画笔和四个修饰工具的面板都有，改的是同一个数；没用过笔也在', (tester) async {
+    testWidgets('the panels of the local brush and of all four retouch tools have it and change the same value, also when no pen was ever used', (tester) async {
       SharedPreferences.setMockInitialValues({});
       final c = ProviderContainer();
       addTearDown(c.dispose);
@@ -636,7 +636,7 @@ void main() {
         expect(w.value, closeTo(c.read(strokeSmoothingProvider) * 100, 1e-9));
         double top(String label) => tester.getTopLeft(find.text(label)).dy;
         final hardness = tester.widgetList<DevelopSliderTile>(find.byType(DevelopSliderTile)).toList();
-        expect(top(_key), greaterThan(top(hardness[1].label)), reason: '在硬度下面');
+        expect(top(_key), greaterThan(top(hardness[1].label)), reason: 'below the hardness');
         expect(hardness.last.label, _key);
         final next = 10.0 * (tool.index + 1);
         w.onChanged(next);
@@ -646,7 +646,7 @@ void main() {
       await tester.pump(const Duration(seconds: 1));
     });
 
-    testWidgets('局部调整、减淡 / 加深、海绵、恢复历史画面四页都有这一条，改的是同一个数', (tester) async {
+    testWidgets('the local adjustment, dodge / burn, sponge and history restore pages all have it and change the same value', (tester) async {
       SharedPreferences.setMockInitialValues({});
       final c = ProviderContainer();
       addTearDown(c.dispose);
@@ -667,7 +667,7 @@ void main() {
         await tester.pumpWidget(panel(c, page));
         await tester.pump();
         final mini = find.widgetWithText(MiniSlider, _key);
-        expect(mini, findsOneWidget, reason: '第 $i 页');
+        expect(mini, findsOneWidget, reason: 'page $i');
         expect(tester.widget<MiniSlider>(mini).value, c.read(strokeSmoothingProvider));
         tester.widget<MiniSlider>(mini).onChanged!(0.2 * (i + 1));
         await tester.pump();
@@ -677,7 +677,7 @@ void main() {
     });
 
     for (final scale in [1.0, 1.15, 1.3]) {
-      testWidgets('英文、手机竖屏的宽度、系统字号 $scale 倍：画笔设置里每个标签和数值都只有一行', (tester) async {
+      testWidgets('English, width of an upright phone, system font size $scale×: every label and value in the brush settings fits on one line', (tester) async {
         if (!await loadRoboto(tester)) return;
         tester.platformDispatcher.textScaleFactorTestValue = scale;
         addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
@@ -706,7 +706,7 @@ void main() {
       });
     }
 
-    testWidgets('英文、手机竖屏的宽度：标签和「Hardness」一样高', (tester) async {
+    testWidgets('English, width of an upright phone: the label is as high as "Hardness"', (tester) async {
       if (!await loadRoboto(tester)) return;
       SharedPreferences.setMockInitialValues({});
       loadTranslations('en-US');

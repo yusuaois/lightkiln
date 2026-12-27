@@ -32,7 +32,7 @@ void main() {
     return h;
   }
 
-  testWidgets('开着：只有水印页上看到带边框的样子', (tester) async {
+  testWidgets('on: the version with the border is visible only on the watermark page', (tester) async {
     final h = await open(tester, on, tool: DevelopTool.light);
     expect(find.byType(WatermarkPreview), findsNothing);
     h.c.read(developToolProvider.notifier).set(DevelopTool.watermark);
@@ -43,8 +43,8 @@ void main() {
     expect(find.byType(WatermarkPreview), findsNothing);
   });
 
-  for (final (what, text) in [('一行', 'e4pix 50mm'), ('放不下', '写得很长的一行字 ' * 60)]) {
-    testWidgets('字排得和导出一样，不跟界面的字号和主题：$what', (tester) async {
+  for (final (what, text) in [('one line', 'e4pix 50mm'), ('does not fit', '写得很长的一行字 ' * 60)]) {
+    testWidgets('text is laid out as in the export and does not follow the font size and theme of the UI: $what', (tester) async {
       final config = on.copyWith(customExifText: text);
       await open(tester, config);
       final line = find.descendant(of: find.byType(WatermarkPreview), matching: find.byType(RichText));
@@ -53,7 +53,7 @@ void main() {
         ..layout(ui.ParagraphConstraints(width: shown.constraints.maxWidth));
       addTearDown(exported.dispose);
       expect(shown.size.height, closeTo(exported.height, 0.01));
-      expect(exported.numberOfLines, what == '一行' ? 1 : 2);
+      expect(exported.numberOfLines, what == 'one line' ? 1 : 2);
 
       // Vertically centered in the info area: the same distance to the bottom of the photo and to
       // the bottom border of the canvas.
@@ -63,17 +63,17 @@ void main() {
     });
   }
 
-  testWidgets('关着「显示拍摄信息」：没有那行字', (tester) async {
-    await open(tester, on.copyWith(customExifText: '不该有', showExif: false));
+  testWidgets('shooting info switched off: no line of text', (tester) async {
+    await open(tester, on.copyWith(customExifText: 'should not appear', showExif: false));
     expect(find.descendant(of: find.byType(WatermarkPreview), matching: find.byType(RichText)), findsNothing);
   });
 
-  testWidgets('照片大小的读数是百分数', (tester) async {
+  testWidgets('the readout of the photo size is a percentage', (tester) async {
     await open(tester, on.copyWith(imageScale: 0.85));
     expect(find.text('85%'), findsOneWidget);
   });
 
-  testWidgets('导出对话框：开着水印时说一声', (tester) async {
+  testWidgets('export dialog: says so when the watermark is on', (tester) async {
     for (final watermark in [true, false]) {
       await tester.pumpWidget(
         MaterialApp(

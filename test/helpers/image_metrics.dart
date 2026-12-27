@@ -407,6 +407,6 @@ double edgeSteepness(Rgba8 a, {int border = 2, int stride = 1}) {
 
 void _sameSize(Rgba8 a, Rgba8 b) {
   if (a.w != b.w || a.h != b.h) {
-    throw ArgumentError('尺寸不同：${a.w}x${a.h} vs ${b.w}x${b.h}');
+    throw ArgumentError('sizes differ: ${a.w}x${a.h} vs ${b.w}x${b.h}');
   }
 }

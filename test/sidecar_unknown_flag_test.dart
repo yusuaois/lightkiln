@@ -58,7 +58,7 @@ void main() {
     return jsonDecode(sidecar.readAsStringSync()) as Map;
   }
 
-  test('读得出，编辑都在；改星级、批量同步之后还是原来的值', () async {
+  test('readable with all edits; the value survives a new rating and a batch sync', () async {
     final shot = shots().shotByPath(path)!;
     expect((shot.document?.develop.exposure, shot.flag), (0.5, ShotFlag.none));
     shots().updateRating(path, 4);
@@ -70,12 +70,12 @@ void main() {
     expect((((file['document'] as Map)['develop'] as Map)['exposure'], file['flag']), (0.8, 'green'));
   });
 
-  test('全部重置：文件留着，值也在', () async {
+  test('reset all: the file stays, and so does the value', () async {
     c.read(documentProvider.notifier).apply((d) => EditDocument.original(d.source));
     expect((await saved())['flag'], 'green');
   });
 
-  test('写失败、再写成之后还在', () async {
+  test('still there after a failed write and a successful one', () async {
     final bytes = sidecar.readAsBytesSync();
     sidecar.deleteSync();
     final blocked = Directory(sidecar.path)..createSync();
@@ -89,7 +89,7 @@ void main() {
     expect((((file['document'] as Map)['develop'] as Map)['exposure'], file['flag']), (0.7, 'green'));
   });
 
-  test('按比例重映射之后还在', () async {
+  test('still there after remapping to the new size', () async {
     const other = SourceInfo(300, 200);
     final b = (File(p.join(dir.path, 'b.jpg'))..writeAsBytesSync([0, 1, 2, 3])).path;
     final json = SidecarV2Codec.encodeEmbedded(SidecarV2(document: exposed(EditDocument.original(other), 0.5)));
@@ -99,7 +99,7 @@ void main() {
     expect((jsonDecode(file.readAsStringSync()) as Map)['flag'], 'green');
   });
 
-  test('自己设了旗标就换掉；再取消是没有旗标', () async {
+  test('a flag set by the user replaces it, and removing that one leaves no flag', () async {
     shots().updateFlag(path, ShotFlag.pick);
     expect((await saved())['flag'], 'pick');
     shots().updateFlag(path, ShotFlag.none);

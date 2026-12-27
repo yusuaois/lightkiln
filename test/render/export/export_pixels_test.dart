@@ -9,7 +9,7 @@ import 'package:e4pix/render/export/export_pixels.dart';
 import 'package:e4pix/render/tiles/tile_id.dart';
 
 void main() {
-  test('writeRect / readRect：写进去的矩形原样读出来，别处不动', () {
+  test('writeRect / readRect: a written rectangle reads back unchanged and nothing else is touched', () {
     final px = ExportPixels.allocate(7, 5);
     addTearDown(px.dispose);
     px.bytes.fillRange(0, px.lengthInBytes, 9);
@@ -27,7 +27,7 @@ void main() {
     expect(px.readRect(const TileRect(0, 0, 7, 5)), all);
   });
 
-  test('越界、尺寸不符时报错', () {
+  test('throws when out of range or when sizes do not match', () {
     final px = ExportPixels.allocate(4, 4);
     addTearDown(px.dispose);
     expect(() => px.writeRect(const TileRect(2, 2, 5, 4), Uint8List(3 * 2 * 4)), throwsArgumentError);
@@ -38,7 +38,7 @@ void main() {
     expect(() => ExportPixels.copyOf(Uint8List(7), 1, 2), throwsArgumentError);
   });
 
-  test('dispose：可以重复调用，之后不能再取像素；计数回到原值', () {
+  test('dispose may be called repeatedly, pixels are unavailable afterwards and the live count returns to its old value', () {
     final before = ExportPixels.debugLiveCount;
     final px = ExportPixels.copyOf(Uint8List.fromList([1, 2, 3, 4, 5, 6, 7, 8]), 2, 1);
     expect(ExportPixels.debugLiveCount, before + 1);
@@ -50,7 +50,7 @@ void main() {
     expect(() => px.bytes, throwsStateError);
   });
 
-  test('另一个 isolate 按地址直接读写（不拷贝），不负责释放', () async {
+  test('another isolate reads and writes by address without copying and does not own the memory', () async {
     final before = ExportPixels.debugLiveCount;
     final px = ExportPixels.allocate(100, 50);
     addTearDown(px.dispose);
@@ -75,7 +75,7 @@ void main() {
       expected += i & 255;
     }
     expect(sum, expected);
-    expect(px.bytes[0], 77, reason: 'isolate 里写的是同一块内存');
+    expect(px.bytes[0], 77, reason: 'the isolate wrote to the same memory');
     expect(ExportPixels.debugLiveCount, before + 1);
   });
 }

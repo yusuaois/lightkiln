@@ -294,7 +294,7 @@ class SidecarSyncNotifier extends Notifier<Map<String, SidecarStatus>> {
       try {
         if (ref.mounted) await _loadNotLoaded();
       } catch (e) {
-        debugPrint('[Sidecar] 补读出错：$e');
+        debugPrint('[Sidecar] reading missing sidecars failed: $e');
       }
       if (identical(_catchUp, run)) _catchUp = null;
     }();
@@ -393,7 +393,7 @@ class SidecarSyncNotifier extends Notifier<Map<String, SidecarStatus>> {
     final source = await SourceProbe.of(path);
     if (!ref.mounted) return null;
     final r = source == null
-        ? const SidecarV2Failed(SidecarReadFailure.unreadable, '读不出源图尺寸')
+        ? const SidecarV2Failed(SidecarReadFailure.unreadable, 'cannot read the size of the photo')
         : await SidecarV2Io.read(path, source: source);
     if (!ref.mounted) return null;
     switch (r) {
@@ -413,11 +413,11 @@ class SidecarSyncNotifier extends Notifier<Map<String, SidecarStatus>> {
         return null;
       case SidecarV2Loaded(:final file, :final fingerprint):
         if (r.unknowns.isNotEmpty) {
-          debugPrint('[Sidecar] $path：读不懂的项原样保留 ${r.unknowns}');
+          debugPrint('[Sidecar] $path: unknown entries kept verbatim ${r.unknowns}');
         }
         if (r.sourceMismatch) {
           debugPrint(
-            '[Sidecar] $path：记录的源图 ${file.document.source} 与 $source 不符，只读',
+            '[Sidecar] $path: recorded source ${file.document.source} does not match $source, read-only',
           );
         }
         _files[path] = file;
@@ -467,7 +467,7 @@ class SidecarSyncNotifier extends Notifier<Map<String, SidecarStatus>> {
     final status = statusOf(path);
     final expected = status.expected;
     if (expected == null) {
-      debugPrint('[Sidecar] 不写入 $path：${status.runtimeType}');
+      debugPrint('[Sidecar] not writing $path: ${status.runtimeType}');
       return;
     }
     var doc = r.document;
@@ -476,7 +476,7 @@ class SidecarSyncNotifier extends Notifier<Map<String, SidecarStatus>> {
       if (source == null) {
         SidecarService.reportWrite(
           path,
-          const SidecarWriteFailed('读不出源图尺寸，无法写入'),
+          const SidecarWriteFailed('cannot read the size of the photo, not written'),
         );
         return;
       }
@@ -538,7 +538,7 @@ class SidecarSyncNotifier extends Notifier<Map<String, SidecarStatus>> {
         kSidecarV2Version,
       );
     } catch (e) {
-      SidecarService.reportWrite(path, SidecarWriteFailed('备份失败：$e'));
+      SidecarService.reportWrite(path, SidecarWriteFailed('backup failed: $e'));
       return null;
     }
     final result = await SidecarV2Io.write(

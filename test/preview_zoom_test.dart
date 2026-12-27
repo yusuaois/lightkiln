@@ -34,7 +34,7 @@ void expectInside(PreviewFrame f, Matrix4 m, {String? reason}) {
 void main() {
   const phone = Size(1080 / 2.75, 1600 / 2.75);
 
-  test('1:1 和上限：手机竖着看 6000、9504 宽的照片，Windows 三种缩放，小图', () {
+  test('1:1 and the upper limit: photos 6000 and 9504 wide on an upright phone, three scale factors on Windows, a small image', () {
     // Phone: the picture is 1080 physical pixels wide.
     final p24 = frame(phone, const Size(6000, 4000), 2.75);
     expect(p24.oneToOne, closeTo(6000 / 1080, 1e-9));
@@ -65,7 +65,7 @@ void main() {
     expect(none.isWholeRatio(2), isFalse);
   });
 
-  test('一档一档放大、缩小：每一档都停到，两头是适应窗口和上限', () {
+  test('zooming in and out step by step stops at every step, with fit and the upper limit at the ends', () {
     // Fit is 25 %.
     final f = frame(const Size(1500, 1000), const Size(6000, 4000), 1);
     List<int> walk(double from, double Function(double) next) {
@@ -99,7 +99,7 @@ void main() {
     expect(small.stepUp(8), 8);
   });
 
-  test('切换：适应窗口 ↔ 1:1；小图是适应窗口 ↔ 2 倍适应窗口', () {
+  test('toggle: fit ↔ 1:1; for a small image fit ↔ twice fit', () {
     final f = frame(const Size(1500, 1000), const Size(6000, 4000), 1);
     expect(f.toggled(1), 4);
     expect(f.toggled(4), 1);
@@ -109,13 +109,13 @@ void main() {
     expect(small.toggled(2), 1);
   });
 
-  test('显示像素的门槛：200 % 算到了，差一点不算', () {
+  test('threshold for showing pixels: reached at 200 %, not slightly below', () {
     final f = frame(const Size(1097.6, 731.7), const Size(6000, 4000), 1.25);
     expect(isPixelZoom(f.ratioOf(f.oneToOne! * 2)!), isTrue);
     expect(isPixelZoom(f.ratioOf(f.oneToOne! * 1.99)!), isFalse);
   });
 
-  test('以指针为中心：那一点在屏幕上不动；在边上时收进边界', () {
+  test('zooming about the pointer: that point stays where it is on screen, and is moved inside the bounds near an edge', () {
     final f = frame(const Size(1500, 1100), const Size(6000, 4000), 1);
     var m = Matrix4.identity();
     const at = Offset(1000, 400);
@@ -133,7 +133,7 @@ void main() {
     expect(f.zoomTo(m, 1000, at).getMaxScaleOnAxis(), closeTo(32, 1e-9));
   });
 
-  test('离某处最近的照片上的位置：在照片上时一个数都不变，在黑边上时是最近的那条边、那个角', () {
+  test('nearest position on the photo: unchanged on the photo, the nearest edge or corner on the black bars', () {
     // Upright photo: 500×1000, centered, with 500 on either side.
     final f = frame(const Size(1500, 1000), const Size(3000, 6000), 1);
     final fit = Matrix4.identity();
@@ -151,7 +151,7 @@ void main() {
     expect(f.nearestOnPicture(m, const Offset(10, 20)), const Offset(700, 300));
   });
 
-  test('对齐：画面原点的物理坐标是整数，挪动不到一个物理像素，不出边界', () {
+  test('alignment: the origin of the picture is at whole physical pixels, moves by less than one, and stays inside the bounds', () {
     final rnd = math.Random(5);
     for (final dpr in [1.0, 1.25, 1.5, 2.75, 3.0]) {
       final f = frame(const Size(411.3, 702.7), const Size(6000, 4000), dpr);
@@ -177,7 +177,7 @@ void main() {
     expect(f.align(m, const Offset(0.3, 0.3)), m);
   });
 
-  test('整数倍的判断', () {
+  test('detecting whole multiples', () {
     final f = frame(phone, const Size(6000, 4000), 2.75);
     final one = f.oneToOne!;
     expect(f.isWholeRatio(one), isTrue);
@@ -187,10 +187,10 @@ void main() {
     expect(f.isWholeRatio(1), isFalse);
   });
 
-  group('换到另一个预览区', () {
+  group('changing to another preview area', () {
     const out = Size(6000, 4000);
 
-    test('1:1 进出全屏、转屏、换到缩放比例不同的显示器：还是 1:1，正中是同一点', () {
+    test('1:1 through full screen, rotation and a display with another scale factor: still 1:1, with the same point in the center', () {
       final a = frame(const Size(1100, 760), out, 1.25);
       final m = a.zoomTo(Matrix4.identity(), a.oneToOne!, const Offset(700, 300));
       final at = seen(a, m, a.viewport.center(Offset.zero));
@@ -209,7 +209,7 @@ void main() {
       }
     });
 
-    test('比适应窗口还小：适应窗口；超过新的上限：上限；没有放大：适应窗口', () {
+    test('smaller than fit becomes fit, above the new limit becomes the limit, and not zoomed stays fit', () {
       final a = frame(const Size(600, 400), out, 1);
       final b = frame(const Size(1800, 1200), out, 1);
       expect(b.refit(a.zoomTo(Matrix4.identity(), 2, Offset.zero), a), Matrix4.identity());
@@ -223,13 +223,13 @@ void main() {
       expectInside(d, r);
     });
 
-    test('没变：一个数都不变', () {
+    test('no change: every number stays the same', () {
       final a = frame(const Size(1100, 760), out, 1.25);
       final m = a.zoomTo(Matrix4.identity(), 3.7, const Offset(123.4, 55.5));
       expect(a.refit(m, frame(const Size(1100, 760), out, 1.25)), m);
     });
 
-    test('一步一步变 50 次再变回来：倍数一样，正中差不到一个物理像素', () {
+    test('50 changes one by one and back: the same scale, with the center within one physical pixel', () {
       final a = frame(const Size(1100, 760), out, 1.25);
       final m = a.zoomTo(Matrix4.identity(), a.oneToOne! * 2, const Offset(700, 300));
       var cur = m, at = a;

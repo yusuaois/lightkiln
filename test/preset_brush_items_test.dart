@@ -90,7 +90,7 @@ void main() {
 
   EditDocument doc() => c.read(documentProvider).doc!;
 
-  testWidgets('减淡 / 加深页：列出减淡和加深的项；点一项选中并切到它的方向，强度改这一项', (tester) async {
+  testWidgets('dodge / burn page: lists dodge and burn items; tapping one selects it and switches to its direction, and the strength changes it', (tester) async {
     await pump(tester, sponge: false);
     expect(rows(tester), [dodge.id, burn.id]);
     expect(c.read(presetBrushProvider).dodgeBurn, PresetBrush.dodge);
@@ -114,7 +114,7 @@ void main() {
     expect(c.read(selectedLocalIdProvider), isNull);
   });
 
-  testWidgets('海绵页：只列海绵的项；显隐、删除', (tester) async {
+  testWidgets('sponge page: lists only sponge items; hide and delete', (tester) async {
     await pump(tester, sponge: true);
     expect(rows(tester), [desat.id]);
     await tester.tap(find.byKey(ValueKey(desat.id)));

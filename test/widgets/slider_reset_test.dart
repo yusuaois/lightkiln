@@ -34,7 +34,7 @@ void main() {
               as NeutralTrackShape)
           .neutral;
 
-  testWidgets('通用滑块', (tester) async {
+  testWidgets('general slider', (tester) async {
     for (final (min, max, reset, to, from) in const [
       (-5.0, 5.0, null, 0.0, 0.5),
       (0.0, 100.0, null, null, 0.0),
@@ -44,7 +44,7 @@ void main() {
       (2000.0, 12000.0, 5500.0, 5500.0, 0.35),
       (0.5, 3.0, 1.0, 1.0, 0.2),
     ]) {
-      final why = '$min–$max，resetValue $reset';
+      final why = '$min–$max, resetValue $reset';
       double? got;
       final start = min + (max - min) / 2;
       await tester.pumpWidget(
@@ -69,7 +69,7 @@ void main() {
     }
   });
 
-  testWidgets('读数：只有双向的正数带「+」，舍入之后是 0 的不带正负号', (tester) async {
+  testWidgets('values: only positive numbers of a two-sided slider have a "+", and a value that rounds to 0 has no sign', (tester) async {
     for (final (min, value, text) in const [
       (-5.0, 0.3, '+0.3'),
       (-5.0, -0.3, '-0.3'),
@@ -91,7 +91,7 @@ void main() {
     }
   });
 
-  testWidgets('局部调整的读数也一样', (tester) async {
+  testWidgets('the same for the values of local adjustments', (tester) async {
     final h = await DevelopHarness.pump(tester);
     h.c.read(selectedLocalIdProvider.notifier).set(const NodeId('a'));
     h.c.read(developToolProvider.notifier).set(DevelopTool.local);
@@ -113,7 +113,7 @@ void main() {
     await h.finish();
   });
 
-  testWidgets('色温回 5500，曝光回 0', (tester) async {
+  testWidgets('color temperature returns to 5500, exposure to 0', (tester) async {
     final h = await DevelopHarness.pump(tester);
     h.c.read(documentProvider.notifier).applyV1Global(
       (p) => p.copyWith(temperature: 8000, exposure: 2),
@@ -131,7 +131,7 @@ void main() {
     expect(h.c.read(documentProvider).doc!.v1Global.temperature, 5500);
   });
 
-  testWidgets('LUT 强度回 100 %，填充从左端起', (tester) async {
+  testWidgets('LUT strength returns to 100%, and the fill starts at the left end', (tester) async {
     final h = await DevelopHarness.pump(tester);
     h.c.read(documentProvider.notifier).apply(
       (d) => d.copyWith(
@@ -151,7 +151,7 @@ void main() {
     expect((develop.lutIntensityA, develop.lutIntensityB), (1.0, 1.0));
   });
 
-  testWidgets('修饰画笔的大小、硬度：双击不动', (tester) async {
+  testWidgets('size and hardness of the retouch brushes: a double tap does nothing', (tester) async {
     final h = await DevelopHarness.pump(tester);
     h.c.read(developToolProvider.notifier).set(DevelopTool.spotRemove);
     await h.settle();

@@ -79,7 +79,7 @@ void main() {
   const w = 600, h = 600;
   final frame = RasterFrame.covering(w.toDouble(), h.toDouble(), w, h);
 
-  test('① 斜的长笔画就近选源；② 源连同外一圈不压在目标笔画上', () {
+  test('a long slanted stroke takes a source close by, and the source with its ring does not cover the target stroke', () {
     // A gentle gradient with even fine noise: the statistics are the same everywhere, so the best
     // source is close by.
     final rgba = _gray(w, h, (x, y) => 120 + 0.05 * y + _noise(x, y, 6));
@@ -87,11 +87,11 @@ void main() {
     final s = strokeOf('s', line, radius: 12, hardness: 0.6);
     final o = searchSpotHealOffset(rgba: rgba, frame: frame, stroke: s)!;
     // Disjoint bounding boxes would need |dx| or |dy| ≥ about 390 px.
-    expect(o.length, lessThan(8 * s.radius), reason: '偏移 $o');
-    expect(_gap(line, o), greaterThanOrEqualTo(2 * s.radius + 0.5 * healHalo(s) - 2), reason: '偏移 $o');
+    expect(o.length, lessThan(8 * s.radius), reason: 'offset $o');
+    expect(_gap(line, o), greaterThanOrEqualTo(2 * s.radius + 0.5 * healHalo(s) - 2), reason: 'offset $o');
   });
 
-  test('② 淡斑旁边是平的天空：源（含外一圈）不压在淡斑上', () {
+  test('faint spot in an even sky: the source with its ring does not cover the spot', () {
     const spot = Vec2(300, 300);
     final rgba = _gray(w, h, (x, y) {
       final d = (Vec2(x.toDouble(), y.toDouble()) - spot).length;
@@ -99,10 +99,10 @@ void main() {
     });
     final s = strokeOf('s', const [spot], radius: 10, hardness: 0.6);
     final o = searchSpotHealOffset(rgba: rgba, frame: frame, stroke: s)!;
-    expect(o.length, greaterThanOrEqualTo(2 * s.radius + 0.5 * healHalo(s) - 2), reason: '偏移 $o');
+    expect(o.length, greaterThanOrEqualTo(2 * s.radius + 0.5 * healHalo(s) - 2), reason: 'offset $o');
   });
 
-  test('② 淡斑旁边是平的天空：渲染出来没有反着的鬼影', () async {
+  test('faint spot in an even sky: no inverted ghost in the render', () async {
     // Sky: a gentle gradient. Spot: 10 darker than its surroundings, radius 7. One spot heal click
     // on it with radius 12.
     const sw = 320, sh = 240;
@@ -158,10 +158,10 @@ void main() {
       }
     }
     // The spot, which differed by 10, is gone, without a brighter inverted ghost.
-    expect(worst, lessThanOrEqualTo(3), reason: '修复区域离天空最多差 $worst');
+    expect(worst, lessThanOrEqualTo(3), reason: 'the healed area differs from the sky by at most $worst');
   });
 
-  test('③ 外一圈相似、内部有一根枝条的位置不选', () {
+  test('a place with a similar ring but a twig inside is not chosen', () {
     // Rough texture everywhere except for a smooth horizontal band to the right of the target, like
     // a strip of sky. The place in the band closest to the target has a dark twig shorter than the
     // stroke: there the ring is smooth, like that of the target, but the inside has the twig.
@@ -178,10 +178,10 @@ void main() {
     // The core of the source stroke (radius r) must not contain the twig.
     final src = at + o;
     final hits = (src.x - branchX).abs() < r + 2 && (src.y - at.y).abs() < r + r * 0.8;
-    expect(hits, isFalse, reason: '源 $src 压在枝条上');
+    expect(hits, isFalse, reason: 'source $src covers the twig');
   });
 
-  test('④ 确定：同样的输入总选同一个偏移', () {
+  test('deterministic: the same input always gives the same offset', () {
     final rgba = _gray(w, h, (x, y) => 100 + 40 * math.sin(x / 9) * math.cos(y / 13) + _noise(x, y, 4));
     final s = strokeOf('s', const [Vec2(200, 250), Vec2(260, 330), Vec2(330, 360)], radius: 14, hardness: 0.6);
     final a = searchSpotHealOffset(rgba: rgba, frame: frame, stroke: s);

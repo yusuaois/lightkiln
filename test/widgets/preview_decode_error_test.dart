@@ -49,7 +49,7 @@ Future<void> _pump(WidgetTester tester, Object error, String path) async {
 void main() {
   const path = '/sdcard/Download/DSC_0001.DNG';
 
-  testWidgets('不支持的压缩格式：显示的是带文件名的说明，不是异常的 toString', (tester) async {
+  testWidgets('unsupported compression: shows an explanation with the file name and not the toString of the exception', (tester) async {
     final error = RawUnsupportedCompressionException('JPEG XL mosaic DNG');
     await _pump(tester, error, path);
     // The title is still that decoding failed.
@@ -63,7 +63,7 @@ void main() {
     expect(find.text(error.toString()), findsNothing);
   });
 
-  testWidgets('别的解码错误：原样显示', (tester) async {
+  testWidgets('other decode errors: shown as they are', (tester) async {
     final error = RawDecodeException(-2, 'Unsupported file format or not RAW file');
     await _pump(tester, error, path);
     expect(find.text('decodeFailed'), findsOneWidget);

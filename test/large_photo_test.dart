@@ -73,7 +73,7 @@ void main() {
   });
   tearDown(() => GpuLimits.debugMaxTextureSize = null);
 
-  test('按比例缩到长边放得下；放得下的不动；短边不会缩没', () async {
+  test('the long side is reduced to fit in proportion, photos that fit are unchanged, and the short side never becomes 0', () async {
     expect(GpuLimits.fit(20000, 1500, 16384), (16384, 1229));
     expect(GpuLimits.fit(1500, 20000, 16384), (1229, 16384));
     expect(GpuLimits.fit(16384, 16384, 16384), (16384, 16384));
@@ -91,7 +91,7 @@ void main() {
     'tif': img.encodeTiff,
   };
   for (final MapEntry(key: ext, value: encode) in files.entries) {
-    test('.$ext 太大：缩小了打开，方块还是方的，报出原来的宽高，读宽高的那条路也一样', () async {
+    test('a .$ext that is too large opens reduced with the square still square, reports its original size, and probing gives the same size', () async {
       final dir = Directory.systemTemp.createTempSync('e4pix_large_');
       addTearDown(() => deleteTempDir(dir));
       for (final (w, h, x, y, size) in [(200, 60, 120, 10, (100, 30)), (60, 200, 10, 120, (30, 100))]) {
@@ -114,7 +114,7 @@ void main() {
     });
   }
 
-  test('带方向的 JPG 按摆正后的宽高算', () async {
+  test('a JPG with an orientation uses its upright size', () async {
     GpuLimits.debugMaxTextureSize = 24;
     final told = <(int, int)>[];
     final image = await ImageLoader.decodeBytes(
@@ -126,7 +126,7 @@ void main() {
     expect(told, [(32, 48)]);
   });
 
-  test('放得下的、缩略图：尺寸照旧，不报', () async {
+  test('photos that fit and thumbnails keep their size and report nothing', () async {
     final told = <(int, int)>[];
     void tell(int w, int h) => told.add((w, h));
     for (final encode in files.values) {
@@ -144,7 +144,7 @@ void main() {
     expect(told, isEmpty);
   });
 
-  test('文件只有一点大、自称几十亿像素：不照它要内存，报错', () async {
+  test('a tiny file that claims billions of pixels gives an error without allocating for them', () async {
     final jpeg = base64Decode(orientationFixtures['onone.jpg']!);
     final frame = List.generate(jpeg.length - 1, (i) => i).firstWhere((i) => jpeg[i] == 0xFF && jpeg[i + 1] == 0xC0);
     ByteData.sublistView(jpeg)
@@ -154,7 +154,7 @@ void main() {
     await expectLater(ImageLoader.decodeBytes(jpeg, targetWidth: 40), throwsFormatException);
   });
 
-  test('压得很小的纯色图照常打开', () async {
+  test('an image of one color that compresses to very little opens as usual', () async {
     final blank = _blankPng(4000, 3000);
     expect(4000 * 3000 / blank.length, greaterThan(5000));
     final image = await ImageLoader.decodeBytes(blank);
@@ -162,7 +162,7 @@ void main() {
     expect((image.width, image.height), (100, 75));
   });
 
-  test('打开：状态里记着原来的宽高；切走再回来（从缓存取）不再带着', () async {
+  test('the state holds the original size after opening, but not after leaving and coming back from the cache', () async {
     SharedPreferences.setMockInitialValues({'sidecar_enabled': false});
     final dir = Directory.systemTemp.createTempSync('e4pix_large_');
     addTearDown(() => deleteTempDir(dir));
@@ -189,7 +189,7 @@ void main() {
     expect(state.shrunkFrom, isNull);
   });
 
-  testWidgets('开发页：缩小了打开的说一声，同一次只说一次；没有缩的不说', (tester) async {
+  testWidgets('the develop page tells once that a photo was reduced, and says nothing for others', (tester) async {
     final h = await DevelopHarness.pump(tester);
     final image = h.c.read(imageNotifierProvider).value!;
     void show(String path, {(int, int)? shrunkFrom}) => (h.c.read(imageNotifierProvider.notifier) as dynamic).show(

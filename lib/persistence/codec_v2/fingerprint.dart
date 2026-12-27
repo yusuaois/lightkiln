@@ -118,7 +118,7 @@ final class TreeHasher {
           add(e.value);
         }
       default:
-        throw ArgumentError('编码树里不能有 ${v.runtimeType}');
+        throw ArgumentError('${v.runtimeType} is not allowed in an encoded tree');
     }
   }
 

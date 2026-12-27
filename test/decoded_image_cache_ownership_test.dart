@@ -80,14 +80,14 @@ void main() {
       if (st != null && st.path == path && !c.read(imageNotifierProvider).isLoading) return st;
       await Future<void>.delayed(const Duration(milliseconds: 10));
     }
-    fail('$path 没有解码出来');
+    fail('$path was not decoded');
   }
 
   int disposed(ui.Image img) => disposals[img] ?? 0;
 
   /// Checks that [img] is not disposed and can be drawn.
   Future<void> expectUsable(ui.Image img, String what) async {
-    expect(img.debugDisposed, isFalse, reason: '$what：图已经被释放');
+    expect(img.debugDisposed, isFalse, reason: '$what: the image has been disposed');
     final rec = ui.PictureRecorder();
     ui.Canvas(rec).drawImage(img, ui.Offset.zero, ui.Paint());
     final pic = rec.endRecording();
@@ -95,73 +95,73 @@ void main() {
     pic.dispose();
     final bd = await out.toByteData(format: ui.ImageByteFormat.rawRgba);
     out.dispose();
-    expect(bd!.getUint8(2), 40, reason: '$what：画出来的不是这张图');
+    expect(bd!.getUint8(2), 40, reason: '$what: another image was drawn');
   }
 
-  test('容量为 0：打开的图 200 ms 之后仍然可用；切图时旧图恰好释放一次', () async {
+  test('capacity 0: an open image is still usable after 200 ms, and a photo change disposes the old one exactly once', () async {
     cache.setCapacity(0);
     final a = await open(await photo('a.png', 200));
     await settle();
-    expect(disposed(a.uiImage), 0, reason: '正在显示的图不能释放');
-    await expectUsable(a.uiImage, '打开 200 ms 之后');
+    expect(disposed(a.uiImage), 0, reason: 'the image on screen must not be disposed');
+    await expectUsable(a.uiImage, 'after 200 ms');
     expect(identical(c.read(imageNotifierProvider).value!.uiImage, a.uiImage), isTrue);
 
     final b = await open(await photo('b.png', 90));
     await settle();
-    expect(disposed(a.uiImage), 1, reason: '切走的图恰好释放一次');
+    expect(disposed(a.uiImage), 1, reason: 'the image left behind is disposed exactly once');
     expect(a.uiImage.debugDisposed, isTrue);
-    await expectUsable(b.uiImage, '切图之后');
+    await expectUsable(b.uiImage, 'after the change');
     expect(disposed(b.uiImage), 0);
 
     // Back to the first photo: not cached, so it is decoded again.
     final a2 = await open(a.path);
     await settle();
     expect(identical(a2.uiImage, a.uiImage), isFalse);
-    await expectUsable(a2.uiImage, '回到第一张');
+    await expectUsable(a2.uiImage, 'back to the first photo');
     expect(disposed(b.uiImage), 1);
   });
 
-  test('运行中把容量调到 0：正在显示的图留着，缓存里别的图释放；之后切图时它恰好释放一次', () async {
+  test('setting the capacity to 0 keeps the image on screen and disposes the other cached ones; the next change disposes it exactly once', () async {
     cache.setCapacity(3);
     final a = await open(await photo('a.png', 200));
     final b = await open(await photo('b.png', 90));
     await settle();
-    expect(disposed(a.uiImage), 0, reason: '容量够：切走的图留在缓存里');
+    expect(disposed(a.uiImage), 0, reason: 'with enough capacity, the image left behind stays cached');
 
     cache.setCapacity(0);
     await settle();
-    expect(disposed(a.uiImage), 1, reason: '缓存里的另一张随缓存清空释放');
-    expect(disposed(b.uiImage), 0, reason: '正在显示的图不能随缓存清空释放');
-    await expectUsable(b.uiImage, '容量调到 0 之后');
+    expect(disposed(a.uiImage), 1, reason: 'the other cached image is disposed when the cache is cleared');
+    expect(disposed(b.uiImage), 0, reason: 'clearing the cache must not dispose the image on screen');
+    await expectUsable(b.uiImage, 'after setting the capacity to 0');
 
     final c2 = await open(await photo('c.png', 30));
     await settle();
-    expect(disposed(b.uiImage), 1, reason: '切走之后恰好释放一次');
-    await expectUsable(c2.uiImage, '再切图');
+    expect(disposed(b.uiImage), 1, reason: 'disposed exactly once after leaving it');
+    await expectUsable(c2.uiImage, 'after another change');
   });
 
-  test('容量 1：换图后上一张由缓存淘汰、释放一次；容量够时切回来是同一张图', () async {
+  test('capacity 1: a change evicts and disposes the previous image once; with enough capacity, switching back gives the same image', () async {
     cache.setCapacity(1);
     final a = await open(await photo('a.png', 200));
     final b = await open(await photo('b.png', 90));
     await settle();
     expect(disposed(a.uiImage), 1);
     expect(disposed(b.uiImage), 0);
-    await expectUsable(b.uiImage, '容量 1');
+    await expectUsable(b.uiImage, 'capacity 1');
 
     cache.setCapacity(3);
     final cc = await open(await photo('c.png', 30));
     await settle();
-    expect(disposed(b.uiImage), 0, reason: '留在缓存里');
+    expect(disposed(b.uiImage), 0, reason: 'stays cached');
     final b2 = await open(b.path);
-    expect(identical(b2.uiImage, b.uiImage), isTrue, reason: '缓存命中：同一张图');
+    expect(identical(b2.uiImage, b.uiImage), isTrue, reason: 'cache hit: the same image');
     await settle();
     expect(disposed(cc.uiImage), 0);
-    await expectUsable(b2.uiImage, '切回来');
-    await expectUsable(cc.uiImage, '缓存里的图');
+    await expectUsable(b2.uiImage, 'after switching back');
+    await expectUsable(cc.uiImage, 'cached image');
   });
 
-  test('put 的返回值：缓存有没有接管', () async {
+  test('put returns whether the cache took ownership', () async {
     Future<CachedDecode> entry() async {
       final done = Completer<ui.Image>();
       ui.decodeImageFromPixels(Uint8List(4 * 4 * 4), 4, 4, ui.PixelFormat.rgba8888, done.complete);
@@ -171,9 +171,9 @@ void main() {
 
     final e = await entry();
     cache.setCapacity(0);
-    expect(cache.put('x', e), isFalse, reason: '容量为 0：不接管');
+    expect(cache.put('x', e), isFalse, reason: 'capacity 0: not taken');
     await settle();
-    expect(disposed(e.image), 0, reason: '没接管的图不归缓存释放');
+    expect(disposed(e.image), 0, reason: 'an image the cache did not take is not disposed by it');
     cache.setCapacity(2);
     expect(cache.put('x', e), isTrue);
     expect(cache.ownsImage(e.image), isTrue);

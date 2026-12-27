@@ -141,13 +141,13 @@ void main() {
     find.descendant(of: find.byKey(ValueKey(NodeId(id))), matching: find.byType(Icon)).first,
   );
 
-  group('① 工具页', () {
-    testWidgets('没有源、没有选中能画的：提醒去历史面板选；有源：说明 + 源那一行；选中一项：源那一行收起', (tester) async {
+  group('tool page', () {
+    testWidgets('no source and nothing usable selected: hint to pick one in the history panel; with a source: explanation and source row; with a selection the source row is hidden', (tester) async {
       await open(tester, locals: [_restore('l_a', _a), _params], snapshots: {_a: _snap(DateTime.utc(2026), 'exposure')});
       expect(find.text('RESTORE FROM HISTORY'), findsOneWidget);
       expect(find.text(_hint), findsNothing);
       expect(tester.widget<Text>(find.text(_noSource)).style!.color, AppColors.warning);
-      expect(find.byType(LocalRow), findsOneWidget, reason: '只列恢复历史画面');
+      expect(find.byType(LocalRow), findsOneWidget, reason: 'lists only history restores');
       expect(find.byType(HistoryRestoreControls), findsNothing);
       expect(find.byType(MaskOverlayToggle), findsOneWidget);
       expect(find.byType(BrushStrokeSettings), findsOneWidget);
@@ -180,16 +180,16 @@ void main() {
       expect(find.text('源：曝光'), findsNothing);
     });
 
-    testWidgets('选中的一项快照缺失、没有源：还是提醒去历史面板选', (tester) async {
+    testWidgets('the selected item has no snapshot and there is no source: still the hint to pick one in the history panel', (tester) async {
       await open(tester, locals: [_restore('l_a', _gone)]);
       select(const NodeId('l_a'));
       await tester.pump();
       expect(find.text(_hint), findsNothing);
-      expect(find.text(_noSource), findsNWidgets(2), reason: '说明那一行、效果区没有候选那一行');
+      expect(find.text(_noSource), findsNWidgets(2), reason: 'the explanation row, and the row in the effect controls that says there are no choices');
     });
   });
 
-  group('② 换一个', () {
+  group('choosing another', () {
     final painted = const EditDocument(source: _grid)
         .appendRetouchStroke(
           RetouchStroke(
@@ -206,7 +206,7 @@ void main() {
         )
         .retouch;
 
-    testWidgets('候选：两种历史画笔引用着的、能用的，加上现在的源；没人引用的、读不懂的不列；换一个是一次编辑', (tester) async {
+    testWidgets('choices: usable snapshots used by either history brush plus the current source, not unused or unreadable ones; choosing one is a single edit', (tester) async {
       await open(
         tester,
         locals: [_restore('l_a', _a), _restore('l_u', _u, enabled: false)],
@@ -244,7 +244,7 @@ void main() {
       expect(snapshotOf('l_a'), _a);
     });
 
-    testWidgets('换成还没有进文档的源：它的快照和引用的快照在同一次编辑里写进去', (tester) async {
+    testWidgets('choosing a source that is not in the document yet writes its snapshot and the ones it references in the same edit', (tester) async {
       await open(tester, locals: [_restore('l_a', _a)], snapshots: {_a: _snap(DateTime.utc(2026), 'contrast')});
       // The source references h_a, but the current document is on a branch without it.
       final src = await setSource(tester);
@@ -266,7 +266,7 @@ void main() {
       expect(doc().snapshots, isEmpty);
     });
 
-    testWidgets('重名的后面加本地时间，不重名的不加', (tester) async {
+    testWidgets('repeated names get the local time, unique ones do not', (tester) async {
       final t1 = DateTime(2026, 1, 1, 9, 5), t2 = DateTime(2026, 1, 1, 14, 30);
       await open(
         tester,
@@ -283,12 +283,12 @@ void main() {
     });
   });
 
-  group('③ 快照缺失、只读', () {
+  group('missing snapshot, read-only document', () {
     for (final (name, snapshots) in [
-      ('缺失', const <NodeId, Snapshot>{}),
-      ('读不懂', <NodeId, Snapshot>{_gone: UnknownSnapshot(RawJson(const {'v': 9}))}),
+      ('missing', const <NodeId, Snapshot>{}),
+      ('unreadable', <NodeId, Snapshot>{_gone: UnknownSnapshot(RawJson(const {'v': 9}))}),
     ]) {
-      testWidgets('$name：提醒 + 换一个；没有候选时下拉框不可用；删除去掉这一项', (tester) async {
+      testWidgets('$name: warning and another choice; the dropdown is disabled without choices; Delete removes the item', (tester) async {
         await open(tester, locals: [_restore('l_a', _gone), _params], snapshots: snapshots);
         select(const NodeId('l_a'));
         await tester.pump();
@@ -316,7 +316,7 @@ void main() {
       });
     }
 
-    testWidgets('只读的文档：显示现在的快照，不能换、不能删', (tester) async {
+    testWidgets('read-only document: shows the current snapshot, cannot change or delete it', (tester) async {
       await open(
         tester,
         locals: [_restore('l_a', _a), _restore('l_x', _gone)],
@@ -335,7 +335,7 @@ void main() {
       expect(find.text('删除'), findsNothing);
     });
 
-    testWidgets('局部调整页上：选中它时是同一个效果区，没有局部参数；选中参数的照旧', (tester) async {
+    testWidgets('Local Adjustments page: the same effect controls without local parameters for a history restore, the usual ones for parameters', (tester) async {
       await open(
         tester,
         locals: [_restore('l_a', _a), _params],
@@ -354,7 +354,7 @@ void main() {
     });
   });
 
-  testWidgets('④ 列表：默认名是「历史：<快照名>」，缺失时是工具名、图标是提醒；用户起的名字原样显示', (tester) async {
+  testWidgets("list: the default name contains the snapshot's name, a missing one shows the tool's name with a warning icon, and a name given by the user is shown as is", (tester) async {
     await open(
       tester,
       locals: [
@@ -386,7 +386,7 @@ void main() {
     }
   });
 
-  testWidgets('面板窄（340 − 工具栏）、中英文：不溢出', (tester) async {
+  testWidgets('a narrow panel (340 minus the toolbar) does not overflow in Chinese or English', (tester) async {
     for (final lang in ['zh-CN', 'en-US']) {
       _load(lang);
       await open(

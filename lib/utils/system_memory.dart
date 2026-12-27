@@ -25,7 +25,7 @@ abstract final class SystemMemory {
       }
       if (Platform.isWindows) return _windows();
     } catch (e) {
-      debugPrint('[SystemMemory] 读不到可用内存：$e');
+      debugPrint('[SystemMemory] cannot read the available memory: $e');
     }
     return null;
   }
@@ -40,7 +40,7 @@ abstract final class SystemMemory {
         return parseMemTotal(File('/proc/meminfo').readAsStringSync());
       }
     } catch (e) {
-      debugPrint('[SystemMemory] 读不到物理内存：$e');
+      debugPrint('[SystemMemory] cannot read the physical memory: $e');
     }
     return null;
   }

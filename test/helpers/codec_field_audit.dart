@@ -160,7 +160,7 @@ FieldAuditResult auditCodecFields({
         }
         if (structuralKeys.contains(k)) {
           if (renderIrrelevant[kind]?.contains(k) ?? false) {
-            result.violations.add('${childPath.join('.')}：结构性的键不能列为 renderIrrelevant');
+            result.violations.add('${childPath.join('.')}: a structural key must not be listed in renderIrrelevant');
           }
           continue;
         }
@@ -317,13 +317,13 @@ void _check(
     result.changed[(kind, k)] = (result.changed[(kind, k)] ?? false) || changed;
     final irrelevant = renderIrrelevant[kind]?.contains(k) ?? false;
     if (irrelevant && changed) {
-      result.violations.add('${path.join('.')}：列在 renderIrrelevant 里，改它却改变了指纹');
+      result.violations.add('${path.join('.')}: listed in renderIrrelevant, but changing it alters the fingerprint');
     } else if (!irrelevant && !changed) {
-      result.violations.add('${path.join('.')}（${kind.name}.$k）：改它不改变指纹，也不在 renderIrrelevant 里');
+      result.violations.add('${path.join('.')} (${kind.name}.$k): changing it does not alter the fingerprint, and it is not in renderIrrelevant');
     }
     return;
   }
-  result.unverifiable.add('${path.join('.')}（${kind.name}.$k）');
+  result.unverifiable.add('${path.join('.')} (${kind.name}.$k)');
 }
 
 /// The (object kind, key) pairs that occur in the encoded tree.

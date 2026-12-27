@@ -247,7 +247,7 @@ void main() {
         };
       }
     }
-    fail('层级 $level 60 s 内没有渲染完');
+    fail('level $level was not rendered within 60 s');
   }
 
   /// The image of level [level], when the whole image is visible and a level is one tile.
@@ -275,15 +275,15 @@ void main() {
     final w = await direct(want, level);
     final n = await direct(notWant, level);
     try {
-      expect(await _diff(w, n), greaterThan(0.3), reason: '$what：两份参数的渲染应当不同');
-      expect(await _diff(shown, w), lessThan(0.01), reason: '$what：显示的不是当前参数的结果');
+      expect(await _diff(w, n), greaterThan(0.3), reason: '$what: the renders of the two parameter sets must differ');
+      expect(await _diff(shown, w), lessThan(0.01), reason: '$what: not the result of the current parameters');
     } finally {
       w.dispose();
       n.dispose();
     }
   }
 
-  test('渲染进行中提交新笔画：当前层级和其他已缓存层级都显示新笔画', () async {
+  test('a new stroke during a render: the current level and other cached levels show it', () async {
     // Levels 1 and 0 are rendered with p0 and cached.
     container.read(_testParams.notifier).set(p0);
     zoomTo(1);
@@ -298,7 +298,7 @@ void main() {
     // it down (GPU backends are fast).
     addTearDown(() => DocRenderExecutor.debugStepDelay = null);
     final renderMs = await slowRendersTo(150, () async => (await direct(p1, 0)).dispose());
-    expect(renderMs, greaterThanOrEqualTo(150), reason: '渲染太快（$renderMs ms），测不到竞态');
+    expect(renderMs, greaterThanOrEqualTo(150), reason: 'the render is too fast ($renderMs ms) to test the race');
 
     // Stroke A starts to render level 0 at once, without waiting for a debounce. Paint stroke B
     // after a third of the render.
@@ -306,12 +306,12 @@ void main() {
     await Future<void>.delayed(Duration(milliseconds: renderMs ~/ 3));
     container.read(_testParams.notifier).set(p2);
 
-    await expectShows(await settled(0), 0, p2, p1, '当前层级 0');
+    await expectShows(await settled(0), 0, p2, p1, 'current level 0');
     zoomTo(1);
-    await expectShows(await settled(1), 1, p2, p0, '之前缓存过的层级 1');
+    await expectShows(await settled(1), 1, p2, p0, 'level 1, cached before');
   }, timeout: const Timeout(Duration(minutes: 3)));
 
-  test('缩回基层够用的倍数时改参数，再放大：不复用旧层级', () async {
+  test('parameters change while the base layer is fine enough, then zoomed in: the old level is not reused', () async {
     container.read(_testParams.notifier).set(p1);
     zoomTo(1);
     await settled(1);
@@ -319,7 +319,7 @@ void main() {
     // Zoomed out: tiles are kept for another 2 s. Paint stroke B meanwhile and zoom in again.
     zoomOut();
     await Future<void>.delayed(const Duration(milliseconds: 100));
-    expect(container.read(viewportRenderProvider).tiles, isNotEmpty, reason: '宽限期里留着');
+    expect(container.read(viewportRenderProvider).tiles, isNotEmpty, reason: 'kept during the grace period');
     container.read(_testParams.notifier).set(p2);
     // Tiles are not needed now: nothing will replace them, so old content must not cover the base
     // layer.
@@ -327,10 +327,10 @@ void main() {
     await Future<void>.delayed(const Duration(milliseconds: 300));
     zoomTo(1);
 
-    await expectShows(await settled(1), 1, p2, p1, '层级 1');
+    await expectShows(await settled(1), 1, p2, p1, 'level 1');
   }, timeout: const Timeout(Duration(minutes: 3)));
 
-  test('只渲染视口里看得见的 tile；平移后补渲染新露出来的，已有的留着', () async {
+  test('only tiles visible in the viewport are rendered; a pan adds the newly visible ones and keeps the others', () async {
     TileLayer.debugTileEdge = 128;
     TileLayer.debugSingleTileMaxEdge = 256;
     addTearDown(() {
@@ -357,14 +357,14 @@ void main() {
     );
     final first = visibleAt(Offset.zero).toSet();
     expect(first, isNotEmpty);
-    expect(first.length, lessThan(layer.tiles.length), reason: '应当只看得见一部分');
+    expect(first.length, lessThan(layer.tiles.length), reason: 'only some tiles must be visible');
 
     container.read(_testParams.notifier).set(p0);
     container.read(hiResViewportSizeProvider.notifier).set(kDisplay);
     container.read(viewportTransformProvider.notifier).set(view(Offset.zero));
     zoomTo(level);
     final t1 = await settledTiles(level);
-    expect(t1.keys.toSet(), first, reason: '只渲染看得见的 tile');
+    expect(t1.keys.toSet(), first, reason: 'only visible tiles are rendered');
 
     // Every tile equals the render of the whole image at its place.
     final whole = await direct(p0, level);
@@ -393,7 +393,7 @@ void main() {
     final t2 = await settledTiles(level);
     expect(t2.keys.toSet(), second);
     for (final id in first.intersection(second)) {
-      expect(identical(t2[id], t1[id]), isTrue, reason: '$id 不应重新渲染');
+      expect(identical(t2[id], t1[id]), isTrue, reason: '$id must not be rendered again');
     }
 
     // Pan back: tiles seen before come from the cache with the same content, without a debounce or
@@ -407,13 +407,13 @@ void main() {
     final t3 = await settledTiles(level);
     expect(t3.keys.toSet(), first);
     expect(cache.hitsOf(CacheKind.finalTile) - hits, first.difference(second).length);
-    expect(cache.putsOf(CacheKind.finalTile), puts, reason: '没有重新渲染任何 tile');
+    expect(cache.putsOf(CacheKind.finalTile), puts, reason: 'no tile was rendered again');
     for (final e in back.entries) {
       expect(await _rgba(t3[e.key]!), e.value, reason: '${e.key}');
     }
   }, timeout: const Timeout(Duration(minutes: 3)));
 
-  group('文档变了不逐出', () {
+  group('a document change does not evict', () {
     const level = 1;
     setUp(() {
       TileLayer.debugTileEdge = 128;
@@ -432,7 +432,7 @@ void main() {
       return settledTiles(level);
     }
 
-    test('画一笔：旧的 tile 留到新的就绪；只有碰到的 tile 换了图', () async {
+    test('a stroke: old tiles stay until the new ones are ready, and only the tiles it touches change', () async {
       final t1 = await showAll(p1);
       expect(t1.length, greaterThan(4));
 
@@ -441,19 +441,19 @@ void main() {
       final sub = container.listen(viewportRenderProvider, (_, next) => seen.add(next));
       addTearDown(sub.close);
       container.read(_testParams.notifier).set(p2);
-      expect(container.read(viewportRenderProvider).tiles.keys.toSet(), t1.keys.toSet(), reason: '文档变了不逐出');
+      expect(container.read(viewportRenderProvider).tiles.keys.toSet(), t1.keys.toSet(), reason: 'a document change does not evict');
       expect(container.read(viewportRenderProvider).complete, isFalse);
       final t2 = await settledTiles(level);
       for (final st in seen) {
-        expect(st.tiles.keys.toSet(), t1.keys.toSet(), reason: '中途没有空掉的 tile');
+        expect(st.tiles.keys.toSet(), t1.keys.toSet(), reason: 'no tile is missing in between');
       }
       final swapped = {for (final id in t1.keys) if (!identical(t1[id], t2[id])) id};
       expect(swapped, isNotEmpty);
-      expect(swapped.length, lessThan(t1.length), reason: '新的一笔只碰到一部分 tile：$swapped');
+      expect(swapped.length, lessThan(t1.length), reason: 'the new stroke touches only some tiles: $swapped');
       // The tiles of a batch change together: in every state they are either all old or all new.
       for (final st in seen) {
         final news = swapped.where((id) => identical(st.tiles[id], t2[id])).length;
-        expect(news == 0 || news == swapped.length, isTrue, reason: '新旧参差：$news / ${swapped.length}');
+        expect(news == 0 || news == swapped.length, isTrue, reason: 'mix of old and new: $news / ${swapped.length}');
       }
       // Every tile equals the direct render of p2 at its place.
       final layer = DocRenderExecutor.outputLayer(p2, DocPurpose.viewport, level);
@@ -476,13 +476,13 @@ void main() {
       final puts = cache.putsOf(CacheKind.finalTile);
       container.read(_testParams.notifier).set(p1);
       final t3 = await settledTiles(level);
-      expect(cache.putsOf(CacheKind.finalTile), puts, reason: '撤销不重新渲染');
+      expect(cache.putsOf(CacheKind.finalTile), puts, reason: 'the undo renders nothing');
       for (final id in swapped) {
         expect(await _rgba(t3[id]!), await _rgba(t1[id]!), reason: '$id');
       }
     }, timeout: const Timeout(Duration(minutes: 3)));
 
-    test('拖滑块途中：旧的 tile 留着，跟着画；松手后是最后的值', () async {
+    test('slider drag: old tiles stay and follow, with the last value after the release', () async {
       final t1 = await showAll(p1);
       final seen = <ViewportRenderState>[];
       final sub = container.listen(viewportRenderProvider, (_, next) => seen.add(next));
@@ -499,7 +499,7 @@ void main() {
       container.read(_testParams.notifier).set(last);
       final t2 = await settledTiles(level);
       for (final st in seen) {
-        expect(st.tiles.keys.toSet(), t1.keys.toSet(), reason: '拖动中没有空掉的 tile');
+        expect(st.tiles.keys.toSet(), t1.keys.toSet(), reason: 'no tile is missing during the drag');
       }
       final whole = await direct(last, level);
       final layer = DocRenderExecutor.outputLayer(last, DocPurpose.viewport, level);
@@ -513,10 +513,10 @@ void main() {
       whole.dispose();
     }, timeout: const Timeout(Duration(minutes: 3)));
 
-    test('带着过时的 tile 缩回去：马上逐出，不等 2 s 的宽限', () async {
+    test('zoomed out with outdated tiles: evicted at once, without the grace period of 2 s', () async {
       await showAll(p1);
       container.read(_testParams.notifier).set(p2);
-      expect(container.read(viewportRenderProvider).tiles, isNotEmpty, reason: '旧的留着等新的');
+      expect(container.read(viewportRenderProvider).tiles, isNotEmpty, reason: 'the old ones stay until the new ones arrive');
       zoomOut();
       expect(container.read(viewportRenderProvider).tiles, isEmpty);
       // Zoomed out with current content: kept for the grace period.
@@ -526,20 +526,20 @@ void main() {
       expect(container.read(viewportRenderProvider).tiles, isNotEmpty);
     }, timeout: const Timeout(Duration(minutes: 3)));
 
-    test('可见区域被 tile 盖住、正在画一批时 coveringBatch 给出这一批（整图预览等它）', () async {
+    test('when tiles cover the visible area and a batch is being drawn, coveringBatch gives that batch, for which the preview waits', () async {
       final n = container.read(viewportRenderProvider.notifier);
       await showAll(p1);
-      expect(n.coveringBatch, isNull, reason: '没有在画');
+      expect(n.coveringBatch, isNull, reason: 'nothing is being drawn');
       container.read(_testParams.notifier).set(p2);
       expect(container.read(viewportRenderProvider).complete, isFalse);
       final batch = n.coveringBatch;
-      expect(batch, isNotNull, reason: '旧的 tile 盖着，新的一批在画');
+      expect(batch, isNotNull, reason: 'old tiles cover the area while the new batch is drawn');
       await batch;
       await settledTiles(level);
       expect(n.coveringBatch, isNull);
     }, timeout: const Timeout(Duration(minutes: 3)));
 
-    test('输出的几何变了：tile 的位置对不上，立刻全部逐出', () async {
+    test('the output geometry changes: tiles no longer match their places, so all are evicted at once', () async {
       await showAll(p1);
       final cropped = p1.copyWith(
         geometry: p1.geometry.copyWith(crop: const CropBox(x: 0.1, y: 0.1, width: 0.7, height: 0.7)),
@@ -551,7 +551,7 @@ void main() {
     }, timeout: const Timeout(Duration(minutes: 3)));
   });
 
-  group('带恢复历史画面', () {
+  group('with a history restore', () {
     setUp(() {
       TileLayer.debugTileEdge = 128;
       TileLayer.debugSingleTileMaxEdge = 256;
@@ -569,7 +569,7 @@ void main() {
       for (var z = 0.25; z <= 64; z *= 1.25) {
         if (view.displayLod(zoom: z, dpr: dpr) == level) return z;
       }
-      fail('找不到选中 LOD $level 的缩放');
+      fail('no zoom selects LOD $level');
     }
 
     Future<Map<TileId, ui.Image>> show(EditDocument d, int level) async {
@@ -595,14 +595,14 @@ void main() {
               if (tb[b] != wb[a] || tb[b + 1] != wb[a + 1] || tb[b + 2] != wb[a + 2]) differing++;
             }
           }
-          expect(differing, 0, reason: '$what：${e.key}');
+          expect(differing, 0, reason: '$what: ${e.key}');
         }
       } finally {
         whole.dispose();
       }
     }
 
-    test('可见的一批到齐时 ≡ 冷渲染；换显示的层也是', () async {
+    test('the visible batch equals the cold render when it is complete, also after the level shown changes', () async {
       final d = historyRestoreDocs(kW, kH)['restore']!;
       for (final level in [1, 0]) {
         final t = await show(d, level);
@@ -611,7 +611,7 @@ void main() {
       }
     }, timeout: const Timeout(Duration(minutes: 5)));
 
-    test('实时的一笔照常开会话（落笔时现开）；提交后 ≡ 冷渲染', () async {
+    test('a live stroke opens a session as usual (at the pointer down) and equals the cold render after the commit', () async {
       final d = historyRestoreDocs(kW, kH)['nested']!;
       const level = 1;
       await show(d, level);
@@ -635,7 +635,7 @@ void main() {
         await pumpFrame();
         await Future<void>.delayed(const Duration(milliseconds: 30));
       }
-      expect(n.debugLiveSession, isNotNull, reason: '有生效的恢复历史画面：照常开会话');
+      expect(n.debugLiveSession, isNotNull, reason: 'an active history restore: a session opens as usual');
       final fin = strokeCommitted(s);
       n.liveCommit(fin);
       final committed = p.apply(d, fin);
@@ -645,9 +645,9 @@ void main() {
         await pumpFrame();
         await Future<void>.delayed(const Duration(milliseconds: 50));
       }
-      expect(container.read(viewportRenderProvider).liveTraces, isEmpty, reason: '画面上的文档有了这一笔，笔迹撤掉');
+      expect(container.read(viewportRenderProvider).liveTraces, isEmpty, reason: 'the document on screen has the stroke, and the trace is gone');
       expect(identical(container.read(viewportRenderProvider).shownDoc, committed), isTrue);
-      await expectCold(t, committed, level, '提交后');
+      await expectCold(t, committed, level, 'after the commit');
     }, timeout: const Timeout(Duration(minutes: 5)));
   });
 }

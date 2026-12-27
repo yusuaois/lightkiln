@@ -102,7 +102,7 @@ class _Bench {
       final text = d.exceptionAsString();
       if (!text.contains('overflowed')) return report?.call(d);
       final at = RegExp(r'lib/\S+?\.dart:\d+').firstMatch('$d')?[0];
-      b.found.add('${b.where}：$at ${text.split('\n').first}');
+      b.found.add('${b.where}: $at ${text.split('\n').first}');
     };
     try {
       await body(b);
@@ -220,7 +220,7 @@ class _Bench {
               if (keyboard && size == _phone) 300.0,
               if (keyboard && size == _phoneFlat) 200.0,
             ]) {
-              where = '$name ${size.width.toInt()}×${size.height.toInt()} 字号 $scale${raised > 0 ? ' 开着键盘' : ''}';
+              where = '$name ${size.width.toInt()}×${size.height.toInt()} font scale $scale${raised > 0 ? ' with keyboard' : ''}';
               _window(size, scale, keyboard: raised);
               if (act != null || !mounted) {
                 clear();
@@ -236,7 +236,7 @@ class _Bench {
               if (picture case (final at, final share)?) {
                 final r = t.getSize(at);
                 if (r.shortestSide < _leastSide || r.width * r.height < share * size.width * size.height) {
-                  found.add('$where：主画面只有 ${r.width.round()}×${r.height.round()}');
+                  found.add('$where: the main picture is only ${r.width.round()}×${r.height.round()}');
                 }
               }
             }
@@ -286,16 +286,16 @@ void _fromHistory(ProviderContainer c) => c.read(historyPanelProvider.notifier).
 
 /// Every page of the edit panel, and some states that show additional controls.
 final _panels = <(String, DevelopTool, _Setup)>[
-  ('光照', DevelopTool.light, _global(const AdjustmentParams(exposure: -1.25, contrast: 100, highlights: -100))),
-  ('色彩', DevelopTool.color, _global(const AdjustmentParams(temperature: 12000, tint: -100, vibrance: 100))),
-  ('曲线', DevelopTool.curve, (_) {}),
+  ('light', DevelopTool.light, _global(const AdjustmentParams(exposure: -1.25, contrast: 100, highlights: -100))),
+  ('color', DevelopTool.color, _global(const AdjustmentParams(temperature: 12000, tint: -100, vibrance: 100))),
+  ('curve', DevelopTool.curve, (_) {}),
   ('HSL', DevelopTool.hsl, _global(AdjustmentParams(hsl: HslBands.neutral.setHue(0, -100)))),
-  ('LUT 不见了', DevelopTool.lut, _global(const AdjustmentParams(lutNameA: 'Missing Film Look With A Very Long Name'))),
+  ('LUT missing', DevelopTool.lut, _global(const AdjustmentParams(lutNameA: 'Missing Film Look With A Very Long Name'))),
   ('LUT', DevelopTool.lut, _global(const AdjustmentParams(lutNameA: 'Kodak 2383 D65 Print Film Emulation Very Long'))),
-  ('细节', DevelopTool.detail, _global(const AdjustmentParams(sharpenAmount: 100, denoiseLuma: 30))),
-  ('预设', DevelopTool.preset, (_) {}),
+  ('detail', DevelopTool.detail, _global(const AdjustmentParams(sharpenAmount: 100, denoiseLuma: 30))),
+  ('presets', DevelopTool.preset, (_) {}),
   (
-    '镜头',
+    'lens',
     DevelopTool.lens,
     _global(
       const AdjustmentParams(
@@ -304,29 +304,29 @@ final _panels = <(String, DevelopTool, _Setup)>[
       ),
     ),
   ),
-  ('超分辨率', DevelopTool.sr, _global(const AdjustmentParams(srEnabled: true))),
-  ('水印', DevelopTool.watermark, _watermark(const WatermarkConfig(enabled: true, showExif: true))),
+  ('super resolution', DevelopTool.sr, _global(const AdjustmentParams(srEnabled: true))),
+  ('watermark', DevelopTool.watermark, _watermark(const WatermarkConfig(enabled: true, showExif: true))),
   (
-    '水印：自己写字',
+    'watermark: custom text',
     DevelopTool.watermark,
     _watermark(
       const WatermarkConfig(enabled: true, showExif: true, exifMode: ExifMode.custom, customExifText: 'Shot on S5'),
     ),
   ),
-  ('局部：空的', DevelopTool.local, (_) {}),
+  ('local: empty', DevelopTool.local, (_) {}),
   (
-    '局部：渐变',
+    'local: gradient',
     DevelopTool.local,
     _local([
       LinearGradientComponent(id: _id('linear'), start: const Vec2(100, 100), end: const Vec2(3000, 3000)),
       RadialGradientComponent(id: _id('radial'), center: const Vec2(3000, 2000), rx: 900, ry: 600),
     ]),
   ),
-  ('局部：画笔', DevelopTool.local, _local([_brush], autoMask: true)),
-  ('局部：智能', DevelopTool.local, _local([_brush], mode: BrushMode.wand)),
-  ('局部：主体', DevelopTool.local, _local([_brush], mode: BrushMode.subject)),
+  ('local: brush', DevelopTool.local, _local([_brush], autoMask: true)),
+  ('local: smart', DevelopTool.local, _local([_brush], mode: BrushMode.wand)),
+  ('local: subject', DevelopTool.local, _local([_brush], mode: BrushMode.subject)),
   (
-    '局部：选中一笔',
+    'local: stroke selected',
     DevelopTool.local,
     (c) {
       _local([_brush])(c);
@@ -334,12 +334,12 @@ final _panels = <(String, DevelopTool, _Setup)>[
     },
   ),
   (
-    '局部：亮度',
+    'local: luminance',
     DevelopTool.local,
     _local([_brush, LuminanceRangeComponent(id: _id('lum'), curve: const LumCustomCurve(lo: 0.2, hi: 0.8))]),
   ),
   (
-    '局部：颜色',
+    'local: color',
     DevelopTool.local,
     _local([
       ColorRangeComponent(
@@ -353,13 +353,13 @@ final _panels = <(String, DevelopTool, _Setup)>[
       ),
     ]),
   ),
-  ('仿制图章', DevelopTool.spotRemove, (_) {}),
-  ('修复画笔', DevelopTool.healing, (c) => c.read(retouchToolProvider.notifier).setSource(const Vec2(500, 500))),
-  ('污点修复', DevelopTool.spotHeal, (_) {}),
-  ('历史记录画笔', DevelopTool.historyBrush, _fromHistory),
-  ('加深减淡', DevelopTool.dodgeBurn, (_) {}),
-  ('海绵', DevelopTool.sponge, (_) {}),
-  ('恢复历史画面', DevelopTool.historyRestore, _fromHistory),
+  ('clone stamp', DevelopTool.spotRemove, (_) {}),
+  ('healing brush', DevelopTool.healing, (c) => c.read(retouchToolProvider.notifier).setSource(const Vec2(500, 500))),
+  ('spot heal', DevelopTool.spotHeal, (_) {}),
+  ('history brush', DevelopTool.historyBrush, _fromHistory),
+  ('dodge / burn', DevelopTool.dodgeBurn, (_) {}),
+  ('sponge', DevelopTool.sponge, (_) {}),
+  ('history restore', DevelopTool.historyRestore, _fromHistory),
 ];
 
 class _SidePanel extends ConsumerWidget {
@@ -401,22 +401,22 @@ void main() {
     // The width of the panel does not depend on the window. The one at the bottom is tightest on
     // the narrowest phone, and the one at the side has a single width.
     testWidgets(
-      '$lang：编辑面板',
+      '$lang: edit panel',
       (t) => _Bench.run(t, lang, (b) async {
         await b.c.read(penSeenProvider.notifier).mark();
         b.c.read(pressureOptionsProvider.notifier)
           ..setSize(true)
           ..setFlow(true);
         for (final (side, width, home) in [
-          ('下方', 336.0, Scaffold(body: VerticalAdjustmentPanel(onChanged: (_) {}))),
-          ('侧边', 340.0, const _SidePanel()),
+          ('below', 336.0, Scaffold(body: VerticalAdjustmentPanel(onChanged: (_) {}))),
+          ('side', 340.0, const _SidePanel()),
         ]) {
           for (final scale in _scales) {
             b.clear();
             b._window(Size(width, 1500), scale);
             await b._mount(home);
             for (final (name, tool, setup) in _panels) {
-              b.where = '$side $name 字号 $scale';
+              b.where = '$side $name font scale $scale';
               b.clear();
               b.c.read(developToolProvider.notifier).set(tool);
               setup(b.c);
@@ -428,7 +428,7 @@ void main() {
     );
 
     testWidgets(
-      '$lang：开发页和设置页',
+      '$lang: develop screen and settings page',
       (t) => _Bench.run(t, lang, (b) async {
         final c = b.c;
         const develop = DevelopScreen();
@@ -438,12 +438,12 @@ void main() {
         }
 
         // The shares are a little below the smallest ones at present.
-        await b.page('开发页', develop, picture: (find.byType(PreviewArea), 0.2));
+        await b.page('develop screen', develop, picture: (find.byType(PreviewArea), 0.2));
         c.read(compareViewModeProvider.notifier).toggleSplit();
-        await b.page('对比', develop, picture: (find.byType(PreviewArea), 0.2));
+        await b.page('compare', develop, picture: (find.byType(PreviewArea), 0.2));
         c.read(compareViewModeProvider.notifier).turnOff();
         await b.page(
-          '局部',
+          'local',
           develop,
           setup: (c) {
             c.read(developToolProvider.notifier).set(DevelopTool.local);
@@ -451,10 +451,10 @@ void main() {
           },
         );
         c.read(developToolProvider.notifier).set(DevelopTool.light);
-        await b.page('更多菜单', develop, act: () => tap(Icons.more_vert), sizes: const [_phone, _phoneFlat, _smallWindow]);
-        await b.page('筛选菜单', develop, act: () => t.tap(find.byTooltip(tr('filter'))), sizes: const [_phone, _desktop]);
+        await b.page('more menu', develop, act: () => tap(Icons.more_vert), sizes: const [_phone, _phoneFlat, _smallWindow]);
+        await b.page('filter menu', develop, act: () => t.tap(find.byTooltip(tr('filter'))), sizes: const [_phone, _desktop]);
         await b.page(
-          '历史',
+          'history',
           develop,
           sizes: const [_phone, _phoneFlat, _desktop],
           act: () async {
@@ -466,12 +466,12 @@ void main() {
         c.read(exportSelectionNotifierProvider.notifier)
           ..toggleMode()
           ..selectAll(c.read(shotsNotifierProvider).map((s) => s.path));
-        await b.page('多选', develop);
+        await b.page('multi-select', develop);
         c.read(exportSelectionNotifierProvider.notifier).toggleMode();
 
         c.read(cropEditModeProvider.notifier).set(true);
         // While cropping, the photo itself is measured, which is 3:2 landscape.
-        await b.page('裁剪', develop, picture: (find.byType(CropOverlay), 0.1));
+        await b.page('crop', develop, picture: (find.byType(CropOverlay), 0.1));
         c.read(cropEditModeProvider.notifier).set(false);
 
         final tether = c.read(tetherSessionNotifierProvider.notifier);
@@ -480,7 +480,7 @@ void main() {
           watchPath: r'C:\Pictures\Tether\2026-12-26 Studio',
           lastShotAt: DateTime.now().subtract(const Duration(minutes: 42)),
         );
-        await b.page('联机', develop);
+        await b.page('tethered', develop);
         final camera = c.read(cameraNotifierProvider.notifier);
         for (final isWaiting in [false, true]) {
           camera.state = CameraState(
@@ -488,26 +488,26 @@ void main() {
             modelName: 'Panasonic Lumix DC-S5M2X',
             isWaiting: isWaiting,
           );
-          await b.page(isWaiting ? '等相机回来' : '联机拍摄', develop);
+          await b.page(isWaiting ? 'waiting for the camera' : 'tethered shooting', develop);
         }
         camera.state = const CameraState();
         tether.state = null;
 
-        await b.page('设置', const SettingsScreen());
+        await b.page('settings', const SettingsScreen());
         await b.page(
-          '快捷键',
+          'shortcuts',
           const KeybindingSettingsScreen(),
           sizes: const [_phone, _phoneFlat, _desktop, _smallWindow],
         );
 
         c.read(shotsNotifierProvider.notifier).state = const [];
         (c.read(imageNotifierProvider.notifier) as dynamic).state = const AsyncData<DecodedImageState?>(null);
-        await b.page('没有照片', develop);
+        await b.page('no photo', develop);
       }),
     );
 
     testWidgets(
-      '$lang：对话框',
+      '$lang: dialogs',
       (t) => _Bench.run(t, lang, (b) async {
         final c = b.c;
         const sizes = [_phone, _phoneFlat, _desktop];
@@ -530,7 +530,7 @@ void main() {
           document: c.read(documentProvider).doc!.withV1Global(const AdjustmentParams(srEnabled: true)),
         );
         await dialog(
-          '导出一张',
+          'export one photo',
           keyboard: true,
           (at) => showExportDialog(
             at,
@@ -541,7 +541,7 @@ void main() {
           ),
         );
         await dialog(
-          '批量导出',
+          'batch export',
           keyboard: true,
           (at) => showExportDialog(
             at,
@@ -552,10 +552,10 @@ void main() {
             withWatermark: true,
           ),
         );
-        await dialog('AI 设置', keyboard: true, (at) => show(at, const AISettingsDialog()));
+        await dialog('AI settings', keyboard: true, (at) => show(at, const AISettingsDialog()));
         for (final s in [null, _suggestion]) {
           await dialog(
-            s == null ? '请求建议' : '建议',
+            s == null ? 'request' : 'suggestion',
             keyboard: s == null,
             (at) => show(
               at,
@@ -568,8 +568,8 @@ void main() {
           );
         }
         final presets = c.read(presetNotifierProvider);
-        await dialog('存预设', keyboard: true, (at) => showSavePresetDialog(at, c.read(presetNotifierProvider.notifier)));
-        await dialog('预设的菜单', (at) => showPresetOptions(at, _Empty.ref, presets.value!.last));
+        await dialog('save preset', keyboard: true, (at) => showSavePresetDialog(at, c.read(presetNotifierProvider.notifier)));
+        await dialog('preset menu', (at) => showPresetOptions(at, _Empty.ref, presets.value!.last));
 
         ExportJob job(ExportJobStatus status, {String name = 'P1022345.RW2'}) => ExportJob(
           id: status.name,
@@ -591,7 +591,7 @@ void main() {
           outputPath: '/storage/emulated/0/Pictures/e4pix/P1022345_edit_1.jpg',
         );
         c.read(exportQueueProvider.notifier).state = [for (final s in ExportJobStatus.values) job(s)];
-        await dialog('导出队列', (at) => showExportQueue(at));
+        await dialog('export queue', (at) => showExportQueue(at));
       }),
     );
   }

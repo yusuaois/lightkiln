@@ -50,7 +50,7 @@ void main() {
     for (final f in library.listSync()) p.basename(f.path): File(f.path).readAsStringSync(),
   };
 
-  test('只收 data/db 里普通名字的 .xml，记下版本', () async {
+  test('takes only plainly named .xml files from data/db and records the version', () async {
     expect(
       await update(
         zip({
@@ -71,7 +71,7 @@ void main() {
     expect(await LensfunUpdateService.localSha(), '1');
   });
 
-  test('有一项坏了：一个都不换，下次再下载', () async {
+  test('one damaged entry: nothing is replaced, and it is downloaded again next time', () async {
     File(p.join(library.path, 'slr-canon.xml')).writeAsStringSync('old');
     final text = [for (var i = 0; i < 500; i++) 'lens $i'].join();
     final good = zip({'data/db/slr-canon.xml': text, 'data/db/slr-nikon.xml': text.toUpperCase()});

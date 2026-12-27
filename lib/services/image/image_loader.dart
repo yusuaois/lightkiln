@@ -86,7 +86,7 @@ class ImageLoader {
       image = await _decodeWithEngine(bytes, targetWidth: targetWidth, onShrunk: onShrunk);
     } catch (e) {
       if (!tiff) rethrow;
-      debugPrint('[ImageLoader] Flutter 解不了这个 TIFF，改用 package:image：$e');
+      debugPrint('[ImageLoader] Flutter cannot decode this TIFF, using package:image: $e');
       return _decodeTiff(bytes, toSrgb, targetWidth: targetWidth, onShrunk: onShrunk);
     }
     if (toSrgb == null) return image;

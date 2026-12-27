@@ -23,7 +23,7 @@ const _whole = LuminanceRangeComponent(id: NodeId('m'), op: MaskOp.add, curve: L
 void main() {
   setUp(() => loadTranslations('zh-CN'));
 
-  testWidgets('滑块上的值和存的值正负相反，0 就是 0', (tester) async {
+  testWidgets('the value on the slider and the stored value have opposite signs, and 0 is 0', (tester) async {
     final h = await DevelopHarness.pump(tester);
     h.c.read(documentProvider.notifier).apply((d) => d.copyWith(locals: [localOf('a', [_whole], const {'tint': 30})]));
     h.c.read(selectedLocalIdProvider.notifier).set(_id);
@@ -43,7 +43,7 @@ void main() {
     await h.finish();
   });
 
-  test('画面上：全局、局部的滑块都是往右偏品红、往左偏绿', () async {
+  test('in the picture: both the global and the local slider go to magenta on the right and to green on the left', () async {
     final shaders = await loadShaderRegistry();
     final recorder = ui.PictureRecorder();
     Canvas(recorder).drawPaint(Paint()..color = const Color(0xFF808080));
@@ -71,8 +71,8 @@ void main() {
     for (final v in [50.0, -50.0]) {
       final global = await green(EditDocument(source: source, develop: DevelopParams(tint: v)));
       final local = await green(EditDocument(source: source, locals: [localOf('a', [_whole], {'tint': tint.onSlider(v)})]));
-      expect(global * v, isNegative, reason: '$v：$global');
-      expect(local * v, isNegative, reason: '$v：$local');
+      expect(global * v, isNegative, reason: '$v: $global');
+      expect(local * v, isNegative, reason: '$v: $local');
     }
   });
 }

@@ -185,9 +185,9 @@ Future<ui.Image> edgeRefineCoeffPass({
 }) {
   assert(guide.width == guideRect.width && guide.height == guideRect.height);
   assert(coverage.width == coverageRect.width && coverage.height == coverageRect.height);
-  assert(guideRect.contains(plan.guide), '导向图 $guideRect 没有包住 ${plan.guide}');
-  assert(coverageRect.contains(plan.coverage), '覆盖率 $coverageRect 没有包住 ${plan.coverage}');
-  assert((2 * grid.radius + 1) * grid.cell <= 40, '窗口超过 shader 的循环上限：$grid');
+  assert(guideRect.contains(plan.guide), 'guide image $guideRect does not contain ${plan.guide}');
+  assert(coverageRect.contains(plan.coverage), 'coverage $coverageRect does not contain ${plan.coverage}');
+  assert((2 * grid.radius + 1) * grid.cell <= 40, 'the window exceeds the loop limit of the shader: $grid');
   final u = NamedUniforms.of(shaders, ShaderId.edgeRefineCoeff);
   _rect(u, 'uGuideRect', guideRect);
   _rect(u, 'uCovRect', coverageRect);

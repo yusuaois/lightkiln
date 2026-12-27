@@ -67,7 +67,7 @@ void main() {
     return (c, got);
   }
 
-  test('连上、拍一张、拔线：收到的都是自己的，断开之后收拾干净', () async {
+  test("connecting, taking a photo and unplugging delivers only the session's own events and cleans up", () async {
     final (c, got) = start();
     await pumpEventQueue();
     final me = sessions.single;
@@ -83,7 +83,7 @@ void main() {
     expect(calls, ['listen', 'startTether', 'cancel']);
   });
 
-  test('前一次还没有停完就开下一次：各收各的，前一次收尾时不把后一次的关掉', () async {
+  test("a session started before the previous one has stopped keeps its events and is not closed by the previous one's cleanup", () async {
     final (first, _) = start();
     await pumpEventQueue();
     await native(sessions[0], 'connected');
@@ -95,7 +95,7 @@ void main() {
     await pumpEventQueue();
 
     await native(sessions[0], 'disconnected');
-    expect(got, isEmpty, reason: '前一次的「断开」不是说这一次');
+    expect(got, isEmpty, reason: "the previous session's disconnect does not concern this one");
     held.complete();
     await stopped;
     await pumpEventQueue();
@@ -109,7 +109,7 @@ void main() {
     expect(calls.last, 'cancel');
   });
 
-  test('停：插件答复了就算停了，没有收到「断开」也一样；再停不用再问', () async {
+  test('a stop counts once the plugin replies, even without a disconnect event, and stopping again does not call the plugin', () async {
     final (c, got) = start();
     await pumpEventQueue();
     await c.stopTether();
@@ -127,7 +127,7 @@ void main() {
     await native(sessions.last, 'disconnected');
   });
 
-  test('打不开：说明原因，然后是断开', () async {
+  test('a camera that fails to open reports the reason, then a disconnect', () async {
     refuse = PlatformException(code: 'E_CAMERA', message: 'no');
     final (c, got) = start();
     await pumpEventQueue();
@@ -135,7 +135,7 @@ void main() {
     expect(c.isActive, isFalse);
   });
 
-  test('原因按错误码说，插件自己的话不拿给用户看；没有接下来的照片点名', () async {
+  test('the reason follows the error code and texts of the plugin are not shown; photos that were not received are named', () async {
     Future<String> reason() async {
       final c = LibGphoto2AndroidController();
       final errors = c.startTether(camera: _found, saveFolder: '/shots').where((e) => e is CameraError).cast<CameraError>();

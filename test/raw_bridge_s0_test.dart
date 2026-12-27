@@ -34,12 +34,12 @@ void main() {
     const String.fromEnvironment('E4PIX_RAW_SAMPLES'),
   );
   final skip = lib == null || samples == null
-      ? '设置 E4PIX_RAW_LIB 和 E4PIX_RAW_SAMPLES 才运行（需要 native 库和样张）'
+      ? 'runs only with E4PIX_RAW_LIB and E4PIX_RAW_SAMPLES set (needs the native library and samples)'
       : null;
 
   const rawExt = {'.rw2', '.arw', '.cr2', '.cr3', '.nef', '.dng', '.orf', '.raf', '.rwl', '.pef'};
 
-  test('每张样张：read_metadata 的 S0 = 解码输出的宽高；flip 是 LibRaw 位域（0 / 3 / 5 / 6）', () {
+  test('every sample: the S0 of read_metadata is the size of the decoded output, and flip is the LibRaw bit field (0 / 3 / 5 / 6)', () {
     final b = RawBridgeBindings(DynamicLibrary.open(lib!));
     final files = Directory(samples!)
         .listSync()
@@ -59,8 +59,8 @@ void main() {
           expect(d.ref.errorCode, 0, reason: f.path);
           final name = p.basename(f.path);
           report.add(
-            '$name：sizes ${m.ref.width}×${m.ref.height}，flip ${m.ref.orientation}，'
-            'S0 ${m.ref.s0Width}×${m.ref.s0Height}，解码 ${d.ref.width}×${d.ref.height}',
+            '$name: sizes ${m.ref.width}×${m.ref.height}, flip ${m.ref.orientation},'
+            ' S0 ${m.ref.s0Width}×${m.ref.s0Height}, decoded ${d.ref.width}×${d.ref.height}',
           );
           expect((m.ref.s0Width, m.ref.s0Height), (d.ref.width, d.ref.height), reason: name);
           // The result of the decode has the same S0.

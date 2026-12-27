@@ -80,14 +80,14 @@ void main() {
   }
 
   final cases = <String, List<MaskComponent>>{
-    '智能选区 / 主体（软边栅格）': [_softRaster(src)],
-    '画笔': [
+    'smart region / subject (raster with soft edges)': [_softRaster(src)],
+    'brush': [
       BrushComponent(
         id: const NodeId('c_brush'),
         strokes: [strokeOf('s_a', const [Vec2(60, 60), Vec2(300, 180)], radius: 40, hardness: 0.3)],
       ),
     ],
-    '栅格 + 线性渐变相交 + 明亮度范围': [
+    'raster + linear gradient that intersects + luminance range': [
       _softRaster(src),
       const LinearGradientComponent(id: NodeId('c_lin'), op: MaskOp.intersect, start: Vec2(0, 0), end: Vec2(0, 256)),
       const LuminanceRangeComponent(id: NodeId('c_lum'), op: MaskOp.intersect, curve: LumPresetCurve(LumPreset.midtones)),
@@ -95,7 +95,7 @@ void main() {
   };
 
   for (final MapEntry(key: name, value: comps) in cases.entries) {
-    test('① 反相是逐像素互补：$name', () async {
+    test('invert is complementary for every pixel: $name', () async {
       final local = localOf('l_a', comps, const {'exposure': 1.0});
       final doc = EditDocument(source: src, locals: [local]);
       final c = await maskOf(doc, local.id);
@@ -106,12 +106,12 @@ void main() {
         worst = (c[i] + inv[i] - 255).abs() > worst ? (c[i] + inv[i] - 255).abs() : worst;
         if (c[i] > 8 && c[i] < 247) soft++;
       }
-      expect(worst, lessThanOrEqualTo(1), reason: '$name：c + c\' 偏离 255 最多 $worst');
-      expect(soft, greaterThan(c.length ~/ 20), reason: '用例要有足够的软边像素');
+      expect(worst, lessThanOrEqualTo(1), reason: "$name: c + c' differs from 255 by at most $worst");
+      expect(soft, greaterThan(c.length ~/ 20), reason: 'there should be enough soft pixels');
     });
   }
 
-  test('② 提示的透明度 = 0.35 × 覆盖率，反相前后两次提示的透明度之和处处相同', () async {
+  test('hint opacity = 0.35 × coverage, and the opacities of the hint and the inverted hint add up to the same value everywhere', () async {
     // Ramp of coverage 0..255 in premultiplied white, the format of maskView output.
     const n = 256;
     final ramp = Uint8List.fromList([for (var i = 0; i < n; i++) i]);
@@ -132,8 +132,8 @@ void main() {
     final a = await tinted(ramp, kMaskTintFilter);
     final b = await tinted(inv, kMaskTintFilter);
     for (var i = 0; i < n; i++) {
-      expect(a[i], closeTo(kMaskTintOpacity * i, 1.01), reason: '覆盖率 $i/255');
-      expect(a[i] + b[i], closeTo(kMaskTintOpacity * 255, 2.01), reason: '覆盖率 $i/255 与反相');
+      expect(a[i], closeTo(kMaskTintOpacity * i, 1.01), reason: 'coverage $i/255');
+      expect(a[i] + b[i], closeTo(kMaskTintOpacity * 255, 2.01), reason: 'coverage $i/255 and inverted');
     }
 
     // For comparison: a matrix that takes the opacity from R shows full red from a coverage of

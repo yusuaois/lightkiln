@@ -118,7 +118,7 @@ void main() {
           as RetouchOverlayPainter;
 
   for (final tool in [RetouchToolKind.clone, RetouchToolKind.heal]) {
-    testWithDir('${tool.name}：取样后每一笔都用第一笔定下的偏移，取样点跟着光标走', (tester) async {
+    testWithDir('${tool.name}: after sampling every stroke uses the offset fixed by the first one, and the sample point follows the pointer', (tester) async {
       await open(tester);
       await tester.pumpWidget(_host(c, RetouchOverlay(imageDisplaySize: _size, tool: tool)));
 
@@ -168,7 +168,7 @@ void main() {
   // position. Drawing the crosshair at "pointer + screen offset at the pointer down" would show a
   // wrong place while painting and make it jump at the release.
   for (final tool in [RetouchToolKind.clone, RetouchToolKind.heal]) {
-    testWithDir('${tool.name}：带透视的文档上，涂抹中取样十字 = 光标的 C 坐标 + 偏移映回屏幕，松手时不跳', (tester) async {
+    testWithDir('${tool.name}: with a keystone the crosshair is at "pointer in C + offset" mapped to the screen while painting, and does not jump at the release', (tester) async {
       await open(tester);
       const doc = EditDocument(
         source: _grid,
@@ -203,23 +203,23 @@ void main() {
           await tester.pump(const Duration(milliseconds: 8));
           final mark = painter(tester).source!;
           final want = toScreen(toC(cursor) + o);
-          expect((mark - want).distance, lessThan(1e-3), reason: '第 $i 步：十字应当在「光标的 C 坐标 + 偏移」映回屏幕的位置');
+          expect((mark - want).distance, lessThan(1e-3), reason: 'step $i: the crosshair belongs at "pointer in C + offset" mapped to the screen');
           maxOld = (cursor + screenOffset - want).distance > maxOld ? (cursor + screenOffset - want).distance : maxOld;
         }
         // The two ways of drawing do differ in this document, otherwise this case would check
         // nothing.
-        expect(maxOld, greaterThan(1.0), reason: '「光标 + 落笔时的屏幕偏移」与按 C 映射的位置应当差出一个像素以上');
+        expect(maxOld, greaterThan(1.0), reason: '"pointer + screen offset at the pointer down" must be more than a pixel away from the position mapped through C');
         final before = painter(tester).source!;
         await g.up();
         await tester.pump();
-        expect((painter(tester).source! - before).distance, lessThan(1e-3), reason: '松手时十字不跳');
-        expect((offsets().last - o).length, lessThan(1e-3), reason: '写进文档的偏移就是十字用的那一个');
+        expect((painter(tester).source! - before).distance, lessThan(1e-3), reason: 'the crosshair does not jump at the release');
+        expect((offsets().last - o).length, lessThan(1e-3), reason: 'the offset written to the document is the one used by the crosshair');
       }
       await tester.pump(const Duration(seconds: 1));
     });
   }
 
-  testWithDir('从修复切到污点修复、历史画笔：取样十字不再显示；切回仿制时照常显示', (tester) async {
+  testWithDir('switching from heal to spot heal or the history brush hides the sample crosshair, and switching back to clone shows it', (tester) async {
     await open(tester);
     c.read(retouchToolProvider.notifier).setSource(const Vec2(300, 200));
     final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
@@ -240,7 +240,7 @@ void main() {
     expect(await markWith(RetouchToolKind.clone), const Offset(150, 100));
   });
 
-  test('状态：重新取样清掉对齐偏移；没有取样点时没有偏移', () {
+  test('state: sampling again clears the aligned offset, and there is no offset without a sample point', () {
     final n = c.read(retouchToolProvider.notifier);
     expect(n.offsetForStroke(const Vec2(1, 1)), isNull);
     n.setSource(const Vec2(10, 10));

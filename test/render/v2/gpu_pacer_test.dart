@@ -52,7 +52,7 @@ class _LiveImages {
   }
 
   int get count => _live.length;
-  String get sizes => [for (final i in _live) '${i.width}×${i.height}'].join('、');
+  String get sizes => [for (final i in _live) '${i.width}×${i.height}'].join(', ');
 
   void stop() {
     ui.Image.onCreate = _prevCreate;
@@ -124,7 +124,7 @@ void main() {
     for (var i = 0; i < 400 && GpuPacer.debugOutstanding > 0; i++) {
       await Future<void>.delayed(const Duration(milliseconds: 5));
     }
-    expect(GpuPacer.debugOutstanding, 0, reason: '标记没有全部完成');
+    expect(GpuPacer.debugOutstanding, 0, reason: 'some marks did not finish');
   }
 
   /// Runs [body] with pacing on and a backlog limit of [backlogMs].
@@ -151,7 +151,7 @@ void main() {
     }
   }
 
-  test('① 光栅化器：积压上限很小时画布中途栅格化很多次，结果逐位相同（整幅、区域、接着画）', () async {
+  test('rasterizer: with a tiny backlog limit the canvas is rasterized many times midway, with bit-identical results (whole, region, continued)', () async {
     final r = StrokeRasterizer(shaders);
     final frame = RasterFrame.covering(_w.toDouble(), _h.toDouble(), _w, _h);
     final strokes = _strokes();
@@ -172,19 +172,19 @@ void main() {
     for (final backlog in [0.001, 1.0, 6.0]) {
       final a = await paced(backlog, () async {
         final px = await draw();
-        expect(r.debugLastFlushes, backlog < 1 ? greaterThan(1) : greaterThanOrEqualTo(0), reason: '上限 $backlog ms');
+        expect(r.debugLastFlushes, backlog < 1 ? greaterThan(1) : greaterThanOrEqualTo(0), reason: 'limit $backlog ms');
         expect(GpuPacer.debugMarks, greaterThan(0));
         return px;
       });
-      expect(listEquals(a, whole), isTrue, reason: '整幅，上限 $backlog ms');
+      expect(listEquals(a, whole), isTrue, reason: 'whole, limit $backlog ms');
       final b = await paced(backlog, () => draw(region: region));
-      expect(listEquals(b, part), isTrue, reason: '区域，上限 $backlog ms');
+      expect(listEquals(b, part), isTrue, reason: 'region, limit $backlog ms');
       final c = await paced(backlog, () => draw(split: 7));
-      expect(listEquals(c, whole), isTrue, reason: '接着画，上限 $backlog ms');
+      expect(listEquals(c, whole), isTrue, reason: 'continued, limit $backlog ms');
     }
   });
 
-  test('① 大画布按格子分开画再拼：与一次画完逐位相同（整幅、区域、接着画）；没有笔画的格子不画', () async {
+  test('large canvases drawn in cells and joined match drawing at once bit for bit (whole, region, continued); cells without strokes are not drawn', () async {
     final r = StrokeRasterizer(shaders);
     final frame = RasterFrame.covering(_w.toDouble(), _h.toDouble(), _w, _h);
     final strokes = _strokes();
@@ -212,25 +212,25 @@ void main() {
     for (final backlog in [0.01, 2.0]) {
       final a = await paced(backlog, () async {
         final px = await draw();
-        expect(r.debugLastCells, greaterThan(1), reason: '上限 $backlog ms：应当分了格');
+        expect(r.debugLastCells, greaterThan(1), reason: 'limit $backlog ms: should be split into cells');
         return px;
       });
-      expect(listEquals(a, whole), isTrue, reason: '整幅，上限 $backlog ms');
+      expect(listEquals(a, whole), isTrue, reason: 'whole, limit $backlog ms');
       final b = await paced(backlog, () => draw(region: region));
-      expect(listEquals(b, part), isTrue, reason: '区域，上限 $backlog ms');
+      expect(listEquals(b, part), isTrue, reason: 'region, limit $backlog ms');
       final c = await paced(backlog, () => draw(split: 9));
-      expect(listEquals(c, whole), isTrue, reason: '接着画，上限 $backlog ms');
+      expect(listEquals(c, whole), isTrue, reason: 'continued, limit $backlog ms');
       if (cornerRef != null) {
         final d = await paced(backlog, () async {
           final px = await draw(only: corner);
           return px;
         });
-        expect(listEquals(d, cornerRef), isTrue, reason: '只有一角有笔画，上限 $backlog ms');
+        expect(listEquals(d, cornerRef), isTrue, reason: 'strokes in one corner only, limit $backlog ms');
       }
     }
   });
 
-  test('② 整图渲染、按 tile 渲染：开着（上限很小）与关着逐位相同', () async {
+  test('whole-image and tile renders are bit-identical with pacing on (tiny limit) and off', () async {
     final docs = sampleDocs(_w, _h);
     for (final name in ['locals', 'everything', 'retouch']) {
       final doc = docs[name];
@@ -257,7 +257,7 @@ void main() {
             },
             together: together ? () => true : null,
           );
-          expect(order, layer.tiles.take(8).toList(), reason: '按画的顺序交');
+          expect(order, layer.tiles.take(8).toList(), reason: 'delivered in drawing order');
           final px = <TileId, Uint8List>{};
           for (final e in out.entries) {
             px[e.key] = await _pixels(e.value);
@@ -271,35 +271,35 @@ void main() {
         final w1 = await paced(0.01, whole);
         final t1 = await paced(0.01, () async {
           final t = await tiles();
-          expect(GpuPacer.debugWaits, greaterThan(0), reason: '$name lod $lod：上限很小，应当等过');
+          expect(GpuPacer.debugWaits, greaterThan(0), reason: '$name lod $lod: should have waited with such a small limit');
           return t;
         });
         // Delivered together at the end, like the batch that replaces outdated tiles.
         final t2 = await paced(0.01, () => tiles(together: true));
-        expect(listEquals(w1, w0), isTrue, reason: '$name lod $lod 整图');
+        expect(listEquals(w1, w0), isTrue, reason: '$name lod $lod whole image');
         expect(t1.keys.toSet(), t0.keys.toSet());
         expect(t2.keys.toSet(), t0.keys.toSet());
         for (final id in t0.keys) {
           expect(listEquals(t1[id], t0[id]), isTrue, reason: '$name lod $lod tile $id');
-          expect(listEquals(t2[id], t0[id]), isTrue, reason: '$name lod $lod tile $id（一起交）');
+          expect(listEquals(t2[id], t0[id]), isTrue, reason: '$name lod $lod tile $id (delivered together)');
         }
       }
     }
   }, timeout: const Timeout(Duration(minutes: 10)));
 
-  test('③ 记账：攒够一段做标记；积压超过上限时提交之前等最早的标记；交出去之前等全部做完', () async {
+  test('accounting: one mark per piece of work; over the limit a submission waits for the oldest mark; everything is finished before the result is handed over', () async {
     final probe = await drawProbe();
     addTearDown(probe.dispose);
     await paced(20, () async {
       GpuPacer.submitted(probe, 4);
-      expect(GpuPacer.debugMarks, 0, reason: '还不够一段');
+      expect(GpuPacer.debugMarks, 0, reason: 'not enough for a piece yet');
       expect(GpuPacer.gate, isNull);
       GpuPacer.submitted(probe, 4);
-      expect(GpuPacer.debugMarks, 1, reason: '4 + 4 够一段了');
-      expect(GpuPacer.gate, isNull, reason: '积压 8，没有超过 20');
+      expect(GpuPacer.debugMarks, 1, reason: '4 + 4 is enough for a piece');
+      expect(GpuPacer.gate, isNull, reason: 'backlog 8 is not over 20');
       GpuPacer.submitted(probe, 14);
       expect(GpuPacer.debugMarks, 2);
-      expect(GpuPacer.gate, isNotNull, reason: '积压 22 > 20');
+      expect(GpuPacer.gate, isNotNull, reason: 'backlog 22 > 20');
       // A pass submitted during the wait queues behind it.
       var submitted = false;
       final rec = ui.PictureRecorder();
@@ -320,7 +320,7 @@ void main() {
       expect(GpuPacer.debugMarks, 2);
       final handed = await GpuPacer.settled(probe);
       expect(identical(handed, probe), isTrue);
-      expect(GpuPacer.debugOutstanding, 0, reason: '交出去之前全部做完');
+      expect(GpuPacer.debugOutstanding, 0, reason: 'everything finished before handing over');
       // Stroke canvases are split into pieces of at least one mark and at least 3 times the cost of
       // copying the base.
       expect(GpuPacer.pieceFull(1, canvasCost: 0.1), isFalse);
@@ -336,7 +336,7 @@ void main() {
     });
   });
 
-  test('④ 开着节流渲染之后没有泄漏的图句柄、没有悬着的标记', () async {
+  test('no leaked image handles and no outstanding marks after a paced render', () async {
     final doc = sampleDocs(_w, _h)['locals']!;
     final req = DocRenderRequest(document: doc, purpose: DocPurpose.viewport, source: source, outputLod: 0);
     // Run once first, so that one-time handles such as the shared placeholder image do not count.
@@ -354,7 +354,7 @@ void main() {
     for (var i = 0; i < 400 && GpuPacer.debugOutstanding > 0; i++) {
       await Future<void>.delayed(const Duration(milliseconds: 5));
     }
-    expect(GpuPacer.debugOutstanding, 0, reason: '节流器还有悬着的标记');
+    expect(GpuPacer.debugOutstanding, 0, reason: 'the pacer still has outstanding marks');
     // With the marks at zero, earlier marks whose readback arrives late still hold a 1×1 image
     // each, because a later one that is read first also completes the earlier ones. Wait a little
     // more; a real leak never reaches zero.
@@ -362,7 +362,7 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 5));
     }
     expect(live.created, greaterThan(20));
-    expect(live.count, 0, reason: '还有 ${live.count} 个图句柄没有释放：${live.sizes}');
+    expect(live.count, 0, reason: '${live.count} image handles not disposed: ${live.sizes}');
   });
 }
 

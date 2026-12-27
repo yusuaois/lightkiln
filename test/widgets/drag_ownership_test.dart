@@ -87,7 +87,7 @@ void main() {
     ),
   );
 
-  testWidgets('滑块：按住、换照片、接着移、抬起：新照片不变，前一张一条', (tester) async {
+  testWidgets('slider: press, change the photo, keep moving, release: the new photo is unchanged and the previous one has one step', (tester) async {
     final (a, b) = await open(tester);
     final docB = docOf(b);
     await show(
@@ -122,8 +122,8 @@ void main() {
     await tester.pump(const Duration(milliseconds: 100));
   });
 
-  for (final (name, overlay) in const [('面板', false), ('浮层', true)]) {
-    group('曲线（$name）', () {
+  for (final (name, overlay) in const [('panel', false), ('overlay', true)]) {
+    group('curve ($name)', () {
       /// Lays it out and returns the position of the curve grid on screen.
       Future<Rect> pumpCurve(WidgetTester tester) async {
         final Widget child;
@@ -173,7 +173,7 @@ void main() {
         await tester.pump(const Duration(milliseconds: 1));
       }
 
-      testWidgets('拖着换照片：新照片不变，前一张一条', (tester) async {
+      testWidgets('photo changed during the drag: the new photo is unchanged and the previous one has one step', (tester) async {
         final (a, b) = await open(tester);
         final docB = docOf(b);
         docs().apply(setCurves(const RgbCurves(master: _four)));
@@ -193,10 +193,10 @@ void main() {
         expect(st().history, hasLength(2));
         select(a);
         expect(curves(), last);
-        expect(st().history, hasLength(3), reason: '打开、摆好 4 个点、这一次');
+        expect(st().history, hasLength(3), reason: 'opened, four points placed, and this one');
       });
 
-      testWidgets('拖着撤销、接着拖：历史不再增加，曲线停在撤销之后的样子', (tester) async {
+      testWidgets('undo during the drag, then more dragging: no more history, and the curve stays as it was after the undo', (tester) async {
         await open(tester);
         docs().apply(setCurves(const RgbCurves(master: _four)));
         final grid = await pumpCurve(tester);
@@ -217,7 +217,7 @@ void main() {
         expect(st().history, hasLength(history));
       });
 
-      testWidgets('拖着第 3 个点时一下退到只有两个点：不抛错', (tester) async {
+      testWidgets('undo back to only two points while dragging the third one: nothing is thrown', (tester) async {
         await open(tester);
         docs().apply(setCurves(const RgbCurves(master: _four)));
         final grid = await pumpCurve(tester);
@@ -231,7 +231,7 @@ void main() {
         expect(st().history, hasLength(history));
       });
 
-      testWidgets('拖着第 3 个点时换到没调过曲线的照片：不抛错，那张不变', (tester) async {
+      testWidgets('change to a photo without a curve while dragging the third point: nothing is thrown and that photo is unchanged', (tester) async {
         final (_, b) = await open(tester);
         final docB = docOf(b);
         docs().apply(setCurves(const RgbCurves(master: _four)));
@@ -246,7 +246,7 @@ void main() {
         expect(st().history, hasLength(2));
       });
 
-      testWidgets('拖着换通道：新通道不变，旧通道一条', (tester) async {
+      testWidgets('channel changed during the drag: the new channel is unchanged and the old one has one step', (tester) async {
         await open(tester);
         docs().apply(setCurves(const RgbCurves(master: _four, red: _four)));
         final grid = await pumpCurve(tester);
@@ -266,7 +266,7 @@ void main() {
         expect(st().history, hasLength(history + 1));
       });
 
-      testWidgets('没点中点拖一下：不进事务，不算正在交互', (tester) async {
+      testWidgets('drag that hits no point: enters no transaction and does not count as an interaction', (tester) async {
         await open(tester);
         final grid = await pumpCurve(tester);
         final g = await press(tester, grid, 0.5, 0.9);
@@ -278,7 +278,7 @@ void main() {
         expect(st().history, hasLength(history));
       });
 
-      testWidgets('拖到一半卸载：提交一次，不再算正在交互', (tester) async {
+      testWidgets('unmounted during the drag: commits once and no longer counts as an interaction', (tester) async {
         await open(tester);
         docs().apply(setCurves(const RgbCurves(master: _four)));
         final grid = await pumpCurve(tester);
@@ -302,7 +302,7 @@ void main() {
     });
   }
 
-  group('正在拖的时候，键不做事', () {
+  group('keys do nothing during a drag', () {
     const ctrl = LogicalKeyboardKey.controlLeft;
 
     Future<bool> key(WidgetTester tester, LogicalKeyboardKey k, {bool withCtrl = false}) async {
@@ -339,7 +339,7 @@ void main() {
       expect(h.c.read(activeShotPathProvider), h.b);
     }
 
-    testWidgets('拖曲线：GPU 的积压上限和不拖时一样', (tester) async {
+    testWidgets('dragging the curve: the GPU backlog limit is the same as without a drag', (tester) async {
       final h = await DevelopHarness.pump(tester);
       h.c.read(documentProvider.notifier).apply(setCurves(const RgbCurves(master: _four)));
       await tester.tap(find.byIcon(Icons.show_chart));
@@ -368,7 +368,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 1));
     });
 
-    testWidgets('拖滑块', (tester) async {
+    testWidgets('dragging a slider', (tester) async {
       final h = await DevelopHarness.pump(tester);
       final g = await tester.startGesture(tester.getCenter(find.byType(Slider).first), kind: PointerDeviceKind.mouse);
       for (var i = 0; i < 4; i++) {

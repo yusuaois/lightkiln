@@ -33,7 +33,7 @@ const _grid = SourceInfo(600, 400);
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  group('列表', () {
+  group('list', () {
     late Directory dir;
     late ProviderContainer c;
 
@@ -120,7 +120,7 @@ void main() {
       return release;
     }
 
-    test('缩略图回来之前打的星、做的调整，回来之后还在，也存得上', () async {
+    test('a rating and edits made before the thumbnail arrives are kept and can be saved', () async {
       final a = photo('a.jpg'), b = photo('b.jpg');
       final gateA = holdThumbnail(a), gateB = holdThumbnail(b);
       final done = shots().addFiles([a, b]);
@@ -136,7 +136,7 @@ void main() {
       final shot = shots().shotByPath(b)!;
       expect(shot.rating, 4);
       expect(shot.document?.develop.exposure, 0.5);
-      expect(shot.error, isNotNull, reason: '缩略图的错误补上了');
+      expect(shot.error, isNotNull, reason: 'the thumbnail error is added');
       await settle();
       expect(onDisk(b), (exposure: 0.5, contrast: 0.0, rating: 4, flag: 'none'));
 
@@ -146,7 +146,7 @@ void main() {
       expect(onDisk(b), (exposure: 0.5, contrast: 0.25, rating: 4, flag: 'pick'));
     });
 
-    test('联机来的新照片同样', () async {
+    test('the same for a new tethered photo', () async {
       final a = photo('a.jpg');
       final gate = holdThumbnail(a);
       final done = shots().onNewShot(File(a));
@@ -168,7 +168,7 @@ void main() {
       expect(onDisk(a), (exposure: 0.5, contrast: 0.25, rating: 4, flag: 'pick'));
     });
 
-    test('还在读的时候又导入同一批：每张一条，存过的编辑显示出来，之后的修改存得上', () async {
+    test('importing the same photos again while they are being read: listed once, saved edits appear, later edits can be saved', () async {
       final a = photo('a.jpg'), b = photo('b.jpg');
       putSidecar(a);
       putSidecar(b, exposure: 2.0);
@@ -176,7 +176,7 @@ void main() {
       final first = shots().addFiles([a, b]);
       final second = shots().addFiles([a, b]);
       await pumpEventQueue();
-      expect(active(), isNull, reason: '还没进列表的不选中');
+      expect(active(), isNull, reason: 'a photo that is not in the list yet is not selected');
       reading.complete();
       await Future.wait([first, second]);
 
@@ -190,7 +190,7 @@ void main() {
       expect(onDisk(a), (exposure: 0.5, contrast: 0.0, rating: 3, flag: 'none'));
     });
 
-    test('全都还在读：什么都不选，也不等前一次', () async {
+    test('all still being read: nothing is selected, and the earlier import is not awaited', () async {
       final a = photo('a.jpg');
       putSidecar(a);
       final reading = holdReading();
@@ -204,7 +204,7 @@ void main() {
       expect(active(), 'a.jpg');
     });
 
-    test('给的几张里一张已经在列表里、其余正在读：选中在列表里的那张', () async {
+    test('one photo already listed and the rest being read: the listed one is selected', () async {
       final a = photo('a.jpg'), b = photo('b.jpg'), d = photo('d.jpg');
       await shots().addFiles([a, b]);
       expect(active(), 'a.jpg');
@@ -217,16 +217,16 @@ void main() {
       reading.complete();
       await first;
       expect(listed(), ['a.jpg', 'b.jpg', 'd.jpg']);
-      expect(active(), 'd.jpg', reason: '前一次读完，选中它的第一张');
+      expect(active(), 'd.jpg', reason: 'once the earlier import is done, its first photo is selected');
     });
 
-    test('一次里给了两遍同一个路径：只有一条', () async {
+    test('the same path given twice in one import is listed once', () async {
       final a = photo('a.jpg'), b = photo('b.jpg');
       await shots().addFiles([a, b, a]);
       expect(listed(), ['a.jpg', 'b.jpg']);
     });
 
-    test('导入途中联机来了同一个路径：只有一条；反过来也是', () async {
+    test('a tethered photo with the same path during an import is listed once, and so is the reverse', () async {
       final a = photo('a.jpg'), b = photo('b.jpg');
       putSidecar(a);
       putSidecar(b);
@@ -250,7 +250,7 @@ void main() {
       expect(docExposure(), 1.0);
     });
 
-    test('联机来的已经在列表里：只选中它，编辑不动', () async {
+    test('a tethered photo that is already listed is only selected, with its edits unchanged', () async {
       final a = photo('a.jpg'), b = photo('b.jpg');
       await shots().addFiles([a, b]);
       edit((d) => d.copyWith(exposure: 0.5));
@@ -262,11 +262,11 @@ void main() {
       expect(docExposure(), 0.5);
     });
 
-    test('读的时候抛错：错误照样出来，之后还能导入', () async {
+    test('an error while reading is reported, and later imports work', () async {
       final a = photo('a.jpg'), b = photo('b.jpg');
       putSidecar(a);
       putSidecar(b);
-      SourceProbe.debugOverride = (_) async => throw StateError('读不出');
+      SourceProbe.debugOverride = (_) async => throw StateError('unreadable');
       await expectLater(shots().addFiles([a]), throwsStateError);
       await expectLater(shots().onNewShot(File(b)), throwsStateError);
       expect(listed(), isEmpty);
@@ -278,7 +278,7 @@ void main() {
       expect(listed(), ['a.jpg', 'b.jpg']);
     });
 
-    test('缩略图回来之前照片被清出列表：不抛错，缩略图释放了', () async {
+    test('a photo removed from the list before its thumbnail arrives: no error, and the thumbnail is disposed', () async {
       final a = photo('a.png', real: true), b = photo('b.png', real: true);
       var gate = holdThumbnail(a);
       var done = shots().addFiles([a]);
@@ -299,7 +299,7 @@ void main() {
       expect(arrived.debugDisposed, isTrue);
     });
 
-    test('清出列表又导入：前一次的缩略图回来时，不换掉后一次的', () async {
+    test('removed and imported again: the first thumbnail does not replace the second', () async {
       final a = photo('a.png', real: true);
       final gate = holdThumbnail(a);
       final first = shots().addFiles([a]);
@@ -316,7 +316,7 @@ void main() {
     });
   });
 
-  test('标准图的缩略图：比要的宽才缩，窄的不放大', () async {
+  test('standard photo thumbnail: reduced only when wider than requested, never enlarged', () async {
     final dir = Directory.systemTemp.createTempSync('e4pix_thumbnail_');
     addTearDown(() => dir.deleteSync(recursive: true));
     Future<(int, int)> sizeOf(int width, int height, {int? limit}) async {
@@ -339,7 +339,7 @@ void main() {
     expect(await sizeOf(200, 150, limit: 320), (200, 150));
   });
 
-  group('RAW 的缩略图', () {
+  group('RAW thumbnails', () {
     RawDecodedImage embedded(int width, int height, TypedData pixels, {bool jpeg = false}) => RawDecodedImage(
       width: width,
       height: height,
@@ -359,18 +359,18 @@ void main() {
       }
     }
 
-    test('内嵌的 JPEG 比 512 宽：按宽 512 解码', () async {
+    test('an embedded JPEG wider than 512 is decoded at a width of 512', () async {
       final jpeg = img_pkg.encodeJpg(img_pkg.Image(width: 1536, height: 1024));
       expect(await sizeOf(embedded(1536, 1024, jpeg, jpeg: true)), (512, 341));
 
       final turned = img_pkg.Image(width: 1536, height: 1024)..exif.imageIfd['Orientation'] = 6;
-      expect(await sizeOf(embedded(1536, 1024, img_pkg.encodeJpg(turned), jpeg: true)), (512, 768), reason: '竖拍的');
+      expect(await sizeOf(embedded(1536, 1024, img_pkg.encodeJpg(turned), jpeg: true)), (512, 768), reason: 'portrait');
 
       final narrow = img_pkg.encodeJpg(img_pkg.Image(width: 160, height: 120));
-      expect(await sizeOf(embedded(160, 120, narrow, jpeg: true)), (160, 120), reason: '本来就窄的不放大');
+      expect(await sizeOf(embedded(160, 120, narrow, jpeg: true)), (160, 120), reason: 'a narrow one is not enlarged');
     });
 
-    test('没有压缩的同样限到 512，颜色不变；本来就窄的不放大', () async {
+    test('uncompressed ones are limited to 512 too, with the same colors, and narrow ones are not enlarged', () async {
       final wide = Uint8List(1024 * 512 * 3);
       for (var i = 0; i < wide.length; i += 3) {
         wide[i] = 200;

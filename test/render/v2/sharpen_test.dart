@@ -72,7 +72,7 @@ void main() {
     }
   }
 
-  test('① 彩色边缘：只锐化亮度，色度不变', () async {
+  test('color edges: only the luma is sharpened, the chroma stays', () async {
     const w = 256, h = 64;
     // Red | teal with a luma difference of 0.09. The second edge is dark red | light yellow, with a
     // large luma difference.
@@ -97,14 +97,14 @@ void main() {
       }
     }
     // ignore: avoid_print
-    print('① 色度最大变化 ${maxDc.toStringAsFixed(2)} 级，亮度最大变化 ${maxDy.toStringAsFixed(1)} 级，$clipped 个像素有通道被钳');
-    expect(maxDy, greaterThan(8), reason: '边缘处的亮度应当被锐化');
-    expect(clipped, lessThan(4 * (h - 8)), reason: '被钳的像素只应在第二条边的暗侧几列');
+    print('largest change of chroma ${maxDc.toStringAsFixed(2)} levels, of luma ${maxDy.toStringAsFixed(1)} levels, $clipped pixels with a clipped channel');
+    expect(maxDy, greaterThan(8), reason: 'the luma at the edge should be sharpened');
+    expect(clipped, lessThan(4 * (h - 8)), reason: 'only a few columns on the dark side of the second edge should be clipped');
     // 8-bit rounding: ±0.5 levels per channel, chroma ≤ 0.6 levels.
-    expect(maxDc, lessThanOrEqualTo(1.0), reason: '色度不应改变（只锐化亮度）');
+    expect(maxDc, lessThanOrEqualTo(1.0), reason: 'the chroma should not change (only the luma is sharpened)');
   });
 
-  test('② 过冲有上界：灰阶台阶 0.2 → 0.8，数量 100、半径 3', () async {
+  test('limited overshoot: gray step 0.2 → 0.8, amount 100, radius 3', () async {
     const w = 256, h = 32;
     final src = await _image(w, h, (x, y) => x < 128 ? [0.2, 0.2, 0.2] : [0.8, 0.8, 0.8]);
     final (out, _) = await sharpen(src, const DevelopParams(sharpenAmount: 100, sharpenRadius: 3.0));
@@ -115,19 +115,19 @@ void main() {
     for (var x = 0; x < w; x++) {
       final want = x < 128 ? 51 : 204;
       final d = (row[x] - want).abs();
-      expect(d, lessThanOrEqualTo(lim + 1), reason: 'x = $x：过冲 $d 级超过上限 ${lim.toStringAsFixed(1)}');
+      expect(d, lessThanOrEqualTo(lim + 1), reason: 'x = $x: overshoot of $d levels exceeds the limit ${lim.toStringAsFixed(1)}');
       // More than 2 px from the edge the 3×3 neighborhood has a single luma: halo ≤ base.
       if (x < 126 || x > 129) far = math.max(far, d);
     }
     // ignore: avoid_print
-    print('② 边上的过冲 ${(row[128] - 204).abs()} / ${(row[127] - 51).abs()} 级，离边 2 px 以外最大 $far 级，行 ${row.sublist(120, 137)}');
-    expect(row[128] - 204, greaterThanOrEqualTo(8), reason: '边上应当有过冲（锐化生效）');
+    print('overshoot at the edge ${(row[128] - 204).abs()} / ${(row[127] - 51).abs()} levels, more than 2 px away at most $far levels, row ${row.sublist(120, 137)}');
+    expect(row[128] - 204, greaterThanOrEqualTo(8), reason: 'there should be overshoot at the edge (sharpen has an effect)');
     expect(51 - row[127], greaterThanOrEqualTo(8));
     expect(far, lessThanOrEqualTo(kSharpenHaloLimit.base * 255 + 1));
   });
 
   for (final radius in [2.0, 2.6, 3.0]) {
-    test('③ 频率响应：半径 $radius，竖条纹的增益随频率单调、与核一致（没有旁瓣）', () async {
+    test('frequency response: radius $radius, the gain of vertical stripes is monotonic in frequency and matches the kernel (no side lobes)', () async {
       debugSharpenHaloLimit = (base: 100.0, rel: 0.0);
       const w = 512, band = 32;
       final freqs = [for (var i = 1; i <= 15; i++) 0.03 * i]; // 0.03 .. 0.45 cycles per pixel.
@@ -178,12 +178,12 @@ void main() {
         }
         final want = 1 + sharpenGain(amount / 100) * (1 - hResp);
         got.add('${freqs[i].toStringAsFixed(2)}: ${g.toStringAsFixed(3)}/${want.toStringAsFixed(3)}');
-        expect(g, closeTo(want, 0.03), reason: '频率 ${freqs[i]}：增益 $g，核给出 $want');
-        expect(g, greaterThanOrEqualTo(prev - 0.02), reason: '频率 ${freqs[i]}：增益 $g 比低一档的 $prev 小（旁瓣）');
+        expect(g, closeTo(want, 0.03), reason: 'frequency ${freqs[i]}: gain $g, the kernel gives $want');
+        expect(g, greaterThanOrEqualTo(prev - 0.02), reason: 'frequency ${freqs[i]}: gain $g is below $prev of the lower frequency (side lobe)');
         prev = g;
       }
       // ignore: avoid_print
-      print('③ 半径 $radius（实测 / 核）：${got.join('，')}');
+      print('radius $radius (measured / kernel): ${got.join(', ')}');
     });
   }
 }

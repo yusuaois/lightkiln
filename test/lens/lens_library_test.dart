@@ -20,7 +20,7 @@ void main() {
   late final LensfunData db;
   setUpAll(() async => db = await readLensfunDir('assets/lensfun/data/db'));
 
-  test('每支可换镜头用自己的名字、自己的焦距找得回自己', () {
+  test('every interchangeable lens is found by its own name and focal length', () {
     final byMount = <String, List<LensfunCamera>>{};
     for (final c in db.cameras) {
       if (!c.hasFixedLens) (byMount[c.mount.toLowerCase()] ??= []).add(c);
@@ -41,12 +41,12 @@ void main() {
       if (found?.models.first != l.models.first) lost.add('${l.models.first} → ${found?.models.first}');
     }
     // ignore: avoid_print
-    print('可换镜头 $tried 条，找回自己的 ${tried - lost.length} 条');
+    print('$tried interchangeable lenses, ${tried - lost.length} found');
     expect(tried, greaterThan(1000));
     expect(lost.length, lessThan(tried * 0.01), reason: lost.join('\n'));
   });
 
-  test('每一条畸变：换得过来、刚好铺满画面、shader 求得出逆', () {
+  test('every distortion can be converted, fills the picture exactly and can be inverted by the shader', () {
     const source = SourceInfo(_w, _h);
     final near = 1 / math.sqrt(1.5 * 1.5 + 1);
     var converted = 0, wide = 0;
@@ -63,8 +63,8 @@ void main() {
         converted++;
         if (fit.k.take(3).any((k) => k.abs() > 0.5)) wide++;
         worstError = math.max(worstError, fit.error);
-        if (fit.error > 0.005) wrong.add('$where：误差 ${fit.error}');
-        if (!(fit.scale > 0.7 && fit.scale < 1.4)) wrong.add('$where：缩放 ${fit.scale}');
+        if (fit.error > 0.005) wrong.add('$where: error ${fit.error}');
+        if (!(fit.scale > 0.7 && fit.scale < 1.4)) wrong.add('$where: scale ${fit.scale}');
 
         final chain = GeometryChain.of(
           source,
@@ -84,13 +84,13 @@ void main() {
           for (final p in [Vec2(_w / 2 + x, 0), Vec2(_w.toDouble(), _h / 2 - math.min(_h / 2, _h / 2 * i / (n - 1)))]) {
             final exact = chain.toCanonical(p);
             if (exact == null) {
-              wrong.add('$where：$p 折到画面外面去了');
+              wrong.add('$where: $p folds out of the picture');
               continue;
             }
             final outside = <double>[-exact.x, -exact.y, exact.x - _w, exact.y - _h].reduce(math.max);
-            if (outside > 0.05) wrong.add('$where：$p 露出 $outside 像素');
+            if (outside > 0.05) wrong.add('$where: $p shows $outside px beyond the border');
             final s = warp.shaderSample(p);
-            if (!s.valid) wrong.add('$where：$p 在 shader 里没有原像');
+            if (!s.valid) wrong.add('$where: $p has no preimage in the shader');
             worstInverse = math.max(worstInverse, (s.c - exact).length);
           }
         }
@@ -98,16 +98,16 @@ void main() {
     }
     // ignore: avoid_print
     print(
-      '畸变 $converted 条能换、${failed.length} 条不做；误差最大 ${(worstError * 3606).toStringAsFixed(1)} 像素；'
-      'k1–k3 超过 0.5 的 $wide 条；shader 求逆差不到 ${worstInverse.toStringAsExponential(1)} 像素；'
-      '最近在画面半对角线的 ${least.toStringAsFixed(2)} 倍处折回',
+      'distortion: $converted converted, ${failed.length} not corrected; largest error ${(worstError * 3606).toStringAsFixed(1)} px;'
+      ' $wide with k1–k3 above 0.5; the shader inverse is within ${worstInverse.toStringAsExponential(1)} px;'
+      ' the nearest fold is at ${least.toStringAsFixed(2)} half diagonals',
     );
     expect(wrong, isEmpty, reason: wrong.take(20).join('\n'));
     expect(failed.length, lessThanOrEqualTo(20), reason: failed.join('\n'));
     expect(worstInverse, lessThan(0.01));
   });
 
-  test('每一条暗角：换算到校正后的半径，除的还是那个数', () {
+  test('every vignetting converted to the corrected radius still divides by the same number', () {
     var n = 0;
     final off = <double>[];
     for (final l in db.lenses) {
@@ -134,7 +134,7 @@ void main() {
     off.sort();
     final p99 = off[(n * 0.99).floor()];
     // ignore: avoid_print
-    print('暗角 $n 条，99 % 差不到 ${p99.toStringAsFixed(3)} EV，最大 ${off.last.toStringAsFixed(2)} EV');
+    print('vignetting: $n, 99 % within ${p99.toStringAsFixed(3)} EV, at most ${off.last.toStringAsFixed(2)} EV');
     expect(p99, lessThan(0.1));
   });
 }

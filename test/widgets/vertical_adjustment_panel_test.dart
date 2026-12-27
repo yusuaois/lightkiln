@@ -88,7 +88,7 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  testWidgets('点 tab：写进 developToolProvider', (tester) async {
+  testWidgets('tapping a tab writes developToolProvider', (tester) async {
     await pump(tester);
     expect((shown(tester), tool()), (DevelopTool.light, DevelopTool.light));
     for (final t in [DevelopTool.local, DevelopTool.dodgeBurn, DevelopTool.historyBrush, DevelopTool.light]) {
@@ -97,7 +97,7 @@ void main() {
     }
   });
 
-  testWidgets('左右滑：停下之后写进 developToolProvider；没滑过去不写', (tester) async {
+  testWidgets('swiping writes developToolProvider once it stops, and not when it springs back', (tester) async {
     setTool(DevelopTool.dodgeBurn);
     await pump(tester);
     expect(shown(tester), DevelopTool.dodgeBurn);
@@ -108,10 +108,10 @@ void main() {
       await g.moveBy(const Offset(-20, 0));
       await tester.pump(const Duration(milliseconds: 100));
     }
-    expect(tool(), DevelopTool.dodgeBurn, reason: '还没松手');
+    expect(tool(), DevelopTool.dodgeBurn, reason: 'not released yet');
     await g.up();
     await tester.pumpAndSettle();
-    expect((shown(tester), tool()), (DevelopTool.dodgeBurn, DevelopTool.dodgeBurn), reason: '滑得不够，弹回来');
+    expect((shown(tester), tool()), (DevelopTool.dodgeBurn, DevelopTool.dodgeBurn), reason: 'not far enough, springs back');
 
     await tester.flingFrom(at, const Offset(-200, 0), 1200);
     await tester.pumpAndSettle();
@@ -121,7 +121,7 @@ void main() {
     expect((shown(tester), tool()), (DevelopTool.dodgeBurn, DevelopTool.dodgeBurn));
   });
 
-  testWidgets('打开时停在 developToolProvider 那一页；别处改了它，tab 跟着走', (tester) async {
+  testWidgets('opens on the page of developToolProvider; when something else changes it, the tab follows', (tester) async {
     setTool(DevelopTool.spotRemove);
     await pump(tester);
     expect(shown(tester), DevelopTool.spotRemove);
@@ -132,7 +132,7 @@ void main() {
     }
   });
 
-  testWidgets('卸掉再装上（全屏看图回来、换布局再换回来）：还是那一页', (tester) async {
+  testWidgets('removed and mounted again (back from full screen, or the layout changed and changed back): still the same page', (tester) async {
     await pump(tester);
     await tapTab(tester, DevelopTool.sponge);
     await tester.pumpWidget(const SizedBox.shrink());
@@ -141,7 +141,7 @@ void main() {
     expect((shown(tester), tool()), (DevelopTool.sponge, DevelopTool.sponge));
   });
 
-  testWidgets('离开局部调整：清掉选中；减淡 / 加深、海绵的选中留着', (tester) async {
+  testWidgets('leaving the local adjustments clears the selection; the selections of dodge / burn and sponge stay', (tester) async {
     await pump(tester);
     await tapTab(tester, DevelopTool.local);
     c.read(selectedLocalIdProvider.notifier).set(_localId);
@@ -161,7 +161,7 @@ void main() {
     expect(c.read(selectedLocalIdProvider), isNull);
   });
 
-  testWidgets('离开仿制：关掉取样', (tester) async {
+  testWidgets('leaving the clone tool ends sampling', (tester) async {
     setTool(DevelopTool.spotRemove);
     await pump(tester);
     c.read(retouchToolProvider.notifier).toggleSampling();
@@ -170,7 +170,7 @@ void main() {
     expect(c.read(retouchToolProvider).sampling, isFalse);
   });
 
-  testWidgets('曲线页只有横向布局有：按第一个 tab 显示，不改它；点别的 tab 照常', (tester) async {
+  testWidgets('curve page, which only the horizontal layout has: shown as the first tab without changing the value; tapping other tabs works as usual', (tester) async {
     setTool(DevelopTool.curve);
     await pump(tester);
     expect((shown(tester), tool()), (kDevelopToolOrder.first, DevelopTool.curve));
