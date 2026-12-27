@@ -19,6 +19,8 @@ import '../core/models/tethered_shot.dart';
 import '../core/theme/app_colors.dart';
 import '../core/theme/app_typography.dart';
 import '../render/graph/shader_registry.dart';
+import '../services/camera/camera_arrivals.dart';
+import '../services/camera/camera_controller.dart';
 import '../services/hdr/hdr_merge_job.dart';
 import '../services/hdr/raw_merge_auto.dart';
 import '../services/export/sidecar_service.dart';
@@ -84,6 +86,8 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
   /// 快捷键所在的一层；进出全屏是同一个
   final _keysNode = FocusNode(debugLabel: 'develop keys');
 
+  late final CameraArrivals _cameraArrivals;
+
   @override
   void initState() {
     super.initState();
@@ -93,6 +97,11 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
       _settingsRepairNotice();
       _silentUpdateCheck();
     });
+    _cameraArrivals = CameraArrivals(
+      detect: () => ref.read(newCameraControllerProvider)().detectCameras(),
+      isWanted: _wantsCameraPrompt,
+      onArrived: _promptCamera,
+    );
   }
 
   /// 启动时设置文件是坏的：说换上了哪一份
@@ -126,6 +135,7 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _cameraArrivals.dispose();
     FocusManager.instance.removeListener(_keepKeysFocused);
     _keysNode.dispose();
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
@@ -233,24 +243,48 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
   }
 
   Future<void> _startCameraTether() async {
-    final controller = CameraNotifier.createController();
+    final controller = ref.read(newCameraControllerProvider)();
     final pick = await showDialog<CameraPickResult>(
       context: context,
       builder: (_) => CameraPickerDialog(controller: controller),
     );
-    if (pick == null) return;
+    if (pick != null) await _tetherTo(controller, pick.camera, pick.saveFolder);
+  }
+
+  Future<void> _tetherTo(CameraController controller, DetectedCamera camera, String saveFolder) async {
+    if (!mounted) return;
+    _cameraArrivals.markKnown(camera);
     try {
       await ref
           .read(cameraNotifierProvider.notifier)
-          .start(
-            controller: controller,
-            camera: pick.camera,
-            saveFolder: pick.saveFolder,
-          );
+          .start(controller: controller, camera: camera, saveFolder: saveFolder);
     } catch (e) {
       _snack(tr('cameraError', args: [e.toString()]));
     }
   }
+
+  /// 窗口看得见、上面没有盖着别的，并且没有在联机
+  bool _wantsCameraPrompt() {
+    if (!mounted || ModalRoute.of(context)?.isCurrent == false) return false;
+    if (WidgetsBinding.instance.lifecycleState case AppLifecycleState.hidden || AppLifecycleState.paused) return false;
+    return !isTethering(ProviderScope.containerOf(context, listen: false));
+  }
+
+  void _promptCamera(DetectedCamera camera) => _snack(
+    tr('cameraDetected', args: [camera.model]),
+    seconds: 10,
+    action: SnackBarAction(
+      label: tr('startCameraTether'),
+      onPressed: () async {
+        final folder = ref.read(tetherFolderProvider);
+        if (folder != null && await Directory(folder).exists()) {
+          await _tetherTo(ref.read(newCameraControllerProvider)(), camera, folder);
+        } else if (mounted) {
+          await _startCameraTether();
+        }
+      },
+    ),
+  );
 
   Future<void> _stopAllTether() => stopTethering(ProviderScope.containerOf(context, listen: false));
 

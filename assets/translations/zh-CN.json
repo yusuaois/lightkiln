@@ -36,6 +36,7 @@
   "tetherCamera": "联机拍摄",
   "detectedCameras": "已检测到的相机",
   "reDetect": "重新检测",
+  "cameraDetected": "已连接 {}",
   "cameraNotFound": "未找到相机，请检查连接线和相机的 USB 模式",
   "cameraUnsupportedHint": "不支持联机的相机可使用「文件夹监控」",
   "startCameraTether": "开始联机",

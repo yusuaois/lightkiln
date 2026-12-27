@@ -70,13 +70,6 @@ class CameraNotifier extends Notifier<CameraState> {
     return const CameraState();
   }
 
-  static CameraController createController() {
-    if (Platform.isAndroid) {
-      return LibGphoto2AndroidController();
-    }
-    return Gphoto2CameraController();
-  }
-
   Future<void> start({
     required CameraController controller,
     required DetectedCamera camera,
@@ -165,6 +158,11 @@ class CameraNotifier extends Notifier<CameraState> {
     }
   }
 }
+
+/// 每次联机（和每次看接着哪些相机）用一个新的
+final newCameraControllerProvider = Provider<CameraController Function()>(
+  (_) => () => Platform.isAndroid ? LibGphoto2AndroidController() : Gphoto2CameraController(),
+);
 
 final cameraNotifierProvider = NotifierProvider<CameraNotifier, CameraState>(
   CameraNotifier.new,

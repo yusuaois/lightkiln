@@ -36,6 +36,7 @@
   "tetherCamera": "Tethered Shooting",
   "detectedCameras": "Detected Cameras",
   "reDetect": "Refresh",
+  "cameraDetected": "{} connected",
   "cameraNotFound": "No camera found. Check the cable and the camera's USB mode",
   "cameraUnsupportedHint": "For cameras that can't be tethered, use Watch Folder",
   "startCameraTether": "Start Tethering",

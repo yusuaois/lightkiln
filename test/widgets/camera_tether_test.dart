@@ -1,4 +1,6 @@
 // 联机时的界面：快门按钮、断开时的状态栏、选相机的对话框
+import 'dart:io';
+
 import 'package:e4pix/core/theme/app_theme.dart';
 import 'package:e4pix/services/camera/camera_controller.dart';
 import 'package:e4pix/services/notifications/tether_notification_service.dart';
@@ -6,6 +8,7 @@ import 'package:e4pix/state/providers.dart';
 import 'package:e4pix/widgets/tether/camera_picker_dialog.dart';
 import 'package:e4pix/widgets/tether/camera_shutter_button.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
@@ -13,6 +16,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../helpers/develop_harness.dart';
 import '../helpers/fake_camera.dart';
+import '../helpers/roboto.dart';
+import '../helpers/temp_dir.dart';
 import '../helpers/translations.dart';
 
 const _s5 = DetectedCamera(model: 'DC-S5', port: 'usb:04da,2382');
@@ -76,6 +81,83 @@ void main() {
     });
   }
 
+  group('插上相机时的提示', () {
+    late DevelopHarness h;
+    late FakeCamera camera;
+
+    Future<void> plug(WidgetTester tester) async {
+      await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+        'e4pix/devices',
+        const StandardMethodCodec().encodeMethodCall(const MethodCall('changed')),
+        null,
+      );
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+    }
+
+    Future<void> open(WidgetTester tester, {String? folder}) async {
+      camera = FakeCamera()..found = const [_s5];
+      h = await DevelopHarness.pump(
+        tester,
+        prefs: {'tether_default_folder': ?folder},
+        overrides: [newCameraControllerProvider.overrideWithValue(() => camera)],
+      );
+      if (folder != null) await h.until(() => h.c.read(tetherFolderProvider) == folder);
+    }
+
+    testWidgets('点「开始联机」：设过默认文件夹的直接连，连着时不再提示', (tester) async {
+      final folder = Directory.systemTemp.createTempSync('e4pix_camera_');
+      addTearDown(() => deleteTempDir(folder));
+      await open(tester, folder: folder.path);
+      await plug(tester);
+      expect(find.text('已连接 DC-S5'), findsOneWidget);
+      await tester.tap(find.text('开始联机'));
+      await h.until(() => camera.starts == 1);
+      expect(find.byType(CameraPickerDialog), findsNothing);
+      expect(h.c.read(cameraNotifierProvider).modelName, 'DC-S5');
+
+      camera.found = const [_s5, _r10];
+      final detects = camera.detects;
+      await plug(tester);
+      expect(camera.detects, detects);
+      await tester.runAsync(() => stopTethering(h.c));
+      await tester.pump();
+      await h.finish();
+    });
+
+    testWidgets('没有默认文件夹、文件夹不在了：打开对话框', (tester) async {
+      for (final folder in [null, '/e4pix-missing']) {
+        await open(tester, folder: folder);
+        await plug(tester);
+        await tester.tap(find.text('开始联机'));
+        await h.until(() => find.byType(CameraPickerDialog).evaluate().isNotEmpty);
+        expect(camera.starts, 0);
+
+        camera.found = const [_r10];
+        await plug(tester);
+        expect(find.text('已连接 Canon EOS R10'), findsNothing, reason: '盖着对话框');
+        await tester.pump(const Duration(seconds: 1));
+        await tester.tap(find.text('取消'));
+        await tester.pump(const Duration(seconds: 1));
+        await tester.pumpWidget(const SizedBox());
+      }
+    });
+
+    testWidgets('窗口最小化时不看', (tester) async {
+      await open(tester);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+      addTearDown(() => tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed));
+      await plug(tester);
+      expect(camera.detects, 0);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      await plug(tester);
+      expect(find.text('已连接 DC-S5'), findsOneWidget);
+      await h.finish();
+    });
+  });
+
   group('选相机的对话框', () {
     late FakeCamera camera;
     setUp(() {
@@ -129,6 +211,17 @@ void main() {
       final detects = camera.detects;
       await tester.pump(const Duration(seconds: 10));
       expect(camera.detects, detects);
+    });
+
+    testWidgets('窄屏、字号两倍：都放得下', (tester) async {
+      tester.view.physicalSize = const Size(320, 700) * tester.view.devicePixelRatio;
+      tester.platformDispatcher.textScaleFactorTestValue = 2;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      if (!await loadRoboto(tester)) return;
+      camera.found = const [_s5, DetectedCamera(model: 'Panasonic DC-S1M2ES (Tether)', port: 'usb:04da,2382')];
+      await open(tester);
+      expect(find.text('usb:04da,2382'), findsNWidgets(2));
     });
 
     testWidgets('看不了的时候写原因；好了就照常列出来', (tester) async {

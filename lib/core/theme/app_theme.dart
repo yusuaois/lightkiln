@@ -59,6 +59,7 @@ ThemeData appTheme(ColorScheme seedScheme) {
     snackBarTheme: SnackBarThemeData(
       backgroundColor: AppColors.raised,
       contentTextStyle: AppTypography.body.copyWith(color: AppColors.text),
+      actionTextColor: scheme.primary,
       behavior: SnackBarBehavior.floating,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadii.control)),
     ),
