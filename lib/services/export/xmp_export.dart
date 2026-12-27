@@ -7,7 +7,7 @@ class XmpExport {
 
   /// Tool name written to `x:xmptk`. Older versions wrote blacks with the opposite sign and no such
   /// name, which the import corrects.
-  static const toolkit = 'e4pix 2';
+  static const toolkit = 'Lightkiln 2';
 
   static String serialize(AdjustmentParams p) {
     final buf = StringBuffer();

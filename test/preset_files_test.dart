@@ -571,10 +571,11 @@ void main() {
         '<?xpacket end="w"?>\n';
     double blacks(String xmp) => XmpImport.parse(xmp, AdjustmentParams.neutral).$1.blacks;
 
-    test('files from older versions of e4pix are read with the sign flipped, all others as written', () {
+    test('files from version 2.x are read with the sign flipped, all others as written', () {
       expect(blacks(old()), -30);
       expect(blacks('\uFEFF\n${old()}'), -30);
       expect(blacks(old(blacks: 'crs:Blacks2012="-12.50"')), 12.5);
+      expect(blacks(old(tk: ' x:xmptk="Lightkiln 2"')), 30);
       expect(blacks(old(tk: ' x:xmptk="e4pix 2"')), 30);
       expect(blacks(old(tk: ' x:xmptk="Adobe XMP Core 7.0"', about: ' rdf:about=""')), 30);
       expect(blacks(old(about: ' rdf:about=""')), 30);
@@ -602,7 +603,7 @@ void main() {
 
     test('what is written now carries the tool name and reads back with the same sign', () {
       final xmp = XmpExport.serialize(AdjustmentParams.neutral.copyWith(blacks: 30));
-      expect(xmp, contains('x:xmptk="e4pix 2"'));
+      expect(xmp, contains('x:xmptk="Lightkiln 2"'));
       expect(blacks(xmp), 30);
     });
   });

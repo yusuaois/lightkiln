@@ -264,12 +264,15 @@ class XmpImport {
     return double.tryParse(raw.replaceAll('+', '').trim());
   }
 
-  /// Whether e4pix saved the file: now with its tool name, formerly see [_isLegacyExport].
+  /// Whether this app saved the file: now with its tool name, formerly see [_isLegacyExport].
   static bool _isOwnExport(String content, XmlDocument doc) =>
       doc.descendantElements.any(
-        (node) => node.name.qualified == 'x:xmpmeta' && (node.getAttribute('x:xmptk') ?? '').startsWith('e4pix '),
+        (node) => node.name.qualified == 'x:xmpmeta' && _ownTool.hasMatch(node.getAttribute('x:xmptk') ?? ''),
       ) ||
       _isLegacyExport(content, doc);
+
+  /// Matches the tool name that `XmpExport` writes, also with the former name of the app.
+  static final _ownTool = RegExp(r'^(Lightkiln|e4pix) ');
 
   /// Whether e4pix 2.10.1 or older wrote the file, with blacks in the opposite direction to
   /// Lightroom.

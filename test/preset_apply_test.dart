@@ -403,7 +403,8 @@ void main() {
     });
 
     for (final (name, content) in [
-      ('current format', xmp('crs:Contrast2012="+10.00"', tk: ' x:xmptk="e4pix 2"')),
+      ('current format', xmp('crs:Contrast2012="+10.00"', tk: ' x:xmptk="Lightkiln 2"')),
+      ('current format, former name of the app', xmp('crs:Contrast2012="+10.00"', tk: ' x:xmptk="e4pix 2"')),
       (
         'format of 2.10.1',
         '<?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?>\n${xmp('crs:Contrast2012="+10.00"')}\n<?xpacket end="w"?>\n',
