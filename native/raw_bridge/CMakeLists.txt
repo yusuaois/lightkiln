@@ -12,7 +12,7 @@ message(STATUS "  CMAKE_CURRENT_SOURCE_DIR = ${CMAKE_CURRENT_SOURCE_DIR}")
 
 set(LIBRAW_TARGET_FOUND FALSE)
 # ============================================================================
-# Windows 上探测 vcpkg（Android/Linux/macOS 跳过）
+# LibRaw from vcpkg, on Windows only
 # ============================================================================
 if(WIN32 AND NOT ANDROID AND NOT LIBRAW_TARGET_FOUND)
     set(_VCPKG_CANDIDATES "")
@@ -45,7 +45,7 @@ if(WIN32 AND NOT ANDROID AND NOT LIBRAW_TARGET_FOUND)
     endif()
 endif()
 # ============================================================================
-# 从 third_party/libraw 源码构建（不依赖 vcpkg）
+# LibRaw from its sources in third_party/libraw
 # ============================================================================
 if(NOT LIBRAW_TARGET_FOUND)
     set(LIBRAW_PATH "${CMAKE_CURRENT_SOURCE_DIR}/../../third_party/libraw")
@@ -74,7 +74,8 @@ if(NOT LIBRAW_TARGET_FOUND)
     add_library(libraw_static STATIC ${LIBRAW_SOURCES})
     target_include_directories(libraw_static PUBLIC ${LIBRAW_PATH})
 
-    # 不能定义 LIBRAW_NOTHREADS：有它，解码中间的状态是全进程共用的，两张不能同时解
+    # Never define LIBRAW_NOTHREADS: the state of a decoder would then be shared by the whole process, and two photos
+    # could not be decoded at the same time.
     target_compile_definitions(libraw_static PUBLIC
         LIBRAW_NODLL
         LIBRAW_NODNG
@@ -90,11 +91,11 @@ if(NOT LIBRAW_TARGET_FOUND)
             _WINDOWS
         )
         target_compile_options(libraw_static PRIVATE
-            /utf-8                                    # 处理 LibRaw 的 UTF-8 源码
-            /wd4267 /wd4244 /wd4018 /wd4146           # size_t/int 转换警告
-            /wd4819 /wd4251 /wd4273 /wd4996           # UTF-8/dll接口/链接不一致/POSIX 弃用
-            /bigobj                                   # LibRaw 模板膨胀
-            /wd4005                                   # ZERO 宏重定义警告
+            /utf-8                                    # LibRaw's sources are UTF-8
+            /wd4267 /wd4244 /wd4018 /wd4146           # size_t and int conversions
+            /wd4819 /wd4251 /wd4273 /wd4996           # UTF-8, DLL interface, linkage, deprecated POSIX names
+            /bigobj                                   # LibRaw's many template instantiations
+            /wd4005                                   # ZERO redefined
         )
     else()
         target_compile_options(libraw_static PRIVATE
@@ -114,7 +115,7 @@ if(NOT LIBRAW_TARGET_FOUND)
 endif()
 
 # ============================================================================
-# libdeflate（zlib 格式的压缩、解压）：四个平台都从 third_party/libdeflate 的源码编，不用系统里的
+# libdeflate (zlib compression and decompression), from third_party/libdeflate on every platform, never the system's
 # ============================================================================
 set(DEFLATE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/../../third_party/libdeflate")
 add_library(e4pix_deflate STATIC
@@ -135,13 +136,13 @@ set_target_properties(e4pix_deflate PROPERTIES
     POSITION_INDEPENDENT_CODE ON
 )
 if(MSVC)
-    # 不按 C11 编的话 lib_common.h 会去包含 <stdatomic.h>
+    # MSVC defines __STDC_NO_ATOMICS__ only in C11 mode. Without it lib_common.h includes <stdatomic.h>.
     target_compile_options(e4pix_deflate PRIVATE /std:c11 /wd4244 /wd4267 /wd4127)
     target_compile_definitions(e4pix_deflate PRIVATE _CRT_SECURE_NO_WARNINGS)
 endif()
 
 # ============================================================================
-# libjxl（JPEG XL，只要解码）：四个平台都从 third_party/libjxl 的源码编成静态库 jxl_dec
+# libjxl (JPEG XL, decoding only), from third_party/libjxl on every platform, as the static library jxl_dec
 # ============================================================================
 set(JXL_PATH "${CMAKE_CURRENT_SOURCE_DIR}/../../third_party/libjxl")
 foreach(_dep highway/CMakeLists.txt brotli/CMakeLists.txt skcms/skcms.h)
@@ -155,7 +156,7 @@ foreach(_dep highway/CMakeLists.txt brotli/CMakeLists.txt skcms/skcms.h)
         )
     endif()
 endforeach()
-# 在函数里设：别的工程也用的这几个变量不受影响
+# A function, so that these variables stay unchanged for the other projects.
 function(e4pix_add_jxl)
     set(CMAKE_POLICY_DEFAULT_CMP0077 NEW)
     set(BUILD_SHARED_LIBS OFF)
@@ -166,7 +167,7 @@ function(e4pix_add_jxl)
     endforeach()
     set(JPEGXL_BUNDLE_LIBPNG OFF CACHE BOOL "" FORCE)
     set(JPEGXL_ENABLE_SKCMS ON CACHE BOOL "" FORCE)
-    # arm64 上只留一套 NEON 的代码
+    # Only the baseline NEON code on arm64.
     foreach(_target NEON_BF16 NEON_WITHOUT_AES SVE SVE2 SVE_256 SVE2_128)
         set(JPEGXL_ENABLE_HWY_${_target} OFF CACHE BOOL "" FORCE)
     endforeach()
@@ -175,7 +176,7 @@ endfunction()
 e4pix_add_jxl()
 
 # ============================================================================
-# 桥接动态库
+# The bridge library
 # ============================================================================
 add_library(e4pix_raw SHARED
     src/e4pix_raw.cpp
@@ -192,20 +193,21 @@ target_include_directories(e4pix_raw PUBLIC
 )
 
 if(MSVC)
-    # 新的 MSVC 把 std::mutex 改成编译时初始化，系统里旧的 msvcp140.dll（< 14.40）一加锁就空指针崩溃；
-    # 这个定义让它照旧在运行时初始化
+    # Newer MSVC initializes std::mutex at compile time, which crashes on the first lock with an older msvcp140.dll
+    # (before 14.40). This keeps the initialization at run time.
     target_compile_definitions(e4pix_raw PRIVATE _CRT_SECURE_NO_WARNINGS _DISABLE_CONSTEXPR_MUTEX_CONSTRUCTOR)
     target_compile_options(e4pix_raw PRIVATE /utf-8 /wd4005)
 endif()
 
-# 合成的结果要逐位可重复：不让编译器把乘和加并成一步
+# Merges must be bit-identical everywhere, so the compiler must not fuse multiply and add.
 if(NOT MSVC)
     set_source_files_properties(src/hdr_merge.cpp PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
 endif()
 
 find_package(Threads REQUIRED)
 target_link_libraries(e4pix_raw PRIVATE ${LIBRAW_LIB} e4pix_deflate jxl_dec Threads::Threads)
-# libdeflate 的接口自带「可见」的标记：不让它们从这个动态库里露出去（别的库可能带着自己的一份）
+# libdeflate marks its functions as visible. Keep them out of the exports of this library, because another library may
+# bring its own copy.
 if(UNIX AND NOT APPLE)
     target_link_options(e4pix_raw PRIVATE "LINKER:--exclude-libs,libe4pix_deflate.a")
 endif()
@@ -226,7 +228,7 @@ if(WIN32 AND NOT ANDROID)
 endif()
 
 # ============================================================================
-# 原生测试（-DE4PIX_RAW_TESTS=ON 才编；跑：ctest --output-on-failure）
+# Native tests: configure with -DE4PIX_RAW_TESTS=ON, run with ctest --output-on-failure
 # ============================================================================
 option(E4PIX_RAW_TESTS "Build the native tests of e4pix_raw" OFF)
 if(E4PIX_RAW_TESTS)
@@ -257,11 +259,11 @@ if(E4PIX_RAW_TESTS)
     e4pix_raw_test(wide_image_test src/wide_image.cpp src/wide_dng.cpp src/jxl_decode.cpp src/file_io.cpp)
     target_link_libraries(wide_image_test PRIVATE e4pix_deflate jxl_dec Threads::Threads)
 
-    # 走导出的 C 接口（和 Dart 用的是同一份），自己再编一份读文件的代码来核对结果
+    # Uses the exported C interface, as Dart does, and compiles its own copy of the reader to check the results.
     e4pix_raw_test(merge_job_test src/wide_dng.cpp src/jxl_decode.cpp src/file_io.cpp)
     target_link_libraries(merge_job_test PRIVATE e4pix_raw ${LIBRAW_LIB} e4pix_deflate jxl_dec Threads::Threads)
 
-    # 块用 libjxl 的编码器造：链整个 jxl（解码也在里面），发布的库里没有编码
+    # Makes its tiles with libjxl's encoder, so it links all of jxl. The released library has no encoder.
     e4pix_raw_test(jxl_test src/wide_dng.cpp src/jxl_decode.cpp src/file_io.cpp)
     target_link_libraries(jxl_test PRIVATE e4pix_raw e4pix_deflate jxl Threads::Threads)
 endif()

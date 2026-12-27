@@ -595,7 +595,7 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
     if (_maskBaseScheduled) '整图的蒙版提示（被盖住，推迟）',
     if (_maskTilesRendering || _maskTilesPending) '蒙版提示的 tile',
     if (_keptTraces.isNotEmpty) '松手时留着的笔迹 ×${_keptTraces.length}',
-  ].join('、');
+  ].join(', ');
 
   /// 安排了、还没有结束的预加载
   int _prefetchBusy = 0;

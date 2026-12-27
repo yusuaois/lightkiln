@@ -1,6 +1,6 @@
-"""用假相机走一遍：python3 test/run.py <e4pix_camera> [名字里有这几个字的才跑]
+"""Tests the helper against the fake camera: python3 test/run.py <e4pix_camera> [part of a test name]
 
-Linux 上也能跑给 Windows 编的 e4pix_camera_fake.exe，要装 wine。"""
+On Linux with wine this also runs e4pix_camera_fake.exe, the Windows build."""
 
 import os
 import pathlib
@@ -22,9 +22,9 @@ BRANDS = {
     "fuji": "usb:04cb,02dc",
 }
 SHUTTER = {"panasonic": "9404", "canon": "9128 2", "nikon": "9207", "sony": "9207 d2c2 <02", "fuji": "1016 d208 <0403"}
-# 只在相机内存里的照片，存好了发这条放掉
+# Releases a photo that is only in the camera's memory, once it is saved.
 RELEASE = {"canon": "9117", "nikon": "90c3", "fuji": "100b"}
-# 删照片、写卡、格式化、重置、关机、改时间
+# Delete, write to the card, format, reset, power off, set the clock.
 NEVER = ["100b", "100c", "100d", "100f", "1010", "1012", "1013", "1017", "1019", "101a", "9406", "940d", "9606", "9607", "1016 5011"]
 
 
@@ -53,7 +53,7 @@ class Camera:
         end = time.time() + seconds
         while not what():
             if time.time() > end:
-                raise AssertionError(f"等不到\n{self.text()}")
+                raise AssertionError(f"timed out\n{self.text()}")
             time.sleep(0.01)
         return self
 
@@ -90,29 +90,29 @@ class Camera:
         else:
             self.send("quit")
         code = self.process.wait(5)
-        assert code == 0, f"退出码 {code}\n{self.text()}"
-        assert time.time() - start < within, "退得太慢"
+        assert code == 0, f"exit code {code}\n{self.text()}"
+        assert time.time() - start < within, "took too long to quit"
         assert self.text().count("*** Error") == errors, self.text()
         for command in self.commands():
             if self.in_memory and command.startswith("1008") and command.endswith("refused"):
-                continue  # 已经放掉的，尼康又报了一次
+                continue  # Nikon reports a released photo once more.
             if command.split()[0] in refused:
                 continue
-            assert "refused" not in command, f"相机不认得：{command}"
+            assert "refused" not in command, f"the camera does not know {command}"
             if command.startswith(RELEASE.get(self.brand, "-")):
-                assert self.in_memory, f"卡里的不该放掉：{command}"
+                assert self.in_memory, f"released a photo that is on the card: {command}"
                 continue
-            assert not any(command.startswith(code) for code in NEVER), f"不该发：{command}"
+            assert not any(command.startswith(code) for code in NEVER), f"must never be sent: {command}"
 
 
 def same(got, want):
-    assert sorted(got) == sorted(want), f"收到 {sorted(got)}，应该是 {sorted(want)}"
+    assert sorted(got) == sorted(want), f"received {sorted(got)}, expected {sorted(want)}"
     for name in want:
-        assert got[name] == want[name], f"{name} 的内容不一样"
+        assert got[name] == want[name], f"the content of {name} differs"
 
 
 def test_body_and_computer_shutter(brand):
-    """机身快门、电脑快门各一张，收到的和卡里的一样；卡里以前的照片不收"""
+    """One photo with the shutter button, one from the computer: both arrive as on the card, older photos do not."""
     camera = Camera(brand, old=3, memory=0).connected()
     old = camera.on_card()
     time.sleep(0.5)
@@ -124,14 +124,14 @@ def test_body_and_computer_shutter(brand):
 
 
 def test_new_model(brand):
-    """驱动的型号表里没有的新机型，照样收、照样能拍"""
+    """A model that is missing from the driver's table still receives and takes photos."""
     camera = Camera(brand, port=BRANDS[brand][:9] + "fff0", product=0xfff0).connected()
     camera.hand("press").saved(2).send("capture").saved(4).quit()
     same(camera.received(), camera.on_card())
 
 
 def test_burst(brand):
-    """半秒一张按四次电脑快门，传得慢，一张不漏"""
+    """Four photos from the computer, half a second apart, over a slow connection: none is lost."""
     camera = Camera(brand, size=2_000_000, speed=4000).connected()
     for _ in range(4):
         camera.send("capture")
@@ -141,7 +141,7 @@ def test_burst(brand):
 
 
 def test_shutter_while_receiving(brand):
-    """正在取照片时按快门：能一块一块取的，不用等这一张取完"""
+    """The shutter while a photo arrives: brands that send in blocks do not wait for the rest of it."""
     camera = Camera(brand, files="RAW", size=8_000_000, speed=4000).connected().hand("press")
     camera.until(lambda: (camera.inbox / "tmpfile").exists() or brand == "sony")
     time.sleep(0.5)
@@ -151,11 +151,11 @@ def test_shutter_while_receiving(brand):
         commands = camera.commands()
         shutter = next(i for i, line in enumerate(commands) if line.startswith(SHUTTER[brand]))
         first = next(line for line in commands if line.startswith("101b")).split()[1]
-        assert any(line.startswith(f"101b {first}") for line in commands[shutter:]), "快门等到了取完才按"
+        assert any(line.startswith(f"101b {first}") for line in commands[shutter:]), "the shutter waited for the whole photo"
 
 
 def test_events_dropped(brand):
-    """取一张大的时候来的事件多到放不下、丢了最早的：那时拍的回头找得到"""
+    """Too many events during a long transfer, so the oldest are dropped: a photo taken then is found afterwards."""
     camera = Camera(brand, files="RAW", size=8_000_000, speed=4000).connected().hand("press")
     camera.until(lambda: (camera.inbox / "tmpfile").exists() or brand == "sony")
     camera.hand("press")
@@ -166,7 +166,7 @@ def test_events_dropped(brand):
 
 
 def test_replug(brand):
-    """断开时拍的，接回来补上；卡里以前就有的不收"""
+    """Photos taken while unplugged arrive after plugging in again, older ones do not."""
     camera = Camera(brand, old=3, memory=0).connected()
     old = camera.on_card()
     camera.hand("press").saved(2)
@@ -179,7 +179,7 @@ def test_replug(brand):
 
 
 def test_list_refused_once(brand):
-    """连上时没有列到卡里已有的：空下来再列一次，之后断开时拍的照样补上"""
+    """The card cannot be listed on connecting: tried again when idle, and photos taken while unplugged still arrive."""
     camera = Camera(brand, old=3, refuse=3).connected()
     old = camera.on_card()
     time.sleep(0.5)
@@ -192,7 +192,7 @@ def test_list_refused_once(brand):
 
 
 def test_list_refused(brand):
-    """这一次连着的时候一直没有列到卡里已有的：再连上时不把它们当成新拍的"""
+    """The card was never listed during a connection: after the next one, its older photos do not count as new."""
     camera = Camera(brand, old=3, refuse=4).connected()
     old = camera.on_card()
     camera.hand("press").saved(2)
@@ -204,7 +204,7 @@ def test_list_refused(brand):
 
 
 def test_format(brand):
-    """格式化之后，相机从头编号：同样的句柄、同样的名字，是另一张"""
+    """After a format the camera starts counting again: the same handle and name are another photo."""
     camera = Camera(brand).connected().hand("press").saved(2)
     first = camera.on_card()
     time.sleep(1)
@@ -215,7 +215,7 @@ def test_format(brand):
 
 
 def test_unplug_while_receiving(brand):
-    """传到一半拔线：不留半张，接回来重新收"""
+    """Unplugged during a transfer: no partial file stays, and the photo arrives after plugging in again."""
     camera = Camera(brand, files="RAW", size=8_000_000, speed=4000).connected().hand("press")
     time.sleep(0.7)
     camera.hand("unplug").until(lambda: "Disconnected" in camera.text())
@@ -228,7 +228,7 @@ def test_unplug_while_receiving(brand):
 
 
 def test_two_slots(brand):
-    """两张卡存一样的，只收一份"""
+    """The same photo on two cards arrives once."""
     camera = Camera(brand, slots=2, memory=0).connected().hand("press").saved(2)
     time.sleep(0.7)
     camera.quit()
@@ -237,7 +237,7 @@ def test_two_slots(brand):
 
 
 def test_memory(brand):
-    """只在相机内存里的：存好以后才放掉，内存只放得下两次快门也能一直拍"""
+    """Photos only in the camera's memory are released once saved, so shooting goes on with room for just two shots."""
     camera = Camera(brand, memory=1, room=4).connected()
     for count in range(2, 12, 2):
         camera.hand("press").saved(count)
@@ -245,11 +245,11 @@ def test_memory(brand):
     camera.quit()
     assert sorted(camera.received().values()) == sorted(camera.on_card().values())
     log = [line for line in (camera.dir / "log").read_text().splitlines() if "(say): Saving" in line or f"(camera): {RELEASE[brand]}(" in line]
-    assert all("Saving" in line for line in log[::2]) and not any("Saving" in line for line in log[1::2]), "没有存好就放掉了"
+    assert all("Saving" in line for line in log[::2]) and not any("Saving" in line for line in log[1::2]), "released before it was saved"
 
 
 def test_memory_before_connect(brand):
-    """连上以前就在相机内存里的：照样收下来，存好以后放掉；断开时拍的也是"""
+    """Photos already in the camera's memory arrive too and are released once saved, like those taken while unplugged."""
     camera = Camera(brand, old=3).connected().saved(6)
     camera.hand("unplug").until(lambda: "Disconnected" in camera.text())
     camera.hand("press")
@@ -259,14 +259,14 @@ def test_memory_before_connect(brand):
 
 
 def test_info_refused(brand):
-    """照片的信息第一次没有问到：回头再找，不丢"""
+    """The camera refuses the info of a photo once: it is looked up again and nothing is lost."""
     camera = Camera(brand, refuse=1).connected()
     camera.hand("press").saved(2).hand("press").saved(4).quit(refused=["1008"])
     same(camera.received(), camera.on_card())
 
 
 def test_transfer_refused(brand):
-    """取照片时相机答不行（线没有拔）：回头再取，不丢，不留半张"""
+    """The camera refuses a transfer while plugged in: it is tried again, nothing is lost and no partial file stays."""
     camera = Camera(brand, refuse=2).connected()
     camera.hand("press").saved(2).hand("press").saved(4)
     camera.quit(errors=camera.text().count("*** Error"), refused=["1009", "101b"])
@@ -274,7 +274,8 @@ def test_transfer_refused(brand):
 
 
 def test_cannot_save(brand):
-    """存不了盘：说一次，不留半张，相机内存里的不放掉；能存了就存好"""
+    """The photo cannot be saved: says so once, leaves no partial file, keeps it in the camera's memory, and saves it as
+    soon as that works."""
     camera = Camera(brand, files="JPG", memory=int(brand in RELEASE), before=lambda folder: (folder / "tmpfile").mkdir()).connected()
     camera.hand("press").until(lambda: "cannot save" in camera.text())
     time.sleep(1.2)
@@ -288,7 +289,7 @@ def test_cannot_save(brand):
 
 
 def test_quit_while_receiving(brand):
-    """正在收卡里的一张时关掉标准输入：很快退出，不留半张"""
+    """Standard input closes while a photo on the card arrives: quits soon and leaves no partial file."""
     camera = Camera(brand, files="RAW", memory=0, size=60_000_000, speed=4000).connected().hand("press")
     time.sleep(0.7)
     camera.quit(close=True)
@@ -298,7 +299,7 @@ def test_quit_while_receiving(brand):
 
 
 def test_quit_while_receiving_memory(brand):
-    """正在收的那张只在相机内存里：收完、放掉再退出，不然它就没了"""
+    """The arriving photo is only in the camera's memory: saved and released before quitting, or it would be lost."""
     camera = Camera(brand, files="RAW", memory=1, size=12_000_000, speed=4000).connected().hand("press")
     time.sleep(0.7)
     camera.quit(close=True, within=4)
@@ -308,17 +309,17 @@ def test_quit_while_receiving_memory(brand):
 
 
 def test_idle(brand):
-    """没有事的时候不连着问"""
+    """Does not keep asking when nothing happens."""
     camera = Camera(brand).connected()
     before = len(camera.commands())
     time.sleep(2)
     count = len(camera.commands()) - before
     camera.quit()
-    assert count < 40, f"两秒问了 {count} 次"
+    assert count < 40, f"{count} requests in two seconds"
 
 
 def test_existing_name(brand):
-    """文件夹里已经有同名的：不盖掉"""
+    """A file of the same name in the folder is not overwritten."""
     camera = Camera(brand, files="JPG", before=lambda folder: (folder / "P0000001.JPG").write_text("mine")).connected()
     camera.hand("press").saved(1).quit()
     got = camera.received()
@@ -327,14 +328,14 @@ def test_existing_name(brand):
 
 
 def test_movie(brand):
-    """视频不收"""
+    """Videos are skipped."""
     camera = Camera(brand, files="MOV,JPG").connected().hand("press").saved(1)
     camera.until(lambda: "Skipping" in camera.text()).quit()
     assert list(camera.received()) == ["P0000001.JPG"]
 
 
 def test_detect(brand):
-    """列出来的样子和 gphoto2 一样"""
+    """Lists cameras in the format of gphoto2."""
     folder = tempfile.mkdtemp(prefix="fake_camera_")
     text = subprocess.run([*EXE, "--auto-detect"], env={**os.environ, "FAKE_DIR": folder, "FAKE_BRAND": brand},
                           capture_output=True, text=True, check=True).stdout
@@ -343,7 +344,7 @@ def test_detect(brand):
 
 
 def test_no_camera(brand):
-    """相机不在：说一声就退"""
+    """No camera: says so and quits."""
     camera = Camera(brand, port="usb:ffff,ffff")
     assert camera.process.wait(5) == 4
     assert "*** Error" in camera.text()
@@ -359,11 +360,12 @@ def run(case):
 
 
 wanted = sys.argv[2] if len(sys.argv) > 2 else ""
-# 索尼的内存里不放视频；富士靠比较句柄找新照片，句柄一样时认不出来，没有列到的驱动当成新的
+# Sony keeps no videos in its memory. On Fujifilm new photos are found by their handles: a reused handle is missed, and
+# what could not be listed counts as new.
 SKIPPED = ["test_movie[sony]", "test_format[fuji]", "test_list_refused[fuji]", "test_list_refused_once[fuji]"]
 SKIPPED += [f"test_memory[{brand}]" for brand in BRANDS if brand not in RELEASE]
-SKIPPED += [f"test_memory_before_connect[{brand}]" for brand in BRANDS if brand != "fuji"]  # 别的牌子列不出内存里的
-# 松下的都存在卡里，索尼联机时的都在内存里
+SKIPPED += [f"test_memory_before_connect[{brand}]" for brand in BRANDS if brand != "fuji"]  # other brands do not list their memory
+# Panasonic always saves to the card, and a tethered Sony always to its memory.
 SKIPPED += ["test_quit_while_receiving_memory[panasonic]", "test_quit_while_receiving[sony]"]
 cases = [(test, brand) for name, test in list(globals().items()) if name.startswith("test_") for brand in BRANDS
          if wanted in f"{name}[{brand}]" and f"{name}[{brand}]" not in SKIPPED]

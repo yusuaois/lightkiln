@@ -10,16 +10,16 @@ message(STATUS "  ANDROID_PLATFORM:   ${ANDROID_PLATFORM}")
 message(STATUS "  E4PIX_ROOT:         ${E4PIX_ROOT}")
 
 if(NOT DEFINED E4PIX_ROOT)
-    message(FATAL_ERROR "E4PIX_ROOT 未传入。检查 build.gradle 的 externalNativeBuild.arguments")
+    message(FATAL_ERROR "E4PIX_ROOT is not set. Check the cmake arguments in build.gradle.kts")
 endif()
 
-# 现有 native/raw_bridge
+# The RAW bridge
 add_subdirectory(
     ${E4PIX_ROOT}/native/raw_bridge
     ${CMAKE_BINARY_DIR}/raw_bridge
 )
 
-# JNI 库
+# Prebuilt libraries
 set(JNI_LIBS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../jniLibs/${ANDROID_ABI}")
 
 # libusb-1.0

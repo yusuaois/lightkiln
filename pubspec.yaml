@@ -6,7 +6,7 @@ version: 2.10.1+97
 environment:
   sdk: ^3.11.0
 
-# ── Windows 打包 ──
+# ── Windows package ──
 msix_config:
   display_name: e4pix
   publisher_display_name: yusuaois
@@ -19,62 +19,62 @@ dependencies:
   flutter:
     sdk: flutter
 
-  # ── 状态管理 ──
+  # ── State ──
   flutter_riverpod: ^3.3.1
 
-  # ── 主题 / 取色盘 ──
+  # ── Theme and color picker ──
   cupertino_icons: ^1.0.8
   dynamic_color: ^1.8.1
   flex_color_picker: ^3.8.0
   flutter_launcher_icons: ^0.14.4
 
-  # ── 本地化 ──
+  # ── Localization ──
   easy_localization: ^3.0.8
 
-  # ── FFI / AI 推理 ──
+  # ── FFI and AI inference ──
   ffi: ^2.1.0
   onnxruntime_v2: 1.23.0
 
-  # ── 图像处理 ──
+  # ── Images ──
   image: ^4.5.4
 
-  # ── 文件 & 存储 ──
+  # ── Files and storage ──
   file_picker: ^12.0.0-beta.5
   path: ^1.9.1
   path_provider: ^2.1.4
   shared_preferences: ^2.5.5
   archive: ^4.0.0
 
-  # ── 网络 ──
+  # ── Network ──
   http: ^1.6.0
   url_launcher: ^6.3.2
 
-  # ── 系统 / 设备 ──
+  # ── System and device ──
   permission_handler: ^12.0.1
   package_info_plus: ^10.1.0
   device_info_plus: ^13.1.0
   watcher: ^1.1.1
 
-  # ── 通知 ──
+  # ── Notifications ──
   flutter_local_notifications: ^22.0.1
 
-  # ── UI 组件 ──
+  # ── Widgets ──
   flutter_markdown_plus: ^1.0.7
   visibility_detector: ^0.4.0+2
 
-  # ── 数据格式 ──
+  # ── Data formats ──
   xml: ^7.0.1
   crypto: ^3.0.7
 
 dev_dependencies:
-  # ── 测试 ──
+  # ── Tests ──
   flutter_test:
     sdk: flutter
 
-  # ── 代码质量 ──
+  # ── Lints ──
   flutter_lints: ^6.0.0
 
-  # ── 打包 ──
+  # ── Packaging ──
   msix: ^3.17.0
 
 flutter:

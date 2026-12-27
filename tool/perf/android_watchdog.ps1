@@ -1,5 +1,5 @@
-# 主机侧看门狗：每 0.5 s 读手机的 MemAvailable 和 app 的 RSS，写 CSV；
-# MemAvailable 低于 $FloorMb 时强停 app（不让系统的 lmkd 连带杀掉 system_server）。
+# Runs on the computer. Writes the phone's MemAvailable and the app's RSS to a CSV every 0.5 s, and force-stops the app
+# when MemAvailable falls below $FloorMb, before lmkd also kills system_server.
 param([string]$Out, [string]$Serial = $env:ANDROID_SERIAL, [string]$Pkg = 'com.yusuaois.e4pix', [int]$FloorMb = 1800, [int]$Seconds = 3600)
 "wallMs,memAvailMB,rssMB,killed" | Out-File -FilePath $Out -Encoding utf8
 $end = (Get-Date).AddSeconds($Seconds)

@@ -1,2 +1,2 @@
-# 在 Windows 上取出来也要能在 WSL 里跑、能打补丁
+# Files checked out on Windows must still run in WSL and apply as patches.
 * text eol=lf

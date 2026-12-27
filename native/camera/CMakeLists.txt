@@ -1,13 +1,13 @@
-# e4pix_camera：libgphoto2 的 ptp2 驱动，底下的收发换成 src/channel.h。
-# 平常用 build.sh。只连着假相机编、再走一遍（Linux）：
+# e4pix_camera: libgphoto2's ptp2 driver, sending and receiving through src/channel.h.
+# build.sh is the usual way to build it. To build only against the fake camera and run the tests (Linux):
 #   cmake -S . -B build && cmake --build build && ctest --test-dir build
-# MSVC 编不了 libgphoto2；在 Windows 上编要用 MinGW 的 gcc。
+# MSVC cannot compile libgphoto2. On Windows, use the gcc of MinGW.
 #
-# libgphoto2 的 usb.c、端口的锁和装载驱动的那一套不用，由 src/transport.c 和 src/compat/ 代替。
+# src/transport.c and src/compat/ replace libgphoto2's usb.c, its port locks and its driver loading.
 cmake_minimum_required(VERSION 3.24)
 project(e4pix_camera C CXX)
 if(MSVC)
-  message(FATAL_ERROR "libgphoto2 要用 GCC 编")
+  message(FATAL_ERROR "libgphoto2 needs GCC")
 endif()
 
 set(CMAKE_C_STANDARD 11)
@@ -62,7 +62,7 @@ target_link_libraries(camera_helper PUBLIC gphoto2_ptp2)
 if(WIN32)
   add_executable(e4pix_camera src/channel_wpd.cpp)
   target_link_libraries(e4pix_camera camera_helper gphoto2_ptp2 ole32 uuid ws2_32 -static -s)
-  # 底下接假相机的，不发布：cmake --build build --target e4pix_camera_fake
+  # Runs on the fake camera and is not released: cmake --build build --target e4pix_camera_fake
   add_executable(e4pix_camera_fake EXCLUDE_FROM_ALL src/channel_wpd.cpp test/fake_wpd.cpp test/fake_camera.c)
   target_link_libraries(e4pix_camera_fake camera_helper gphoto2_ptp2 ole32 uuid ws2_32 pthread -static)
   set_source_files_properties(test/fake_wpd.cpp test/fake_camera.c PROPERTIES COMPILE_DEFINITIONS

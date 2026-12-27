@@ -1,9 +1,9 @@
-﻿# 把 Windows 的构建结果打成便携 zip：带上 VC++ 运行库，每个 exe、dll 要的 DLL 都齐了才压
+﻿# Packs the Windows build and the VC++ runtime into a portable zip, once every DLL that its files need is there.
 #
 #   scripts/package_windows_portable.ps1 -Release build\windows\x64\runner\Release -Out e4pix_Portable.zip
 #
-# -Stage：整理好、查过依赖的文件夹留在这里（要么还没有，要么是空的）；不给就用临时文件夹，用完删掉。
-# -Release 里的东西不动。Windows PowerShell 5.1 和 PowerShell 7 都能跑；这个文件要带 BOM，5.1 才按 UTF-8 读
+# -Stage: where to leave the checked folder, which must be new or empty. The default is a temporary folder that is
+# deleted afterwards. Nothing in -Release changes. Runs in Windows PowerShell 5.1 and PowerShell 7.
 param(
   [Parameter(Mandatory)] [string] $Release,
   [Parameter(Mandatory)] [string] $Out,
@@ -12,10 +12,11 @@ param(
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 3.0
 
-# 运行库不能比编译器旧：14.40 起的 msvcp140.dll 才认得新的 std::mutex
+# The runtime must not be older than the compiler: msvcp140.dll knows the new std::mutex from 14.40 on.
 $minRuntime = [version]'14.40'
 
-# 包里没有也放行的依赖（谁|要的）。jni 插件的 dartjni.dll 只在安卓上用，它要的 jvm.dll 用不着
+# Dependencies that may be missing, as 'file|DLL it needs'. dartjni.dll, from the jni plugin, is only used on Android,
+# so the jvm.dll it needs is not required.
 $allowedMissing = @('dartjni.dll|jvm.dll')
 
 function Get-FullPath([string] $path) {
@@ -31,8 +32,8 @@ function Get-VisualStudio {
   $path
 }
 
-# 运行库所在的文件夹（…\VC\Redist\MSVC\<版本>\x64\Microsoft.VC*.CRT）里最新的那个。
-# 同一层有名字不是版本号的（v145），要滤掉；不递归搜，会搜到 onecore、x86 的
+# The newest runtime folder, VC\Redist\MSVC\<version>\x64\Microsoft.VC*.CRT. Names at that level that are not versions
+# (v145) are skipped. A recursive search would also find the onecore and x86 folders.
 function Get-RuntimeFolder([string] $vs) {
   $found = Get-ChildItem (Join-Path $vs 'VC/Redist/MSVC/*/x64/Microsoft.VC*.CRT') |
     Where-Object { $_.Parent.Parent.Name -match '^\d+(\.\d+)+$' } |
@@ -44,7 +45,7 @@ function Get-RuntimeFolder([string] $vs) {
   $found
 }
 
-# 工具链的版本可以和运行库的不同，要单独找
+# The version of the tools can differ from that of the runtime, so look it up on its own.
 function Get-Dumpbin([string] $vs) {
   $versionFile = Join-Path $vs 'VC/Auxiliary/Build/Microsoft.VCToolsVersion.default.txt'
   $version = (Get-Content $versionFile -TotalCount 1).Trim()
@@ -53,7 +54,8 @@ function Get-Dumpbin([string] $vs) {
   $path
 }
 
-# 直接依赖和延迟加载的都算；输出的说明文字随 Visual Studio 的语言变，只认 DLL 名字那样的行
+# Direct and delay-loaded dependencies. The rest of the output depends on the language of Visual Studio, so only lines
+# that look like a DLL name count.
 function Get-Dependents([string] $dumpbin, [string] $file) {
   $lines = & $dumpbin /nologo /dependents $file
   if ($LASTEXITCODE -ne 0) { throw "dumpbin failed on ${file}: $($lines -join ' ')" }
@@ -66,7 +68,8 @@ function New-NameSet([object[]] $files) {
   , $set
 }
 
-# 返回缺的，每条是「谁|要的」。属于 VC++ 运行库的，只在这台电脑的 System32 里有也算缺：别人的电脑上可能没有，或者太旧
+# Returns the missing DLLs, as 'file|DLL it needs'. A runtime DLL that is only in the System32 of this computer counts
+# as missing, because other computers may not have it or have an older one.
 function Get-MissingDll([string] $folder, [string] $dumpbin, [string] $runtimeRoot) {
   $binaries = @(Get-ChildItem $folder -Recurse -File | Where-Object { $_.Extension -in '.exe', '.dll' })
   $here = New-NameSet @(Get-ChildItem $folder -File)
@@ -82,7 +85,7 @@ function Get-MissingDll([string] $folder, [string] $dumpbin, [string] $runtimeRo
   }
 }
 
-# 不用 Compress-Archive：5.1 自带的那一版把路径写成反斜杠
+# Not Compress-Archive: the version in 5.1 writes paths with backslashes.
 function Write-Zip([string] $folder, [string] $zip) {
   Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
   if (Test-Path $zip) { Remove-Item $zip }
@@ -122,7 +125,7 @@ try {
   }
   Write-Output 'Every DLL the package needs is in it or part of Windows'
 
-  # 清单 e4pix-files.txt 跟着包走：更新时只动清单里的文件
+  # The package carries e4pix-files.txt, and an update touches only the files in it.
   & (Join-Path $PSScriptRoot 'write_file_list.ps1') -Dir $folder
 
   Write-Zip $folder $zip

@@ -1,12 +1,13 @@
 name: Build & Release
 
-# 只由人点「Run workflow」开始，做什么看选的分支：
-#   main 和 hotfix/ 开头的：先核对版本号和更新内容，编译和测试都通过后建一个草稿。由人公开，公开时才有 tag
-#   别的分支：只编译和测试，安装包在运行页面的 Artifacts 里
+# Started by hand only ("Run workflow"). What it does depends on the branch:
+#   main, hotfix/*: checks the version and the release notes, builds and tests, then creates a draft release.
+#     A person publishes it, and only then is the tag created.
+#   any other branch: only builds and tests. The packages are in the run's artifacts.
 on:
   workflow_dispatch:
 
-# 同一个分支上又点了一次，停掉前一次
+# A new run on a branch cancels the one before it.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -14,7 +15,7 @@ concurrency:
 permissions:
   contents: read
 
-# 每个任务都有时限：卡住的不会跑满默认的 6 小时
+# Every job has a time limit, so that one that hangs does not run for the default 6 hours.
 jobs:
   check:
     runs-on: ubuntu-24.04
@@ -30,8 +31,8 @@ jobs:
         id: check
         run: bash scripts/check_release.sh
 
-  # 一台机器跑完整套太慢，按文件分成四份，每份用满四个核（默认只用一半）。
-  # 不用 --total-shards：它在每个文件里面分，每一份都要编译全部文件
+  # One machine is too slow for the whole suite, so the files are split into four parts, each using all four cores (the
+  # default is half). --total-shards splits within each file, so every part would compile every file.
   test:
     needs: check
     runs-on: ubuntu-24.04
@@ -55,8 +56,8 @@ jobs:
       - name: 📦 Get Dependencies
         run: flutter pub get --enforce-lockfile
 
-      # 大的文件往往跑得久，先跑，免得最后只等它一个。
-      # 没过的最后再列一遍：日志很长，这样在运行页面上就看得到
+      # Big files tend to take longest, so they go first. Failures are repeated as annotations, which show on the run's
+      # page.
       - name: 🧪 Run Tests
         run: |
           set -o pipefail
@@ -77,7 +78,7 @@ jobs:
         with:
           submodules: "true"
 
-      # 只要解码用得到的三样，它的测试图片不拉
+      # Only the three that decoding needs, without its test images.
       - name: 📥 Fetch libjxl Dependencies
         run: git -C third_party/libjxl submodule update --init --depth 1 third_party/highway third_party/brotli third_party/skcms
 
@@ -117,7 +118,8 @@ jobs:
           mv app-armeabi-v7a-release.apk "$TOP/e4pix_${TAG}_Android_armeabi-v7a.apk"
           mv app-release.apk             "$TOP/e4pix_${TAG}_Android_universal.apk"
 
-      # 系统不让构建号小的包盖过大的，而分架构的那部分是 Flutter 加的，所以看编出来的包
+      # Android refuses to install a lower version code over a higher one. Flutter adds the part for each ABI, so the
+      # built packages are checked.
       - name: 🔍 Check the Version Codes
         run: |
           AAPT=$(printf '%s\n' "$ANDROID_HOME"/build-tools/*/aapt2 | sort -V | tail -1)
@@ -127,22 +129,24 @@ jobs:
             [[ "$INFO" =~ versionCode=\'([0-9]+)\'\ versionName=\'([0-9]+)\.([0-9]+)\.([0-9]+) ]]
             CODE=${BASH_REMATCH[1]}
             [ $((CODE / 10000)) = $((BASH_REMATCH[2] * 10000 + BASH_REMATCH[3] * 100 + BASH_REMATCH[4])) ] ||
-              { echo "::error::$apk 的构建号 $CODE 和版本号对不上"; exit 1; }
+              { echo "::error::$apk: version code $CODE does not match the version"; exit 1; }
           done
 
-      # 系统只让同一把密钥签的包盖着装。换了密钥，装着旧版本的人都更新不了，只能卸载重装
+      # Android installs an update only when it is signed with the same key. With another key, everyone with an older
+      # version would have to uninstall it first.
       - name: 🔍 Check the Signing Key
         env:
           KEY: fc311f96fe3bc8b9fbb38150553ca56c0a22fc3a7babb0f300b789196c125086
         run: |
           SIGNER=$(printf '%s\n' "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
           for apk in e4pix_*.apk; do
-            # 这一行开头的字各个版本的 apksigner 不一样，只认后面的指纹；签了几种的会打印几行
+            # The start of this line differs between versions of apksigner, so only the fingerprint is read. A package
+            # with several signatures prints several lines.
             CERTS=$("$SIGNER" verify --print-certs "$apk" |
               sed -n 's/.*certificate SHA-256 digest: *//p' | tr 'A-F' 'a-f' | sort -u) || true
-            echo "$apk: ${CERTS:-没有读到证书}"
-            [ -n "$CERTS" ] || { echo "::error::$apk 没有读到证书：包没有签上，或者 apksigner 打印的样子变了"; exit 1; }
-            [ "$CERTS" = "$KEY" ] || { echo "::error::$apk 不是用以前各个版本的那把密钥签的"; exit 1; }
+            echo "$apk: ${CERTS:-no certificate}"
+            [ -n "$CERTS" ] || { echo "::error::$apk: no certificate found, so it is not signed or apksigner prints it differently now"; exit 1; }
+            [ "$CERTS" = "$KEY" ] || { echo "::error::$apk is not signed with the key of the earlier versions"; exit 1; }
           done
 
       - name: 📤 Upload Android Artifacts
@@ -152,7 +156,7 @@ jobs:
           path: e4pix_*_Android_*.apk
           if-no-files-found: error
 
-  # Windows 联机用的小程序。它的驱动要用 GCC 编，所以在这里编好，交给 build-windows
+  # The camera helper for Windows. Its driver only compiles with GCC, so it is built here and handed to build-windows.
   build-camera-helper:
     needs: check
     runs-on: ubuntu-24.04
@@ -186,7 +190,7 @@ jobs:
         with:
           submodules: "true"
 
-      # 只要解码用得到的三样，它的测试图片不拉
+      # Only the three that decoding needs, without its test images.
       - name: 📥 Fetch libjxl Dependencies
         run: git -C third_party/libjxl submodule update --init --depth 1 third_party/highway third_party/brotli third_party/skcms
 
@@ -229,7 +233,7 @@ jobs:
 
   build-linux:
     needs: check
-    runs-on: ubuntu-24.04 # 26.04 上编的 Linux 包要更新的 glibc，24.04 装不上
+    runs-on: ubuntu-24.04 # Packages built on 26.04 need a newer glibc than 24.04 has.
     timeout-minutes: 90
     env:
       TAG: ${{ needs.check.outputs.tag }}
@@ -239,7 +243,7 @@ jobs:
         with:
           submodules: "true"
 
-      # 只要解码用得到的三样，它的测试图片不拉
+      # Only the three that decoding needs, without its test images.
       - name: 📥 Fetch libjxl Dependencies
         run: git -C third_party/libjxl submodule update --init --depth 1 third_party/highway third_party/brotli third_party/skcms
 
@@ -290,7 +294,7 @@ jobs:
           mkdir -p "$APPDIR"
           cp -R "$BUNDLE_DIR"/* "$APPDIR/"
 
-          # linuxdeploy 从 usr/bin 启动程序，Flutter 在程序旁边找 data/ 和 lib/
+          # linuxdeploy starts the program from usr/bin, and Flutter looks for data/ and lib/ next to it.
           mkdir -p "$APPDIR/usr/bin"
           ln -sfn ../../data "$APPDIR/usr/bin/data"
           ln -sfn ../../lib "$APPDIR/usr/bin/lib"
@@ -317,7 +321,8 @@ jobs:
           export LDAI_OUTPUT="$OUTPUT"
           export DEPLOY_GTK_VERSION=3
 
-          # 这两个库是运行时按名字开的，linuxdeploy 看不出来；开它们的引擎挪到了 usr/lib，只在自己旁边找
+          # These two are opened by name at run time, so linuxdeploy cannot see them. The engine that opens them ends up
+          # in usr/lib and looks only there.
           LIBRARIES=(--library "$APPDIR/lib/libe4pix_raw.so" --library "$APPDIR/lib/libonnxruntime.so.1.22.0")
 
           # Run linuxdeploy (fallback to --appimage-extract-and-run if FUSE unavailable)
@@ -351,7 +356,7 @@ jobs:
       - name: 📦 Package Debian (.deb)
         run: |
           VERSION="${TAG#v}"
-          DEB_VERSION=$(tr - '~' <<< "$VERSION")  # 系统按这个排新旧：3.1.0~beta.1 比 3.1.0 旧
+          DEB_VERSION=$(tr - '~' <<< "$VERSION")  # dpkg sorts by this: 3.1.0~beta.1 is older than 3.1.0.
           BUNDLE="build/linux/x64/release/bundle"
           DEB_DIR="build/deb/e4pix_${VERSION}_amd64"
           DEB_FILE="e4pix_${VERSION}_Linux_amd64.deb"
@@ -407,7 +412,8 @@ jobs:
           BUNDLE="build/linux/x64/release/bundle"
           IMAGE="$PWD/e4pix_${TAG}_Linux_AppImage.AppImage"
 
-          # 用到时才按名字开的库，试跑时开不到，先看文件在不在（onnxruntime 换版本时这里一起改）
+          # The trial run does not reach libraries that are opened by name on first use, so check that the files exist.
+          # Update the names when onnxruntime changes version.
           need() {
             for f in "$@"; do
               [ -e "$f" ] || { echo "::error::missing $f"; exit 1; }
@@ -418,7 +424,8 @@ jobs:
           need squashfs-root/usr/lib/libe4pix_raw.so squashfs-root/usr/lib/libonnxruntime.so.1.22.0 \
             squashfs-root/usr/bin/data/icudtl.dat squashfs-root/usr/bin/lib/libapp.so
 
-          # 起得来的会一直开着，到点由 timeout 结束（返回 124）；自己退出、或者引擎没有起来，都算坏
+          # A working build stays open until timeout ends it (exit code 124). Exiting on its own or an engine that does
+          # not start is a failure.
           try_run() {
             local name=$1 rc=0
             shift
@@ -454,7 +461,7 @@ jobs:
         with:
           submodules: "true"
 
-      # 只要解码用得到的三样，它的测试图片不拉
+      # Only the three that decoding needs, without its test images.
       - name: 📥 Fetch libjxl Dependencies
         run: git -C third_party/libjxl submodule update --init --depth 1 third_party/highway third_party/brotli third_party/skcms
 
@@ -519,8 +526,9 @@ jobs:
       - name: 🏗️ Build macOS Release
         run: flutter build macos --release
 
-      # onnxruntime_v2 发布的包里没有 macOS 的库，主体蒙版和超分要它。从官方的 NuGet 包里取（两种芯片各一份，合成一个），
-      # 文件名是插件打开时用的那个；onnxruntime 换版本时版本号、校验和一起改
+      # The published onnxruntime_v2 has no macOS library, which subject masks and super-resolution need. Take it from
+      # the official NuGet package, one build per architecture merged into one file, under the name the plugin opens.
+      # Update the version and the checksum when onnxruntime changes version.
       - name: 📥 Get ONNX Runtime
         run: |
           VERSION=1.22.0
@@ -542,8 +550,8 @@ jobs:
           cp -R build/macos_framework/e4pix_raw.framework "$FRAMEWORKS/"
           cp build/onnxruntime/libonnxruntime.*.dylib "$FRAMEWORKS/"
 
-          # 往 .app 里放了东西，Xcode 签的名就失效了，下载下来会提示「已损坏」、没有办法打开：从里到外重新签（临时签名，
-          # 没有开发者证书）
+          # Adding files to the .app breaks Xcode's signature, and macOS then calls a downloaded copy damaged and
+          # refuses to open it. Sign again from the inside out, ad hoc: there is no developer certificate.
           codesign --force --sign - "$FRAMEWORKS"/libonnxruntime.*.dylib
           codesign --force --sign - "$FRAMEWORKS/e4pix_raw.framework"
           codesign --force --sign - --entitlements macos/Runner/Release.entitlements "$APP"
@@ -553,21 +561,22 @@ jobs:
           APP="$PWD/build/macos/Build/Products/Release/e4pix.app"
           codesign --verify --deep --strict --verbose=2 "$APP"
 
-          # 每个程序、每个库都要有两种芯片的
+          # Every executable and library must be universal.
           lipo "$APP/Contents/MacOS/e4pix" -verify_arch x86_64 arm64
           for f in "$APP"/Contents/Frameworks/*.dylib "$APP"/Contents/Frameworks/*.framework; do
             [ -d "$f" ] && f="$f/$(basename "$f" .framework)"
             lipo "$f" -verify_arch x86_64 arm64 || { echo "::error::$f is not universal"; exit 1; }
           done
 
-          # 这两个是用到时才开的，试跑时开不到，照应用里的写法单独开一次（onnxruntime 换版本时这里一起改）
+          # The trial run does not reach these two, which are opened on first use, so open them the way the app does.
+          # Update the name when onnxruntime changes version.
           printf '%s\n' '#include <dlfcn.h>' '#include <stdio.h>' 'int main(int c, char **v) {' \
             '  for (int i = 1; i < c; i++) if (!dlopen(v[i], RTLD_NOW)) { puts(dlerror()); return 1; }' \
             '  return 0;' '}' > try_open.c
           clang try_open.c -o try_open -Wl,-rpath,"$APP/Contents/Frameworks"
           ./try_open "$APP/Contents/Frameworks/e4pix_raw.framework/e4pix_raw" libonnxruntime.1.22.0.dylib
 
-          # 起得来的会一直开着；20 秒里自己退出的算坏
+          # A working build stays open. Exiting within 20 seconds is a failure.
           "$APP/Contents/MacOS/e4pix" > run-macos.log 2>&1 &
           PID=$!
           sleep 20
@@ -615,8 +624,8 @@ jobs:
           sed "s|__SHA__|$GITHUB_SHA|g" assets/changelog/CHANGELOG.md > temp_changelog.md
           perl -0777 -pe 's/^##[^\n]*\s+(?=^##|^---)//gms' temp_changelog.md > release_body.md
 
-      # 装出去的应用按名字的结尾找自己的更新包（lib/services/app/update_service.dart 的 pickAsset），那张表改不了：
-      # 少一个、多一个、改了名，都不出草稿
+      # Installed apps find their update by the ending of its name (pickAsset in lib/services/app/update_service.dart),
+      # and that table cannot be changed any more. So there is no draft when a file is missing, added or renamed.
       - name: 🔍 Check the Files
         run: |
           cd release-artifacts
@@ -633,33 +642,33 @@ jobs:
           )
           RC=0
           for name in "${WANT[@]}"; do
-            [ -s "$name" ] || { echo "::error::草稿里少了 $name"; RC=1; }
+            [ -s "$name" ] || { echo "::error::the draft lacks $name"; RC=1; }
           done
           for name in *; do
-            [[ " ${WANT[*]} " == *" $name "* ]] || { echo "::error::多了 $name：新加的包要写进这一步的单子"; RC=1; }
+            [[ " ${WANT[*]} " == *" $name "* ]] || { echo "::error::unexpected file $name: add a new package to the list in this step"; RC=1; }
           done
           exit $RC
 
       - name: 📮 Create Draft Release
         run: |
-          # 换掉同一个版本号的旧草稿，已经公开的不动
+          # Replaces old drafts of the same version. Published releases are left alone.
           OLD=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[] | select(.draft and .tag_name == env.TAG).id')
           for id in $OLD; do
             gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/$id"
           done
 
-          # 应用里检查更新只看正式版，带连字符的（v3.1.0-beta.1）标成预览版
+          # The app only offers full releases as updates, so a tag with a hyphen (v3.1.0-beta.1) becomes a pre-release.
           FLAGS=()
           [[ "$TAG" != *-* ]] || FLAGS+=(--prerelease)
           URL=$(gh release create "$TAG" release-artifacts/* --draft --target "$GITHUB_SHA" \
             --title "$TAG" --notes-file release_body.md "${FLAGS[@]}")
 
           cat >> "$GITHUB_STEP_SUMMARY" << EOF
-          ## 草稿：[$TAG]($URL)
+          ## Draft: [$TAG]($URL)
 
-          还没有公开，只有你看得到。
+          Not published yet. Only you can see it.
 
-          1. 打开草稿，下载安装包，装上试一下。
-          2. 没有问题：点草稿右上角的铅笔，再点「Publish release」。
-          3. 有问题：改好并推送后，再运行一次这个流程，版本号不用改，旧草稿会自动换掉。
+          1. Open the draft, download the packages and try them.
+          2. If they work, click the pencil at the top right of the draft, then "Publish release".
+          3. If they do not, fix and push, then run this workflow again. Keep the version: the old draft is replaced.
           EOF

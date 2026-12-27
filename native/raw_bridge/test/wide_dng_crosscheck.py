@@ -1,7 +1,7 @@
-# 和 tifffile + imagecodecs 对照（两样都和我们的代码无关）：
-# 1. 我们写的文件，tifffile 读出来和算出来的逐位相同；
-# 2. tifffile 写的各种存法，我们读出来和它自己读的逐位相同。
-# 用法：python3 wide_dng_crosscheck.py <wide_dng_test 的路径> <一个空的临时文件夹>
+# Compares the code with tifffile and imagecodecs, which share nothing with it:
+# 1. tifffile reads the files written here bit for bit as they were computed;
+# 2. files written by tifffile, in every layout, are read bit for bit as tifffile reads them.
+# Usage: python3 wide_dng_crosscheck.py <path of wide_dng_test> <empty temporary folder>
 import subprocess, sys, os
 import numpy as np
 import tifffile

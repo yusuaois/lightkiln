@@ -1,6 +1,8 @@
-关于新照片的事件不能丢：
-- 电脑按快门时，驱动会先把等着的事件全丢掉，里面可能有上一张的「新照片」。关于新文件的留着，松下的一条也不丢。
-- 问不到新照片的信息时，尼康的不出声，佳能的错误码装进 16 位以后变成了正数。改成报错，由外面回头再找。
+Events about new photos must not get lost:
+- Before the computer releases the shutter, the driver drops every waiting event, and the one about the previous photo
+  may be among them. Keep the events about new files. On Panasonic, drop none.
+- When the info of a new photo cannot be read, Nikon reports nothing, and Canon's error code turns positive because it
+  is stored in 16 bits. Return an error, so that the caller looks for the photo again.
 
 --- a/camlibs/ptp2/library.c
 +++ b/camlibs/ptp2/library.c

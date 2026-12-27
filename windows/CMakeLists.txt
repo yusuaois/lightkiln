@@ -69,16 +69,15 @@ list(APPEND PLUGIN_BUNDLED_LIBRARIES ${e4pix_raw_bundled_libraries})
 # them to the application.
 include(flutter/generated_plugins.cmake)
 
-# onnxruntime_v2（固定 1.23.0）的 windows/CMakeLists.txt 用 project 名 onnxruntime
-# 导出 onnxruntime_bundled_libraries，而 generated_plugins.cmake 读的是
-# onnxruntime_v2_bundled_libraries，所以插件自带的 onnxruntime.dll 不会被安装。
-# 输出目录里没有它时，DynamicLibrary.open('onnxruntime.dll') 会加载 System32 里
-# 同名的占位 DLL（没有任何导出），SAM / 超分初始化失败：
-# "Failed to lookup symbol 'OrtGetApiBase'"。在这里补上安装规则。
+# onnxruntime_v2 1.23.0 exports onnxruntime_bundled_libraries, because its project is named onnxruntime, but
+# generated_plugins.cmake reads onnxruntime_v2_bundled_libraries, so the plugin's onnxruntime.dll is not installed.
+# Without it DynamicLibrary.open('onnxruntime.dll') loads a placeholder of the same name from System32, which exports
+# nothing, and subject masks and super-resolution fail with "Failed to lookup symbol 'OrtGetApiBase'".
+# Install it here.
 if(NOT onnxruntime_v2_bundled_libraries)
   list(APPEND PLUGIN_BUNDLED_LIBRARIES ${onnxruntime_bundled_libraries})
 endif()
-# 配置时检查要安装的文件，而不是输出目录：输出目录里残留的旧 DLL 不能让检查通过
+# Checks the file to install, not the output folder, where an old DLL could hide the problem.
 set(E4PIX_ORT_DLL "")
 foreach(lib IN LISTS PLUGIN_BUNDLED_LIBRARIES)
   if(lib MATCHES "[/\\\\]onnxruntime\\.dll$" AND EXISTS "${lib}")
@@ -116,7 +115,8 @@ install(FILES "${FLUTTER_ICU_DATA_FILE}" DESTINATION "${INSTALL_BUNDLE_DATA_DIR}
 install(FILES "${FLUTTER_LIBRARY}" DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"
   COMPONENT Runtime)
 
-# 联机用的小程序，由 native/camera/build.sh 编出来。没有它时别的都能用，只是连不了相机；发布时不能少
+# The camera helper, built by native/camera/build.sh. Without it only tethering does not work, but a release must have
+# it.
 set(E4PIX_CAMERA_EXE "${CMAKE_SOURCE_DIR}/../build/camera/e4pix_camera.exe")
 if(NOT EXISTS "${E4PIX_CAMERA_EXE}")
   if(DEFINED ENV{CI})
@@ -137,7 +137,7 @@ if(PLUGIN_BUNDLED_LIBRARIES)
     COMPONENT Runtime)
 endif()
 
-# 安装后确认构建产物里确实有 onnxruntime.dll
+# Checks that onnxruntime.dll was installed.
 install(CODE "
   if(NOT EXISTS \"${INSTALL_BUNDLE_LIB_DIR}/onnxruntime.dll\")
     message(FATAL_ERROR \"onnxruntime.dll missing from ${INSTALL_BUNDLE_LIB_DIR}\")

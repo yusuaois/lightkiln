@@ -1,4 +1,4 @@
-﻿# 把整理好的程序文件夹编成安装包。-Version 像 v3.0.0、v3.1.0-beta.1，前面的 v 可以没有
+﻿# Compiles a prepared program folder into an installer. -Version is like v3.0.0 or v3.1.0-beta.1, the v is optional.
 param(
   [Parameter(Mandatory)][string]$Stage,
   [Parameter(Mandatory)][string]$Version,
@@ -7,7 +7,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 
-# Inno Setup 固定一个版本，从 NuGet 拿。换版本时两行一起改
+# One fixed version of Inno Setup, from NuGet. Change both lines together.
 $innoVersion = '6.7.3'
 $innoSha256 = 'f780898e402ff80612cc8d9fcb8c6e02932bd1cb4c900ffdaa31f9341cfb49f4'
 

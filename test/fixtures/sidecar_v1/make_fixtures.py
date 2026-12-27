@@ -1,12 +1,13 @@
-"""手写的 v1 sidecar fixtures（S8 ②，阶段 5a / 5b 用）。
+"""Writes the handmade v1 sidecar fixtures.
 
-每个 fixture 是 `<名字>.e4pix.json`，格式与 app 写出的 v1 文件相同（schema `version: 1`）。
-源图是 `golden_source.dart` 生成的 1200×800 图：局部调整的坐标是裁剪后输出的归一化坐标，
-像素画笔 marks 是镜头校正后源图（S6）的归一化坐标，半径相对源图宽度，与 v1 的约定一致。
-改了这里要重新运行，并用 `flutter test test/render/v1_golden_test.dart --update-goldens`
-重新生成黄金样本（README.md）。
+Each fixture is `<name>.e4pix.json`, in the format the app wrote as `version: 1`.
+The source is the 1200×800 image of `golden_source.dart`. As in v1, local adjustments use normalized coordinates of the
+cropped output, and pixel brush marks use normalized coordinates of the source after lens correction, with the radius
+relative to the source width.
+After a change, run this again and regenerate the goldens (README.md):
+`flutter test test/render/v1_golden_test.dart --update-goldens`
 
-用法：python -I make_fixtures.py（需要 Pillow）。
+Usage: python -I make_fixtures.py (needs Pillow).
 """
 import base64, copy, hashlib, io, json, math, os
 
@@ -15,7 +16,7 @@ from PIL import Image
 HERE = os.path.dirname(os.path.abspath(__file__))
 W, H = 1200, 800
 
-# ── app 写出的中性参数（AdjustmentParams.neutral.toJson()）──
+# ── Neutral parameters as the app wrote them (AdjustmentParams.neutral.toJson()) ──
 IDENT = {'points': [[0.0, 0.0], [1.0, 1.0]]}
 NEUTRAL = {
     'exposure': 0.0, 'temperature': 5500, 'tint': 0.0, 'contrast': 0.0, 'highlights': 0.0,
@@ -70,7 +71,7 @@ def envelope(p, assets=None, extra=None, rating=0, flag='none'):
     return e
 
 
-# ── 几何 ──
+# ── Geometry ──
 ROT90 = {'x': 0.12, 'y': 0.08, 'width': 0.7, 'height': 0.75, 'orientation': 1, 'straighten': 7.5,
          'flipH': False, 'flipV': False}
 FLIP_ROT270 = {'x': 0.05, 'y': 0.1, 'width': 0.8, 'height': 0.8, 'orientation': 3, 'straighten': -4.0,
@@ -83,14 +84,14 @@ LENS_BARREL = {'enabled': True, 'distortionEnabled': True, 'distortionK1': -0.08
                'vignettingEnabled': True, 'vignettingK1': 0.3}
 LENS_MUSTACHE = {'enabled': True, 'distortionEnabled': True, 'distortionK1': 0.05, 'distortionK2': -0.04,
                  'opticalCenterX': 0.55, 'opticalCenterY': 0.45}
-# 真梯形（阶段 3 起「垂直」滑块的形态）：上边内收
+# A true trapezoid, as the Vertical slider makes: the top edge moves in.
 KEYSTONE = {'topLeftX': 0.06, 'topLeftY': 0.0, 'topRightX': -0.06, 'topRightY': 0.0,
             'bottomRightX': 0.0, 'bottomRightY': 0.0, 'bottomLeftX': 0.0, 'bottomLeftY': 0.0}
 
 
-# ── 笔画 / marks ──
+# ── Strokes and marks ──
 def polyline(pts, step):
-    """沿折线按归一化间距 step 取点（与 PathBrushTracker 一样，最后一个点一定取到）"""
+    """Points along a polyline every `step` (normalized), always with the last one, as PathBrushTracker does."""
     out = [pts[0]]
     acc = 0.0
     for (x0, y0), (x1, y1) in zip(pts, pts[1:]):
@@ -121,7 +122,8 @@ def ts(i):
 
 
 def stamp_stroke(src, dst_path, radius, hardness, t):
-    """仿制 / 修复：一笔 = 沿路径间距 radius·0.15 的 marks，同一 createdAt，源随目标平移"""
+    """Clone or heal: a stroke is marks every 0.15 · radius along the path with one createdAt. The source moves with
+    the target."""
     dx, dy = src[0] - dst_path[0][0], src[1] - dst_path[0][1]
     return [{'source': [r4(x + dx), r4(y + dy)], 'target': [x, y], 'radius': radius, 'hardness': hardness,
              'createdAt': ts(t)} for x, y in polyline(dst_path, radius * 0.15)]
@@ -137,14 +139,14 @@ def history_stroke(path, radius, hardness, t):
             for x, y in polyline(path, radius * 0.15)]
 
 
-# 源图坐标（像素 → 归一化）
+# Source coordinates, from pixels to normalized.
 def n(x, y):
     return (r4(x / W), r4(y / H))
 
 
-TEX = n(700, 580)            # 纹理区中心（仿制源）
+TEX = n(700, 580)            # Center of the textured area, the clone source.
 SKY = [n(420, 120), n(520, 150), n(560, 110)]
-A_STROKES = [  # 沿 L 形物体 A
+A_STROKES = [  # Along the L-shaped object A.
     [n(200, 170), n(225, 300), n(240, 400)],
     [n(200, 380), n(300, 385), n(400, 380)],
     [n(250, 160), n(255, 330)],
@@ -183,7 +185,7 @@ def history_marks(t0):
     return history_stroke([n(300, 600), n(500, 650)], 0.03, 0.7, t0)
 
 
-# ── SAM 栅格资产：600×400，选中物体 A ──
+# ── SAM raster asset: 600×400, selects object A ──
 def sam_asset():
     bw, bh = 600, 400
     im = Image.new('L', (bw, bh), 0)
@@ -253,7 +255,7 @@ F['local_brush_rot90'] = envelope(params(locals=[BRUSH_LOCAL], crop=ROT90))
 F['local_brush_automask'] = envelope(params(locals=[local('l_auto', '自动蒙版', {'type': 'brush', 'strokes': [
     brush_stroke([n(170, 160), n(170, 330), n(175, 430)], 0.03, auto=True),
     brush_stroke([n(270, 160), n(280, 330)], 0.025, auto=True, tol=0.3, edge=0.9),
-    brush_stroke([n(300, 790), n(600, 795), n(900, 785)], 0.03, auto=True),  # 贴近底边（P9 / autoMask 用例）
+    brush_stroke([n(300, 790), n(600, 795), n(900, 785)], 0.03, auto=True),  # Close to the bottom edge.
 ]}, exposure=1.2)]))
 F['local_linear_radial'] = envelope(params(locals=[LINEAR, RADIAL, RADIAL_INV]))
 F['local_gradients_geometry'] = envelope(params(locals=[LINEAR, RADIAL], crop=FLIP_ROT270, perspective=KEYSTONE))
@@ -290,8 +292,8 @@ F['pixel_rot90'] = envelope(params(crop=ROT90, brushMarks={
 }))
 F['pixel_lens_keystone'] = envelope(params(lensCorrection=LENS_BARREL, perspective=KEYSTONE, crop=FLIP_ROT270,
                                            brushMarks={'spot_removal': clone_marks(0), 'healing': heal_marks(3)}))
-# 读不懂的项：未知画笔 id、未知枚举值、未知蒙版类型、整项读不懂的局部调整、顶层 / params 里的未知键；
-# 以及缺 createdAt 的 mark（照常生效，排在最前）
+# Unknown entries: a brush id, an enum value, a mask type, a local adjustment that cannot be read at all, and keys at
+# the top level and in params. Also marks without createdAt, which still apply and sort first.
 unknowns = params(locals=[
     LINEAR,
     {'id': 'l_future', 'name': '未来的蒙版', 'mask': {'type': 'colorRange', 'hue': 0.3, 'width': 0.1},

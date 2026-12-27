@@ -1,18 +1,23 @@
-﻿; e4pix 的 Windows 安装包，scripts/build_windows_installer.ps1 编译。新装和更新都用它：应用里点了重启更新时带
-; /UPDATE=1，装完重新打开应用；退出应用时顺便装的带 /UPDATE=quiet，不打开、不出窗口，装不了就不装。
+﻿; The Windows installer, compiled by scripts/build_windows_installer.ps1, for new installs and for updates. The app
+; passes /UPDATE=1 when it restarts to update, which opens it again afterwards, and /UPDATE=quiet when it updates on
+; exit, which opens nothing, shows no window and gives up if it cannot install.
 ;
-; 换文件分两步：先把新版全部解到 {app}\.update\new；再把旧文件改名挪进 .update\old、新文件改名挪出来，挪完才删旧的。
-; 解压时出错，旧版没有动过；挪的时候出错，挪回去。挪到一半进程没了：{app} 里留着 update-unfinished.txt，
-; 再运行一次安装包（断电的，下次登录时自己运行）先挪回去，再重新装。
+; Files are swapped in two steps. First the whole new version is unpacked into {app}\.update\new. Then the old files are
+; renamed into .update\old and the new ones renamed out, and only after that are the old ones deleted. If unpacking
+; fails, the old version is untouched. If the swap fails, it is undone. If the process dies during the swap,
+; update-unfinished.txt stays in {app}, and the next run of the installer first undoes the swap, then installs again.
+; Windows starts that run at the next login if the power went out.
 ;
-; 装了哪些文件记在 e4pix-files.txt 里（便携包里也有）：更新、卸载只动里面列的，文件夹里别的东西不碰。
+; e4pix-files.txt lists the installed files, also in the portable package. Updating and uninstalling touch only the
+; files in it and leave everything else in the folder alone.
 ;
-; 应用里更新时，文件夹是登记过的就照常登记；没有登记过的是便携版，只换文件，不登记、不建快捷方式、不写卸载程序
+; An update from the app registers the folder as usual if it was registered before. Any other folder is a portable copy:
+; only its files are replaced, without registration, shortcuts or an uninstaller.
 
 #if !defined(Version) || !defined(Stage) || !defined(StageSize)
-  #error 要用 /DVersion=3.0.0 /DStage=<程序文件夹> /DStageSize=<字节数> 编译
+  #error Compile with /DVersion=3.0.0 /DStage=<program folder> /DStageSize=<bytes>
 #endif
-; Windows 的文件版本只收数字：3.0.0-rc.1 → 3.0.0
+; Windows file versions are numbers only: 3.0.0-rc.1 becomes 3.0.0.
 #define Numbers Copy(Version, 1, Pos("-", Version + "-") - 1)
 #define StageMB Str(Int(StageSize) / 1048576 + 1)
 #define Id "com.yusuaois.e4pix"
@@ -72,7 +77,7 @@ zh.Unfinished=e4pix 更新未完成。请重新运行安装程序进行修复，
 
 [Files]
 Source: "{#Stage}\*"; DestDir: "{app}\.update\new"; Excludes: "\e4pix-files.txt"; Flags: recursesubdirs ignoreversion uninsneveruninstall
-; 清单放在最后：它解好了，新版就全了
+; The list goes last: once it is unpacked, the new version is complete.
 Source: "{#Stage}\e4pix-files.txt"; DestDir: "{app}\.update\new"; Flags: ignoreversion uninsneveruninstall; AfterInstall: SwapIn
 
 [Icons]
@@ -95,11 +100,11 @@ const
   RunOnce = 'Software\Microsoft\Windows\CurrentVersion\RunOnce';
 
 var
-  App: String; // 装到的文件夹，带末尾的反斜杠
-  Registered: String; // 登记过的文件夹，没有装过时为空
+  App: String; // Install folder, with a trailing backslash.
+  Registered: String; // Folder registered by an earlier install, empty if there is none.
   DesktopIcon: TNewCheckBox;
   Reopen: Boolean;
-  Failed: Boolean; // 没换成，正在退
+  Failed: Boolean; // The swap failed and setup is closing.
 
 function IsUpdate: Boolean;
 begin
@@ -138,13 +143,13 @@ begin
     RaiseException(SysErrorMessage(DLLGetLastError) + #13#10 + FileName);
 end;
 
-{ 清单里的一行指到这个文件夹里的一个文件 }
+{ Whether a line of the list names a file inside this folder. }
 function Inside(const Name: String): Boolean;
 begin
   Result := (Name <> '') and (Pos(':', Name) = 0) and (Pos('..', Name) = 0) and (Name[1] <> '\');
 end;
 
-{ 改名。刚写好的文件常被杀毒软件占着一小会儿，多试几次 }
+{ Renames a file. Antivirus software often holds a new file for a moment, so this tries several times. }
 function Move(const Source, Dest: String): Boolean;
 var
   I: Integer;
@@ -184,7 +189,8 @@ begin
       Result := Move(App + '.update\old\' + Files[I], App + Files[I]) and Result;
 end;
 
-{ 挪回去：新的先回 new，全回去了再放回旧的。每一步都是改名，停在哪里都能再来一遍 }
+{ Undoes the swap: the new files go back into new, and once all of them have, the old ones return. Every step is a
+  rename, so it can start over from wherever it stopped. }
 function PutBack: Boolean;
 var
   Files: TArrayOfString;
@@ -195,7 +201,7 @@ begin
   for I := 0 to GetArrayLength(Files) - 1 do
     if Inside(Files[I]) and FileExists(App + Files[I]) and not FileExists(App + '.update\new\' + Files[I]) then
       Result := Move(App + Files[I], App + '.update\new\' + Files[I]) and Result;
-  { 从这里起，放回来的都是旧的，不能再当成新的挪走 }
+  { From here on, files that come back are old ones and must not be taken for new ones again. }
   Result := Result and (not FileExists(App + '.update\new.txt') or DeleteFile(App + '.update\new.txt'));
   Result := Result and BringBack(ReadList(App + '.update\old.txt'));
   if Result then begin
@@ -217,7 +223,7 @@ begin
     end;
 end;
 
-{ 程序开着时，它的 exe、DLL 写不了 }
+{ Whether the app is open: its exe and DLLs cannot be written then. }
 function InUse: Boolean;
 var
   Files: TArrayOfString;
@@ -241,14 +247,14 @@ begin
   end;
 end;
 
-{ 新版解全了：换上去 }
+{ Swaps in the new version, which is fully unpacked by now. }
 procedure Swap;
 var
   Old, New, All, Mark: TArrayOfString;
   Command, Error: String;
   I: Integer;
 begin
-  { 解压的这一会儿里又打开了 }
+  { The app was opened again while unpacking. }
   if InUse then
     RaiseException(CustomMessage('StillRunning'));
   Old := ReadList(App + ListFile);
@@ -269,7 +275,7 @@ begin
   Mark[0] := CustomMessage('Unfinished');
   SaveList(App + MarkFile, Mark);
   try
-    { 程序最先挪走、最后放回来：换到一半时打不开一个新旧混着的 }
+    { The program itself leaves first and comes last, so a mix of old and new files can never be started. }
     if FileExists(App + Exe) then
       MoveOrFail(App + Exe, App + '.update\old\' + Exe);
     MoveOut(All);
@@ -289,7 +295,8 @@ begin
   DelTree(App + '.update', True, True, True);
 end;
 
-{ AfterInstall 里抛出去的错误只会提示一下，照样往下登记；当成点了取消，才会撤销 }
+{ Setup only shows an exception from AfterInstall and goes on to register the app. Closing the wizard, as Cancel does,
+  makes it roll back. }
 procedure SwapIn;
 begin
   try
@@ -306,7 +313,7 @@ begin
   Confirm := Confirm and not Failed;
 end;
 
-{ 等程序关掉。从应用里来的先等一会儿：它正在退 }
+{ Waits until the app is closed. When the app started this installer, it is still exiting, so wait a little first. }
 function WaitUntilClosed: Boolean;
 var
   I: Integer;
@@ -330,7 +337,7 @@ end;
 
 procedure InitializeWizard;
 begin
-  { 只有一页：装在哪里、要不要桌面快捷方式 }
+  { The only page: the install folder and whether to add a desktop shortcut. }
   DesktopIcon := TNewCheckBox.Create(WizardForm);
   DesktopIcon.Parent := WizardForm.SelectDirPage;
   DesktopIcon.Left := WizardForm.DirEdit.Left;
@@ -365,7 +372,8 @@ begin
   end;
 end;
 
-{ 没有装上：收拾干净，把旧版重新打开。有 update-unfinished.txt 时 .update 里的还要用 }
+{ If nothing was installed, cleans up and opens the old version again. While update-unfinished.txt exists, .update is
+  still needed. }
 procedure DeinitializeSetup;
 var
   Code: Integer;

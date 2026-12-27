@@ -74,13 +74,14 @@ set_target_properties(${BINARY_NAME}
 # them to the application.
 include(flutter/generated_plugins.cmake)
 
-# onnxruntime_v2（固定 1.23.0）的 linux/CMakeLists.txt 用 project 名 onnxruntime 导出
-# onnxruntime_bundled_libraries，而 generated_plugins.cmake 读的是 onnxruntime_v2_bundled_libraries，
-# 所以插件自带的 libonnxruntime.so 不会被安装，主体蒙版和超分起不来。在这里补上安装规则。
+# onnxruntime_v2 1.23.0 exports onnxruntime_bundled_libraries, because its project is named onnxruntime, but
+# generated_plugins.cmake reads onnxruntime_v2_bundled_libraries, so the plugin's libonnxruntime.so is not installed.
+# Without it subject masks and super-resolution cannot start. Install it here.
 if(NOT onnxruntime_v2_bundled_libraries)
   list(APPEND PLUGIN_BUNDLED_LIBRARIES ${onnxruntime_bundled_libraries})
 endif()
-# 插件按这个文件名打开它（onnxruntime 换版本时这里一起改）。配置时检查要安装的文件，不看输出目录
+# The plugin opens it by this name. Update the name when onnxruntime changes version. Checks the file to install, not
+# the output folder.
 set(E4PIX_ORT_SO "")
 foreach(lib IN LISTS PLUGIN_BUNDLED_LIBRARIES)
   if(lib MATCHES "/libonnxruntime\\.so\\.1\\.22\\.0$" AND EXISTS "${lib}")

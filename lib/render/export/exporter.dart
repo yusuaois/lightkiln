@@ -233,6 +233,10 @@ class Exporter {
   @visibleForTesting
   static int debugLastUnresolvedSpotHeals = 0;
 
+  /// Renders [document] block by block into one CPU buffer, which the caller disposes.
+  ///
+  /// Bit-identical to a whole-layer render. Calls [onBlock] after each block. Throws
+  /// [ExportCancelledException] when [isCancelled] returns true.
   static Future<({ExportPixels pixels, DocManifest manifest})> renderPixels({
     required ShaderRegistry shaders,
     required EditDocument document,

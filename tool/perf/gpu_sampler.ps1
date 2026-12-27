@@ -1,4 +1,5 @@
-# 每秒采样 e4pix.exe 的 GPU 进程内存（专用 / 共享）和工作集，写 CSV；进程不存在时空转
+# Writes the dedicated and shared GPU memory and the working set of e4pix.exe to a CSV every second. Waits while it is
+# not running.
 param([string]$Out, [int]$Seconds = 7200)
 "wallMs,pid,dedicatedMB,sharedMB,workingSetMB" | Out-File -FilePath $Out -Encoding utf8
 $end = (Get-Date).AddSeconds($Seconds)

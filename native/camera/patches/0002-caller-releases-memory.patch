@@ -1,5 +1,6 @@
-只在相机内存里的照片（没有存进卡的），驱动取到电脑内存里就告诉佳能「传完了」，那时还没有存盘；尼康的不放掉。
-改成记下是哪一张，存好了由外面放掉。
+Photos that are only in the camera's memory, not on the card: the driver tells a Canon that the transfer is complete as
+soon as the photo is in the computer's memory, before it is on the disk, and never releases a Nikon's.
+Remember which photo it is, and let the caller release it once it is saved.
 
 --- a/camlibs/ptp2/library.c
 +++ b/camlibs/ptp2/library.c
