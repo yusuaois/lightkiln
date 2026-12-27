@@ -169,6 +169,7 @@ class DevelopTopBar extends ConsumerWidget {
         _BarAction(
           icon: Icons.fullscreen,
           tooltip: tr('fullscreenPreviewBtnHint'),
+          menuLabel: tr('fullscreenPreview'),
           menuKey: 'fullscreen',
           onPressed: () =>
               ref.read(fullscreenPreviewProvider.notifier).set(true),
@@ -499,7 +500,7 @@ class DevelopTopBar extends ConsumerWidget {
                             ? _dotted(Icon(a.icon, size: 18, color: a.color))
                             : Icon(a.icon, size: 18, color: a.color),
                         const SizedBox(width: 12),
-                        Text(a.tooltip),
+                        Flexible(child: Text(a.menuLabel ?? a.tooltip)),
                       ],
                     ),
                   ),
@@ -593,6 +594,9 @@ class DevelopTopBar extends ConsumerWidget {
 class _BarAction {
   final IconData icon;
   final String tooltip;
+
+  /// 收进菜单时的字；不给就用 [tooltip]
+  final String? menuLabel;
   final VoidCallback? onPressed;
   final VoidCallback? onLongPress;
   final Color? color;
@@ -606,6 +610,7 @@ class _BarAction {
     required this.icon,
     required this.tooltip,
     required this.menuKey,
+    this.menuLabel,
     this.onPressed,
     this.onLongPress,
     this.color,
