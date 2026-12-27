@@ -48,9 +48,11 @@ abstract final class GpuLimits {
   /// [width]×[height] 的渲染目标超过已知的上限时抛 [TextureTooLarge]。
   /// 还没探测时只查不过 [_candidates] 里最大的那个（任何设备都不会更大）
   static void check(int width, int height) {
-    final max = maxTextureSize ?? _candidates.first;
-    if (width > max || height > max) throw TextureTooLarge(width, height, maxTextureSize);
+    if (!fits(width, height)) throw TextureTooLarge(width, height, maxTextureSize);
   }
+
+  /// [check] 过不过
+  static bool fits(int width, int height) => math.max(width, height) <= (maxTextureSize ?? _candidates.first);
 
   /// [width]×[height] 按比例缩到一张纹理放得下；放得下的原样返回。
   /// 解码照片用：不自己缩的话，Android 的引擎把两条边各自压到上限，照片会变形

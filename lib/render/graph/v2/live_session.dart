@@ -243,7 +243,8 @@ class _LiveRetouch {
     final reachPx = reach <= 0
         ? 0
         : (reach * math.max(frame.width / frame.extent.width, frame.height / frame.extent.height)).ceil();
-    // 各个目标合起来读的那一块（与按 tile 渲染算规范层区域同一个办法；算不出来、太大时是整层）
+    // 各个目标合起来读的那一块（与按 tile 渲染算规范层区域同一个办法；算不出来、太大时是整层——整层放不进一张纹理
+    // 时仍是那一块）
     TileRect? x;
     for (final t in targets) {
       final r = lrun.keys.canonInput(t.rectH);
@@ -253,12 +254,7 @@ class _LiveRetouch {
       }
       x = x == null ? r : x.expandToInclude(r);
     }
-    if (x == null ||
-        x.area > kWarpInputMaxPixels ||
-        x.width > kWarpInputMaxEdge ||
-        x.height > kWarpInputMaxEdge) {
-      x = whole;
-    }
+    if (x == null || (_Run._canonTooLarge(x) && brun._canonFits(whole))) x = whole;
     x = x.inflate(kMargin + reachPx).intersect(whole);
     final (region, srcRegion) = _regionsFor(rt, probe, x, frame);
     final plan = brun.plan ?? brun._planFor(brun.doc, brun._prefixNodes);
@@ -955,7 +951,8 @@ final class LiveSession {
         final warp = !liveWarp && _needsWarped(_live)
             ? [for (final t in missing) if (t.warped == null) t.rect]
             : const <TileRect>[];
-        if (warp.length > 1) {
+        // 合起来的那一块要分批备（整层放不进一张纹理）时不合：各备各的
+        if (warp.length > 1 && run.canonBatches(_base.nodes, warp, (r) => r, _layer).length == 1) {
           await run.step();
           await run.prepareCanonRegion(_base.nodes, warp, _layer);
           canonReady = true;

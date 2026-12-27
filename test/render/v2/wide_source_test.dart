@@ -7,7 +7,8 @@
 // ④ 整层一次渲染、一块一块渲染、预览那样只拿着缩小的一层，像素逐位相同；
 // ⑤ 涂抹中的画面 ≡ 提交之后从头渲染；
 // ⑥ 像素已经放掉的宽照片不出图（不会照 8 位的那张渲染）；
-// ⑦ 是不是宽照片由像素说了算，编辑记录里写的是别的解码器也一样。
+// ⑦ 是不是宽照片由像素说了算，编辑记录里写的是别的解码器也一样；
+// ⑧ 整层放不进一张纹理的照片：分批画的 tile、涂抹中的画面，与放得下时逐位相同。
 //
 // 别的渲染测试也能整套换到宽照片上跑：环境变量 `E4PIX_WIDE`（`doc_v2_samples.dart`）
 import 'dart:math' as math;
@@ -19,6 +20,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:e4pix/core/document/document.dart';
 import 'package:e4pix/core/geometry/vec.dart';
 import 'package:e4pix/core/registry/registry.dart';
+import 'package:e4pix/render/gpu_limits.dart';
 import 'package:e4pix/render/graph/shader_registry.dart';
 import 'package:e4pix/render/graph/v2/doc_executor.dart';
 import 'package:e4pix/render/graph/v2/doc_purposes.dart';
@@ -420,5 +422,116 @@ void main() {
       );
       pixels.release();
     }, skip: kWideGain != null);
+  });
+
+  group('⑧ 整层放不进一张纹理', () {
+    // 源图的区域按 512 对齐：三格放得下，整层放不下
+    const w = 1600, h = 300, limit = 3100;
+    late Uint8List bytes;
+    late CanonicalSource big;
+
+    setUpAll(() async {
+      final picture = await photoLikeSource(w, h, sensorNoise: 4);
+      bytes = await bytesOf(picture);
+      picture.dispose();
+      big = wideSource(widened(bytes, w, h, gain: 1.7), w, h);
+    });
+    tearDownAll(() => big.pixels!.release());
+    setUp(() {
+      TileLayer.debugTileEdge = TileLayer.debugSingleTileMaxEdge = 128;
+    });
+    tearDown(() {
+      TileLayer.debugTileEdge = TileLayer.debugSingleTileMaxEdge = null;
+      GpuLimits.debugMaxTextureSize = null;
+    });
+
+    /// 不裁切、只校正镜头：各处的 tile 合起来读整层
+    EditDocument uncropped(String name) {
+      final docs = sampleDocs(w, h);
+      return onWide(docs[name]!.copyWith(geometry: docs['lens']!.geometry));
+    }
+
+    DocRenderExecutor executor() => DocRenderExecutor(
+      shaders,
+      cache: TileCache(budgetBytes: 256 << 20, availableMemory: () => null),
+    );
+
+    for (final name in ['everything', 'refine', 'denoise']) {
+      test('$name 的 tile', () async {
+        final doc = uncropped(name);
+        final req = DocRenderRequest(document: doc, purpose: DocPurpose.viewport, source: big, outputLod: 1);
+        final tiles = DocRenderExecutor.outputLayer(doc, DocPurpose.viewport, 1).tiles;
+        Future<Map<TileId, Uint8List>> draw(int? limit, {bool ahead = false}) async {
+          GpuLimits.debugMaxTextureSize = limit;
+          final ex = executor();
+          if (ahead) {
+            final all = DocRenderExecutor.outputLayer(doc, DocPurpose.viewport, 1).bounds;
+            await ex.prewarmSource(req, all.inflate(-20));
+            expect((await ex.prewarmIntermediates(req, tiles)).rendered, tiles.length);
+          }
+          final images = <TileId, ui.Image>{};
+          await ex.renderTiles(req, tiles, (id, image) => images[id] = image);
+          final out = {for (final e in images.entries) e.key: await bytesOf(e.value)};
+          for (final image in images.values) {
+            image.dispose();
+          }
+          ex.cache!.clear();
+          return out;
+        }
+
+        final want = await draw(null);
+        expect(want.keys.toSet(), tiles.toSet());
+        for (final ahead in [false, if (name == 'everything') true]) {
+          final got = await draw(limit, ahead: ahead);
+          expect(got.keys.toSet(), want.keys.toSet());
+          for (final id in tiles) {
+            expect(listEquals(got[id], want[id]), isTrue, reason: '$id，先备料：$ahead');
+          }
+        }
+      });
+    }
+
+    test('涂抹中：各处的 tile 都看得见', () async {
+      LiveSession.debugWaitForCoverage = true;
+      addTearDown(() => LiveSession.debugWaitForCoverage = false);
+      GpuLimits.debugMaxTextureSize = limit;
+      final place = placeInto(const NodeId('l_brush'), const NodeId('c_brush'));
+      final base = uncropped('everything');
+      DocRenderRequest req(EditDocument d) =>
+          DocRenderRequest(document: d, purpose: DocPurpose.viewport, source: big, outputLod: 1);
+      final layer = DocRenderExecutor.outputLayer(base, DocPurpose.viewport, 1);
+      final images = <TileId, ui.Image>{};
+      await executor().renderTiles(req(base), layer.tiles, (id, image) => images[id] = image);
+      // 缓存里什么都没有：落笔时各处的规范层都要现备
+      final session = await executor().beginLive(
+        req(base),
+        apply: place.apply,
+        targets: [for (final id in layer.tiles) LiveTarget(layer.rectOf(id), image: images[id])],
+      );
+      final stroke = strokeOf('s_long', const [Vec2(200, 120), Vec2(700, 190), Vec2(1400, 130)], radius: 40);
+      final shown = <TileRect, Uint8List>{};
+      for (var n = 1; n <= stroke.points.length; n++) {
+        final o = await session.update(strokePrefix(stroke, n));
+        for (final e in {...?o?.images}.entries) {
+          shown[e.key] = await bytesOf(e.value);
+        }
+        o?.dispose();
+      }
+      expect(shown.length, greaterThan(1));
+      session.cancel();
+      final want = <TileId, ui.Image>{};
+      await executor().renderTiles(
+        req(place.apply(base, strokeCommitted(stroke))),
+        layer.tiles,
+        (id, image) => want[id] = image,
+      );
+      for (final id in layer.tiles) {
+        final got = shown[layer.rectOf(id)] ?? await bytesOf(images[id]!);
+        expect(listEquals(got, await bytesOf(want[id]!)), isTrue, reason: '$id');
+      }
+      for (final image in [...images.values, ...want.values]) {
+        image.dispose();
+      }
+    });
   });
 }

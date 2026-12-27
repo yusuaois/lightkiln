@@ -23,6 +23,7 @@ import '../../curve_baker.dart';
 import '../../develop_uniforms.dart';
 import '../../dither.dart';
 import '../../float32.dart';
+import '../../gpu_limits.dart';
 import '../../raster/live_stroke_tracker.dart';
 import '../../raster/stroke_fold.dart';
 import '../../raster/stroke_rasterizer.dart';
@@ -748,7 +749,7 @@ class DocRenderExecutor {
       final r = outRect.intersect(TileLayer.output(run.chain.outputSize, p.k!).bounds);
       if (r.isEmpty) return;
       final need = run.keys.canonInput(r);
-      if (need == null || need.area > kWarpInputMaxPixels) return;
+      if (need == null || need.area > kWarpInputMaxPixels || !run._canonFits(need)) return;
       final canon = TileRect(0, 0, p.canonFrame.width, p.canonFrame.height);
       final s = await run._sourceOn(need.intersect(canon));
       s.image.dispose();
@@ -821,14 +822,17 @@ class DocRenderExecutor {
         }
       }
       if (todo.isEmpty) return (rendered: 0, keys: keys);
-      run.planRects(p.nodes, p.tap, todo, layer.bounds);
-      await run.prepareCanonRegion(p.nodes, run.rectsNeedingCanon(p.nodes, todo, layer.bounds), layer.bounds);
-      for (final tile in todo) {
-        await run.step();
-        (await run.renderRect(p.nodes, p.tap, tile, layer.bounds)).dispose();
-        for (final s in snapshotsOn(run.withHalo(p.nodes, tile, layer.bounds))) {
-          if (s != null) keys.add((CacheKind.snapshot, s));
+      for (final batch in run.canonBatches(p.nodes, todo, (t) => t, layer.bounds)) {
+        run.planRects(p.nodes, p.tap, batch, layer.bounds);
+        await run.prepareCanonRegion(p.nodes, run.rectsNeedingCanon(p.nodes, batch, layer.bounds), layer.bounds);
+        for (final tile in batch) {
+          await run.step();
+          (await run.renderRect(p.nodes, p.tap, tile, layer.bounds)).dispose();
+          for (final s in snapshotsOn(run.withHalo(p.nodes, tile, layer.bounds))) {
+            if (s != null) keys.add((CacheKind.snapshot, s));
+          }
         }
+        run.endBatch();
       }
       return (rendered: todo.length, keys: keys);
     } finally {
@@ -1191,45 +1195,51 @@ class DocRenderExecutor {
       if (todo.isNotEmpty && !cacheOnly) {
         final clock = Stopwatch()..start();
         final pausedBefore = run.pausedUs;
-        final rects = [for (final t in todo) t.$2];
         run.storeIntermediates = !prefetchOnly;
         final handing = <Future<void>>[];
         final held = <(TileId, ui.Image)>[];
         try {
           // 准备（规划、规范层的区域、整批合用的覆盖率）也在计时之内：在这一段就被取消的批同样留下用掉的时间
           // （[TileBatchStats.renderTime]；预加载据此知道「光是准备就这么贵」）
-          run.planRects(p.nodes, p.tap, rects, layer.bounds);
-          await run.prepareCanonRegion(p.nodes, run.rectsNeedingCanon(p.nodes, rects, layer.bounds), layer.bounds);
-          debugLastCanonRegion = run._canonRect;
-          // 交出去之前等 GPU 把这个 tile 做完（Impeller 上 pass 返回时命令只是提交了：不等的话，显示它的那一帧要
-          // 替它等）。但不停下来等：接着画下一个，上一个做完时再交（按画的顺序）。[together]：留到最后一起交
-          final atEnd = !prefetchOnly && GpuPacer.enabled && (together?.call() ?? false);
-          for (final (id, rect, key) in todo) {
-            await run.step();
-            // tile 要留到这次渲染之后：另存成独立的图（不带着规范层等输入纹理）
-            final image = await detachImage(await run.renderRect(p.nodes, p.tap, rect, layer.bounds));
-            if (run.checkpoints) {
-              run.store(kind, key!, prefetchOnly ? image : image.clone(), at: rect);
-              run.linkOutput(kind, key, p.nodes, p.tap, rect, layer.bounds);
-            }
-            count++;
-            if (stats != null) {
-              stats.rendered++;
-              stats.lastTileTime = Duration(
-                microseconds: math.max(0, clock.elapsedMicroseconds - (run.pausedUs - pausedBefore)),
-              );
-              stats.firstTileTime ??= stats.lastTileTime;
-            }
-            if (prefetchOnly) {
-              // 预加载：图已经归缓存了，只报一声。缓存没有收（预加载的份额满了、又没有空地方）：后面的也不用画了
-              if (!cache!.contains(kind, key!)) break;
-              onTile(id, image);
-            } else if (atEnd) {
-              held.add((id, image));
-            } else if (GpuPacer.enabled) {
-              handing.add(GpuPacer.whenDone(image).then((_) => onTile(id, image)));
-            } else {
-              onTile(id, image);
+          final batches = run.canonBatches(p.nodes, todo, (t) => t.$2, layer.bounds);
+          bool? atEnd;
+          drawing:
+          for (final batch in batches) {
+            final rects = [for (final t in batch) t.$2];
+            if (!identical(batch, batches.first)) run.endBatch();
+            run.planRects(p.nodes, p.tap, rects, layer.bounds);
+            await run.prepareCanonRegion(p.nodes, run.rectsNeedingCanon(p.nodes, rects, layer.bounds), layer.bounds);
+            debugLastCanonRegion = run._canonRect;
+            // 交出去之前等 GPU 把这个 tile 做完（Impeller 上 pass 返回时命令只是提交了：不等的话，显示它的那一帧要
+            // 替它等）。但不停下来等：接着画下一个，上一个做完时再交（按画的顺序）。[together]：留到最后一起交
+            atEnd ??= !prefetchOnly && GpuPacer.enabled && (together?.call() ?? false);
+            for (final (id, rect, key) in batch) {
+              await run.step();
+              // tile 要留到这次渲染之后：另存成独立的图（不带着规范层等输入纹理）
+              final image = await detachImage(await run.renderRect(p.nodes, p.tap, rect, layer.bounds));
+              if (run.checkpoints) {
+                run.store(kind, key!, prefetchOnly ? image : image.clone(), at: rect);
+                run.linkOutput(kind, key, p.nodes, p.tap, rect, layer.bounds);
+              }
+              count++;
+              if (stats != null) {
+                stats.rendered++;
+                stats.lastTileTime = Duration(
+                  microseconds: math.max(0, clock.elapsedMicroseconds - (run.pausedUs - pausedBefore)),
+                );
+                stats.firstTileTime ??= stats.lastTileTime;
+              }
+              if (prefetchOnly) {
+                // 预加载：图已经归缓存了，只报一声。缓存没有收（预加载的份额满了、又没有空地方）：后面的也不用画了
+                if (!cache!.contains(kind, key!)) break drawing;
+                onTile(id, image);
+              } else if (atEnd) {
+                held.add((id, image));
+              } else if (GpuPacer.enabled) {
+                handing.add(GpuPacer.whenDone(image).then((_) => onTile(id, image)));
+              } else {
+                onTile(id, image);
+              }
             }
           }
         } finally {
@@ -3692,6 +3702,7 @@ class _Run {
   }
 
   static const int _kSourceRegionAlign = 512;
+  static const int _kDenoisedAlign = 256;
 
   /// 规范层（金字塔的第 m ≥ 1 层）里 [out] 那一块的「全尺寸上降噪、再缩小到这一层」（[denoiseMode] = 1）。
   ///
@@ -4202,6 +4213,52 @@ class _Run {
     return pair;
   }
 
+  /// 规范层的一块 [r] 放不放得进一张纹理：宽图一个像素占两个纹素；源图的区域要向外对齐（[_levelRegion]），降噪的先
+  /// 对齐一次、再多读一圈（[_canonRegionOf]；[denoise]：快照的降噪）。整层放得下时哪一块都放得下
+  bool _canonFits(TileRect r, [DocDenoiseNode? denoise]) {
+    final n = denoise ?? _denoiseNode;
+    final read = n == null ? r : _snapOut(r, _kDenoisedAlign).inflate(DenoisePlan.of(n, denoiseLodScale).halo);
+    final up = _snapOut(read, _kSourceRegionAlign).intersect(_canonLayer);
+    return GpuLimits.fits(wide ? up.width * 2 : up.width, up.height);
+  }
+
+  /// 几个矩形合起来读的 [r] 太大：不合着备这一块（[prepareCanonRegion] 改读整层）
+  static bool _canonTooLarge(TileRect r) =>
+      r.area > kWarpInputMaxPixels || r.width > kWarpInputMaxEdge || r.height > kWarpInputMaxEdge;
+
+  /// 要画的 [items]（[rectOf]：输出层的矩形）分成几批，每批各备一次规范层的区域（[prepareCanonRegion]），批与批之间
+  /// [endBatch]。整层放得进一张纹理时就是一批：合起来太大时它读整层。放不下时（很宽的照片；宽图一个像素占两个纹素，
+  /// 早一半就放不下）读不了整层，每批合起来的区域不超过 [kWarpInputMaxPixels] 个纹素。批里、批与批之间照给的顺序
+  List<List<T>> canonBatches<T>(
+    List<DocNode> nodes,
+    List<T> items,
+    TileRect Function(T item) rectOf,
+    TileRect layer,
+  ) {
+    if (items.length < 2 || _canonFits(_canonLayer)) return [items];
+    final batches = <List<T>>[];
+    final reads = <TileRect?>[];
+    for (final item in items) {
+      final r = keys.canonReads(withHalo(nodes, rectOf(item), layer));
+      var at = -1;
+      if (r != null) {
+        at = reads.indexWhere((u) {
+          if (u == null) return false;
+          final both = u.expandToInclude(r);
+          return !_canonTooLarge(both) && _canonFits(both) && (wide ? 2 : 1) * both.area <= kWarpInputMaxPixels;
+        });
+      }
+      if (at < 0) {
+        batches.add([item]);
+        reads.add(r);
+      } else {
+        batches[at].add(item);
+        reads[at] = reads[at]!.expandToInclude(r!);
+      }
+    }
+    return batches;
+  }
+
   /// 按 tile 渲染之前调用：规范空间的节点只算这次请求的各个 tile（[outRects]，输出层的像素矩形；[outLayer]
   /// 是整层）要读的那一块区域 R0（warp 输入区域的并），结果在 [_canon]、[_canonRect]。
   ///
@@ -4222,8 +4279,6 @@ class _Run {
       _canonRect = null;
       return;
     }
-    bool tooLarge(TileRect r) =>
-        r.area > kWarpInputMaxPixels || r.width > kWarpInputMaxEdge || r.height > kWarpInputMaxEdge;
     TileRect? r0;
     for (final out in outRects) {
       final r = keys.canonReads(withHalo(nodes, out, outLayer));
@@ -4233,10 +4288,11 @@ class _Run {
       }
       r0 = r0 == null ? r : r0.expandToInclude(r);
     }
-    if (outRects.isNotEmpty && (r0 == null || tooLarge(r0))) r0 = layer;
+    // 整层放不进一张纹理时读不了它，还是只读这一块
+    if (outRects.isNotEmpty && (r0 == null || _canonTooLarge(r0) && _canonFits(layer))) r0 = layer;
     if (guide != null && r0 != layer) {
       final u = r0 == null ? guide : r0.expandToInclude(guide);
-      if (!tooLarge(u)) r0 = u;
+      if (!_canonTooLarge(u) && _canonFits(u)) r0 = u;
     }
     if (r0 == null) {
       // 只有导向图要、合起来又太大：这里不备，精修时单独取（[_guideOn]）
@@ -4315,6 +4371,8 @@ class _Run {
         }
       }
       d = d.intersect(layer);
+      // 外包放不进一张纹理：和分批画时一样只取 R0，够不着的单元各取一小块
+      if (!_canonFits(d, denoise)) d = r0;
       if (denoise == null) {
         final s = await _sourceOn(d);
         base = s.image;
@@ -4329,8 +4387,8 @@ class _Run {
           base = found.image;
           baseRect = found.rect;
         } else {
-          // 向外对齐到 256 的网格：下一次要的区域稍有不同时也能包住
-          final dr = cacheable ? _snapOut(d, 256).intersect(layer) : d;
+          // 向外对齐：下一次要的区域稍有不同时也能包住
+          final dr = cacheable ? _snapOut(d, _kDenoisedAlign).intersect(layer) : d;
           ex._ran(DocNodeKind.denoise);
           var img = await _denoiseOn(denoise, dr);
           // 「全尺寸降噪再缩小」的结果在 _denoisedFromFull 里已经留进缓存了

@@ -821,7 +821,7 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
       outputSize: ui.Size(out.width.toDouble(), out.height.toDouble()),
       displaySize: display,
     ).displayLod(zoom: 1, dpr: _dpr);
-    return math.min(quality, screen);
+    return math.max(finestWholeLod(doc), math.min(quality, screen));
   }
 
   /// 当前缩放要用的输出 LOD（不比基层粗）和基层的 LOD。[coarse]：拖滑块途中粗一层的那一层（默认按现在的状态

@@ -15,6 +15,8 @@
 //    那一层的冷渲染；松手后回到原来的层、≡ 冷渲染；粗一层就是基层时不降。
 // ⑦ 预加载按实测的 tile 耗时自动关：预加载每画完一侧量一次；超过上限就停、之后不画视口外那一圈，隔一阵再画
 //    一侧重新量；补画新 tile 的批只记下来备查，不进估计。
+// ⑧ 整层放不进一张纹理的照片（很宽的；宽照片一个像素占两个纹素，早一半）：基层退到放得下的那一层，看得见的
+//    tile 照样到齐。
 import 'dart:async';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
@@ -30,6 +32,7 @@ import 'package:e4pix/core/geometry/vec.dart';
 import 'package:e4pix/core/models/lens_correction_params.dart';
 import 'package:e4pix/core/registry/registry.dart';
 import 'package:e4pix/persistence/asset_store.dart';
+import 'package:e4pix/render/gpu_limits.dart';
 import 'package:e4pix/render/graph/gpu_pacer.dart';
 import 'package:e4pix/render/graph/v2/doc_executor.dart';
 import 'package:e4pix/render/graph/v2/doc_purposes.dart';
@@ -43,6 +46,7 @@ import 'package:e4pix/utils/monotonic.dart';
 import 'helpers/doc_v2_samples.dart';
 import 'helpers/render_helpers.dart';
 import 'helpers/viewport_harness.dart';
+import 'helpers/wide_samples.dart';
 
 const int _w = 480, _h = 320;
 
@@ -1419,5 +1423,45 @@ void main() {
       expect(cache.prioritiesOf(CacheKind.finalTile), contains(CachePriority.prefetch));
       await h.expectShowsCurrent('平移之后');
     });
+  });
+
+  group('⑧ 整层放不进一张纹理', () {
+    for (final wide in [false, true]) {
+      test(wide ? '宽照片' : '普通照片', () async {
+        // 源图的区域按 512 对齐：两格放得下，整层放不下
+        const w = 1100, h = 160;
+        TileLayer.debugTileEdge = 256;
+        TileLayer.debugSingleTileMaxEdge = 512;
+        final photo = await photoLikeSource(w, h);
+        final shown = wide
+            ? await wideShown(await loadShaderRegistry(), widened(await bytesOf(photo), w, h), w, h, level: 1)
+            : photo;
+        GpuLimits.debugMaxTextureSize = wide ? 2120 : 1060;
+        addTearDown(() => GpuLimits.debugMaxTextureSize = null);
+        final dpr = WidgetsBinding.instance.platformDispatcher.views.first.devicePixelRatio;
+        final v = await ViewportHarness.create(
+          image: shown,
+          display: Size(1000 / dpr, 1000 / dpr * h / w),
+          matchScreen: true,
+        );
+        addTearDown(() {
+          v.dispose();
+          SourcePixels.of(shown)?.release();
+          shown.dispose();
+          if (wide) photo.dispose();
+        });
+        final d = EditDocument(
+          source: wide ? wideSourceOf(w, h) : sourceOf(w, h),
+          geometry: const DocumentGeometry(orient: OrientGeometry(straighten: 1)),
+        );
+        v.setDoc(d);
+        await v.quiet(what: '打开');
+        expect(v.state.tiles.length, greaterThan(1));
+        await v.expectShowsCurrent('打开');
+        v.setDoc(exposed(d, 0.5));
+        await v.quiet(what: '改曝光');
+        await v.expectShowsCurrent('改曝光');
+      }, skip: !wide && kWideGain != null);
+    }
   });
 }
