@@ -73,6 +73,9 @@ class HorizontalAdjustmentPanel extends ConsumerWidget {
     }
   }
 
+  /// 面板矮过它就不摆直方图那一块
+  static const _histogramMinHeight = 240.0;
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final tool = ref.watch(developToolProvider);
@@ -89,16 +92,20 @@ class HorizontalAdjustmentPanel extends ConsumerWidget {
           Expanded(
             child: Container(
               decoration: const BoxDecoration(color: Colors.transparent),
-              child: Column(
-                children: [
-                  _buildHistogramToggle(ref),
-                  Expanded(
-                    child: Padding(
-                      padding: const EdgeInsets.only(top: 8, bottom: 24),
-                      child: _section(tool, ref),
+              child: LayoutBuilder(
+                builder: (context, c) => Column(
+                  children: [
+                    // 这一列太矮（手机横屏开着键盘）就不摆直方图那一块，地方让给正在填的那一页。它还在：
+                    // 直方图停在哪一页不丢，键盘收起就回来
+                    Offstage(offstage: c.maxHeight < _histogramMinHeight, child: _buildHistogramToggle(ref)),
+                    Expanded(
+                      child: Padding(
+                        padding: const EdgeInsets.only(top: 8, bottom: 24),
+                        child: _section(tool, ref),
+                      ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
           ),
@@ -166,23 +173,34 @@ class _ToolRail extends ConsumerWidget {
     return Container(
       width: AppSpacing.hitTouch,
       decoration: const BoxDecoration(color: AppColors.inset),
-      child: Column(
-        children: [
-          const SizedBox(height: 8),
-          _RailItem(
-            icon: Icons.history,
-            tooltip: tr('history'),
-            onTap: () => showHistoryPanelSheet(context, ref),
-          ),
-          _RailItem(icon: Icons.refresh, tooltip: tr("reset"), onTap: onReset),
-          const Divider(
-            height: 14,
-            indent: 10,
-            endIndent: 10,
-            color: AppColors.hairline,
-          ),
-          Expanded(child: SingleChildScrollView(child: _buildToolItems())),
-        ],
+      child: LayoutBuilder(
+        builder: (context, c) {
+          final top = [
+            const SizedBox(height: 8),
+            _RailItem(
+              icon: Icons.history,
+              tooltip: tr('history'),
+              onTap: () => showHistoryPanelSheet(context, ref),
+            ),
+            _RailItem(icon: Icons.refresh, tooltip: tr("reset"), onTap: onReset),
+            const Divider(
+              height: 14,
+              indent: 10,
+              endIndent: 10,
+              color: AppColors.hairline,
+            ),
+          ];
+          // 矮到上面这几个都放不下（手机横屏开着键盘）：整条一起滚
+          if (c.maxHeight < 8 + 2 * AppSpacing.hitTouch + 14) {
+            return SingleChildScrollView(child: Column(children: [...top, _buildToolItems()]));
+          }
+          return Column(
+            children: [
+              ...top,
+              Expanded(child: SingleChildScrollView(child: _buildToolItems())),
+            ],
+          );
+        },
       ),
     );
   }
