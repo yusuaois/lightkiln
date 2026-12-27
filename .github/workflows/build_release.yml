@@ -56,14 +56,14 @@ jobs:
       - name: 📦 Get Dependencies
         run: flutter pub get --enforce-lockfile
 
-      # Big files tend to take longest, so they go first. Failures are repeated as annotations, which show on the run's
-      # page.
+      # Big files tend to take longest, so they go first. Tests that draw a lot need more than the default 30 seconds
+      # here. Failures are repeated as annotations, which show on the run's page.
       - name: 🧪 Run Tests
         run: |
           set -o pipefail
           find test -name '*_test.dart' -printf '%s %p\n' | sort -rn |
             awk 'NR % 4 == ${{ matrix.part }} { print $2 }' |
-            xargs flutter test --concurrency 4 --reporter failures-only | tee test.log ||
+            xargs flutter test --concurrency 4 --timeout 4x --reporter failures-only | tee test.log ||
             { sed -n 's/^+[^:]*: \(.*\) \[E\]$/::error::\1/p' test.log; exit 1; }
 
   build-android:

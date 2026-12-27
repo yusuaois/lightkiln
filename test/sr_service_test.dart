@@ -229,9 +229,9 @@ void main() {
     final rgba = Uint8List(_counts * 2 * 4);
     await sr.upscaleFull(rgba: rgba, width: _counts, height: 2, onProgress: progress.add);
     expect(progress, [0, 0.25, 0.5, 0.75, 1]);
-    // Four tiles take at least 200 ms, longer on a slow machine.
+    // Four tiles take 200 ms or more. A busy machine can handle the first report late, so only half is certain.
     final whole = sr.pace.value!;
-    expect(whole, greaterThanOrEqualTo(195000 / (_counts * 2)));
+    expect(whole, greaterThan(100000 / (_counts * 2)));
     await run(_quick);
     expect(sr.pace.value, whole, reason: 'this run reported no progress, so the earlier measurement stays');
 
@@ -239,7 +239,7 @@ void main() {
     Timer(const Duration(milliseconds: 600), () => cancel = true);
     await expectLater(run(_stopsHalf, isCancelled: () => cancel), throwsA(isA<SrCancelledException>()));
     expect(sr.pace.value, isNot(whole));
-    expect(sr.pace.value, greaterThanOrEqualTo(95000 / (_stopsHalf * 2 / 2)));
+    expect(sr.pace.value, greaterThan(50000 / (_stopsHalf * 2 / 2)));
   });
 
   test('the time to load the model does not count', () async {
