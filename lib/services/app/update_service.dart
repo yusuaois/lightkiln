@@ -65,14 +65,17 @@ InstallKind? installKindOf({
   return null;
 }
 
-/// 给这一份应用的文件；发布里没有合适的返回 null。[abi]：安卓设备自己的架构，没有单独给它的包就用通用的
+/// 给这一份应用的文件；发布里没有合适的返回 null。[abi]：安卓设备自己的架构，没有单独给它的包就用通用的。
+///
+/// 只认名字的结尾，整个结尾都要对上。已经装出去的版本改不了这张表：每一种包以后一直叫这个名字，
+/// 别的架构的包另起名字（不以这些结尾收尾），否则旧版本会把它当成自己的装上
 UpdateAsset? pickAsset(List<UpdateAsset> assets, InstallKind kind, {String? abi}) {
   final endings = switch (kind) {
     InstallKind.windows => const ['_windows_setup.exe'],
-    InstallKind.macos => const ['.dmg'],
-    InstallKind.appImage => const ['.appimage'],
-    InstallKind.deb => const ['.deb'],
-    InstallKind.tarGz => const ['.tar.gz'],
+    InstallKind.macos => const ['_macos.dmg'],
+    InstallKind.appImage => const ['_linux_appimage.appimage'],
+    InstallKind.deb => const ['_linux_amd64.deb'],
+    InstallKind.tarGz => const ['_linux_portable.tar.gz'],
     InstallKind.android => [if (abi != null) '_android_${abi.toLowerCase()}.apk', '_android_universal.apk'],
   };
   for (final ending in endings) {

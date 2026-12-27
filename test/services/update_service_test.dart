@@ -61,6 +61,33 @@ void main() {
       expect(pick(InstallKind.android), 'e4pix_v3.0.0_Android_universal.apk');
     });
 
+    test('以后多出别的架构的包，排在前面也不拿', () {
+      final later = [
+        asset('e4pix_3.2.0_Linux_aarch64.deb'),
+        asset('e4pix_3.2.0_Linux_amd64.deb'),
+        asset('e4pix_v3.2.0_Linux_AppImage-aarch64.AppImage'),
+        asset('e4pix_v3.2.0_Linux_AppImage.AppImage'),
+        asset('e4pix_v3.2.0_Linux_Arm64_Portable.tar.gz'),
+        asset('e4pix_v3.2.0_Linux_Portable.tar.gz'),
+        asset('e4pix_v3.2.0_Windows_Arm64_Setup.exe'),
+        asset('e4pix_v3.2.0_Windows_Setup.exe'),
+        asset('e4pix_v3.2.0_Windows_Setup.exe.sig'),
+        asset('e4pix_v3.2.0_iOS_Simulator.dmg'),
+        asset('e4pix_v3.2.0_macOS.dmg'),
+      ];
+      expect(pick(InstallKind.appImage, from: later), 'e4pix_v3.2.0_Linux_AppImage.AppImage');
+      expect(pick(InstallKind.deb, from: later), 'e4pix_3.2.0_Linux_amd64.deb');
+      expect(pick(InstallKind.tarGz, from: later), 'e4pix_v3.2.0_Linux_Portable.tar.gz');
+      expect(pick(InstallKind.windows, from: later), 'e4pix_v3.2.0_Windows_Setup.exe');
+      expect(pick(InstallKind.macos, from: later), 'e4pix_v3.2.0_macOS.dmg');
+    });
+
+    test('只有别的架构的包时当没有', () {
+      expect(pick(InstallKind.appImage, from: [asset('e4pix_v3.2.0_Linux_AppImage-aarch64.AppImage')]), isNull);
+      expect(pick(InstallKind.deb, from: [asset('e4pix_3.2.0_Linux_arm64.deb')]), isNull);
+      expect(pick(InstallKind.tarGz, from: [asset('lensfun-db.tar.gz')]), isNull);
+    });
+
     test('发布里没有的不拿别的凑', () {
       expect(pick(InstallKind.windows, from: [release[6]]), isNull);
       expect(pick(InstallKind.appImage, from: [release[0], release[5]]), isNull);
