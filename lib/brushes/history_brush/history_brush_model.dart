@@ -4,16 +4,15 @@ import 'package:flutter/foundation.dart';
 
 import '../shared/stamp/stamp_mark.dart';
 
-/// 历史记录画笔标记
+/// A mark of the v1 history brush.
 ///
-/// 从 History 面板选中的冻结快照恢复像素到当前画面
-/// 只需 [target] 位置（无 source 偏移），同一位置采样快照像素
+/// Restores pixels from the snapshot picked in the History panel, at the same position.
 @immutable
 class HistoryMark implements StampMark {
   @override
   final Offset target;
 
-  /// History Brush 无偏移：source 始终等于 target（从快照同位置采样）
+  /// Always equals [target]: the snapshot is sampled at the same position.
   @override
   Offset get source => target;
 

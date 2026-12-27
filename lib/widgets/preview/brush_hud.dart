@@ -13,17 +13,19 @@ import '../../state/providers.dart';
 import 'brush_cursor.dart';
 import 'preview_label.dart';
 
-/// 画笔的提示：改大小、硬度时，画面上显示这支笔有多大和现在的数，停下 [kStay] 之后淡出；没有历史源时画一下，
-/// 在落点说一句。谁触发见 [BrushHudNotifier]。
+/// Brush hint: shows the size of the brush and the current values while size or hardness changes,
+/// and fades out [kStay] after the last change. Also tells at the touch point that a history source
+/// is missing. See [BrushHudNotifier] for what triggers it.
 ///
-/// 叠在画面外面、铺满预览区，不随画面缩放，不接指针，自己一层重绘边界：淡出时下面的照片不重画。
-/// 画面上已经有画笔的圈时只加数字，跟着那个圈走；光标是十字、没有光标、圈心在预览区外面时圈也由它画。
-/// 光标在哪里、是不是圈，问手里的画笔（[ActiveBrush.cursor]）
+/// Covers the preview area without zooming with the picture, ignores pointers, and has a repaint
+/// boundary, so fading does not repaint the photo. When the brush ring is visible, only the numbers
+/// are added next to it. With a crosshair, no cursor or a ring centered outside the preview, the
+/// hint draws the ring too. The active brush reports its cursor ([ActiveBrush.cursor]).
 class BrushHud extends ConsumerStatefulWidget {
   final TransformationController transform;
   final PreviewFrame frame;
 
-  /// 数字要让开的边（全屏时系统的边）
+  /// Edges that the numbers must avoid, such as the system insets in fullscreen.
   final EdgeInsets inset;
 
   const BrushHud({
@@ -44,16 +46,19 @@ class _BrushHudState extends ConsumerState<BrushHud> with SingleTickerProviderSt
   late final AnimationController _fade;
   Timer? _stay;
 
-  /// 正在显示的；null：没有。收起时不重建，只是透明：预览的布局建在 `LayoutBuilder` 里，这里一重建，整层照片都要重画
+  /// The notice shown, or null. Hiding only makes it transparent instead of rebuilding: the preview
+  /// is laid out in a `LayoutBuilder`, and a rebuild here would repaint the whole photo.
   BrushHudNotice? _notice;
   String _text = '';
   ActiveBrush? _brush;
 
-  /// 提示指着照片上的哪一点（画笔 overlay 的本地坐标）、笔在那里的样子（算不出来时为 null）
+  /// Point on the photo that the hint refers to (local coordinates of the brush overlay), and the
+  /// brush tip there, null when it cannot be computed.
   Offset _at = Offset.zero;
   BrushTip? _tip;
 
-  /// 圈由这里画；圈摆在预览区正中（不是跟着光标）
+  /// Whether the ring is drawn here, and whether it is in the center of the preview instead of at
+  /// the cursor.
   bool _drawsRing = false, _centered = false;
 
   @override
@@ -118,15 +123,16 @@ class _BrushHudState extends ConsumerState<BrushHud> with SingleTickerProviderSt
     _fade.value = 0;
   }
 
-  /// 光标、画面动了
+  /// The cursor or the picture has moved.
   void _moved() {
     if (_notice == null) return;
-    // 画笔收起来了、换成点选了：没有可说的
+    // The brush is gone or a click tool is active: nothing to show.
     if (!identical(ref.read(activeBrushProvider).current, _brush)) return _clear();
     setState(() => _place(fresh: false));
   }
 
-  /// 定位置。[fresh]：刚改过；不是时，圈没了（笔离开了）就留在原处
+  /// Places the hint. [fresh] means the values have just changed. Otherwise a hint whose ring is
+  /// gone (the stylus left) stays where it was.
   void _place({required bool fresh}) {
     final brush = _brush!, frame = widget.frame, m = widget.transform.value;
     if (_notice?.at case final at?) {
@@ -152,7 +158,7 @@ class _BrushHudState extends ConsumerState<BrushHud> with SingleTickerProviderSt
     ref.listen(brushHudProvider, (_, notice) => _show(notice));
     ref.listen(developToolProvider, (_, _) => _clear());
     ref.listen(activeShotPathProvider, (_, _) => _clear());
-    // 变换换了，按缩放算的笔尖要等它发布
+    // When the transform changes, the tip depends on the zoom, which is published later.
     ref.listen(zoomScaleProvider, (_, _) => _moved());
     return IgnorePointer(child: RepaintBoundary(child: _text.isEmpty ? null : _content()));
   }
@@ -183,7 +189,7 @@ class _BrushHudState extends ConsumerState<BrushHud> with SingleTickerProviderSt
   }
 }
 
-/// 提示画的圈：与光标同一套几何，套上画面的变换
+/// Draws the ring of the hint: the geometry of the cursor under the transform of the picture.
 class BrushHudRingPainter extends CustomPainter {
   final BrushTip tip;
   final Matrix4 transform;
@@ -205,7 +211,8 @@ class BrushHudRingPainter extends CustomPainter {
       old.tip != tip || old.transform != transform || old.frame != frame;
 }
 
-/// 数字摆在圈的正下方，放不下就在上方，再收进预览区里
+/// Places the numbers below the ring, or above when they do not fit, and keeps them inside the
+/// preview.
 class _HudLabelLayout extends SingleChildLayoutDelegate {
   final Rect ring;
   final EdgeInsets inset;
@@ -213,7 +220,7 @@ class _HudLabelLayout extends SingleChildLayoutDelegate {
 
   static const double kGap = AppSpacing.sm;
 
-  /// 没有圈时离那一点这么远（让开指针）
+  /// Distance from the point without a ring, to stay clear of the pointer.
   static const double kPointClear = 12;
 
   @override

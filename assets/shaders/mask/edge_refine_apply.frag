@@ -1,25 +1,28 @@
-// edge_refine_apply.frag —— 边缘感知的第三步：系数双线性插值到每个像素，q = ā·I + b̄，与原来的覆盖率按强度混合
-// （EdgeRefineNode；规范空间 C）
+// Third step of edge refinement, in canonical space: interpolates the coefficients to every pixel,
+// evaluates q = ā·I + b̄ and mixes it with the original coverage by the strength.
 //
-// 输入（按名字绑定）
-//   uGuide      导向图：规范层的一块，8 位 sRGB 编码值。FilterQuality.none
-//   uCov        覆盖率：覆盖率层（与规范层同一个像素网格，可以比它大）的一块，预乘白色，读 alpha。FilterQuality.none
-//   uCoeff      `edge_refine_mean.frag` 的输出：粗网格的一块，(ā, b̄) 各 12 位的码。FilterQuality.none（双线性的权重
-//               自己算：纹理的原点和大小随画的是哪一块变）
-//   uGuideRect  uGuide 在层里的像素矩形：x, y = 左上角的下标，z, w = 尺寸
-//   uCovRect    uCov 在层的像素网格上的矩形：同上（左上角可以是负的）
-//   uCoeffRect  uCoeff 在粗网格里的矩形：x, y = 左上角的格下标，z, w = 尺寸（格）
-//   uGrid       x, y = 层的格数；z = 1 / f（f = 格的边长，像素，2 的幂）
-//   uLayer      x, y = 规范层的像素尺寸 W, H
-//   uDecode     x = 每个码的 a（AMAX / 2047）；y = 每个码的 b（1 / S）；z = b 的零点 B0；w = 强度 0..1
-//               （0 = 原来的覆盖率，1 = 导向滤波的结果）。都由 Dart 算好
-// 输出      预乘白色 (c, c, c, c)，c = p + (clamp(q) − p)·强度，量化成 8 位（不抖动）
+// Inputs, all FilterQuality.none
+//   uGuide      Guide image: part of the canonical layer, 8-bit sRGB-encoded.
+//   uCov        Coverage: part of the coverage layer, premultiplied white, .a is read. Same pixel
+//               grid as the canonical layer, may be larger.
+//   uCoeff      Output of edge_refine_mean.frag: part of the coarse grid, (ā, b̄) as 12-bit codes.
+//               Bilinear weights are computed here, independent of the part that is bound.
+//   uGuideRect  Pixel rectangle of uGuide in the layer: x, y, width, height.
+//   uCovRect    Rectangle of uCov on the pixel grid of the layer. The origin may be negative.
+//   uCoeffRect  Rectangle of uCoeff in the coarse grid, in cells.
+//   uGrid       x, y = grid size of the layer in cells; z = 1 / f, where f is the cell size in
+//               pixels, a power of 2.
+//   uLayer      x, y = size of the canonical layer in pixels.
+//   uDecode     Computed in Dart. x = a per code step (AMAX / 2047), y = b per code step (1 / S), z
+//               = zero point B0 of b, w = strength 0..1 (0 = original coverage, 1 = filtered).
 //
-// 坐标约定：画布是覆盖率层的像素，平移到这一块的左上角（整数）；FlutterFragCoord 是层的像素下标 + 0.5，先取 floor。
-//           像素 i 在格坐标里是 (i + 0.5) / f − 0.5（格 J 的中心是 J）。层外的像素：格下标钳到边上的格，导向图取
-//           边上的纹素。
-// 颜色空间：亮度是 **sRGB 编码值**上的 Rec.709 加权。
-// 保护：格下标钳到层里有的范围和纹理内；纹素下标钳到纹理内、取纹素中心；尺寸下限 1；强度、输出钳到 [0, 1]。
+// Output: premultiplied white (c, c, c, c) with c = p + (clamp(q) − p)·strength, 8 bits, no dither.
+//
+// The canvas uses pixels of the coverage layer, translated by whole pixels. Pixel i lies at (i +
+// 0.5) / f − 0.5 in grid coordinates, where cell J has its center at J. Pixels outside the
+// canonical layer use the edge cells and the edge texels of the guide.
+//
+// The guide luma is a Rec. 709 weighted sum of sRGB-encoded values.
 
 #include <flutter/runtime_effect.glsl>
 precision highp float;
@@ -44,7 +47,7 @@ vec2 unpack12(vec3 t) {
     return vec2(b.x * 16.0 + loX, b.y * 16.0 + loY);
 }
 
-// 粗网格里下标为 idx 的格的码（下标先钳到层里有的格）
+// Codes of the cell at index idx, clamped to the cells of the layer.
 vec2 coeffAt(vec2 idx) {
     vec2 g = clamp(idx, vec2(0.0), max(uGrid.xy - 1.0, vec2(0.0)));
     vec2 csz = max(uCoeffRect.zw, vec2(1.0));
@@ -61,7 +64,7 @@ void main() {
     vec2 c10 = coeffAt(j0 + vec2(1.0, 0.0));
     vec2 c01 = coeffAt(j0 + vec2(0.0, 1.0));
     vec2 c11 = coeffAt(j0 + vec2(1.0, 1.0));
-    // 四格相同时结果恰好是那个值
+    // Four equal cells return exactly their value.
     vec2 top = c00 + (c10 - c00) * w.x;
     vec2 bot = c01 + (c11 - c01) * w.x;
     vec2 m = top + (bot - top) * w.y;

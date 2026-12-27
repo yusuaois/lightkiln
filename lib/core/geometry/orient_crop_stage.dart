@@ -1,10 +1,11 @@
 part of 'geometry_chain.dart';
 
-/// O 段：透视校正后的空间（W×H）→ oriented 空间（W_o×H_o，奇数个 90° 时宽高互换）
+/// Orientation stage: perspective-corrected (W×H) → oriented space (W_o×H_o, swapped for odd
+/// quarter turns).
 ///
-/// `x''' = T(c_o) · Rot(q·90° + straighten) · Flip(flipH, flipV) · T(−c) · x''`，
-/// 逐项对应 Canvas 的 `translate(c_o) → rotate → scale(flip) → translate(−c)`，
-/// 旋转按 Skia 约定（y 向下时顺时针）
+/// `x''' = T(c_o) · Rot(q·90° + straighten) · Flip(flipH, flipV) · T(−c) · x''`, which matches the
+/// canvas calls `translate(c_o) → rotate → scale(flip) → translate(−c)`. Rotation is clockwise, y
+/// points down.
 final class OrientStage extends GeoStage {
   final Vec2 inCenter;
   final Vec2 outCenter;
@@ -28,7 +29,7 @@ final class OrientStage extends GeoStage {
     final q = o.quarterTurns % 4;
     final c = Vec2(w / 2, h / 2);
     final co = q.isOdd ? Vec2(h / 2, w / 2) : c;
-    // 90° 的整数倍用精确值（与 Skia 把 sin / cos 贴零的做法一致）
+    // Exact values for multiples of 90°, like Skia, which snaps sin and cos to zero.
     double cs, sn;
     if (o.straighten == 0) {
       const table = [(1.0, 0.0), (0.0, 1.0), (-1.0, 0.0), (0.0, -1.0)];
@@ -53,13 +54,11 @@ final class OrientStage extends GeoStage {
   Mat2 jac(Vec2 p) => linear;
 }
 
-/// K 段：oriented 空间 → 输出空间。只做整像素平移，平移和输出尺寸的取整规则只在这里定义
+/// Crop stage: oriented → output space. The only place that rounds the offset and the output size.
 ///
-/// 平移 `(round(bx·W_o), round(by·H_o))`，输出尺寸 `(round(bw·W_o), round(bh·H_o))`：
-/// 左 / 上边缘的误差 ≤ 0.5 px，右 / 下边缘两次取整叠加 ≤ 1 px。
-/// 平移取整是为了不插值：只有方向 / 翻转 / 90° 旋转时，像素中心映射到像素中心，
-/// 裁剪后与原图一样清晰（小数平移会让整张图多一次插值，1 px 细节明显变软）。
-/// 以前 `_cropRect` 把非整数宽的源矩形拉伸到取整后的目标上，多出一个 ≈0.9996 的缩放
+/// Offset `(round(bx·W_o), round(by·H_o))`, output size `(round(bw·W_o), round(bh·H_o))`: the left
+/// and top edges are off by ≤ 0.5 px, the right and bottom ones by ≤ 1 px. Whole-pixel offsets
+/// avoid interpolation, so a crop with only orientation or flips stays as sharp as the source.
 final class CropStage extends GeoStage {
   final Vec2 offset;
   final Size2i outputSize;
@@ -69,7 +68,8 @@ final class CropStage extends GeoStage {
 
   CropStage._(this.offset, this.outputSize, this.isIdentity);
 
-  /// 宽高按不超过 1 算：坏文件里的数可以大得离谱，输出不能比裁剪前还大
+  /// Sizes are limited to 1: numbers in a damaged file can be huge, and the output must not exceed
+  /// the input.
   factory CropStage(CropBox b, double wo, double ho) => CropStage._(
     Vec2((b.x * wo).roundToDouble(), (b.y * ho).roundToDouble()),
     Size2i(

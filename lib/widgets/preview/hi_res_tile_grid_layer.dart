@@ -8,10 +8,12 @@ import '../../render/hi_res/hi_res_tiles.dart';
 import '../../render/tiles/tile_id.dart';
 import '../../state/providers.dart';
 
-/// tile 覆盖层：把 [viewportRenderProvider] 里已渲染的 tile（比基层细的层）画在基层之上。
+/// Tile layer: draws the rendered tiles of [viewportRenderProvider], which are finer than the base,
+/// on top of the base.
 ///
-/// tile 由 `ViewportRenderNotifier` 按视口渲染。这里不持有图：只画状态里现有的 tile，状态换了就重画。
-/// 逐出的 tile 先从状态里拿掉、帧之后才释放（`ViewportRenderNotifier` 的约定），所以画的总是没释放的图
+/// `ViewportRenderNotifier` renders the tiles. This layer owns no images and only draws what is in
+/// the state: evicted tiles leave the state first and are disposed after the frame, so it never
+/// draws a disposed image.
 class HiResTileGridLayer extends ConsumerWidget {
   final Size displaySize;
   const HiResTileGridLayer({super.key, required this.displaySize});
@@ -19,12 +21,14 @@ class HiResTileGridLayer extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final tiles = ref.watch(viewportRenderProvider.select((s) => s.tiles));
-    // 涂抹中的实时画面（阶段 7b）：这一笔改到的 tile 现在的整张图，画在原来那张的上面
+    // Live picture during a stroke: complete images of the tiles that the stroke has changed, drawn
+    // over the old ones.
     final live = ref.watch(viewportRenderProvider.select((s) => s.liveTiles));
     final src = ref.watch(hiResSourceProvider);
     final pixels = ref.watch(pixelZoomProvider);
     if (src == null || (tiles.isEmpty && live.isEmpty)) return const SizedBox.shrink();
-    // tile 是按这份文档的输出几何摆的（几何一变 tile 就全部逐出，这里跟着重建）
+    // Tiles are placed by the output geometry of this document. A change of geometry evicts all
+    // tiles and rebuilds this.
     final doc = ref.read(debouncedDocumentProvider);
     if (doc == null) return const SizedBox.shrink();
 
@@ -42,14 +46,15 @@ class HiResTileGridLayer extends ConsumerWidget {
   }
 }
 
-/// 一次 paint 画完全部 tile：粗的层级先画、细的盖在上面；实时的（[live]）同样的画法、画在最后
+/// Paints all tiles at once, coarse levels first and finer ones over them, then those of [live] in
+/// the same way.
 class _HiResTilePainter extends CustomPainter {
   final Map<TileId, ui.Image> tiles;
   final Map<TileId, ui.Image> live;
   final Size2i outputSize;
   final Size displaySize;
 
-  /// 见 [pixelZoomProvider]
+  /// See [pixelZoomProvider].
   final bool pixels;
 
   const _HiResTilePainter({
@@ -64,14 +69,16 @@ class _HiResTilePainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     final full = Size(outputSize.width.toDouble(), outputSize.height.toDouble());
     final smooth = Paint()..filterQuality = FilterQuality.medium;
-    // 不抗锯齿：相邻两张在不落在像素上的边界处各盖一部分的话，会透出下面的基层
+    // No antialiasing: where a boundary is not on a pixel, two neighbors would each cover a part
+    // and let the base show through.
     final nearest = Paint()
       ..filterQuality = FilterQuality.none
       ..isAntiAlias = false;
     final ids = tiles.keys.toList()..sort((a, b) => b.lod.compareTo(a.lod));
     final layers = <int, TileLayer>{};
     canvas.save();
-    // 层的尺寸向上取整，最右 / 最下的 tile 可以略微伸出图像
+    // Level sizes are rounded up, so the last tiles on the right and bottom may extend a little
+    // beyond the image.
     canvas.clipRect(Offset.zero & displaySize);
     void draw(TileId id, ui.Image img) {
       final layer = layers[id.lod] ??= TileLayer.output(outputSize, id.lod);
@@ -84,7 +91,7 @@ class _HiResTilePainter extends CustomPainter {
     }
 
     for (final id in ids) {
-      // 这个 tile 有实时的图时只画实时的那一张（它盖满这个 tile）
+      // A live image covers its whole tile, so the old one need not be drawn.
       if (!live.containsKey(id)) draw(id, tiles[id]!);
     }
     for (final e in live.entries) {

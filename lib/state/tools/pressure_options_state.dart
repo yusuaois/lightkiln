@@ -6,28 +6,30 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../core/document/stroke.dart';
 
-/// 压感选项的默认值、界面上的范围。最小大小、最小流量在界面上不给 0：压力为 0 的整笔也要看得见
+/// Defaults of the pressure options and their ranges in the UI. Minimum size and flow never reach 0
+/// there: a stroke with zero pressure must stay visible.
 const double kPressureGammaDefault = 0.5, kPressureMinSizeDefault = 0.2, kPressureMinFlowDefault = 0.1;
 const double kPressureMinSizeFloor = 0.05, kPressureMinFlowFloor = 0.02;
 
-/// 灵敏度滑块的位置 s ∈ [−1, 1] → γ = 4^(−s)（留三位小数）：0 是线性，越大越「轻轻一压就到位」
+/// Sensitivity slider s in [−1, 1] → γ = 4^(−s), rounded to three decimals. 0 is linear; higher
+/// values need less pressure.
 double pressureGammaFromSlider(double s) => (math.pow(4, -s.clamp(-1.0, 1.0)) * 1000).round() / 1000;
 
-/// [pressureGammaFromSlider] 的反函数；范围之外的 γ 落在两端
+/// Inverse of [pressureGammaFromSlider]. Values outside the range map to the ends.
 double pressureGammaToSlider(double gamma) => (-math.log(gamma.clamp(0.25, 4.0)) / math.log(4)).clamp(-1.0, 1.0);
 
-/// 笔的压力怎样影响一笔（这台设备的设置，不进文档）：局部调整的画笔和修饰工具共用一套。落笔时读，写进那一笔
-/// 自己的 [PressureMapping]
+/// How pen pressure affects a stroke. Settings of this device, shared by the local brush and the
+/// retouch tools. Read on pointer down and stored in the [PressureMapping] of the stroke.
 @immutable
 class PressureOptions {
-  /// 压力控制大小 / 流量
+  /// Whether pressure controls size and flow.
   final bool size;
   final bool flow;
 
-  /// 曲线 c = p^γ
+  /// Curve c = p^γ.
   final double gamma;
 
-  /// 压力为 0 处大小 / 流量剩下的比例
+  /// Fraction of size and flow left at zero pressure.
   final double minSize;
   final double minFlow;
 
@@ -39,8 +41,10 @@ class PressureOptions {
     this.minFlow = kPressureMinFlowDefault,
   });
 
-  /// 这一笔的映射。[pen]：这一笔是不是笔落下的（手指、鼠标的压力没有意义，一律不映射）；[allowFlow]：这种笔画
-  /// 用不用压力控制流量。没有哪一项开着时就是 [PressureMapping.none]；关着的那一项不记它的最小值
+  /// Mapping for a stroke. [pen]: made with a stylus, since the pressure of fingers and mice means
+  /// nothing. [allowFlow]: whether pressure may control the flow of this kind of stroke.
+  ///
+  /// [PressureMapping.none] when nothing is on. The minimum of an option that is off is not stored.
   PressureMapping mappingFor({required bool pen, bool allowFlow = true}) {
     final f = flow && allowFlow;
     if (!pen || (!size && !f)) return PressureMapping.none;
@@ -84,10 +88,10 @@ class PressureOptionsNotifier extends Notifier<PressureOptions> {
   static const _kMinFlow = 'pressure_min_flow';
   Future<void>? _loaded;
 
-  /// 读完之前改过：读回来的旧值不再盖上去
+  /// Changed before loading finished: the stored value must not overwrite it.
   bool _changed = false;
 
-  /// 保存的偏好读完时完成（读失败也算完成，按默认值）
+  /// Completes when the stored value is loaded, also after a failure, which leaves the default.
   Future<void> get loaded => _loaded ?? Future.value();
 
   @override
@@ -143,14 +147,15 @@ class PressureOptionsNotifier extends Notifier<PressureOptions> {
   }
 }
 
-/// 这台设备收到过笔的事件（悬停或落下）：压感的选项从这时起才显示。与「触控笔模式提示过没有」无关
+/// Whether this device ever sent a stylus event (hover or down). The pressure options are shown
+/// from then on. Independent of the hint for stylus mode.
 final penSeenProvider = NotifierProvider<PenSeenNotifier, bool>(PenSeenNotifier.new);
 
 class PenSeenNotifier extends Notifier<bool> {
   static const _key = 'pen_seen';
   Future<void>? _loaded;
 
-  /// 保存的偏好读完时完成
+  /// Completes when the stored value is loaded.
   Future<void> get loaded => _loaded ?? Future.value();
 
   @override
@@ -168,7 +173,7 @@ class PenSeenNotifier extends Notifier<bool> {
     }
   }
 
-  /// 收到了笔的事件：记下（已经记过就不再写）
+  /// Records a stylus event, once.
   Future<void> mark() async {
     if (state) return;
     state = true;

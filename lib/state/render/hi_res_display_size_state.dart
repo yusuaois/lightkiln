@@ -8,10 +8,10 @@ import '../../core/geometry/preview_zoom.dart';
 import '../document/document_state.dart';
 import '../interaction_state.dart';
 
-/// 预览里画面的 displaySize（BoxFit.contain 后的逻辑尺寸）。
+/// Logical size of the picture in the preview after BoxFit.contain.
 ///
-/// 由 `preview_area` 在布局时写入（microtask 延迟，避免 build 期间改 provider），
-/// 供 `ViewportRenderNotifier` 选层级（`ViewTransform.displayLod` 需要 displaySize + dpr）。
+/// Written by `preview_area` during layout, in a microtask because providers must not change during
+/// build. `ViewportRenderNotifier` picks the level from it (`ViewTransform.displayLod`).
 class HiResDisplaySizeNotifier extends Notifier<Size?> {
   @override
   Size? build() => null;
@@ -23,9 +23,11 @@ final hiResDisplaySizeProvider =
       HiResDisplaySizeNotifier.new,
     );
 
-/// 预览视口（InteractiveViewer）的逻辑尺寸。与 [hiResDisplaySizeProvider] 一起由 `preview_area`
-/// 写入；`ViewportRenderNotifier` 用它和 `viewportTransformProvider` 算出视口里看得见哪些 tile。
-/// 还不知道时（null）按整张图都可见处理
+/// Logical size of the preview viewport (InteractiveViewer), written by `preview_area` together
+/// with [hiResDisplaySizeProvider].
+///
+/// `ViewportRenderNotifier` uses it with `viewportTransformProvider` to find the visible tiles.
+/// While null, the whole image counts as visible.
 class HiResViewportSizeNotifier extends Notifier<Size?> {
   @override
   Size? build() => null;
@@ -37,10 +39,12 @@ final hiResViewportSizeProvider =
       HiResViewportSizeNotifier.new,
     );
 
-/// 放大到了显示照片像素的比例（[isPixelZoom]）：一个像素就是输出的一个像素的图（L0 的 tile、蒙版 tile，本身就是 L0
-/// 的整图）换成最近邻，比它粗的只是占位，照旧平滑。只在跨过门槛时变，缩放途中不让显示层重建
+/// Whether the zoom shows single pixels of the photo ([isPixelZoom]).
 ///
-/// 适应窗口时一律为假：那是看整张照片，裁得很小的照片在适应窗口时就可能已经过了门槛
+/// Images with one pixel per output pixel (tiles, mask tiles and whole images at L0) are then drawn
+/// nearest-neighbor; coarser ones stay smooth. Changes only at the threshold, so the display layer
+/// does not rebuild while zooming. Always false at fit, where a small crop can already be above the
+/// threshold.
 final pixelZoomProvider = Provider<bool>((ref) {
   final display = ref.watch(hiResDisplaySizeProvider);
   final output = ref.watch(debouncedDocumentProvider.select((d) => d?.chain.sizeOf(GeoSpace.output)));

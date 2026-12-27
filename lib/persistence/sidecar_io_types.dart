@@ -2,30 +2,33 @@ import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 
-// sidecar 读写结果的公共类型：v1（`SidecarService`）和 v2（`SidecarV2Io`）共用，
-// 状态层（`SidecarSyncNotifier`）按它们判断加载状态和冲突（§3.5.9）
+// Result types of reading and writing sidecars, shared by v1 (`SidecarService`) and v2
+// (`SidecarV2Io`). `SidecarSyncNotifier` derives load states and conflicts from them.
 
-/// 整份 sidecar 读不出来的原因
+/// Why a sidecar cannot be read.
 enum SidecarReadFailure {
-  /// 文件存在但打不开（权限、被占用）
+  /// The file exists but cannot be opened: no permission, or in use.
   unreadable,
 
-  /// JSON 本身无法解析
+  /// The JSON cannot be parsed.
   corrupt,
 
-  /// 由更新的版本写出
+  /// Written by a newer version.
   newerVersion,
 
-  /// JSON 能解析，但已知字段的结构或类型不对
+  /// The JSON is valid, but a known field has the wrong structure or type.
   invalidContent;
 
-  /// 文件内容本身读不懂（损坏），用户可以放弃它重新开始。暂时读不出、由更新的
-  /// 版本写出的文件可能是好的，不能放弃
+  /// Whether the user may discard the file and start over, because its content is damaged.
+  ///
+  /// Files that cannot be read now or come from a newer version may be fine and cannot be
+  /// discarded.
   bool get canDiscard => this == corrupt || this == invalidContent;
 }
 
-/// sidecar JSON 在磁盘上的指纹：不存在，或文件字节的 sha256。
-/// 写入前与读到时的指纹比较，判断文件在读之后有没有出现、被修改或被删除
+/// Fingerprint of the sidecar on disk: absent, or the sha256 of its bytes.
+///
+/// Compared before a write to detect files that appeared, changed or vanished since they were read.
 extension type const SidecarFingerprint._(String _sha256) {
   static const absent = SidecarFingerprint._('');
 
@@ -40,48 +43,51 @@ sealed class SidecarWriteResult {
 }
 
 class SidecarWritten extends SidecarWriteResult {
-  /// 写出的文件的指纹，下一次写入以它为准
+  /// Fingerprint of the written file, expected by the next write.
   final SidecarFingerprint fingerprint;
 
-  /// 原文件读不出、被改名到的位置（`.corrupt-<时间戳>`）；没有改名时为 null
+  /// New name of the unreadable original (`.corrupt-<timestamp>`), null when nothing was renamed.
   final String? quarantinedTo;
   const SidecarWritten(this.fingerprint, {this.quarantinedTo});
 }
 
-/// 全是默认值，sidecar 已删除（原来就没有时什么都没动）
+/// There was nothing to save: the sidecar was deleted, if there was one.
 class SidecarDeleted extends SidecarWriteResult {
   const SidecarDeleted();
 }
 
-/// 磁盘上的文件与调用方读到时的不一样（读之后出现、被外部修改或删除）：
-/// 没有写，也没有删
+/// The file on disk is not the one the caller read. Nothing was written or deleted.
 class SidecarWriteConflict extends SidecarWriteResult {
-  /// 磁盘上现在的指纹
+  /// Fingerprint of the file now on disk.
   final SidecarFingerprint found;
   const SidecarWriteConflict(this.found);
 }
 
-/// 读不懂的 sidecar 已放弃：原文件改名保留，磁盘上不再有 sidecar
+/// The unreadable sidecar was discarded: renamed, so that there is no sidecar any more.
 class SidecarDiscarded extends SidecarWriteResult {
-  /// 原文件被改名到的位置（`.corrupt-<时间戳>`）
+  /// New name of the original (`.corrupt-<timestamp>`).
   final String movedTo;
   const SidecarDiscarded(this.movedTo);
 }
 
-/// 没有写，也没有要保存的内容（原文件读不出且请求是全默认值）
+/// Nothing was written and there was nothing to save: the file is unreadable and the edits are
+/// defaults.
 class SidecarWriteSkipped extends SidecarWriteResult {
   final String reason;
   const SidecarWriteSkipped(this.reason);
 }
 
-/// 写入失败（目录只读、磁盘满、文件被占用、原文件来自更新的版本……）
+/// The write failed: read-only folder, full disk, file in use, file of a newer version.
 class SidecarWriteFailed extends SidecarWriteResult {
   final String message;
   final int? osErrorCode;
   const SidecarWriteFailed(this.message, {this.osErrorCode});
 }
 
-/// 文件系统错误 → 写入失败。不带 e.path：tmp 文件名是随机的，消息要稳定才能去重提示
+/// Converts a file system error to a failed write.
+///
+/// Leaves out e.path: names of temporary files are random, and repeated messages must be equal to
+/// be shown once.
 SidecarWriteFailed sidecarWriteFailureOf(FileSystemException e) {
   final os = e.osError;
   return SidecarWriteFailed(

@@ -15,8 +15,11 @@ import 'local_view.dart';
 import 'stroke_edit_controls.dart';
 import 'preset_brush_section.dart';
 
-/// 恢复历史画面的工具页：画出来的项、选中那一项的效果区、画笔设置。源与历史记录画笔共用
-/// （[HistoryPanelState.brushSource]），在历史面板里设；一笔落在哪里见 [presetStrokePlacement]
+/// Page of the history restore tool: its items, the effect of the selected one and the brush
+/// settings.
+///
+/// Shares the source with the history brush ([HistoryPanelState.brushSource]), set in the history
+/// panel. For where a stroke goes see [presetStrokePlacement].
 class HistoryRestoreSection extends ConsumerWidget {
   const HistoryRestoreSection({super.key});
 
@@ -89,8 +92,9 @@ class HistoryRestoreSection extends ConsumerWidget {
   }
 }
 
-/// 恢复历史画面的效果区（工具页和局部调整页共用）：恢复的是哪个历史状态，可以换一个；快照缺失、读不懂时提醒，可以
-/// 换一个或者删掉这一项。[readOnly]：只显示
+/// Effect controls of a history restore, on its page and on the local adjustments page: which state
+/// it restores, and a choice of others. Warns when the snapshot is missing or unreadable.
+/// [readOnly] only shows.
 class HistoryRestoreControls extends ConsumerWidget {
   final NodeId id;
   final bool readOnly;
@@ -102,7 +106,8 @@ class HistoryRestoreControls extends ConsumerWidget {
     final effect = doc?.localById(id)?.effect;
     if (effect is! HistoryRestoreEffect || doc == null) return const SizedBox.shrink();
     final source = ref.watch(historyPanelProvider.select((s) => s.brushSource));
-    // 可以换成的：文档里引用着的、能用的快照，加上现在的源（还没有画过的也算）
+    // Choices: usable snapshots referenced in the document, and the current source even when it was
+    // never painted with.
     final choices = <NodeId, HistorySnapshot>{...doc.referencedSnapshots};
     if (source != null) choices.putIfAbsent(source.snapshotId, () => source.snapshot);
     final names = _names(choices);
@@ -126,7 +131,7 @@ class HistoryRestoreControls extends ConsumerWidget {
                     hint: Text(tr('historyRestoreReplace'), style: style),
                     isExpanded: true,
                     isDense: true,
-                    // 可点的一行的高：按钮自己 24，上下补齐
+                    // Pad the 24 px button to the height of a tappable row.
                     padding: EdgeInsets.symmetric(
                       vertical: (AppSpacing.hitFor(Theme.of(context).platform) - 24) / 2,
                     ),
@@ -179,7 +184,7 @@ class HistoryRestoreControls extends ConsumerWidget {
   static Widget _warning(String key) =>
       Text(tr(key), style: AppTypography.caption.copyWith(color: AppColors.warning));
 
-  /// 每个快照显示的名字；重名的后面加上它的本地时间
+  /// Names of the snapshots. Equal names get their local time added.
   static Map<NodeId, String> _names(Map<NodeId, HistorySnapshot> snapshots) {
     final names = {for (final e in snapshots.entries) e.key: snapshotName(e.value, tr)};
     final count = <String, int>{};

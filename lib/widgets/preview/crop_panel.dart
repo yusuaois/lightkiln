@@ -30,7 +30,7 @@ class _CropPanelState extends ConsumerState<CropPanel> {
   @override
   void initState() {
     super.initState();
-    // 选着的那一格在窄屏上可能在右边看不见的地方
+    // On narrow screens the selected chip may be out of view on the right.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final chip = _selectedChip.currentContext;
       if (chip != null) Scrollable.ensureVisible(chip, alignment: 0.5);
@@ -53,19 +53,20 @@ class _CropPanelState extends ConsumerState<CropPanel> {
       ),
       child: LayoutBuilder(
         builder: (context, c) {
-          // 同一行里剩给比例的不到 [_minChips]、剩给拉直滑块的不到 [_minSlider]，它就自己占一行
+          // The ratios or the straighten slider get a line of their own when less than [_minChips]
+          // or [_minSlider] would be left for them.
           final splitActions = c.maxWidth - textCellWidth(context, _actionsWidth) < _minChips;
           final besideIcons = c.maxWidth - textCellWidth(context, _degreesWidth);
           final splitSlider = besideIcons - 4 * _minIcon < _minSlider;
           final iconWidth = ((besideIcons - _minSlider) / 4).clamp(_minIcon, _maxIcon);
-          // 分隔线和图标只在滑块够长之后还有富余时才有
+          // Dividers and icons only when there is space left after a slider of sufficient length.
           final roomy = besideIcons - 4 * _maxIcon >= 2 * _minSlider;
           final chips = _buildAspectChips();
           return Column(
             children: [
               if (splitActions) ...[
                 chips,
-                // 自己一行时 40 高，整行都点得到
+                // In a row of their own: 40 high, and the whole row reacts to taps.
                 _buildActions(40),
               ] else
                 Row(
@@ -96,11 +97,11 @@ class _CropPanelState extends ConsumerState<CropPanel> {
     );
   }
 
-  /// 三个文字按钮、度数那一格的宽（系统字号 1 倍时）
+  /// Widths of the three text buttons and of the angle, at font scale 1.
   static const _actionsWidth = 172.0;
   static const _degreesWidth = 42.0;
 
-  /// 旋转、翻转按钮的宽
+  /// Width of the rotate and flip buttons.
   static const _minIcon = 36.0;
   static const _maxIcon = 44.0;
 
@@ -118,7 +119,7 @@ class _CropPanelState extends ConsumerState<CropPanel> {
 
   Widget _buildAspectChips() {
     final aspect = ref.watch(cropAspectProvider);
-    // 可横向滑动
+    // Scrolls horizontally.
     return SizedBox(
       height: _chipsHeight,
       child: ScrollConfiguration(
@@ -168,7 +169,7 @@ class _CropPanelState extends ConsumerState<CropPanel> {
     );
   }
 
-  /// 三个按钮看起来多大还是多大，点得到的地方不矮于 [tapHeight]
+  /// The three buttons keep their look. The area that reacts to taps is at least [tapHeight] high.
   Widget _buildActions(double tapHeight) {
     void reset() {
       ref.read(cropDraftProvider.notifier).update(CropParams.identity);
@@ -253,7 +254,7 @@ class _CropPanelState extends ConsumerState<CropPanel> {
         Expanded(
           child: SliderTheme(
             data: SliderTheme.of(context).copyWith(
-              // 从 0° 填到把手
+              // Fill from 0° to the handle.
               trackShape: const NeutralTrackShape(neutral: 0.5, inset: 8),
               overlayShape: const HitOverlayShape(hit: 40),
             ),
@@ -282,7 +283,8 @@ class _CropPanelState extends ConsumerState<CropPanel> {
     );
   }
 
-  /// 换成比例 [r]，框摆成正中间最大的一个；再点一次选着的是横竖对调。「自由」不动框
+  /// Changes the ratio to [r] with the largest centered frame. Choosing the selected one again
+  /// swaps width and height. "Free" keeps the frame.
   void _pickRatio(CropRatio r) {
     final now = ref.read(cropAspectProvider);
     final next = r == now.ratio ? now.swap : CropAspect(r);

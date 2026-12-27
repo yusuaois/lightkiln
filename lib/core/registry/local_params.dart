@@ -1,13 +1,11 @@
 import 'package:flutter/foundation.dart';
 
-/// 扩展点 ①（§3.1.5）：一个局部参数 = 一个局部滑块
+/// A local parameter, which is also a slider.
 ///
-/// 新增一个局部效果滑块：在 [localParamDefs] 里加一项（键、范围、中性值、翻译键），
-/// 再在 `local_apply.frag` 里加同名 uniform（5b 起按名字绑定）。持久化是稀疏的：
-/// 只写非中性值，所以加参数不需要升 schema。
-///
-/// 影调五项（对比度、高光、阴影、白色、黑色）没有自己的 uniform（[uniformName] 为 null）：它们在 Dart 侧
-/// 合成一条影调曲线（`lib/render/tone_curve.dart`），作为 `uTone` / `uToneInfo` 传给 shader
+/// To add one, add an entry to [localParamDefs] and a uniform to `local_apply.frag`. Files hold
+/// only values that are not neutral, so the schema version stays. Contrast, highlights, shadows,
+/// whites and blacks have no uniform ([uniformName] is null): Dart composes them into one tone
+/// curve (`lib/render/tone_curve.dart`), passed as `uTone` / `uToneInfo`.
 @immutable
 final class LocalParamDef {
   final String key;
@@ -15,17 +13,20 @@ final class LocalParamDef {
   final double max;
   final double neutral;
 
-  /// 翻译键（en-US.json / zh-CN.json）
+  /// Translation key (en-US.json / zh-CN.json).
   final String labelKey;
 
-  /// `local_apply.frag` 里的 uniform 名；null = 烤进影调曲线（见类说明）
+  /// Uniform in `local_apply.frag`, or null for values that go into the tone curve.
   final String? uniformName;
 
-  /// 写进 uniform 的是「值 ÷ 它」（shader 要的是比例时：饱和度、自然饱和度是滑块 ÷ 100）。商在 Dart 里算
-  /// （`f32DivByConst`，`lib/render/float32.dart`），不在 shader 里除：GPU 的除法不是精确舍入的
+  /// The uniform holds the value divided by this, for example 100 for saturation.
+  ///
+  /// Divided in Dart (`f32DivByConst` in `lib/render/float32.dart`) because GPU division is not
+  /// correctly rounded.
   final double uniformDivisor;
 
-  /// 滑块的方向和存的值相反。色调存的正值偏绿，界面上和全局的一样，正的偏品红
+  /// Whether the slider runs opposite to the stored value. A positive stored tint is green, whereas
+  /// the slider, like the global one, has magenta on the positive side.
   final bool flipped;
 
   const LocalParamDef({
@@ -39,13 +40,14 @@ final class LocalParamDef {
     this.flipped = false,
   });
 
-  /// 存的值 ↔ 滑块上的值
+  /// Converts between the stored value and the slider, in both directions.
   double onSlider(double v) => flipped ? 0.0 - v : v;
 
   double clamp(double v) => v.clamp(min, max).toDouble();
 }
 
-/// 局部参数（顺序 = 编码顺序 = UI 顺序）。键名、范围与 v1 的 `LocalParams` 相同
+/// All local parameters, in encoding and UI order. Keys and ranges are those of the v1
+/// `LocalParams`.
 const localParamDefs = <LocalParamDef>[
   LocalParamDef(key: 'exposure', min: -3, max: 3, labelKey: 'exposure', uniformName: 'uExposure'),
   LocalParamDef(key: 'contrast', min: -100, max: 100, labelKey: 'contrast'),

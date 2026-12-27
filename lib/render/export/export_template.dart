@@ -1,41 +1,38 @@
 import '../../native/raw_bridge.dart';
 
-/// 导出文件名模板工具
+/// Export file name templates.
 ///
-/// 支持的占位符（大小写敏感）：
-///   {name}   原文件名（不含扩展名）
-///   {seq}    序号（批量导出，从 1 开始）
-///   {seq2}   补零到 2 位（01, 02, ...）
-///   {seq3}   补零到 3 位（001, 002, ...）
-///   {date}   拍摄日期 YYYY-MM-DD（无 EXIF 时回退为空）
-///   {time}   拍摄时间 HHmmss
-///   {camera} 相机型号
-///   {iso}    ISO 值
-///   {W}      输出宽度（像素）
-///   {H}      输出高度（像素）
+/// Placeholders, case-sensitive:
+///   {name}    original name without extension
+///   {seq}     number in a batch export, from 1
+///   {seq2}    padded to 2 digits
+///   {seq3}    padded to 3 digits
+///   {date}    capture date, YYYY-MM-DD, empty without EXIF
+///   {time}    capture time, HHmmss
+///   {camera}  camera model
+///   {iso}     ISO
+///   {W}       output width in pixels
+///   {H}       output height in pixels
 ///
-/// 例：
-///   "{name}_edited"      → IMG_1234_edited
-///   "{date}_{seq3}"      → 2026-06-02_001
-///   "{camera}_{name}"    → DC-S5_IMG_1234
+/// For example, `{date}_{seq3}` gives `2026-06-02_001`.
 class ExportTemplate {
   ExportTemplate._();
 
-  /// 默认模板：原名 + _edited（保持历史行为）
+  /// Default template: the original name plus `_edited`.
   static const String defaultTemplate = '{name}_edited';
 
-  /// 区分性占位符——批量导出时模板若不含这些之一，每张会撞名
+  /// Placeholders that tell photos of a batch apart. Without any of them the names would collide.
   static final RegExp _distinctTokens = RegExp(
     r'\{(name|seq|seq2|seq3|time)\}',
   );
 
-  /// 模板是否含可区分每张图的占位符
+  /// Whether [template] has a placeholder that tells photos apart.
   static bool hasDistinctToken(String template) =>
       _distinctTokens.hasMatch(template);
 
-  /// 应用模板生成文件名（不含扩展名，已清理非法字符）
+  /// Returns the file name for [template], sanitized and without extension.
   ///
-  /// [seq] 为 1-based 序号，[metadata] 缺失时日期/相机/ISO 占位符回退为空串
+  /// [seq] counts from 1. Without [metadata], the date, camera and ISO placeholders are empty.
   static String apply({
     required String template,
     required String originalName,
@@ -72,22 +69,22 @@ class ExportTemplate {
         .replaceAll('{H}', outHeight?.toString() ?? '');
 
     result = sanitize(result);
-    // 全部被清空（如模板只有缺失的占位符）→ 回退原名
+    // Only placeholders without a value: fall back to the original name.
     if (result.isEmpty) result = sanitize(originalName);
     return result;
   }
 
-  /// 清理文件名非法字符（跨平台安全）：/ \ : * ? " < > | 及控制符 → _，
-  /// 去除首尾空白与点，折叠连续下划线
+  /// Replaces characters that are illegal in file names on any platform with `_`, collapses
+  /// repeated underscores and trims whitespace and dots.
   static String sanitize(String s) {
     return s
         .replaceAll(RegExp(r'[/\\:*?"<>|\x00-\x1F]'), '_')
-        .replaceAll(RegExp(r'_{2,}'), '_') // 折叠连续下划线
+        .replaceAll(RegExp(r'_{2,}'), '_')
         .trim()
-        .replaceAll(RegExp(r'^[.\s]+|[.\s]+$'), ''); // 去首尾点/空白
+        .replaceAll(RegExp(r'^[.\s]+|[.\s]+$'), '');
   }
 
-  /// 去掉文件名的扩展名
+  /// Removes the extension of a file name.
   static String stripExtension(String filename) {
     final dot = filename.lastIndexOf('.');
     return dot <= 0 ? filename : filename.substring(0, dot);

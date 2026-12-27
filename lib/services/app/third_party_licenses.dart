@@ -1,10 +1,12 @@
-// 随应用发布、又不是 Dart 包的第三方组件：原生库、模型、数据。它们的许可和 Dart 包的一起列在许可页里
+// Third-party components shipped with the app that are not Dart packages: native libraries, models,
+// data. The license page lists them together with the Dart packages.
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 const thirdPartyLicensesDir = 'assets/licenses/';
 
-/// 许可原文（[thirdPartyLicensesDir] 里的文件）→ 用它的组件。同一个组件的几份按这里的次序显示
+/// License text (file in [thirdPartyLicensesDir]) → components that use it. Several texts of one
+/// component are shown in this order.
 const thirdPartyLicenses = <String, List<String>>{
   'libraw.txt': ['LibRaw'],
   'libgphoto2.txt': ['libgphoto2'],
@@ -24,7 +26,8 @@ const thirdPartyLicenses = <String, List<String>>{
   'film-presets.txt': ['Film presets'],
 };
 
-/// 登记一次；原文在打开许可页时才读。Windows 上检出的是 CRLF，`LicenseEntryWithLineBreaks` 只认 LF
+/// Registers the licenses once. The texts are read when the license page opens. Files checked out
+/// on Windows have CRLF line breaks, and `LicenseEntryWithLineBreaks` only knows LF.
 void registerThirdPartyLicenses() => LicenseRegistry.addLicense(() async* {
   for (final MapEntry(key: file, value: names) in thirdPartyLicenses.entries) {
     final text = await rootBundle.loadString('$thirdPartyLicensesDir$file', cache: false);

@@ -7,27 +7,28 @@ import '../../core/registry/json_support.dart';
 import '../asset_store.dart';
 import 'document_codec.dart';
 
-/// v2 sidecar 的 schema 版本（§3.1.12）。阶段 5a 只有编解码和测试：app 仍然读写 v1
-/// （`SidecarService`），5c 才切换
+/// Schema version of v2 sidecars.
 const kSidecarV2Version = 2;
 const kSidecarSchema = 'e4pix.sidecar';
 
-/// v2 sidecar 文件：文档 + 每张图的星级 / 旗标 + 读不懂的顶层键 + 原样带着的资产条目
+/// A v2 sidecar: document, rating, flag, unknown top-level keys and carried assets.
 final class SidecarV2 {
   final EditDocument document;
   final int rating;
   final ShotFlag flag;
 
-  /// 文件里不认识的旗标（以后的版本加的）：[flag] 是没有旗标，写回去还是它，用户自己设了旗标才换掉
+  /// A flag value this version does not know. [flag] is then none, and this is written back until
+  /// the user sets a flag.
   final String? unknownFlag;
 
-  /// 文件里的 `writer`（谁、什么时候写的）。读到什么就是什么；写入时由调用方换成新的
+  /// Who wrote the file and when, as read. The caller replaces it when writing.
   final RawJson? writer;
 
-  /// 顶层读不懂的键（含 `source` 子对象里的，见 [JsonExtras.nested]）
+  /// Unknown top-level keys, including those in `source` (see [JsonExtras.nested]).
   final JsonExtras extras;
 
-  /// 资产表里只被读不懂的项（`Unknown*` 占位）引用的条目：原样写回，不能当成孤儿清掉
+  /// Asset entries referenced only by `Unknown*` placeholders. Written back verbatim, not cleaned
+  /// up as orphans.
   final Map<String, Object?> carriedAssets;
 
   SidecarV2({
@@ -51,8 +52,8 @@ final class SidecarV2 {
         carriedAssets: carriedAssets,
       );
 
-  /// 没有任何要保存的内容：文档没有编辑、星级 0、无旗标、没有读不懂的东西。
-  /// 这时写入等于删除 sidecar（只在用户改回默认时发生，见 [SidecarV2Io]）
+  /// Whether there is nothing to save: no edits, rating, flag or unknown data. Writing then deletes
+  /// the sidecar.
   bool get isDefault =>
       rating == 0 &&
       flag == ShotFlag.none &&
@@ -61,7 +62,8 @@ final class SidecarV2 {
       carriedAssets.isEmpty &&
       isDefaultDocument(document);
 
-  /// 文档里没有任何要保存的内容，读不懂的数据也没有。还没有文档的也算
+  /// Whether the document holds nothing to save, unknown data included. True when there is no
+  /// document.
   static bool isDefaultDocument(EditDocument? d) =>
       d == null ||
       d.develop == DevelopParams.neutral &&
@@ -74,15 +76,15 @@ final class SidecarV2 {
           d.extras.isEmpty;
 }
 
-/// 写进文件的 `writer`
+/// The `writer` entry of a file.
 RawJson sidecarWriter({String app = 'e4pix', DateTime? at}) => RawJson({
   'app': app,
   'at': (at ?? DateTime.now()).toUtc().toIso8601String(),
 });
 
-/// v2 sidecar 的文件级编解码（纯函数，可以在 isolate 里跑）
+/// Encodes and decodes whole v2 sidecars. Pure functions that also work in isolates.
 abstract final class SidecarV2Codec {
-  /// 编码文档部分，收集引用到的资产（还没有资产表）
+  /// Encodes the document part and collects its assets. The asset table is not made yet.
   static (Map<String, Object?>, Map<String, MaskAsset>) encodeDocument(
     SidecarV2 f,
   ) {
@@ -97,7 +99,7 @@ abstract final class SidecarV2Codec {
     );
   }
 
-  /// 拼成整个文件。[assetTable] 由 [embeddedAssetTable] 或 `AssetStore.store` 生成
+  /// Assembles the file. [assetTable] comes from [embeddedAssetTable] or `AssetStore.store`.
   static Map<String, Object?> assemble(
     SidecarV2 f,
     Map<String, Object?> documentJson,
@@ -117,7 +119,8 @@ abstract final class SidecarV2Codec {
     }, x);
   }
 
-  /// 资产全部嵌入（base64 PNG）的资产表：新的在前（按第一次引用的顺序），原样带着的在后
+  /// Asset table with everything embedded: new assets in the order of first use, then the carried
+  /// ones.
   static Map<String, Object?> embeddedAssetTable(
     Map<String, MaskAsset> assets,
     Map<String, Object?> carried,
@@ -127,7 +130,7 @@ abstract final class SidecarV2Codec {
       if (!assets.containsKey(e.key)) e.key: e.value,
   };
 
-  /// 整个文件编码成 JSON 对象，资产全部嵌入（迁移、测试、内存里的往返）
+  /// Encodes the whole file with embedded assets, for migrations and tests.
   static Map<String, Object?> encodeEmbedded(SidecarV2 f, {RawJson? writer}) {
     final (doc, assets) = encodeDocument(f);
     return assemble(
@@ -138,13 +141,15 @@ abstract final class SidecarV2Codec {
     );
   }
 
-  /// 规范字节：紧凑 JSON，UTF-8
+  /// Canonical bytes: compact JSON in UTF-8.
   static Uint8List toBytes(Map<String, Object?> json) =>
       Uint8List.fromList(utf8.encode(jsonEncode(json)));
 
-  /// JSON 对象 → 文件模型。[pixels] 是资产表里能读出的栅格（`AssetStore.load` /
-  /// [AssetStore.loadEmbedded]）。已知结构读不懂时抛 [FormatException]（整份读失败）；
-  /// 列表里读不懂的项变成占位（[unknowns] 里记下路径和原因）
+  /// Decodes a JSON object.
+  ///
+  /// [pixels] are the rasters that could be read (`AssetStore.load`, [AssetStore.loadEmbedded]). An
+  /// unreadable known structure throws [FormatException]; unreadable list items become
+  /// placeholders, listed in [unknowns] with path and reason.
   static SidecarV2 decode(
     Map<String, Object?> json, {
     required Map<String, Uint8List> pixels,
@@ -168,7 +173,8 @@ abstract final class SidecarV2Codec {
     final doc = dec.document(docJson, source);
     unknowns?.addAll(dec.unknowns);
 
-    // 资产表：活着的组件引用的在写入时重新生成；只被占位引用的条目原样带着
+    // Entries of live components are made again when writing. Those used only by placeholders are
+    // carried over.
     final table = r.raw('assets');
     final live = liveAssetIds(doc);
     final carried = <String, Object?>{
@@ -229,7 +235,7 @@ abstract final class SidecarV2Codec {
     );
   }
 
-  /// 文档里活着的栅格组件引用的资产 id（含快照里的）
+  /// Asset ids of all live raster components, including those in snapshots.
   static Set<String> liveAssetIds(EditDocument d) {
     final out = <String>{};
     void locals(List<LocalAdjustment> ls) {

@@ -1,10 +1,10 @@
 import 'package:shared_preferences/shared_preferences.dart';
 
-// 软件通用设置
+// General settings of the app.
 class AppSettings {
   static const _kExportConcurrency = 'export_concurrency';
 
-  /// 并发导出数（1-4，默认 1）
+  /// Number of concurrent exports, 1–4. Defaults to 1.
   static Future<int> getExportConcurrency() async {
     final p = await SharedPreferences.getInstance();
     return (p.getInt(_kExportConcurrency) ?? 1).clamp(1, 4);

@@ -25,10 +25,10 @@ class Preset {
   final AdjustmentParams params;
   final bool isBuiltin;
 
-  /// 「原图」：应用时把全部调色参数重置为 [params]（中性值），见 [applyTo]
+  /// "Original": resets all develop settings to [params], which are neutral. See [applyTo].
   final bool resetsAll;
 
-  /// 预设里写了的那几组修正；没写的，套用时保留照片现在的
+  /// Groups of corrections set by the preset. Others keep the values of the photo.
   final Set<PhotoCorrection> corrections;
 
   const Preset({
@@ -40,18 +40,17 @@ class Preset {
     this.corrections = const {},
   });
 
-  /// 把预设应用到 [current]。
+  /// Applies the preset to [current].
   ///
-  /// [resetsAll]（「原图」）：除了几何（裁剪、镜头校正、透视）、局部调整、
-  /// 修饰笔画（画笔 marks，包括读不懂的）和超分设置，其余参数全部取 [params]。
-  /// 超分决定导出尺寸、不属于调色，回到「没调过色」时不该被关掉。
+  /// [resetsAll] ("Original") takes everything from [params] except geometry (crop, lens
+  /// correction, perspective), local adjustments, retouch strokes (unknown ones too) and
+  /// super-resolution, which sets the export size and is no develop setting.
   ///
-  /// 普通预设：只替换 .xmp 预设能表达的全局参数，也就是 [XmpImport.parsePreset]
-  /// 映射的字段（预设里没写的取中性值，预设之间不叠加）。
-  /// 曝光、白平衡、锐化、降噪是对这一张照片的修正：预设没写的那一组（[corrections]）保留照片现在的。
-  /// 曲线只换 master 和 RGB 通道，颗粒只换强度。
-  /// 裁剪、局部调整、镜头校正、透视、画笔 marks（包括读不懂的）、LUT、
-  /// 锐化蒙版、超分等其余编辑原样保留
+  /// Other presets replace only the global settings an .xmp preset can express, as mapped by
+  /// [XmpImport.parsePreset]. Missing ones become neutral, so presets do not add up. Exposure,
+  /// white balance, sharpening and denoise correct a single photo and stay when the preset does not
+  /// set that group ([corrections]). Of the curves only master and RGB change, of grain only the
+  /// amount. Everything else stays.
   AdjustmentParams applyTo(AdjustmentParams current) {
     if (resetsAll) {
       return params.copyWith(
@@ -96,17 +95,17 @@ class Preset {
   }
 }
 
-/// 保存、改名用的名字行不行
+/// Whether a preset name can be used.
 enum PresetNameResult {
   ok,
 
-  /// 清理完是空的：当作没有输入
+  /// Empty after cleaning: treated as no input.
   empty,
 
-  /// 磁盘上已经有这个名字
+  /// The name exists on disk.
   taken,
 
-  /// 「原图」占着的名字，不能替换
+  /// The name of "Original", which cannot be replaced.
   reserved,
 }
 
@@ -116,11 +115,13 @@ class PresetNotifier extends AsyncNotifier<List<Preset>> {
   static const _namespace = 'presets';
   static const _assetPrefix = 'assets/presets/';
 
-  /// 自带的预设的名字：照打包的清单，不看目录里的文件是不是我们放的
+  /// Names of the bundled presets, from the asset list, whoever wrote the file in the folder.
   Set<String> _bundled = const {};
 
-  /// 2.10.1 和更早的版本放下的自带预设（那时不记放下过什么）：文件名 → sha256，换行按 LF 算。
-  /// 内容还是这样的就是没有人改过，升级时换成现在自带的
+  /// Bundled presets released by 2.10.1 and earlier, which kept no record: file name → sha256 with
+  /// LF line ends.
+  ///
+  /// With this content a file was never edited, so an upgrade replaces it by the current one.
   static const _releasedBeforeRecords = {
     'Bright Food.xmp': '873d339ff5bc2ece270e7bb782001f4fa3c9df4f5bd99292cfab89958ee539dd',
     'Cinematic Teal Orange.xmp': 'fb623074e3013a2d6c90443e863dec242d145876986022a5618ca57e0c95d506',
@@ -132,7 +133,7 @@ class PresetNotifier extends AsyncNotifier<List<Preset>> {
     'Vintage Warm.xmp': '73edeb4885d678ea8d34df5f803dcaa76462ace626b8ffab0bbf95894aa41464',
   };
 
-  /// 「原图」的 id：不是文件，保存、改名都不能用它
+  /// Id of "Original", which is no file. Neither saving nor renaming may use it.
   static const _originId = 'origin';
 
   Future<String> get _presetsDir async {
@@ -146,7 +147,7 @@ class PresetNotifier extends AsyncNotifier<List<Preset>> {
   @override
   Future<List<Preset>> build() async {
     final dir = await _presetsDir;
-    // 首次启动或升级时将 assets/presets/*.xmp 释放到用户目录
+    // Release assets/presets/*.xmp to the user folder on first start and after an upgrade.
     final deleted = await _loadDeleted();
     await AssetsInit.releaseIfNeeded(
       namespace: _namespace,
@@ -172,8 +173,9 @@ class PresetNotifier extends AsyncNotifier<List<Preset>> {
     ...await _loadFromDir(dir),
   ];
 
-  /// 从用户目录加载 .xmp：自己的在前，自带的在后，各自按名字排。
-  /// 改了名的自带预设算自己的；用同名换掉的还算自带的
+  /// Loads the .xmp files: own presets first, then bundled ones, each sorted by name.
+  ///
+  /// A renamed bundled preset counts as own, one replaced under the same name still as bundled.
   Future<List<Preset>> _loadFromDir(String dir) async {
     final presets = <Preset>[];
     final entries = Directory(dir).listSync().whereType<File>();
@@ -193,16 +195,19 @@ class PresetNotifier extends AsyncNotifier<List<Preset>> {
     return presets;
   }
 
-  // ── 操作 ──
+  // ---- Actions ----
 
-  /// 用户输入的预设名 → 能当文件名的名字；空的就是没有输入
+  /// Turns a preset name into a valid file name. An empty result means no input.
   static String cleanName(String input) => ExportTemplate.sanitize(input);
 
-  /// 当前照片现在的全局参数
+  /// Global settings of the current photo.
   AdjustmentParams currentParams() => ref.read(documentProvider).doc?.v1Global ?? AdjustmentParams.neutral;
 
-  /// 把 [params]（不给就是当前照片现在的调整）存成预设 [name]。已经有这个名字时不写，除非 [replace]。
-  /// 有没有看磁盘，不看列表：Windows 不分大小写，读不出来的文件也不在列表里
+  /// Saves [params], or the settings of the current photo, as preset [name]. Does not overwrite an
+  /// existing one without [replace].
+  ///
+  /// Checks the disk, not the list: Windows ignores case, and unreadable files are missing in the
+  /// list.
   Future<PresetNameResult> saveCurrentAs(String name, {AdjustmentParams? params, bool replace = false}) async {
     final current = params ?? currentParams();
     name = cleanName(name);
@@ -221,7 +226,7 @@ class PresetNotifier extends AsyncNotifier<List<Preset>> {
     return PresetNameResult.ok;
   }
 
-  /// 改名。新名字已经有了就不改；只改大小写的照常改
+  /// Renames a preset, but not to a name that exists. Changing only the case is allowed.
   Future<PresetNameResult> rename(String oldId, String newName) async {
     newName = cleanName(newName);
     if (newName.isEmpty) return PresetNameResult.empty;
@@ -235,7 +240,7 @@ class PresetNotifier extends AsyncNotifier<List<Preset>> {
       return PresetNameResult.taken;
     }
     await File(oldPath).rename(newPath);
-    // 旧名字的那个自带预设，升级时不再放一份
+    // Do not release the bundled preset with the old name again after an upgrade.
     await _addDeleted(oldId);
     await future;
     state = AsyncData(await _load(dir));
@@ -264,7 +269,7 @@ class PresetNotifier extends AsyncNotifier<List<Preset>> {
     }
   }
 
-  /// [id] 被用户删掉或者改了名：升级时不再放回来
+  /// Records that the user deleted or renamed [id], so that an upgrade does not bring it back.
   Future<void> _addDeleted(String id) async {
     final set = await _loadDeleted();
     set.add(id);

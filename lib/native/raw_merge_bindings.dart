@@ -3,10 +3,11 @@ import 'dart:ffi';
 
 import 'package:ffi/ffi.dart';
 
-// 包围曝光的 RAW 合成（native/raw_bridge/include/e4pix_raw.h 的 e4pix_merge_*）。
-// 四个结构体的成员次序和 C 头文件一致，都按 8 字节对齐、没有空隙；大小在 [RawMergeBindings] 构造时和库里的核对一次
+// Merging bracketed RAW files (e4pix_merge_* in native/raw_bridge/include/e4pix_raw.h). The members
+// of the four structs are in the order of the C header, aligned to 8 bytes without gaps. The
+// constructor of [RawMergeBindings] compares their sizes with the library.
 
-/// 一张照片的情况。560 字节
+/// Properties of a photo. 560 bytes.
 final class E4pixMergeInfo extends Struct {
   @Int64()
   external int timestamp;
@@ -40,7 +41,7 @@ final class E4pixMergeInfo extends Struct {
   external Array<Uint8> errorMessage;
 }
 
-/// 进度：原生那边写，这边随时读。16 字节
+/// Progress, written by the native side and read here at any time. 16 bytes.
 final class E4pixMergeProgress extends Struct {
   @Int32()
   external int stage;
@@ -52,7 +53,7 @@ final class E4pixMergeProgress extends Struct {
   external int reserved;
 }
 
-/// 谁是参考张、各张的曝光。376 字节
+/// Reference photo and exposures. 376 bytes.
 final class E4pixMergePlan extends Struct {
   @Array(9)
   external Array<Double> exposure;
@@ -68,7 +69,7 @@ final class E4pixMergePlan extends Struct {
   external Array<Uint8> errorMessage;
 }
 
-/// 合成的结果。1944 字节
+/// Result of a merge. 1944 bytes.
 final class E4pixMergeResult extends Struct {
   @Array(194)
   external Array<Uint64> histogram;
@@ -141,7 +142,8 @@ typedef MergeCancelOpC = Void Function(Pointer<Void>);
 typedef MergeCancelOpDart = void Function(Pointer<Void>);
 
 class RawMergeBindings {
-  /// 结构体的大小和库里的不一样（库和绑定不是同一版）时抛 [StateError]：不能接着用，会读写越界
+  /// Throws [StateError] when the struct sizes differ from the library, since using it would access
+  /// memory out of bounds.
   RawMergeBindings(this._lib) {
     final sizes = [
       sizeOf<E4pixMergeInfo>(),
@@ -175,7 +177,7 @@ class RawMergeBindings {
   late final MergePlanDart plan = _lib.lookupFunction<MergePlanC, MergePlanDart>('e4pix_merge_plan');
   late final MergeRunDart run = _lib.lookupFunction<MergeRunC, MergeRunDart>('e4pix_merge_run');
 
-  /// 取消令牌（`E4pixCancel`）：一次合成里的每一次调用都给同一个
+  /// Cancel token (`E4pixCancel`). All calls of one merge get the same one.
   late final cancelNew = _lib.lookupFunction<MergeCancelNewC, MergeCancelNewC>('e4pix_cancel_new');
   late final MergeCancelOpDart cancelRequest = _lib.lookupFunction<MergeCancelOpC, MergeCancelOpDart>(
     'e4pix_cancel_request',

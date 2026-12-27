@@ -10,15 +10,15 @@ import 'update_http.dart';
 import 'update_service.dart';
 
 enum UpdateProblem {
-  /// 网络断了、服务器不给
+  /// The connection failed or the server refused.
   download,
 
-  /// 下载的和发布的对不上
+  /// The download differs from the release.
   mismatch,
 
   diskFull,
 
-  /// 下载好了，没有装上
+  /// Downloaded, but not installed.
   install,
 }
 
@@ -31,19 +31,20 @@ class UpdateException implements Exception {
   String toString() => 'UpdateException(${problem.name}${cause == null ? '' : ', $cause'})';
 }
 
-/// 下载好的安装包放在 [folder] 里。下到一半的叫 `<名字>.<校验和前 8 位>.part`，下次接着下
+/// Downloads installers into [folder]. A partial file, named after the installer with the first 8
+/// digits of the checksum and `.part`, is continued later.
 class UpdateDownloader {
   const UpdateDownloader(this.folder);
   final Directory folder;
 
-  /// 这么久没有收到东西就算断了
+  /// Time without data after which the connection counts as lost.
   static const stallTimeout = Duration(seconds: 30);
 
   File file(UpdateAsset asset) => File(p.join(folder.path, asset.name));
 
   File _part(UpdateAsset asset) => File(p.join(folder.path, '${asset.name}.${asset.sha256!.substring(0, 8)}.part'));
 
-  /// 除了 [asset] 的，都删掉
+  /// Deletes everything except the files of [asset].
   Future<void> keepOnly(UpdateAsset? asset) async {
     if (!await folder.exists()) return;
     final keep = {
@@ -59,8 +60,10 @@ class UpdateDownloader {
     }
   }
 
-  /// 下载并核对，返回安装包。[onProgress] 给已经有的字节数；[cancelled] 完成时停下，删掉下到一半的，返回 null。
-  /// 断了的留着下到一半的，抛出 [UpdateException]
+  /// Downloads and checks an installer. [onProgress] gets the number of bytes so far.
+  ///
+  /// When [cancelled] completes, the partial file is deleted and null returned. When the connection
+  /// is lost, the partial file stays and [UpdateException] is thrown.
   Future<File?> download(
     UpdateAsset asset, {
     required void Function(int received) onProgress,
@@ -99,7 +102,8 @@ class UpdateDownloader {
     return null;
   }
 
-  /// 删不掉（别的程序占着）不算出错：留着的下次核对，对得上的接着用，对不上的再删
+  /// Deletes [part]. A failure (another program has the file open) is not an error: the next
+  /// download checks what is left, and continues or deletes it.
   static Future<void> _discard(File part) async {
     try {
       if (await part.exists()) await part.delete();
@@ -124,7 +128,7 @@ class UpdateDownloader {
       final range = response.headers.value(HttpHeaders.contentRangeHeader);
       if (range?.startsWith('bytes $from-') != true) throw HttpException('Content-Range: $range');
     } else if (response.statusCode == HttpStatus.ok) {
-      from = 0; // 服务器不接着给，从头来
+      from = 0; // The server does not continue: start over
     } else if (from > 0 && response.statusCode == HttpStatus.requestedRangeNotSatisfiable) {
       await part.delete();
       return _receive(client, asset, part, onProgress, stopped);
@@ -152,7 +156,7 @@ class UpdateDownloader {
     if (await part.length() < asset.size) throw const HttpException('Connection closed');
   }
 
-  /// 大小和校验和都和发布页上的一样
+  /// Whether size and checksum match the release.
   static Future<bool> isIntact(File file, UpdateAsset asset) async {
     final expected = asset.sha256;
     if (expected == null || !await file.exists() || await file.length() != asset.size) return false;

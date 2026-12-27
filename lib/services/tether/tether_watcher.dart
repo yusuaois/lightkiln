@@ -7,7 +7,7 @@ import '../../core/constants/raw_formats.dart';
 import '../permission/storage_permission_service.dart';
 import 'tether_inbox.dart';
 
-// 监听文件夹
+// Watches a folder for new photos.
 class TetherWatcher {
   final String watchPath;
   final Set<String> _seen = {};
@@ -35,23 +35,23 @@ class TetherWatcher {
       throw Exception(tr('tetherFolderNotExist', args: [watchPath]));
     }
 
-    // 标记已有RAW
+    // Remember existing RAW files.
     await for (final entity in dir.list(recursive: false)) {
       if (entity is File && RawFormats.isSupported(entity.path)) {
         _seen.add(entity.path);
       }
     }
 
-    // 注册 watcher
     final watcher = DirectoryWatcher(watchPath);
     _sub = watcher.events.listen(_onEvent);
     _isRunning = true;
-    // 它就绪之前就在的文件，它当作原来就有的，不会报：等它就绪才算开始。文件夹很大时不一直等
+    // Files that appear before it is ready count as existing and are never reported, so wait for
+    // it. In a huge folder, do not wait forever.
     await watcher.ready.timeout(const Duration(seconds: 5), onTimeout: () {});
   }
 
   Future<bool> _requestAndroidPermission() async {
-    // 与导入共用同一权限服务（「所有文件访问」）
+    // The same "All files access" as for importing.
     return StoragePermissionService.requestAllFilesAccess();
   }
 
@@ -63,13 +63,13 @@ class TetherWatcher {
     final file = File(ev.path);
     final stable = await _waitUntilStable(file);
     if (!stable) return;
-    if (_seen.contains(ev.path)) return; // 双重检查
+    if (_seen.contains(ev.path)) return; // check again after the wait
 
     _seen.add(ev.path);
     if (!_controller.isClosed) _controller.add(file);
   }
 
-  /// 轮询大小不再变化才认为写入完成
+  /// Polls until the size stops changing, which means the file is complete.
   Future<bool> _waitUntilStable(File f, {int maxAttempts = 40}) async {
     int? lastSize;
     int stableCount = 0;
@@ -83,7 +83,7 @@ class TetherWatcher {
           stableCount = 0;
         }
         lastSize = size;
-      } catch (_) {} // 文件可能尚未完全写入，静默重试
+      } catch (_) {} // may be incomplete, retry silently
       await Future.delayed(const Duration(milliseconds: 200));
     }
     return false;

@@ -1,8 +1,8 @@
-// 导出
+// Export
 export 'export/export_state.dart';
 export 'export/export_queue_state.dart';
 
-// 图像
+// Image
 export 'image/image_state.dart';
 export 'image/image_cache_state.dart';
 export 'image/hi_res_source_state.dart';
@@ -10,25 +10,25 @@ export 'image/hi_res_source_state.dart';
 // LUT
 export 'lut/lut_library_state.dart';
 
-// 文档 / 历史
+// Document and history
 export 'document/document_state.dart';
 export 'document/spot_heal_resolver.dart';
 export 'params/history_panel_state.dart';
 export 'params/preset_state.dart';
 export 'params/sidecar_writer.dart';
 
-// 渲染
+// Render
 export 'render/render_state.dart';
 export 'render/quality_state.dart';
 export 'render/render_scheduler.dart';
 export 'render/viewport_render_state.dart';
 export 'render/hi_res_display_size_state.dart';
 
-// 联机
+// Tethering
 export 'tether/tether_state.dart';
 export 'tether/camera_state.dart';
 
-// 工具
+// Tools
 export 'tools/color_picker_state.dart';
 export 'tools/component_sample_state.dart';
 export 'tools/brush_state.dart';
@@ -46,10 +46,10 @@ export 'tools/histogram_visibility_state.dart';
 export 'tools/compare_state.dart';
 export 'tools/sr_state.dart';
 
-// 水印
+// Watermark
 export 'watermark/watermark_state.dart';
 
-// 基础
+// Basics
 export 'ai_auto_state.dart';
 export 'app_settings_state.dart';
 export 'raw_merge_state.dart';

@@ -9,7 +9,7 @@ import '../constants/lut_formats.dart';
 class CubeLut {
   final String name;
   final int size; // 17 / 33 / 65
-  final Float32List rgbTriplets; // 长度 = size^3 * 3
+  final Float32List rgbTriplets; // size^3 * 3 values
 
   const CubeLut({
     required this.name,
@@ -17,9 +17,9 @@ class CubeLut {
     required this.rgbTriplets,
   });
 
-  // ---------------- 解析 ----------------
+  // ---- Parsing ----
   static Future<CubeLut> fromFile(String path) async {
-    // 标题和注释可能是别的编码写的，用不到它们
+    // Titles and comments may use another encoding. They are not needed.
     final text = utf8.decode(await File(path).readAsBytes(), allowMalformed: true);
     final isVlt = LutFormats.isVlt(path);
     int size = 0;
@@ -48,7 +48,7 @@ class CubeLut {
         final b = double.tryParse(parts[2]);
         if (r != null && g != null && b != null) {
           if (isVlt) {
-            // 12-bit，除以 4095 归一化
+            // 12 bits: divide by 4095.
             values
               ..add(r / 4095.0)
               ..add(g / 4095.0)
@@ -64,7 +64,7 @@ class CubeLut {
     }
 
     if (size == 0) throw const FormatException('LUT_3D_SIZE 未找到');
-    // .cube 规范里的范围
+    // Range allowed by the .cube specification.
     if (size < 2 || size > 256) throw FormatException('LUT_3D_SIZE 不对：$size');
     final expected = size * size * size * 3;
     if (values.length != expected) {
@@ -78,7 +78,7 @@ class CubeLut {
     );
   }
 
-  /// 单位 LUT（无修改）—— 用于验证管线正确性
+  /// Identity LUT, for checking the pipeline.
   factory CubeLut.identity({int size = 33}) {
     final values = Float32List(size * size * size * 3);
     int idx = 0;
@@ -94,7 +94,7 @@ class CubeLut {
     return CubeLut(name: 'Identity', size: size, rgbTriplets: values);
   }
 
-  /// 简单LUT（暖调 + 提暗部）
+  /// Simple test LUT with warm tones and lifted shadows.
   factory CubeLut.testCinematic({int size = 33}) {
     final values = Float32List(size * size * size * 3);
     int idx = 0;
@@ -104,10 +104,10 @@ class CubeLut {
           double rr = r / (size - 1);
           double gg = g / (size - 1);
           double bb = b / (size - 1);
-          // 暖调：抬 R，压 B
+          // Warm: raise R, lower B.
           rr = (rr * 1.08).clamp(0.0, 1.0);
           bb = (bb * 0.88).clamp(0.0, 1.0);
-          // 抬暗部
+          // Lift the shadows.
           rr = rr < 0.3 ? rr + 0.04 : rr;
           gg = gg < 0.3 ? gg + 0.04 : gg;
           bb = bb < 0.3 ? bb + 0.03 : bb;
@@ -124,10 +124,10 @@ class CubeLut {
     );
   }
 
-  // ---------------- 转 HALD strip 纹理 ----------------
-  /// 输出尺寸 (size² × size) 的 RGBA 纹理
-  /// .cube 约定：R 变化最快，然后 G，然后 B
-  /// 像素布局：(b*N + r, g)
+  // ---- HALD strip texture ----
+  /// Creates an RGBA texture of size² × size.
+  ///
+  /// In .cube files R changes fastest, then G, then B. The pixel of (r, g, b) is at (b*N + r, g).
   Future<ui.Image> toHaldStrip() async {
     final w = size * size;
     final h = size;

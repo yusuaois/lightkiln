@@ -6,13 +6,15 @@ import 'package:flutter/foundation.dart';
 import '../../core/document/stroke.dart';
 import '../../core/geometry/raster_frame.dart';
 
-/// 参照色取规范层的哪一层：长边不超过它的最细的金字塔层
+/// Limit for the long edge of the canonical level that reference colors are read from. The finest
+/// pyramid level within it is used.
 const kAutoMaskRefMaxEdge = 1024;
 
-/// 容差的下限（上限是 1）
+/// Lower limit of the tolerance. The upper limit is 1.
 const kAutoMaskMinTolerance = 0.01;
 
-/// 源图 [width] × [height] 的参照色取第几层（第 m 层是 `ceil(w / 2^m) × ceil(h / 2^m)`）
+/// Returns the level that provides reference colors for a source of [width] × [height]. Level m has
+/// `ceil(w / 2^m) × ceil(h / 2^m)` pixels.
 int autoMaskRefLevel(int width, int height) {
   var m = 0;
   while (math.max((width + (1 << m) - 1) >> m, (height + (1 << m) - 1) >> m) > kAutoMaskRefMaxEdge) {
@@ -21,11 +23,12 @@ int autoMaskRefLevel(int width, int height) {
   return m;
 }
 
-/// 一笔每个点的参照色：点落在 [level] 的哪个纹素就取哪个（最近邻，钳到层内）。
+/// Returns the reference color of each point of a stroke: the texel of [level] that it falls into,
+/// nearest neighbor and clamped to the layer.
 ///
-/// [rgba] 是那一层的 RGBA8（sRGB 编码值），[level] 是它的 frame（extent 用笔画的坐标，即规范空间）。
-/// 结果每点 3 个字节（R、G、B），按点的顺序。只看笔画的点和这一层，与渲染的 LOD、tile 无关。
-/// [head]：前面几个点已经有的结果，照拷
+/// [rgba] holds that level as RGBA8 (sRGB encoded), and [level] is its frame, whose extent uses
+/// canonical coordinates like the stroke. The result has 3 bytes (R, G, B) per point and depends
+/// neither on LOD nor on tiles. [head] holds known results for the first points, which are copied.
 Uint8List strokeRefColors(StrokePoints points, RasterFrame level, Uint8List rgba, {Uint8List? head}) {
   assert(rgba.length == level.width * level.height * 4);
   final n = points.length;
@@ -42,22 +45,25 @@ Uint8List strokeRefColors(StrokePoints points, RasterFrame level, Uint8List rgba
   return out;
 }
 
-/// 带颜色门的光栅化要的东西（自动蒙版；一次调用里的笔画共用）
+/// What rasterizing with a color gate (Auto Mask) needs. Shared by the strokes of a call.
 @immutable
 final class StrokeGate {
-  /// 规范层里 [guideRect] 那一块：与覆盖率同一个像素网格，RGBA8（sRGB 编码值），不透明
+  /// The part [guideRect] of the canonical layer on the pixel grid of the coverage: RGBA8, sRGB
+  /// encoded, opaque.
   final ui.Image guide;
 
-  /// [guide] 在覆盖率 frame 的像素网格上的位置（整数）。要盖住 [neededFor] 画的矩形
+  /// Integer position of [guide] on the pixel grid of the coverage frame. Must contain [neededFor]
+  /// of what is drawn.
   final ui.Rect guideRect;
 
-  /// 规范层在覆盖率 frame 的像素网格上的范围（整数）。覆盖率的层可以比它大：层外的像素取边上的纹素
+  /// Integer range of the canonical layer on the pixel grid of the coverage frame. The coverage
+  /// layer can be larger; pixels outside use the texel at the edge.
   final ui.Rect layerRect;
 
-  /// 容差（钳到 [kAutoMaskMinTolerance]..1）
+  /// Tolerance, clamped to [kAutoMaskMinTolerance]..1.
   final double tolerance;
 
-  /// 一笔的参照色（[strokeRefColors]）
+  /// Returns the reference colors of a stroke ([strokeRefColors]).
   final Uint8List Function(Stroke stroke) refsOf;
 
   const StrokeGate({
@@ -68,8 +74,8 @@ final class StrokeGate {
     required this.refsOf,
   });
 
-  /// 画 [canvas]（覆盖率 frame 的像素网格上的整数矩形）时要读规范层的哪一块：[canvas] 的每个像素钳到 [layerRect] 之后
-  /// 落到的那些纹素
+  /// Returns the part of the canonical layer needed to draw [canvas], an integer rectangle on the
+  /// pixel grid of the coverage frame: the texels its pixels fall into when clamped to [layerRect].
   ui.Rect neededFor(ui.Rect canvas) => ui.Rect.fromLTRB(
     canvas.left.clamp(layerRect.left, layerRect.right - 1),
     canvas.top.clamp(layerRect.top, layerRect.bottom - 1),

@@ -13,7 +13,7 @@ import '../../services/sr/sr_service.dart';
 import '../../state/export/export_state.dart';
 import '../../state/tools/sr_state.dart';
 
-/// 导出对话框的返回结果
+/// Result of the export dialog.
 class ExportDialogResult {
   final ExportFormat format;
   final int jpegQuality;
@@ -28,8 +28,8 @@ class ExportDialogResult {
   });
 }
 
-/// 弹出导出配置对话框，返回 null 表示取消
-/// [tasks] 用于判断批量、取首图名做预览
+/// Shows the export dialog. Returns null when cancelled. [tasks] decides whether it is a batch, and
+/// the first photo gives the name in the preview.
 Future<ExportDialogResult?> showExportDialog(
   BuildContext context, {
   required List<ExportTask> tasks,
@@ -199,7 +199,8 @@ Future<ExportDialogResult?> showExportDialog(
   );
 }
 
-/// 超分 [pixels] 个像素（[SrService.inferredPixels]）大约要多久。量不出来就不说
+/// Estimated time of super-resolution for [pixels] pixels ([SrService.inferredPixels]). Shows
+/// nothing without a measurement.
 class _SrTime extends ConsumerWidget {
   const _SrTime(this.pixels);
 

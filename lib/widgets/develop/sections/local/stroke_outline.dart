@@ -11,16 +11,19 @@ import '../../../../core/geometry/view_transform.dart';
 import '../../../../state/providers.dart';
 import '../../../preview/live_trace_layer.dart';
 
-/// 选中的笔画外面那一圈的宽度（屏幕上的逻辑像素）：贴着笔的是白的，再往外是黑的
+/// Widths of the outline around a selected stroke, in logical pixels on screen: white next to the
+/// stroke, black outside.
 const double kStrokeOutlineWhite = 1.2, kStrokeOutlineBlack = 1.3;
 
-/// 画出来的形状离真的形状最多差多少（屏幕上的逻辑像素）
+/// Largest error of the drawn shape, in logical pixels on screen.
 const double kStrokeOutlineError = 0.25;
 
-/// 选中的那一笔的轮廓（[strokeSelectionProvider]），画在画笔 overlay 的光标下面。
+/// Outline of the selected stroke ([strokeSelectionProvider]), below the cursor of the brush
+/// overlay.
 ///
-/// 看的是 [renderDocumentProvider]，不等节流：拖大小时轮廓马上跟着变，画面随后到；按住对比时那里是原图，没有这一笔。
-/// 自己一层，光标移动时不重画
+/// Watches [renderDocumentProvider], which is not throttled: the outline follows a size drag at
+/// once and the picture comes later. While comparing it is the original, which has no stroke. A
+/// layer of its own, so that it does not repaint with the cursor.
 class SelectedStrokeOutline extends ConsumerWidget {
   final Size displaySize;
   const SelectedStrokeOutline({super.key, required this.displaySize});
@@ -47,12 +50,13 @@ class SelectedStrokeOutline extends ConsumerWidget {
   }
 }
 
-/// 沿一笔的外沿描一圈，线在笔的外侧，笔里面是空的。画布就是显示的那张照片，外面的截掉
+/// Draws a line along the outside of a stroke and leaves the inside empty. The canvas is the
+/// displayed photo, and everything beyond is clipped.
 class StrokeOutlinePainter extends CustomPainter {
   final Stroke stroke;
   final GeometryChain chain;
 
-  /// 屏幕上 1 个逻辑像素在画布坐标里有多长（1 / 缩放）
+  /// Length of one logical screen pixel in canvas coordinates: 1 / zoom.
   final double markScale;
 
   const StrokeOutlinePainter({required this.stroke, required this.chain, this.markScale = 1});
@@ -82,15 +86,16 @@ class StrokeOutlinePainter extends CustomPainter {
       !identical(old.stroke, stroke) || old.chain != chain || old.markScale != markScale;
 }
 
-/// 一笔在画布上的形状：粗细处处一样时是一条粗线（[width] 不是 null），不然是填满的一块（每个点一个圆，每一段一个
-/// 四边形）
+/// Shape of a stroke on the canvas: a thick line when its width is constant ([width] is not null),
+/// otherwise a filled area with a circle per point and a quad per segment.
 class _StrokeShape {
   final Path path;
   final double? width;
   final Rect bounds;
   const _StrokeShape._(this.path, this.width, this.bounds);
 
-  /// 画出来：[extra] 是 0 时是这一笔自己，不然要盖住从外沿往外 [extra] 宽的一圈（里面画成什么不管）
+  /// Draws the stroke itself when [extra] is 0. Otherwise covers a band of width [extra] outside
+  /// its edge; what it draws inside does not matter.
   void paint(Canvas canvas, double extra, Paint paint) {
     final w = width;
     if (w != null || extra > 0) {
@@ -103,7 +108,7 @@ class _StrokeShape {
     canvas.drawPath(path, paint);
   }
 
-  /// [error]：最多差多少（画布坐标）
+  /// [error] is the largest allowed deviation in canvas coordinates.
   factory _StrokeShape.of(Stroke s, GeometryChain chain, Size size, double error) {
     final view = ViewTransform(outputSize: chain.sizeOf(GeoSpace.output), displaySize: size);
     final scale = view.outputLengthToDisplay(_maxScale(chain, s.points.pointBounds!));
@@ -121,7 +126,7 @@ class _StrokeShape {
       final path = _Warped(at, scale, error).region(s.points, radii, kept);
       return _StrokeShape._(path, null, path.getBounds());
     }
-    // 几何是相似变换：圆还是圆，粗细只差一个倍数
+    // The geometry is a similarity: circles stay circles, and widths differ by one factor.
     final trace = LiveTrace(
       [for (final i in kept) at(s.points.x(i), s.points.y(i))!],
       2 * s.radius * scale,
@@ -135,7 +140,7 @@ class _StrokeShape {
     return _StrokeShape._(path, trace.width, path.getBounds().inflate(trace.width / 2));
   }
 
-  /// [r]（C）里局部尺度最大有多大：看四角和中间
+  /// Largest local scale in [r] (canonical space), sampled at the corners and the center.
   static double _maxScale(GeometryChain chain, Rect r) {
     var best = 0.0;
     for (final p in [r.center, r.topLeft, r.topRight, r.bottomLeft, r.bottomRight]) {
@@ -145,7 +150,8 @@ class _StrokeShape {
     return best > 0 ? best : 1;
   }
 
-  /// 抽稀（Douglas–Peucker）：留下哪几个点。去掉的点，位置和半径离留下的连线都不超过 [error]（C 像素）
+  /// Indices of the points to keep (Douglas–Peucker). Positions and radii of dropped points are
+  /// within [error] canonical pixels of the line between the kept ones.
   static List<int> _thinned(StrokePoints pts, Float64List radii, double error) {
     final n = pts.length, kept = <int>[0];
     void split(int a, int b) {
@@ -173,11 +179,13 @@ class _StrokeShape {
   }
 }
 
-/// 有透视、镜头校正时的一笔：笔尖不是圆，圆周和各段的边上的点逐个从 C 换到画布
+/// A stroke under perspective or lens correction. The tip is no circle, so points on circles and
+/// segment edges are mapped one by one from canonical space to the canvas.
 class _Warped {
   final Offset? Function(double x, double y) at;
 
-  /// 1 个 C 像素在画布上最长有多长；最多差多少（画布坐标）
+  /// Largest length of a canonical pixel on the canvas, and the largest allowed deviation in canvas
+  /// coordinates.
   final double scale, error;
   _Warped(this.at, this.scale, this.error);
 
@@ -188,12 +196,13 @@ class _Warped {
     for (var k = 0; k < kept.length; k++) {
       final i = kept[k], x = pts.x(i), y = pts.y(i), r = radii[i];
       final after = k + 1 < kept.length ? _segment(pts, radii, i, kept[k + 1]) : null;
-      // 两头，还有粗细在变的地方：圆从四边形里露出来，整个画上
+      // At the ends and where the width changes, the circle extends beyond the quads: draw all of
+      // it.
       final even = (k == 0 || radii[kept[k - 1]] == r) && (after == null || radii[kept[k + 1]] == r);
       if (before == null || after == null || !even) {
         _sector(x, y, r, 0, 2 * math.pi);
       } else {
-        // 拐弯处：外侧补一个扇形
+        // At a turn, fill the outer side with a sector.
         final turn = (after - before + 3 * math.pi) % (2 * math.pi) - math.pi;
         turn > 0 ? _sector(x, y, r, before, turn) : _sector(x, y, r, after + math.pi, -turn);
       }
@@ -202,7 +211,9 @@ class _Warped {
     return path;
   }
 
-  /// 两点之间的四边形，两头各多出屏幕上 1 个像素，和旁边的叠上，不留缝。回它左边那条边的法向的角度，两点重合时为 null
+  /// Adds the quad between two points, one screen pixel longer at both ends to overlap its
+  /// neighbors without a gap. Returns the angle of the normal of its left edge, null when the
+  /// points coincide.
   double? _segment(StrokePoints pts, Float64List radii, int a, int b) {
     final dx = pts.x(b) - pts.x(a), dy = pts.y(b) - pts.y(a), len = math.sqrt(dx * dx + dy * dy);
     if (len == 0) return null;
@@ -215,9 +226,10 @@ class _Warped {
     return math.atan2(-ux, uy);
   }
 
-  /// 圆心在 (x, y) 的扇形，从 [from] 往前转 [sweep]（2π 是整个圆）；绕向和四边形一样
+  /// Adds a sector around (x, y) that starts at [from] and turns by [sweep], where 2π is a full
+  /// circle. Its winding is that of the quads.
   void _sector(double x, double y, double r, double from, double sweep) {
-    // 弦高 r(1 − cos(π / n)) 不超过 [error]
+    // The sagitta r(1 − cos(π / n)) stays within [error].
     final full = r * scale <= error ? 12 : (math.pi / math.acos(1 - error / (r * scale))).ceil().clamp(12, 96);
     final n = math.max(1, (sweep / (2 * math.pi) * full).ceil());
     _polygon([
@@ -226,7 +238,8 @@ class _Warped {
     ]);
   }
 
-  /// C 里的一段直线在画布上可能是弯的（镜头校正）：按中点离弦多远分成几段
+  /// Points along a straight line in canonical space, which lens correction may bend on the canvas.
+  /// The number of parts depends on the distance of the midpoint from the chord.
   List<Offset?> _edge(double ax, double ay, double bx, double by) {
     final a = at(ax, ay), b = at(bx, by), m = at((ax + bx) / 2, (ay + by) / 2);
     if (a == null || b == null || m == null) return [a, m, b];
@@ -234,7 +247,7 @@ class _Warped {
     return [a, for (var i = 1; i < n; i++) at(ax + (bx - ax) * i / n, ay + (by - ay) * i / n), b];
   }
 
-  /// 没有像的点跳过
+  /// Skips points without an image.
   void _polygon(List<Offset?> points) {
     final seen = points.nonNulls.toList();
     if (seen.length > 2) path.addPolygon(seen, true);

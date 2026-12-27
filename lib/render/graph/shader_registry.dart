@@ -2,7 +2,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
 
-/// 一个 shader 资源（`pubspec.yaml` 的 `flutter: shaders:` 中的一项）
+/// A shader asset, listed under `flutter: shaders:` in pubspec.yaml.
 extension type const ShaderId(String asset) {
   static const develop = ShaderId('assets/shaders/develop.frag');
   static const sharpen = ShaderId('assets/shaders/sharpen.frag');
@@ -25,8 +25,7 @@ extension type const ShaderId(String asset) {
   static const retouchHeal = ShaderId('assets/shaders/retouch/heal.frag');
   static const retouchHistory = ShaderId('assets/shaders/retouch/history.frag');
 
-  /// 渲染图的全部 shader，全部按名字绑定（`named_uniforms.dart` 的 `shaderUniformNames` /
-  /// `shaderSamplerNames`）。develop / denoise / sharpen 原来按下标绑定，shader 审计 S3 改成按名字
+  /// Shaders of the render graph, all bound by name (`shaderUniformNames`, `shaderSamplerNames`).
   static const v2 = {
     develop,
     sharpen,
@@ -50,20 +49,19 @@ extension type const ShaderId(String asset) {
     retouchHistory,
   };
 
-  /// shader 声明的 float uniform 个数（数组按元素展开，samplers 不算）
+  /// Number of float uniforms the shader declares, with arrays expanded and without samplers.
   ///
-  /// 引擎的 uniform 缓冲是未初始化内存（S1），[newShader] 按这个数整块写 0；
-  /// `test/architecture_test.dart` 核对它与 .frag 里的声明一致
+  /// The engine does not initialize the uniform buffer; [newShader] zeroes this many floats.
   int get floatCount => _floatCounts[asset]!;
 
-  /// 渲染图里所有节点可能用到的 shader
+  /// All shaders that nodes of the render graph may use.
   static Set<ShaderId> get all => v2;
 
-  /// 宽图收成 8 位、两张宽图按覆盖率混：只有宽照片用
+  /// Converts a wide image to 8 bits. Only for wide-range photos, like [wideMix].
   static const narrow = ShaderId('assets/shaders/core/wide.frag');
   static const wideMix = ShaderId('assets/shaders/core/wide_mix.frag');
 
-  /// 渲染宽照片要的（[wideAsset]），第一次用到时才装（[ShaderRegistry.loadWide]）
+  /// Shaders with a wide version ([wideAsset]), loaded on first use ([ShaderRegistry.loadWide]).
   static const wide = {
     narrow,
     wideMix,
@@ -80,8 +78,9 @@ extension type const ShaderId(String asset) {
     retouchHeal,
   };
 
-  /// 宽版：同一份源码，像素按宽图读写（`core/wide.frag`）。`retouch/` 里的宽版放在上一层：`#include` 从宽版自己的
-  /// 文件夹找起，路径里不能有 `..`（Windows 的着色器编译器不认）
+  /// Asset of the wide version, built from the same source with wide images (core/wide.frag). For
+  /// the shaders in `retouch/` it is one folder up: an `#include` path starts at the folder of the
+  /// wide version and must not contain `..`, which the shader compiler does not resolve on Windows.
   String get wideAsset => this == narrow || this == wideMix
       ? asset
       : asset.replaceFirst('/retouch/', '/').replaceFirst('.frag', '_wide.frag');
@@ -112,13 +111,12 @@ const _floatCounts = <String, int>{
   'assets/shaders/retouch/history.frag': 9,
 };
 
-/// 注册表里每个 program 对应的 float uniform 个数
+/// Number of float uniforms of each program in the registry.
 final _programFloatCount = Expando<int>('floatCount');
 
-/// 从注册表里的 [program] 新建一个 shader，并把全部 float uniform 写 0
+/// Creates a shader from [program] with all float uniforms set to 0.
 ///
-/// 引擎用未初始化内存做 uniform 缓冲（S1）：没写到的 uniform 不保证是 0。
-/// debug 下核对声明的个数与 program 实际的个数一致
+/// The engine does not initialize the uniform buffer. Debug builds check the declared count.
 ui.FragmentShader newShader(ui.FragmentProgram program) {
   final shader = program.fragmentShader();
   final count = _programFloatCount[program];
@@ -140,7 +138,8 @@ bool _hasExactFloatCount(ui.FragmentShader shader, int count) {
   }
 }
 
-/// 渲染图需要的 shader 没有加载成功：渲染整体失败，不跳过任何 pass
+/// Thrown when shaders that a render needs did not load. The whole render fails; no pass is
+/// skipped.
 class ShaderNotReady implements Exception {
   final List<ShaderId> missing;
   const ShaderNotReady(this.missing);
@@ -150,29 +149,31 @@ class ShaderNotReady implements Exception {
       'ShaderNotReady: ${missing.map((s) => s.asset).join(', ')}';
 }
 
-/// 必需的 shader 注册表：取不到的 program 一律抛 [ShaderNotReady]，绝不返回 null
+/// Registry of the required shaders. Throws [ShaderNotReady] for missing programs and never returns
+/// null.
 ///
-/// 某个 shader 加载失败时，只有用到它的渲染失败（执行器开始前检查），其余照常
+/// A shader that failed to load only fails the renders that use it.
 class ShaderRegistry {
   final Map<ShaderId, ui.FragmentProgram> _programs;
 
-  /// 加载失败的 shader 及原因
+  /// Shaders that failed to load, with the reason.
   final Map<ShaderId, Object> failures;
 
-  /// 宽版，第一次渲染宽照片时才装（[loadWide]）
+  /// Wide versions, loaded by the first render of a wide-range photo ([loadWide]).
   Future<Map<ShaderId, ui.FragmentProgram>>? _wideLoading;
   Map<ShaderId, ui.FragmentProgram> _wide = const {};
 
   ShaderRegistry._(this._programs, this.failures);
 
-  /// 测试用：直接用已加载的 program 构建
+  /// Creates a registry from loaded programs, for tests.
   ShaderRegistry.of(Map<ShaderId, ui.FragmentProgram> programs)
     : _programs = Map.unmodifiable(programs),
       failures = const {} {
     programs.forEach((id, p) => _programFloatCount[p] = id.floatCount);
   }
 
-  /// 并行加载 [all]，并各创建一次 [ui.FragmentShader]（CPU 侧编译，不碰 GPU）
+  /// Loads [all] in parallel and creates each [ui.FragmentShader] once, which compiles it on the
+  /// CPU without touching the GPU.
   static Future<ShaderRegistry> load(Set<ShaderId> all) async {
     final failures = <ShaderId, Object>{};
     final programs = await _load(all, (id) => id.asset, failures);
@@ -203,7 +204,8 @@ class ShaderRegistry {
     return Map.unmodifiable(programs);
   }
 
-  /// 装好全部宽版；画宽图之前要等它。有一个装不上就抛 [ShaderNotReady]
+  /// Loads the wide versions. Must complete before a wide image is drawn. Throws [ShaderNotReady]
+  /// when one fails.
   Future<void> loadWide() async {
     _wide = await (_wideLoading ??= _load(ShaderId.wide, (id) => id.wideAsset, {}));
     final missing = ShaderId.wide.difference(_wide.keys.toSet());
@@ -212,7 +214,8 @@ class ShaderRegistry {
 
   bool has(ShaderId id) => _programs.containsKey(id);
 
-  /// [id]（[wide]：它的宽版，要先 [loadWide]）的新 shader（uniform 已整块写 0）；没有加载时抛 [ShaderNotReady]
+  /// Returns a new shader for [id] with zeroed uniforms, or its [wide] version, which needs
+  /// [loadWide] first. Throws [ShaderNotReady] when it is not loaded.
   ui.FragmentShader shader(ShaderId id, {bool wide = false}) =>
       newShader(wide ? _wide[id] ?? (throw ShaderNotReady([id])) : this[id]);
 
@@ -222,11 +225,11 @@ class ShaderRegistry {
     return p;
   }
 
-  /// [ids] 中缺失的 shader；为空表示都已就绪
+  /// Returns the shaders of [ids] that are not loaded.
   List<ShaderId> missing(Iterable<ShaderId> ids) =>
       [for (final id in ids) if (!_programs.containsKey(id)) id];
 
-  /// 去掉若干 program 的副本（负向测试用）
+  /// Returns a copy without [ids], for tests.
   ShaderRegistry without(Set<ShaderId> ids) => ShaderRegistry._(
     Map.unmodifiable({
       for (final e in _programs.entries)

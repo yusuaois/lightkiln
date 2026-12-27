@@ -18,20 +18,21 @@ import '../sr/sr_service.dart';
 import 'hdr_isolate.dart';
 import 'hdr_result.dart';
 
-/// 要合成的图尺寸不一样
+/// The photos to merge differ in size.
 class HdrSizeMismatchException implements Exception {
   const HdrSizeMismatchException();
   @override
   String toString() => 'HDR merge: the images differ in size';
 }
 
-/// 合成要的内存超过系统此刻能给的：没有开始（不让系统因为内存不足杀掉进程）
+/// The merge needs more memory than the system can give now. It was not started, or the system
+/// might kill the process.
 class HdrNotEnoughMemoryException implements Exception {
-  /// 估算的需要量，不含 [reserveBytes]
+  /// Estimated need, without [reserveBytes].
   final int requiredBytes;
   final int availableBytes;
 
-  /// 给系统和应用的其余部分留着的
+  /// Left for the system and the rest of the app.
   final int reserveBytes;
   const HdrNotEnoughMemoryException({
     required this.requiredBytes,
@@ -44,7 +45,7 @@ class HdrNotEnoughMemoryException implements Exception {
       '${reserveBytes >> 20} MB kept in reserve)';
 }
 
-/// [path] 解码失败
+/// [path] could not be decoded.
 class HdrDecodeException implements Exception {
   final String path;
   final Object cause;
@@ -53,33 +54,39 @@ class HdrDecodeException implements Exception {
   String toString() => 'HDR merge: failed to decode $path: $cause';
 }
 
-/// 解码好的一张：8 位 RGBA，行优先
+/// A decoded photo, 8-bit RGBA, row by row.
 typedef HdrSource = ({Uint8List rgba, int width, int height});
 
-/// 开始解码 [path]。[cancel]：结果没有人要了，能早点停就早点停（怎么结束都行）
+/// Starts decoding a photo. `cancel` means that nobody wants the result: stop as early as possible,
+/// with any outcome.
 typedef HdrDecode = ({Future<HdrSource> result, void Function() cancel}) Function(String path);
 
-/// 进行到哪里。[value]：0–1；[cancellable]：还能不能取消（开始存了就停不下来）；[asks]：有照片没能对齐，停下来等回答，
-/// [text] 是问的话（[HdrMergeJob.goOn] 是继续，不继续就取消）
+/// State of a merge.
+///
+/// `value` is 0–1. `cancellable` is false once saving has started. `asks` means that photos could
+/// not be aligned and the job waits for an answer to `text`: [HdrMergeJob.goOn] continues, cancel
+/// stops.
 typedef HdrMergeProgress = ({double value, String text, bool cancellable, bool asks});
 
-/// 一次能看进度、能取消、中间会问的合成；跑完回 [T]。进度对话框（`runHdrMerge`）只认它
+/// A merge with progress, cancel and questions, which returns a [T]. The progress dialog
+/// (`runHdrMerge`) knows only this interface.
 abstract interface class MergeJob<T> {
   ValueListenable<HdrMergeProgress> get progress;
 
-  /// 跑完回结果，取消了回 null，失败时抛错
+  /// Returns the result, or null when cancelled. Throws on failure.
   Future<T?> run();
 
-  /// 回答「继续」（[HdrMergeProgress] 的 asks）。没有在问时什么都不做
+  /// Answers a question ([HdrMergeProgress] with `asks`) with "continue". Does nothing without one.
   void goOn();
 
-  /// 不要了：[run] 以 null 结束，不留文件。来不及了回 false
+  /// Stops the job: [run] returns null and leaves no file. Returns false when it is too late.
   bool cancel();
 }
 
-/// 一次 HDR 合成：先看尺寸和内存，一张一张解码，在单独的 isolate 里对齐、融合，存到第一张旁边。
+/// An HDR merge: checks size and memory, decodes photo by photo, aligns and fuses in an isolate,
+/// and saves next to the first photo.
 ///
-/// 像素都在 Dart 堆里：取消、超时时把 isolate kill 掉就还了
+/// All pixels are in the Dart heap, so killing the isolate on cancel or timeout frees them.
 class HdrMergeJob implements MergeJob<File> {
   HdrMergeJob(
     this.paths, {
@@ -92,7 +99,7 @@ class HdrMergeJob implements MergeJob<File> {
        _timeout = timeout,
        _availableMemory = availableMemory;
 
-  /// 至少两张；第一张决定存到哪里、叫什么
+  /// At least two. The first decides the folder and the name.
   final List<String> paths;
   final HdrDecode _decode;
   final void Function(HdrIsolateParams) _entry;
@@ -113,18 +120,21 @@ class HdrMergeJob implements MergeJob<File> {
   Isolate? _worker;
   final _workerExited = Completer<void>();
 
-  /// 工作的 isolate 退出了
+  /// Completes when the worker isolate has exited.
   @visibleForTesting
   Future<void> get workerExited => _workerExited.future;
 
-  /// 每个像素要的字节：每张源图 [kBytesPerSource]，再加 [kBytesOnce]。是融合时的峰值再往上放一点，改了融合的写法要重新量。
-  /// 解码要的不另加：那时还没有开始融合，已经解好的加上正在解的一张到不了这么多
+  /// Bytes per pixel: [kBytesPerSource] for each photo plus [kBytesOnce].
+  ///
+  /// A little above the peak of the fusion, so measure again after changing it. Decoding needs
+  /// less, since the fusion has not started by then.
   static const kBytesPerSource = 14, kBytesOnce = 30;
 
-  /// 合成 [count] 张 [pixels] 个像素的图大约要多少内存（字节）
+  /// Estimated memory in bytes for merging [count] photos of [pixels] pixels.
   static int estimateBytes(int pixels, int count) => pixels * (kBytesPerSource * count + kBytesOnce);
 
-  /// 回答「继续」：没能对齐的照原样融合。没有在问时什么都不做
+  /// Continues: photos that could not be aligned are fused as they are. Does nothing when not
+  /// asked.
   @override
   void goOn() {
     final answer = _goOn;
@@ -132,7 +142,8 @@ class HdrMergeJob implements MergeJob<File> {
     answer?.call();
   }
 
-  /// 开始存结果之前随时可以取消：[run] 以 null 结束，不留文件。来不及了（在存、跑完了）回 false
+  /// Cancels at any time before saving starts: [run] returns null and leaves no file. Returns false
+  /// when it is too late.
   @override
   bool cancel() {
     if (!progress.value.cancellable) return false;
@@ -143,8 +154,11 @@ class HdrMergeJob implements MergeJob<File> {
     return true;
   }
 
-  /// 跑完回存下来的文件；取消了回 null。失败时抛 [HdrSizeMismatchException]、[HdrNotEnoughMemoryException]、
-  /// [RawMergeUnsupportedException]（有一张是合成出来的 DNG）、[HdrDecodeException]，或者对齐、融合、存盘里的错
+  /// Returns the saved file, or null when cancelled.
+  ///
+  /// Throws [HdrSizeMismatchException], [HdrNotEnoughMemoryException],
+  /// [RawMergeUnsupportedException] (one of them is a merged DNG), [HdrDecodeException], or an
+  /// error of the alignment, fusion or save.
   @override
   Future<File?> run() async {
     try {
@@ -157,13 +171,14 @@ class HdrMergeJob implements MergeJob<File> {
 
   Future<File?> _run() async {
     debugPrint('[HDR] Merging ${paths.length} images');
-    // 不解码就知道的尺寸：不一样的、内存不够的，不开始
+    // Checks that need no decoding: do not start with different sizes or too little memory.
     ({int width, int height})? size;
     for (final path in paths) {
-      // 知道的不 await：它是同步完成的，后面抛的错会赶在 [run] 接住之前，再当成没有接住的报一遍
+      // Do not await a known size: it completes synchronously, and an error thrown later would come
+      // before [run] can catch it and be reported as uncaught too.
       final info = SourceProbe.peek(path) ?? await SourceProbe.of(path);
       if (_cancelled) return null;
-      // 已经是合成出来的：这里的融合要的是 8 位图
+      // Merged already: this fusion works on 8-bit images.
       if (info != null && info.wide) {
         throw RawMergeUnsupportedException(RawMergeKind.float, 'already merged', path: path);
       }
@@ -222,13 +237,16 @@ class HdrMergeJob implements MergeJob<File> {
     }
   }
 
-  /// 在单独的 isolate 里对齐、融合。它发回来的：进度（double）、[HdrUnaligned]、结果、错误（String），没有接住的错误
-  /// （List），退出（null，在所有别的之后）
+  /// Aligns and fuses in an isolate.
+  ///
+  /// It sends the progress (double), [HdrUnaligned], the result, an error (String), an uncaught
+  /// error (List), and null on exit, after everything else.
   Future<HdrFusionResult> _fuse(List<Uint8List> images, int width, int height) async {
     final port = ReceivePort();
     final replied = Completer<Object?>();
     var aligning = true;
-    // 太久没有结果就停掉。等人回答的时间不算
+    // Stops when there is no result for too long. The time spent waiting for an answer does not
+    // count.
     Timer? timer;
     void startTimer() {
       timer?.cancel();
@@ -276,9 +294,9 @@ class HdrMergeJob implements MergeJob<File> {
       onError: port.sendPort,
       onExit: port.sendPort,
     );
-    // 那边拿到的是拷过去的一份，这边的放掉
+    // The isolate has its own copy, so release this one.
     images.clear();
-    // 正在开的时候取消了：那时还没有可以 kill 的
+    // Cancelled while the isolate was starting, when there was nothing to kill yet.
     if (_cancelled) worker.kill(priority: Isolate.immediate);
     if (!progress.value.asks) startTimer();
     final Object? message;
@@ -298,7 +316,8 @@ class HdrMergeJob implements MergeJob<File> {
   void _report(double value, String key, {List<String>? args, bool cancellable = true, bool asks = false}) =>
       progress.value = (value: value, text: tr(key, args: args), cancellable: cancellable, asks: asks);
 
-  /// 解码 [path]。RAW 用导出的那一种（AHD，8 位 sRGB），也经过全进程的解码名额
+  /// Decodes [path]. RAW files as in exports (AHD, 8-bit sRGB), within the process-wide decode
+  /// slot.
   static ({Future<HdrSource> result, void Function() cancel}) decodeSource(String path) {
     if (RawFormats.isStandard(path)) return (result: _decodeStandard(path), cancel: () {});
     final job = RawFullDecoder.decode(path, ahd: true, preemptsIdle: true);
@@ -319,7 +338,7 @@ class HdrMergeJob implements MergeJob<File> {
     try {
       final data = await image.toByteData(format: ui.ImageByteFormat.rawRgba);
       if (data == null) throw StateError('no pixels');
-      // 拷出来：底下的缓冲跟着图一起没
+      // Copy: the buffer goes away with the image.
       return (rgba: Uint8List.fromList(data.buffer.asUint8List()), width: image.width, height: image.height);
     } finally {
       image.dispose();

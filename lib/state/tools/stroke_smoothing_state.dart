@@ -2,13 +2,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../stored_setting.dart';
 
-/// 画笔的平滑有多强，0..1，0 是关（这台设备的设置，不进文档）：所有画笔和修饰工具共用一个。落笔时读，画到一半改了
-/// 不影响这一笔
+/// Strength of the brush smoothing, 0–1, 0 = off. A setting of this device for all brushes and
+/// retouch tools. Read on pointer down, so a change does not affect a running stroke.
 final strokeSmoothingProvider = NotifierProvider<StoredSetting<double>, double>(
   () => StoredSetting(
     'stroke_smoothing',
     0,
-    // 收到 0..1、取整到 0.01；不是有限数时是 0
+    // Within 0–1 and rounded to 0.01; 0 when not finite.
     normalize: (v) => v.isFinite ? (v.clamp(0.0, 1.0) * 100).round() / 100 : 0,
   ),
 );

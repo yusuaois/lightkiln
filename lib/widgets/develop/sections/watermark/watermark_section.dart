@@ -377,7 +377,7 @@ class WatermarkSection extends ConsumerWidget {
             ],
             onChanged: (v) => set(cfg.copyWith(exifMode: v)),
           ),
-          // EXIF 字段选择（仅自动模式）
+          // EXIF fields, only in automatic mode.
           if (cfg.exifMode == ExifMode.auto)
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
@@ -482,12 +482,14 @@ class WatermarkSection extends ConsumerWidget {
   }
 }
 
-// ── 内部通用组件 ──
+// ---- Widgets of this section ----
 
-/// 下拉框、分段按钮的高：连上下边距在触屏上一行 48，鼠标指针 40。字放大时跟着长高
+/// Height of dropdowns and segmented buttons. With its margins a row is 48 high on touch screens
+/// and 40 with a mouse. Grows with the text.
 double _controlHeight(BuildContext context) => math.max(AppSpacing.hitPointer, AppSpacing.hitFor(Theme.of(context).platform) - 8);
 
-/// 一行左边的标签：和滑块的标签一个样子；放不下时折成两行
+/// Label on the left of a row, looking like that of a slider. Wraps into two lines when it does not
+/// fit.
 class _RowLabel extends StatelessWidget {
   final String text;
   const _RowLabel(this.text);
@@ -504,7 +506,7 @@ class _RowLabel extends StatelessWidget {
   );
 }
 
-/// 分段按钮里居中的字
+/// Centered text in a segmented button.
 class _SegText extends StatelessWidget {
   final String text;
   final TextStyle style;
@@ -520,7 +522,7 @@ class _SegText extends StatelessWidget {
   );
 }
 
-/// 下拉选择 Tile
+/// Row with a dropdown.
 class _DropdownTile<T> extends StatelessWidget {
   final String label;
   final T? value;
@@ -570,7 +572,7 @@ class _DropdownTile<T> extends StatelessWidget {
   }
 }
 
-/// 下拉选项文字
+/// Text of a dropdown item.
 class _DropLabel extends StatelessWidget {
   final String text;
   const _DropLabel(this.text);
@@ -581,7 +583,7 @@ class _DropLabel extends StatelessWidget {
   }
 }
 
-/// 颜色选择 Tile
+/// Row with a color picker.
 class _ColorTile extends StatelessWidget {
   final String label;
   final Color color;
@@ -659,7 +661,7 @@ class _ColorTile extends StatelessWidget {
 
   Widget _buildHexLabel() {
     return Text(
-      // 选不了透明度：只写 RGB
+      // Opacity cannot be chosen: show RGB only.
       '#${(color.toARGB32() & 0xFFFFFF).toRadixString(16).padLeft(6, '0').toUpperCase()}',
       style: AppTypography.caption.copyWith(
         fontFeatures: const [FontFeature.tabularFigures()],
@@ -669,7 +671,7 @@ class _ColorTile extends StatelessWidget {
   }
 }
 
-/// 分段选择 Tile（如 Light/Dark）
+/// Row with a segmented choice, such as light and dark.
 class _SegmentedTile<T> extends StatelessWidget {
   final String label;
   final T value;
@@ -751,7 +753,7 @@ class _SegButton<T> extends StatelessWidget {
   }
 }
 
-/// 字体选择 Tile
+/// Row to choose the font.
 class _FontFamilyTile extends StatelessWidget {
   final String label;
   final String? value;
@@ -822,7 +824,7 @@ class _FontFamilyTile extends StatelessWidget {
   }
 }
 
-/// 自定义 EXIF 文本输入框
+/// Text field for custom EXIF text.
 class _ExifTextField extends StatefulWidget {
   final String? initialText;
   final ValueChanged<String> onChanged;
@@ -913,7 +915,7 @@ class _ExifTextFieldState extends State<_ExifTextField> {
   }
 }
 
-/// 字重选择 Tile
+/// Row to choose the font weight.
 class _FontWeightTile extends StatelessWidget {
   final String label;
   final int value; // 0=w400 .. 4=w800
@@ -938,7 +940,7 @@ class _FontWeightTile extends StatelessWidget {
     final idx = value.clamp(0, weights.length - 1);
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-      // 五档：标签在上，按钮占整行
+      // Five weights: label above, buttons over the full width.
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         spacing: 4,
@@ -1000,7 +1002,7 @@ class _WeightButton extends StatelessWidget {
   }
 }
 
-/// 导入文件 Tile（选择 + 清除）
+/// Row to choose a file and clear it.
 class _ImportTile extends StatelessWidget {
   final String label;
   final String? currentFile;
@@ -1078,7 +1080,7 @@ class _ImportTile extends StatelessWidget {
   }
 }
 
-// EXIF 字段选择 Chip
+// Chip to select an EXIF field.
 
 class _ExifFieldChip extends StatelessWidget {
   final String label;

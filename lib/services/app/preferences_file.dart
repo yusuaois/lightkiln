@@ -8,31 +8,34 @@ import 'package:path_provider/path_provider.dart';
 import '../../persistence/atomic_file.dart';
 import '../../persistence/sidecar_envelope.dart';
 
-/// 设置文件坏了，这次启动换上的是哪一份
+/// Which copy replaced settings that were damaged at this start.
 @immutable
 class PreferencesRepair {
-  /// 换上了上次启动时的备份；false：没有备份，从头来
+  /// Whether the backup of the last start was used. False means there was none and the settings are
+  /// new.
   final bool restored;
 
-  /// 坏的那份改名后的位置
+  /// Where the damaged file was moved.
   final String damagedPath;
 
   const PreferencesRepair({required this.restored, required this.damagedPath});
 }
 
-/// Windows、Linux 上全部设置在一个 JSON 里，shared_preferences 直接盖着写它：写到一半断电、被结束，它就是坏的，
-/// 之后每次读都抛错，应用打不开。
+/// Protects the settings file on Windows and Linux.
 ///
-/// 所以第一次读设置之前先 [repair]：读得出就另存一份备份；读不出就改名留着，换上备份，没有备份就从头来。
-/// 里面有 API 密钥，日志和提示里都不写内容
+/// shared_preferences keeps all settings in one JSON file and overwrites it in place. After an
+/// interrupted write every read throws and the app cannot start. [repair] therefore runs before the
+/// first read: a readable file is backed up, a damaged one is renamed and replaced by the backup,
+/// or by nothing without one. The file holds API keys, so logs and messages never contain its
+/// content.
 abstract final class PreferencesFile {
   static const _name = 'shared_preferences.json';
   static const _localeKey = 'flutter.locale';
 
-  /// 这次启动换过；界面出来之后提示一次
+  /// Set when the settings were replaced at this start. The UI reports it once.
   static PreferencesRepair? repaired;
 
-  /// 在 `SharedPreferences.getInstance` 之前调用。不抛错
+  /// Call before `SharedPreferences.getInstance`. Never throws.
   static Future<void> repair() async {
     if (!Platform.isWindows && !Platform.isLinux) return;
     try {
@@ -49,13 +52,14 @@ abstract final class PreferencesFile {
     var bytes = await AtomicFile.readBytes(path);
     var settings = _parse(bytes);
     if (settings == null) {
-      // 另一个窗口可能正在写
+      // Another window may be writing.
       await Future<void>.delayed(const Duration(milliseconds: 200));
       bytes = await AtomicFile.readBytes(path);
       settings = _parse(bytes);
     }
     if (settings != null) {
-      // 一项读不了，插件和界面语言就全都读不了：只丢那一项
+      // One unreadable entry makes the plugin and the UI language fail as a whole, so drop only
+      // that one.
       final kept = {
         for (final MapEntry(:key, :value) in settings.entries)
           if (_isSetting(value) && (key != _localeKey || value is String)) key: value,
@@ -73,7 +77,7 @@ abstract final class PreferencesFile {
     return PreferencesRepair(restored: restored, damagedPath: damaged);
   }
 
-  /// 读不出（空的、半截的、全是 0 的、不是一个对象）时是 null
+  /// Null when unreadable: empty, truncated, all zeros or not an object.
   static Map<String, Object?>? _parse(List<int> bytes) {
     try {
       return jsonDecode(utf8.decode(bytes)) as Map<String, Object?>;
@@ -82,13 +86,13 @@ abstract final class PreferencesFile {
     }
   }
 
-  /// 插件写得出来的几种值
+  /// Whether the plugin can write a value of this kind.
   static bool _isSetting(Object? v) => v is String || v is num || v is bool || v is List && v.every((e) => e is String);
 
   static Future<bool> _sameAs(String path, List<int> bytes) async =>
       await File(path).exists() && listEquals(await AtomicFile.readBytes(path), bytes);
 
-  /// 坏的只留最近一份
+  /// Keeps only the latest damaged file.
   static Future<void> _deleteOlder(String keep, String path) async {
     await for (final e in Directory(p.dirname(path)).list()) {
       final name = p.basename(e.path);

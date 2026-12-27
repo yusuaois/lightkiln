@@ -18,7 +18,7 @@ import '../app/file_name_text.dart';
 import 'histogram_panel.dart';
 import 'develop_misc_widgets.dart';
 
-/// 立方图与信息组合控件
+/// Histogram together with the photo info.
 class HistogramInfoCombo extends ConsumerStatefulWidget {
   final ShaderRegistry shaders;
   final ui.Image? sourceImage;
@@ -74,7 +74,7 @@ class _HistogramInfoComboState extends ConsumerState<HistogramInfoCombo> {
   Widget build(BuildContext context) {
     final params = ref.watch(debouncedDocumentProvider);
     final state = ref.watch(imageNotifierProvider);
-    // 这一张打不开时 value 还是上一张：它的拍摄信息和尺寸不写
+    // When this photo cannot be opened, value is still the previous one: do not show its data.
     final image = state.hasError ? null : state.value;
     final isLoading = state.isLoading;
     final path = ref.watch(activeFilePathProvider);
@@ -312,7 +312,7 @@ class _DotIndicator extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final primary = Theme.of(context).colorScheme.primary;
-    // 看得见的点不变；可点的区域是这一格的左右两半、整行高
+    // Each half of the cell is clickable at full height, larger than the visible dots.
     return Stack(
       children: [
         SizedBox(

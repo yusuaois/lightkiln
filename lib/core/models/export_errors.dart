@@ -1,4 +1,5 @@
-/// 导出时：照片存过的编辑读不出来。照着导出的话，得到的是一张没有编辑的图
+/// Thrown by an export when the saved edits of a photo cannot be read. The result would be an
+/// unedited photo.
 class ExportEditsUnreadableException implements Exception {
   const ExportEditsUnreadableException();
 
@@ -6,7 +7,7 @@ class ExportEditsUnreadableException implements Exception {
   String toString() => 'ExportEditsUnreadableException';
 }
 
-/// 导出时：用到的 LUT 不在库里，或者读不出
+/// Thrown by an export when a LUT is missing from the library or cannot be read.
 class LutMissingException implements Exception {
   final String name;
   const LutMissingException(this.name);

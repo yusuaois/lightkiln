@@ -8,8 +8,8 @@ import '../../../../state/providers.dart';
 import 'curve_gesture_utils.dart';
 import 'curve_section.dart';
 
-/// 竖屏曲线浮层：半透明遮罩 + 居中正方形曲线网格，覆盖在预览区域上方
-/// 手势处理逻辑与 [CurveSection] 共享 [curve_gesture_utils]
+/// Curve editor in portrait: a translucent scrim with a square grid over the preview. Shares its
+/// gestures with [CurveSection].
 class CurveOverlay extends ConsumerStatefulWidget {
   const CurveOverlay({super.key});
 
@@ -20,7 +20,7 @@ class CurveOverlay extends ConsumerStatefulWidget {
 class _CurveOverlayState extends ConsumerState<CurveOverlay> {
   late final DocumentNotifier _docs = ref.read(documentProvider.notifier);
 
-  /// dispose 里不能再 ref.read：先取好
+  /// Fetched early, because ref.read is not allowed in dispose.
   late final CurvePointDrag _drag;
 
   @override
@@ -29,10 +29,10 @@ class _CurveOverlayState extends ConsumerState<CurveOverlay> {
     _drag = CurvePointDrag(_docs, ref.read(renderSchedulerProvider));
   }
 
-  /// 控制点外溢半径
+  /// How far control points extend beyond the grid.
   static const double _pointOverflow = 6.0;
 
-  /// 现在编辑的通道；浮层关掉了、这里还没卸载时是 0
+  /// Channel being edited, 0 once the overlay is closed but not unmounted yet.
   static int _channelOf(ActiveOverlay overlay) => overlay is CurveActiveOverlay ? overlay.channel : 0;
 
   Color _channelColor(BuildContext ctx, int channel) => switch (channel) {
@@ -56,7 +56,7 @@ class _CurveOverlayState extends ConsumerState<CurveOverlay> {
         (s) => s.doc?.develop.curves ?? RgbCurves.identity,
       ),
     );
-    // 换了通道、浮层关了：正在拖的先提交
+    // Another channel or a closed overlay: commit a running drag first.
     ref.listen(activeOverlayProvider, (_, _) => _drag.end());
     final channel = _channelOf(ref.watch(activeOverlayProvider));
     final curve = curveOfChannel(curves, channel);
@@ -65,7 +65,7 @@ class _CurveOverlayState extends ConsumerState<CurveOverlay> {
 
     return Stack(
       children: [
-        // 透明遮罩，拦截手势防止穿透到 InteractiveViewer
+        // Transparent, but keeps gestures away from the InteractiveViewer.
         Positioned.fill(
           child: GestureDetector(
             behavior: HitTestBehavior.opaque,

@@ -9,15 +9,17 @@ import '../../screens/folder_import_screen.dart';
 import '../../services/permission/storage_permission_service.dart';
 import '../../state/providers.dart';
 
-/// 选照片导入：安卓先选文件夹、再在里面挑，别的平台直接选文件。有没导入的，说有几张、为什么
+/// Lets the user pick photos and imports them. Android asks for a folder first and then for photos
+/// in it. Reports how many were not imported and why.
 Future<void> importPhotos(BuildContext context) async {
-  // 选好时按钮那一块可能已经换掉了（来了联机的照片，或者手机转了方向），[context] 不能再用
+  // The widget with the button may be gone after picking (a tethered photo arrived, the phone was
+  // rotated), and [context] is invalid then.
   final container = ProviderScope.containerOf(context, listen: false);
   final messenger = ScaffoldMessenger.of(context);
   final navigator = Navigator.of(context);
   final List<String> paths;
   if (Platform.isAndroid) {
-    // RAW 按文件路径读
+    // RAW files are read by path.
     if (!await StoragePermissionService.requestAllFilesAccess()) {
       messenger.showSnackBar(SnackBar(content: Text(tr('folderAccessNeeded'))));
       return;

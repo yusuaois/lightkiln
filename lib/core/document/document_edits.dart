@@ -13,11 +13,12 @@ T _mark<T>(void Function() note, T value) {
   return value;
 }
 
-/// 文档的常用修改（纯函数，返回新文档；没变的子对象原样共享，§3.1.4「结构共享」）。
+/// Common edits of a document, as pure functions that return a new one and share unchanged objects.
 ///
-/// UI 和状态层只经过这些函数改局部调整 / 修饰层，不在各处手写列表拼接
+/// UI and state code change local adjustments and retouch layers only through these.
 extension EditDocumentEdits on EditDocument {
-  /// 文档里有没有任何编辑（除了读不懂的数据）。没有编辑 = 与 [EditDocument.original] 渲染相同
+  /// Whether the document holds any edit, apart from unknown data. Without edits it renders like
+  /// [EditDocument.original].
   bool get hasEdits =>
       develop != EditDocument.original(source).develop ||
       geometry != EditDocument.original(source).geometry ||
@@ -35,7 +36,7 @@ extension EditDocumentEdits on EditDocument {
 
   EditDocument addLocal(LocalAdjustment l) => copyWith(locals: [...locals, l]);
 
-  /// 改 [id] 那一项（找不到或是占位时原样返回）
+  /// Updates the item [id]. Returns this document when the item is missing or a placeholder.
   EditDocument updateLocal(
     NodeId id,
     LocalAdjustment Function(LocalAdjustment l) f,
@@ -50,7 +51,9 @@ extension EditDocumentEdits on EditDocument {
   EditDocument removeLocal(NodeId id) =>
       copyWith(locals: [for (final l in locals) if (l.id != id) l]);
 
-  /// 把一笔修饰追加到最后一个可编辑的修饰层；没有时新建一层（名字为空，界面显示默认名）
+  /// Appends a stroke to the last editable retouch layer.
+  ///
+  /// Creates a layer when there is none. Its name is empty, which the UI shows as the default name.
   EditDocument appendRetouchStroke(RetouchStroke s, {NodeId? newLayerId}) {
     final layers = retouch.layers;
     for (var i = layers.length - 1; i >= 0; i--) {
@@ -69,27 +72,29 @@ extension EditDocumentEdits on EditDocument {
     );
   }
 
-  /// 替换 id 为 [id] 的修饰笔画（例如污点修复提交后写回选定的源点）
+  /// Replaces the retouch stroke [id], for example to store the source found for a spot heal.
   EditDocument replaceRetouchStroke(NodeId id, RetouchItem replacement) {
     final next = retouch.replaceStroke(id, replacement);
     return identical(next, retouch) ? this : copyWith(retouch: next);
   }
 
-  /// 删掉满足 [test] 的修饰笔画（读不懂的笔画不动）。删空的层保留
+  /// Removes the retouch strokes that match [test]. Unknown strokes and emptied layers stay.
   EditDocument removeRetouchStrokesWhere(bool Function(RetouchStroke s) test) {
     final next = retouch.removeStrokesWhere(test);
     return identical(next, retouch) ? this : copyWith(retouch: next);
   }
 
-  /// 所有能读懂的修饰笔画（按文档顺序）
+  /// All readable retouch strokes, in document order.
   Iterable<RetouchStroke> get retouchStrokes => retouch.readableStrokes;
 
   EditDocument withSnapshot(NodeId id, HistorySnapshot s) =>
       copyWith(snapshots: {...snapshots, id: s});
 
-  /// 修饰层的内容都过一遍 [f]：当前的（[retouch]）和每个历史快照（[HistorySnapshot]）里的——快照记的是那一刻的
-  /// 完整内容（§3.5.2），同一笔（同一个 id）在快照里的那一份与文档里的是同一笔。[f] 没有要改的时返回原来的对象；
-  /// 哪里都没变时返回 this（读不懂的快照不动）
+  /// Applies [f] to the current [retouch] stack and to the one in every [HistorySnapshot].
+  ///
+  /// A snapshot holds the full content of its moment, so a stroke with the same id is the same
+  /// stroke in both. [f] returns the same object for "no change"; when nothing changes, so does
+  /// this. Unknown snapshots are left alone.
   EditDocument mapRetouchStacks(RetouchStack Function(RetouchStack s) f) {
     final r = f(retouch);
     Map<NodeId, Snapshot>? snaps;
@@ -104,9 +109,12 @@ extension EditDocumentEdits on EditDocument {
     return copyWith(retouch: r, snapshots: snaps ?? snapshots);
   }
 
-  /// 快照 [id] 的子文档：源图、当前几何、快照的 develop 和修饰层，加上比它早的快照（它里面的历史画笔只能引用
-  /// 更早的快照）；不含局部调整。快照缺失、读不懂时为 null。渲染快照（历史画笔、恢复历史画面）和在快照那一刻的
-  /// 内容上搜污点修复的源点都用它
+  /// Sub-document of snapshot [id]: source, current geometry, and the snapshot's develop and
+  /// retouch layers.
+  ///
+  /// It also holds the earlier snapshots, the only ones its history brush strokes may use, but no
+  /// local adjustments. Used to render snapshots and to search spot-heal sources on the content of
+  /// that moment. Null when the snapshot is missing or unknown.
   EditDocument? snapshotDocument(NodeId id) {
     final snap = snapshots[id];
     if (snap is! HistorySnapshot) return null;
@@ -123,11 +131,12 @@ extension EditDocumentEdits on EditDocument {
     );
   }
 
-  /// 快照 [id] 连同它的局部调整的子文档（恢复历史画面渲染的就是它）：源图、这份文档的几何、快照的 develop、修饰层和
-  /// 局部调整，加上比它早的快照（读不懂的不带，与 [snapshotDocument] 相同）。在被渲染的那份文档（用途派生之后的）上
-  /// 取，几何跟着它。快照缺失、读不懂时为 null。
+  /// Like [snapshotDocument], with the snapshot's local adjustments. This is what a history restore
+  /// renders.
   ///
-  /// 记在快照对象上：同一个快照在同一组几何、源图、快照表对象上再取，得到的是同一个对象
+  /// Call it on the document that is rendered, after it was derived for its purpose, because the
+  /// geometry comes from there. Memoized on the snapshot: the same geometry, source and snapshot
+  /// map give the same object. Null when the snapshot is missing or unknown.
   EditDocument? snapshotDocumentWithLocals(NodeId id) {
     final snap = snapshots[id];
     if (snap is! HistorySnapshot) return null;
@@ -135,8 +144,10 @@ extension EditDocumentEdits on EditDocument {
   }
 }
 
-/// [EditDocumentEdits.snapshotDocumentWithLocals] 的记忆：记在快照对象上，按几何、源图、快照表对象取；每个快照留最近的
-/// 几组（同一个快照在历史里的各份文档、各个用途下都会用到）
+/// Memo of [EditDocumentEdits.snapshotDocumentWithLocals], stored on the snapshot object.
+///
+/// Looked up by the geometry, source and snapshot map objects. Each snapshot keeps its latest few
+/// entries, because documents in the history and different purposes share it.
 final class _SnapshotDocMemo {
   static final _memo = Expando<_SnapshotDocMemo>('snapshotDocumentWithLocals');
   static const _kEach = 4;
@@ -174,9 +185,10 @@ final class _SnapshotDocMemo {
   }
 }
 
-/// 修饰层的常用修改（[EditDocumentEdits] 里文档的那几样，和快照里的修饰层共用）。没有要改的时返回原来的对象
+/// Common edits of retouch layers, shared by documents and snapshots. Return the same object when
+/// nothing changes.
 extension RetouchStackEdits on RetouchStack {
-  /// 替换 id 为 [id] 的修饰笔画
+  /// Replaces the retouch stroke [id].
   RetouchStack replaceStroke(NodeId id, RetouchItem replacement) {
     var changed = false;
     final next = [
@@ -195,7 +207,7 @@ extension RetouchStackEdits on RetouchStack {
     return RetouchStack(layers: next, extras: extras);
   }
 
-  /// 删掉满足 [test] 的修饰笔画（读不懂的笔画不动）。删空的层保留
+  /// Removes the retouch strokes that match [test]. Unknown strokes and emptied layers stay.
   RetouchStack removeStrokesWhere(bool Function(RetouchStroke s) test) {
     var changed = false;
     final next = [
@@ -217,7 +229,7 @@ extension RetouchStackEdits on RetouchStack {
     return RetouchStack(layers: next, extras: extras);
   }
 
-  /// 所有能读懂的修饰笔画（按顺序，占位层跳过）
+  /// All readable retouch strokes in order. Placeholder layers are skipped.
   Iterable<RetouchStroke> get readableStrokes sync* {
     for (final l in layers) {
       if (l.isPlaceholder) continue;
@@ -239,7 +251,7 @@ extension LocalAdjustmentEdits on LocalAdjustment {
   LocalAdjustment addComponent(MaskComponent c) =>
       copyWith(components: [...components, c]);
 
-  /// 改 [id] 那个组件（找不到或读不懂时原样返回）
+  /// Updates the component [id]. Returns this object when it is missing or unknown.
   LocalAdjustment updateComponent(
     NodeId id,
     MaskComponent Function(MaskComponent c) f,
@@ -256,13 +268,14 @@ extension LocalAdjustmentEdits on LocalAdjustment {
   LocalAdjustment removeComponent(NodeId id) =>
       copyWith(components: [for (final c in components) if (c.id != id) c]);
 
-  /// 参数效果的取值（其他效果为 null）
+  /// Values of a parameter effect, null for other effects.
   LocalParamValues? get paramValues => switch (effect) {
     ParamsEffect(:final params) => params,
     _ => null,
   };
 
-  /// 改一个局部参数（只对参数效果）。等于中性值时从稀疏表里去掉
+  /// Sets one local parameter of a parameter effect. A neutral value is removed from the sparse
+  /// map.
   LocalAdjustment withParam(String key, double value, {double neutral = 0}) {
     final e = effect;
     if (e is! ParamsEffect) return this;
@@ -281,7 +294,7 @@ extension LocalAdjustmentEdits on LocalAdjustment {
   }
 }
 
-/// 画笔组件里的一笔，按 id 找。没有要改的时返回原来的对象
+/// Edits of single strokes in a brush component. Return the same object when nothing changes.
 extension BrushComponentEdits on BrushComponent {
   Stroke? strokeById(NodeId id) {
     for (final s in strokes) {
@@ -290,14 +303,14 @@ extension BrushComponentEdits on BrushComponent {
     return null;
   }
 
-  /// 换掉 id 为 [id] 的那一笔，别的笔画还是原来的对象
+  /// Replaces the stroke [id]. The other strokes stay the same objects.
   BrushComponent replaceStroke(NodeId id, Stroke replacement) {
     final i = strokes.indexWhere((s) => s.id == id);
     if (i < 0 || identical(strokes[i], replacement)) return this;
     return copyWith(strokes: [...strokes.sublist(0, i), replacement, ...strokes.sublist(i + 1)]);
   }
 
-  /// 去掉 id 为 [id] 的那一笔；一笔不剩时组件还在
+  /// Removes the stroke [id]. The component stays even without strokes.
   BrushComponent removeStroke(NodeId id) {
     final i = strokes.indexWhere((s) => s.id == id);
     if (i < 0) return this;
@@ -305,8 +318,8 @@ extension BrushComponentEdits on BrushComponent {
   }
 }
 
-/// 组件头部（组合方式、开关、强度）的统一修改：各组件类型各自的 copyWith。
-/// 读不懂的组件原样返回
+/// Changes the mode, switch and opacity of any component type. Unknown components are returned
+/// unchanged.
 extension MaskComponentHeader on MaskComponent {
   MaskComponent withHeader({MaskOp? op, bool? enabled, double? opacity}) =>
       switch (this) {

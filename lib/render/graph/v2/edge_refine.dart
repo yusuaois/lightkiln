@@ -11,22 +11,26 @@ import '../intermediate_format.dart';
 import '../shader_registry.dart';
 import 'named_uniforms.dart';
 
-/// 边缘感知（`EdgeRefine`）：画笔组件在规范空间的覆盖率按规范层的亮度做导向滤波，三个 pass——
-/// 系数（粗网格）→ 系数的平均（粗网格）→ 应用（全分辨率）。算法、打包和坐标约定见三个 shader 的文件头。
+/// Edge refinement: a guided filter on the brush coverage in canonical space, guided by the
+/// luminance of the canonical layer.
+///
+/// It has three passes: coefficients on a coarse grid, their mean on the same grid, and the
+/// application at full resolution. The headers of the three shaders define the algorithm, packing
+/// and coordinates.
 
-/// 粗网格的格在 L0 上的边长（像素）；第 m 层上是它右移 m 位，不小于 1
+/// Cell size of the coarse grid in L0 pixels. On level m it is shifted right by m, at least 1.
 const int kEdgeRefineCellL0 = 8;
 
-/// 窗口半径（格）
+/// Window radius in cells.
 const int kEdgeRefineRadius = 2;
 
-/// 容差的下限：更小的值按它渲染
+/// Lower limit of the tolerance. Smaller values render as this one.
 const double kEdgeRefineMinTolerance = 0.02;
 
-/// 一块区域按这么大的网格分块跑（层的像素）
+/// Block size in layer pixels in which a region is processed.
 const int kEdgeRefineBlock = 512;
 
-/// 粗网格：格的边长（层的像素，2 的幂）和窗口半径（格）
+/// The coarse grid: cell size in layer pixels, a power of 2, and window radius in cells.
 @immutable
 final class EdgeRefineGrid {
   final int cell;
@@ -43,20 +47,21 @@ final class EdgeRefineGrid {
   String toString() => 'EdgeRefineGrid(f = $cell, r = $radius)';
 }
 
-/// 规范层是源图金字塔第 [level] 层时的粗网格。窗口的规则只在这里
+/// Returns the coarse grid for a canonical layer at pyramid level [level]. The only place that
+/// decides the window.
 EdgeRefineGrid edgeRefineGridFor(int level) =>
     EdgeRefineGrid(math.max(1, kEdgeRefineCellL0 >> level), kEdgeRefineRadius);
 
-/// 一个组件的精修参数换成 shader 用的量
+/// Refinement parameters of a component, converted to the values that the shaders use.
 @immutable
 final class EdgeRefineParams {
-  /// ε = 容差²
+  /// ε = tolerance².
   final double eps;
 
-  /// |a| 的上界 1 / (4√ε)
+  /// Upper bound of |a|: 1 / (4√ε).
   final double amax;
 
-  /// b 的码：`bZero + round(b · bScale)`，都是整数
+  /// Code of b: `bZero + round(b · bScale)`, both integers.
   final int bScale;
   final int bZero;
 
@@ -73,29 +78,30 @@ final class EdgeRefineParams {
     return EdgeRefineParams._(tol * tol, amax, s, (amax * s).round(), strength);
   }
 
-  /// a 的码：`2048 + round(a · aScale)`
+  /// Code of a: `2048 + round(a · aScale)`.
   double get aScale => f32Div(2047, amax);
 
-  /// 每个码的 a、每个码的 b
+  /// Steps of a and b per code.
   double get aStep => f32Div(amax, 2047);
   double get bStep => f32Div(1, bScale.toDouble());
 }
 
-/// 精修覆盖率层的像素矩形 [out] 时三个 pass 各读什么（shader 的镜像）。[out] 在规范层的像素网格上，可以伸到层外
+/// What each of the three passes reads to refine the pixel rectangle [out] of the coverage layer.
+/// Mirrors the shaders. [out] is on the canonical pixel grid and may extend outside the layer.
 @immutable
 final class EdgeRefinePlan {
   final TileRect out;
 
-  /// 应用读的平均后的格
+  /// Cells of the averaged coefficients that the application pass reads.
   final TileRect mean;
 
-  /// 平均读的系数的格
+  /// Cells of the coefficients that the mean pass reads.
   final TileRect coeff;
 
-  /// 导向图的像素矩形（层内）
+  /// Pixel rectangle of the guide image, inside the layer.
   final TileRect guide;
 
-  /// 层的格数
+  /// Number of cells of the layer.
   final int gridWidth, gridHeight;
 
   const EdgeRefinePlan._(this.out, this.mean, this.coeff, this.guide, this.gridWidth, this.gridHeight);
@@ -104,7 +110,8 @@ final class EdgeRefinePlan {
     assert(!out.isEmpty && layerWidth > 0 && layerHeight > 0);
     final f = grid.cell, r = grid.radius;
     final gw = (layerWidth + f - 1) ~/ f, gh = (layerHeight + f - 1) ~/ f;
-    // 像素 px 的中心在格坐标里向下取整（格 J 的中心是 J）：floor((2·px + 1 − f) / (2·f))
+    // Center of pixel px in cell coordinates, rounded down (cell J has its center at J):
+    // floor((2·px + 1 − f) / (2·f))
     int j0(int px) {
       final a = 2 * px + 1 - f;
       return (a - a % (2 * f)) ~/ (2 * f);
@@ -129,12 +136,15 @@ final class EdgeRefinePlan {
     );
   }
 
-  /// 覆盖率要有的像素矩形：[out] 和系数的窗口
+  /// Pixel rectangle that the coverage must have: [out] and the windows of the coefficients.
   TileRect get coverage => out.expandToInclude(guide);
 }
 
-/// 三个 pass 的成本（毫秒，按帧限量记账用；`GpuPacer.passCost` 按面积估，这里的 pass 每个片元读的纹素多得多）。
-/// 系数那一步每格读一个窗口，窗口越大每次取样越贵；平均每格读 (2r + 1)² 格；应用每个像素读 6 个纹素
+/// Estimates the cost of the coefficient pass in ms, for the GPU pacer.
+///
+/// `GpuPacer.passCost` estimates by area, but these passes read far more texels per fragment. A
+/// coefficient reads a whole window, and samples get more expensive with larger windows. The mean
+/// reads (2r + 1)² cells per cell, the application 6 texels per pixel.
 double _coeffCost(TileRect cells, EdgeRefineGrid g) {
   final win = (2 * g.radius + 1) * g.cell;
   return 0.3 + cells.area * win * win * (0.15 + 0.16 * g.cell) * 1e-6;
@@ -160,7 +170,7 @@ Future<ui.Image> _pass(NamedUniforms u, TileRect rect, double cost) {
 void _rect(NamedUniforms u, String name, TileRect r) =>
     u.vec4(name, r.left.toDouble(), r.top.toDouble(), r.width.toDouble(), r.height.toDouble());
 
-/// 系数：粗网格的 [plan] 的 `coeff` 那一块
+/// Draws the coefficients on the `coeff` cells of [plan].
 Future<ui.Image> edgeRefineCoeffPass({
   required ShaderRegistry shaders,
   required EdgeRefinePlan plan,
@@ -189,7 +199,8 @@ Future<ui.Image> edgeRefineCoeffPass({
   return _pass(u, plan.coeff, _coeffCost(plan.coeff, grid));
 }
 
-/// 系数的平均：粗网格的 [plan] 的 `mean` 那一块。[coeff] 是 `coeff` 那一块的系数
+/// Draws the averaged coefficients on the `mean` cells of [plan]. [coeff] holds the coefficients on
+/// its `coeff` cells.
 Future<ui.Image> edgeRefineMeanPass({
   required ShaderRegistry shaders,
   required EdgeRefinePlan plan,
@@ -206,7 +217,8 @@ Future<ui.Image> edgeRefineMeanPass({
   return _pass(u, plan.mean, _meanCost(plan.mean, grid));
 }
 
-/// 应用：[plan] 的 `out` 上精修后的覆盖率。[mean] 是 `mean` 那一块平均后的系数
+/// Draws the refined coverage on `out` of [plan]. [mean] holds the averaged coefficients on its
+/// `mean` cells.
 Future<ui.Image> edgeRefineApplyPass({
   required ShaderRegistry shaders,
   required EdgeRefinePlan plan,
@@ -235,11 +247,16 @@ Future<ui.Image> edgeRefineApplyPass({
   return _pass(u, plan.out, _applyCost(plan.out));
 }
 
-/// 覆盖率层的像素矩形 [out] 上精修后的覆盖率（预乘白色，[out] 那么大；归调用方）。
+/// Returns the refined coverage on the pixel rectangle [out] of the coverage layer, as
+/// premultiplied white of the size of [out]. The caller owns the image.
 ///
-/// [guide]：规范层里 [guideRect] 那一块（包住 [EdgeRefinePlan.guide]）；[coverage]：覆盖率层里 [coverageRect] 那一块
-/// （包住 [EdgeRefinePlan.coverage]）。按 [kEdgeRefineBlock] 的网格分块跑，块之间调 [checkpoint]；每个像素的结果与
-/// 分不分块、给的输入是哪一块无关。[onPass]：每跑一个 pass 报一次（测试取中间结果）
+/// [guide] is the part [guideRect] of the canonical layer and must contain [EdgeRefinePlan.guide];
+/// [coverage] is the part [coverageRect] of the coverage layer and must contain
+/// [EdgeRefinePlan.coverage].
+///
+/// Works in blocks on the [kEdgeRefineBlock] grid and calls [checkpoint] between them. The result
+/// depends neither on the blocks nor on how large the inputs are. [onPass] is called after each
+/// pass, for tests that read intermediates.
 Future<ui.Image> runEdgeRefine({
   required ShaderRegistry shaders,
   required TileRect out,
@@ -311,7 +328,8 @@ Future<ui.Image> runEdgeRefine({
   }
 }
 
-/// [out] 按 [block] 的网格（锚在原点）分成的块；不比一块大多少时不分
+/// Splits [out] into blocks on a grid of size [block] anchored at the origin. Does not split when
+/// it is only slightly larger than a block.
 List<TileRect> edgeRefineBlocks(TileRect out, int block) {
   if (out.width <= block * 5 ~/ 4 && out.height <= block * 5 ~/ 4) return [out];
   int down(int v) => v - v % block;

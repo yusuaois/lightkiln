@@ -223,7 +223,7 @@ class _SuggestionView extends StatelessWidget {
   final AIColorSuggestion suggestion;
   const _SuggestionView({required this.suggestion});
 
-  /// 参数在编辑面板上的名字
+  /// Name of a parameter as in the editing panel.
   static String _label(String key) => tr(switch (key) {
     'highlights' => 'highlight',
     'shadows' => 'shadow',

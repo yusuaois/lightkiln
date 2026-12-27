@@ -11,25 +11,27 @@ import '../../render/graph/shader_registry.dart';
 import '../../render/graph/v2/doc_executor.dart';
 import '../providers.dart';
 
-/// 要告诉用户一声的事（界面上是提示条，与 `SidecarService.notices` 同一种）
+/// Something to tell the user, shown like `SidecarService.notices`.
 enum EditNoticeKind {
-  /// 污点修复搜不到合适的源点：这一笔已经从文档和历史里撤掉
+  /// No suitable source for a spot heal. The stroke was removed from the document and the history.
   spotHealNoSource,
 
-  /// 污点修复的搜索出错（重试之后仍然不行）：这一笔留在文档里、没有画出来，下次打开这张图时再搜
+  /// The search failed after retries. The stroke stays in the document undrawn and is searched
+  /// again when the photo is next opened.
   spotHealFailed,
 
-  /// 联机来的新照片不合现在的筛选：留在条里，没有切过去
+  /// A new tethered photo does not match the filter. It is in the filmstrip but not shown.
   newShotHidden,
 
-  /// 一批导完，有几张（[EditNotice.count]）没有导出
+  /// A batch ended with some photos not exported ([EditNotice.count]).
   exportFailed,
 
-  /// 一批导完，有几张（[EditNotice.count]）导出了、选区数据缺失；只有一张时 [EditNotice.name] 是它的文件名
+  /// After a batch: [EditNotice.count] photos were exported without their selection data.
+  /// [EditNotice.name] is the file name if it is only one.
   exportSelectionMissing,
 }
 
-/// 一条提示（每条是一个新对象：连着两条同样的提示也各自送到）
+/// A notice. Each is a new object, so two equal ones in a row both arrive.
 class EditNotice {
   final EditNoticeKind kind;
   final int count;
@@ -48,13 +50,13 @@ class EditNotices {
 
 final editNoticesProvider = StreamProvider<EditNotice>((ref) => EditNotices.stream);
 
-/// [SpotHealResolver] 的状态
+/// State of [SpotHealResolver].
 @immutable
 class SpotHealResolveState {
-  /// 正在搜的那一笔
+  /// The stroke being searched.
   final NodeId? searching;
 
-  /// 搜完了、还没能写进文档的笔画数（事务开着、只读）
+  /// Strokes with a result that cannot be written yet (open transaction, read-only).
   final int waiting;
 
   const SpotHealResolveState({this.searching, this.waiting = 0});
@@ -62,46 +64,47 @@ class SpotHealResolveState {
   bool get idle => searching == null && waiting == 0;
 }
 
-/// 污点修复的源点：搜索和写回（阶段 7c；§3.1.8 resolveOnCommit）。
+/// Finds the sources of spot heals and writes them back.
 ///
-/// 没有源点（`SpotHealData.pending`）的污点修复在渲染里是跳过的，画面上等于没有这一笔：这里负责让每一笔这样的
-/// 笔画都得到源点、写进文档，或者被撤掉。它看的是**当前文档**，不是「刚画完」这一个时刻：刚画的一笔、搜索回来之前
-/// 就存了盘 / 应用被关掉的文档再打开、v1 迁移来的笔画，走的是同一条路。
+/// Rendering skips a spot heal without source (`SpotHealData.pending`), so each needs one, or has
+/// to be removed. This works on the current document, whichever way the stroke got there: just
+/// painted, loaded from a sidecar saved before the search ended, or migrated.
 ///
-/// - **搜**：当前文档里按顺序第一笔没有源点、也还没有结果的，搜一次（`DocRenderExecutor.searchSpotHeal`：只渲染
-///   笔画周围、走渲染缓存、登记在调度器的整图预览那一档、在检查点上让路，打分在 isolate 里）。一次只搜一笔：
-///   后面的一笔在前面的结果之上搜（与原来渲染时逐笔解析的顺序相同），所以连着画的几笔按画的顺序出现。
-/// - **写回不能丢**：结果先记在这里。能写的时候（没有事务、不是只读）用 `DocumentNotifier.rewriteHistory` 写进
-///   **那时的文档里的同一笔**（按笔画 id 找）和每一条带着它的历史；事务开着（搜索还没回来就开始了下一笔、拖着
-///   滑块）、只读时留着，文档状态一变再试。那一笔已经不在当前文档里（被撤销、删除）时丢掉结果——重做之后它又是
-///   没有源点的一笔，重新搜。
-/// - **搜不到合适的源点**：提示一次（[EditNoticeKind.spotHealNoSource]），这一笔从当前文档和每一条历史里去掉（加它的
-///   那一条历史回到没有它的内容、从历史里消失；它之后的编辑保留）。不再写回「偏移为 0」的源点。
-/// - **出错**（shader 没备好、纹理太大、渲染失败）：隔半秒重试，一共 3 次；还不行就提示一次
-///   （[EditNoticeKind.spotHealFailed]），这一笔留在文档里（没有画出来），画面上它的笔迹撤掉，这一次会话里不再试，
-///   下次打开这张图时再搜。
-/// - **换图**：在搜的那一次取消，没写进去的结果丢掉（文档里那一笔仍是没有源点的：切回来时重新搜）。
-/// - **历史快照**（`doc.snapshots`，历史画笔和「恢复历史画面」共用）：同一笔（同一个 id）到处只有一个结果——写回、
-///   撤掉都连同每一条历史里每个快照中的这一笔（[SpotHealEdits]；快照记的是那一刻的文档，那一刻这一笔已经画下了）。
-///   只剩在快照里的一笔（它所在的层删了、快照是更早的版本存下的）照样搜：在那个快照那一刻的内容上搜；别处已经有
-///   源点的一笔直接用那个源点，不再搜。
+/// - Search: the first stroke in order without source or result
+///   (`DocRenderExecutor.searchSpotHeal`: renders only around the stroke, uses the render cache,
+///   yields at checkpoints, scores in an isolate). One at a time, because each search builds on the
+///   results before it.
+/// - Write back: results are kept here until the document can change, and are then written with
+///   `DocumentNotifier.rewriteHistory` to the stroke with that id in the document and in every
+///   history entry. A result whose stroke is gone (undone, deleted) is dropped; after a redo it is
+///   searched again.
+/// - No suitable source: notifies once ([EditNoticeKind.spotHealNoSource]) and removes the stroke
+///   from the document and from every history entry.
+/// - Error (shaders not ready, texture too large, failed render): up to 3 tries half a second
+///   apart, then notifies once ([EditNoticeKind.spotHealFailed]). The stroke stays undrawn and is
+///   not tried again during this run.
+/// - Switching photos cancels the search and drops unwritten results.
+/// - History snapshots (`doc.snapshots`): a stroke has one result everywhere, so writing back and
+///   removing also cover every snapshot in every history entry ([SpotHealEdits]). A stroke only in
+///   a snapshot is searched in the content of that snapshot; one with a source elsewhere takes
+///   that.
 ///
-/// 导出不靠这里（它不经过界面）：`Exporter` 自己在导出的源图上先解析完再渲染（快照里的同样）
+/// Exports do not depend on this: `Exporter` resolves pending strokes itself.
 class SpotHealResolver extends Notifier<SpotHealResolveState> {
   static const _retryDelay = Duration(milliseconds: 500);
   static const _maxTries = 3;
 
   String? _path;
 
-  /// 搜完了、还没写进文档的结果（按搜的先后）：偏移；搜不到时是 [_Found.none]
+  /// Results not written yet, in the order found: the offset, or [_Found.none].
   final _results = <NodeId, _Found>{};
 
-  /// 这一次会话里不再试的笔画（出错）
+  /// Strokes given up for this run after errors.
   final _gaveUp = <NodeId>{};
   final _tries = <NodeId, int>{};
   NodeId? _searching;
 
-  /// 换图、销毁时加一：在途的搜索按它知道自己不作数了
+  /// Raised when switching photos and on dispose, so that a running search knows it is stale.
   int _gen = 0;
   bool _pumpQueued = false;
   bool _disposed = false;
@@ -110,11 +113,11 @@ class SpotHealResolver extends Notifier<SpotHealResolveState> {
   DocRenderExecutor? _executor;
   ShaderRegistry? _executorShaders;
 
-  /// 测试：搜完一笔（写回之前）调用
+  /// Test hook: called after a search, before writing back.
   @visibleForTesting
   void Function(NodeId stroke, Vec2? offset)? debugOnSearched;
 
-  /// 测试：搜索开始之前等它（让结果在测试安排好的时刻回来）
+  /// Test hook: awaited before a search starts, to control when the result arrives.
   @visibleForTesting
   Future<void> Function(NodeId stroke)? debugBeforeSearch;
 
@@ -132,7 +135,8 @@ class SpotHealResolver extends Notifier<SpotHealResolveState> {
     return const SpotHealResolveState();
   }
 
-  /// 文档、源图、shader 变了：下一拍看一遍（文档的监听里不直接改文档）
+  /// Document, source or shaders changed: look again in a microtask, since a listener must not
+  /// change the document.
   void _queuePump() {
     if (_pumpQueued || _disposed) return;
     _pumpQueued = true;
@@ -150,7 +154,8 @@ class SpotHealResolver extends Notifier<SpotHealResolveState> {
   void _pump() {
     final st = ref.read(documentProvider);
     if (st.path != _path) {
-      // 换图：在搜的取消；没写进去的结果丢掉（那张图的文档里它们仍是没有源点的）
+      // Another photo: cancel the search and drop unwritten results. In that document the strokes
+      // are still pending.
       _path = st.path;
       _gen++;
       _searching = null;
@@ -164,8 +169,9 @@ class SpotHealResolver extends Notifier<SpotHealResolveState> {
       _publish();
       return;
     }
-    // 同一笔在别处（当前修饰层、另一个快照）已经有源点：不用再搜，那就是它的结果（快照在源点回来之前拍下、回来之后
-    // 才进文档；更早的版本只写回了当前修饰层）
+    // The stroke has a source elsewhere (current retouch layer or another snapshot), which is its
+    // result. Happens when a snapshot was taken before the source arrived, and in documents of
+    // older versions.
     for (final id in current.pendingSpotHeals) {
       if (_results.containsKey(id)) continue;
       final known = current.spotHealOffsetOf(id);
@@ -174,7 +180,8 @@ class SpotHealResolver extends Notifier<SpotHealResolveState> {
     if (_results.isNotEmpty && !st.readOnly && !st.inTransaction) _flush();
     _publish();
     if (_searching != null) return;
-    // 只读（sidecar 记的网格与这张图对不上）时不搜：结果写不进去，文档也不在这张图的网格上
+    // No search when read-only (grid mismatch): the result could not be written, and the document
+    // is not on the grid of this photo.
     final now = ref.read(documentProvider);
     final doc = now.doc;
     if (doc == null || now.readOnly) return;
@@ -183,8 +190,8 @@ class SpotHealResolver extends Notifier<SpotHealResolveState> {
     final source = ref.read(previewSourceProvider);
     final shaders = ref.read(shaderRegistryProvider).value;
     if (source == null || shaders == null) return;
-    // 换照片时文档先换、图后到：还不是这一张的图，拿它搜到的源点会写进这一张。图到了 previewSourceProvider
-    // 会变，那时再来
+    // When switching photos the document changes first and the image follows. Searching the old
+    // image would write a wrong source. previewSourceProvider changes when the image arrives.
     if (ref.read(activeSourceInfoProvider) == null) return;
     if (!identical(_executorShaders, shaders)) {
       _executorShaders = shaders;
@@ -193,8 +200,8 @@ class SpotHealResolver extends Notifier<SpotHealResolveState> {
     unawaited(_search(next, _withKnown(doc), source, _gen));
   }
 
-  /// [doc] 里按顺序第一笔没有源点、这里也还没有结果的污点修复：先看当前修饰层，再看只在快照里的
-  /// （[SpotHealEdits.pendingSpotHeals]）
+  /// The first stroke of [doc] with neither source nor result: first in the current retouch layer,
+  /// then in snapshots ([SpotHealEdits.pendingSpotHeals]).
   NodeId? _firstUnresolved(EditDocument doc) {
     for (final id in doc.pendingSpotHeals) {
       if (_results.containsKey(id) || _gaveUp.contains(id)) continue;
@@ -203,7 +210,8 @@ class SpotHealResolver extends Notifier<SpotHealResolveState> {
     return null;
   }
 
-  /// [doc] 里已经搜到、还没写进去的源点先填上（当前修饰层和快照）：后面的一笔在它们的结果之上搜
+  /// [doc] with all unwritten results filled in, in the layer and in snapshots: the next search
+  /// builds on them.
   EditDocument _withKnown(EditDocument doc) {
     var out = doc;
     for (final e in _results.entries) {
@@ -222,7 +230,8 @@ class SpotHealResolver extends Notifier<SpotHealResolveState> {
       if (before != null) await before(id);
       await ticket.turn();
       if (gen != _gen) return;
-      // 这一笔在当前修饰层里：在文档上搜；只在快照里：在那个快照那一刻的内容上搜
+      // Search in the document for a stroke of the current retouch layer, otherwise in the content
+      // of the snapshot that has it.
       final target = doc.spotHealSearchDocument(id) ?? doc;
       final offset = await _executor!.searchSpotHeal(
         target,
@@ -236,7 +245,8 @@ class SpotHealResolver extends Notifier<SpotHealResolveState> {
       _results[id] = _Found(offset);
     } on DocRenderCancelled {
       if (gen != _gen) return;
-      // 还是这张照片，宽照片的那张图已经放掉了像素（切走又马上切回来：重新解码完之前仍是旧的那张）：新的图到了再搜
+      // Still this photo, but its wide-range image has released its pixels (switched away and back
+      // at once). Search when the new image arrives.
       _searching = null;
       _publish();
       if (!identical(ref.read(previewSourceProvider), image)) _queuePump();
@@ -249,12 +259,12 @@ class SpotHealResolver extends Notifier<SpotHealResolveState> {
       if (n >= _maxTries) {
         _gaveUp.add(id);
         EditNotices.add(EditNoticeKind.spotHealFailed);
-        // 这一笔不会画出来了：它的笔迹不留在画面上
+        // The stroke will not be drawn, so remove its trace.
         ref.read(viewportRenderProvider.notifier).dropKeptTrace(id);
       } else {
         _retry?.cancel();
         _retry = Timer(_retryDelay, _queuePump);
-        // 重试之前不接着搜别的（后面的笔画要在这一笔的结果之上搜）
+        // Do not search others before the retry: later strokes build on this result.
         _searching = null;
         _publish();
         return;
@@ -268,7 +278,9 @@ class SpotHealResolver extends Notifier<SpotHealResolveState> {
     _queuePump();
   }
 
-  /// 用 [f] 改写当前修饰层、每一条历史和它们的每个快照，历史面板里设着的源跟着改；现在不能改时什么都不做，返回 false
+  /// Rewrites the current document, all history entries and their snapshots with [f], and updates
+  /// the source set in the history panel. Does nothing and returns false when editing is not
+  /// possible.
   bool _rewrite(EditDocument Function(EditDocument d) f) {
     final moved = <int, int>{};
     if (!ref.read(documentProvider.notifier).rewriteHistory(f, moved: moved)) return false;
@@ -276,7 +288,7 @@ class SpotHealResolver extends Notifier<SpotHealResolveState> {
     return true;
   }
 
-  /// 把搜完的结果写进文档（现在能写）。按搜的先后；哪一笔写不进去（文档这时又不能改了）就停在那里
+  /// Writes results to the document in the order found. Stops at the first that cannot be written.
   void _flush() {
     for (final id in [..._results.keys]) {
       final found = _results[id]!;
@@ -284,11 +296,12 @@ class SpotHealResolver extends Notifier<SpotHealResolveState> {
       final doc = st.doc;
       if (doc == null) return;
       if (!doc.hasPendingSpotHeal(id)) {
-        // 那一笔已经不在当前文档里（撤销、删除了，快照里也没有），或者已经有了源点：结果丢掉
+        // The stroke is gone (undone, deleted, in no snapshot either) or already has a source: drop
+        // the result.
         _results.remove(id);
         continue;
       }
-      // 同一笔到处一个结果：别处已经有源点时用它（搜的结果回来之前别处已经填上了的少见情形），否则用搜到的
+      // One result everywhere: prefer a source the stroke got elsewhere meanwhile.
       final offset = doc.spotHealOffsetOf(id) ?? found.offset;
       final bool ok;
       if (offset != null) {
@@ -303,8 +316,10 @@ class SpotHealResolver extends Notifier<SpotHealResolveState> {
     }
   }
 
-  /// 笔画 [id] 是不是连同它所在的修饰层一起加进文档的（画它的时候文档里还没有可以放的层）：是的话给出那一层的
-  /// id。看历史里第一条带着它的和它前面的一条
+  /// The retouch layer that was added together with stroke [id], null when the layer existed
+  /// before.
+  ///
+  /// Compares the first history entry containing the stroke with the one before it.
   static NodeId? _layerAddedWith(List<DocHistoryEntry> history, NodeId id) {
     NodeId? layerOf(EditDocument d) {
       for (final l in d.retouch.layers) {
@@ -325,7 +340,7 @@ class SpotHealResolver extends Notifier<SpotHealResolveState> {
 }
 
 class _Found {
-  /// 搜到的偏移；搜不到合适的源点时为 null
+  /// The offset, null when there is no suitable source.
   final Vec2? offset;
   const _Found(this.offset);
 }

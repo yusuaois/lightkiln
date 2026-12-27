@@ -1,6 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-/// 右侧工具栏当前选中的功能页
+/// Page of the tool panel.
 enum DevelopTool {
   light,
   color,
@@ -33,8 +33,8 @@ final developToolProvider = NotifierProvider<DevelopToolNotifier, DevelopTool>(
   DevelopToolNotifier.new,
 );
 
-/// 有局部调整蒙版提示（红色）的页面：局部调整、减淡 / 加深、海绵、恢复历史画面。切到别的页面时 overlay 和蒙版
-/// 提示都不显示（选中项保留，切回来照常显示）
+/// Pages with a mask hint: local adjustments, dodge and burn, sponge, history restore. On others
+/// neither overlay nor hint is shown; the selection stays.
 const kMaskOverlayTools = {
   DevelopTool.local,
   DevelopTool.dodgeBurn,

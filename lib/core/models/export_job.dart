@@ -5,11 +5,10 @@ import 'export_config.dart';
 
 enum ExportJobStatus { queued, running, cancelling, done, failed, cancelled }
 
-/// 队列中的单个导出任务（一张图）
+/// Export job of one photo.
 ///
-/// [document] 是 enqueue 时的文档快照（null：没编辑过的图，导出原图）
-/// 即使之后用户继续编辑该图，队列仍用入队时的文档
-/// [config] 是该批次共享的导出配置（格式/目录/LUT 引用等）
+/// [document] is the document at the time of queueing; later edits do not affect the job. Null
+/// exports the original. [config] is shared by the batch.
 @immutable
 class ExportJob {
   final String id;
@@ -17,7 +16,9 @@ class ExportJob {
   final String displayName;
   final EditDocument? document;
 
-  /// [document] 里没有编辑，而编辑文件没有读到：导出时自己读一次，还是读不出来的不导出，算失败
+  /// Whether the edit file was not read, so [document] lacks its edits.
+  ///
+  /// The export then reads the file itself and fails when that is impossible.
   final bool editsUnread;
   final ExportConfig config;
   final int seq;
@@ -28,7 +29,8 @@ class ExportJob {
   final String? error;
   final String? outputPath;
 
-  /// 导出了，但图里少了一块：用到的选区数据缺失
+  /// Whether the photo was exported without a selection because the data of the selection is
+  /// missing.
   final bool selectionMissing;
 
   const ExportJob({

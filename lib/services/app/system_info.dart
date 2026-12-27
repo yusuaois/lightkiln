@@ -8,30 +8,32 @@ import 'package:package_info_plus/package_info_plus.dart';
 
 import '../../utils/system_memory.dart';
 
-/// 应用和这台设备的说明，写进导出的日志、问题反馈。不收能认出人的：电脑名、用户名、设备编号
+/// Describes the app and the device, for exported logs and problem reports.
+///
+/// Holds nothing that identifies a person: no computer name, user name or serial number.
 @immutable
 class SystemInfo {
   /// `2.10.1 (97)`
   final String app;
 
-  /// `Windows 11 24H2 (26100)`、`Android 14 (API 34)`
+  /// `Windows 11 24H2 (26100)`, `Android 14 (API 34)`.
   final String os;
 
-  /// 手机的厂商和型号；电脑为空
+  /// Maker and model of a phone, null on a computer.
   final String? model;
 
-  /// 显卡和驱动版本；只有 Windows 读得到
+  /// Graphics card and driver version, only on Windows.
   final String? gpu;
 
-  /// 物理内存（字节）
+  /// Physical memory in bytes.
   final int? memoryBytes;
 
   const SystemInfo({required this.app, required this.os, this.model, this.gpu, this.memoryBytes});
 
-  /// `16 GB`。系统报的比标称少一点（固件、显卡占着），往上取整
+  /// `16 GB`. Rounded up, because the system reports less than the nominal size.
   String? get memory => memoryBytes == null ? null : '${(memoryBytes! / (1 << 30)).ceil()} GB';
 
-  /// 按「名字 → 值」列出来，没有的不列
+  /// Lists the known values by name.
   Map<String, String> toMap() => {
     'app': app,
     'os': os,
@@ -43,7 +45,7 @@ class SystemInfo {
     'dart': Platform.version,
   };
 
-  /// 哪一项读不到就空着，不抛错
+  /// Collects the values. Unreadable ones stay empty; never throws.
   static Future<SystemInfo> collect() async {
     var app = 'unknown';
     try {
@@ -85,7 +87,7 @@ class SystemInfo {
     return SystemInfo(app: app, os: fallback);
   }
 
-  /// Windows 11 在注册表里仍叫 Windows 10，按内部版本号分
+  /// Windows 11 is still called Windows 10 in the registry, so the build number decides.
   @visibleForTesting
   static String windowsName(int build, String displayVersion) =>
       ['Windows ${build >= 22000 ? 11 : 10}', if (displayVersion.isNotEmpty) displayVersion, '($build)'].join(' ');
@@ -100,7 +102,8 @@ class SystemInfo {
     }
   }
 
-  /// 装着的显卡和驱动版本，去掉重复的（一块显卡每个输出口算一个）。不在 Windows 上时是空的
+  /// Graphics cards with driver versions, without duplicates (one entry per output). Empty outside
+  /// Windows.
   static List<String> displayAdapters() {
     if (!Platform.isWindows) return const [];
     final enumerate = DynamicLibrary.open('user32.dll').lookupFunction<
@@ -123,7 +126,7 @@ class SystemInfo {
     return found.toList();
   }
 
-  /// [key]：`\Registry\Machine\System\…\Video\{…}\0000`
+  /// [key] looks like `\Registry\Machine\System\…\Video\{…}\0000`.
   static String? _driverVersion(String key) {
     const root = r'\Registry\Machine\';
     if (!key.toLowerCase().startsWith(root.toLowerCase())) return null;
@@ -155,7 +158,7 @@ class SystemInfo {
   }
 }
 
-/// Win32 的 `DISPLAY_DEVICEW`
+/// `DISPLAY_DEVICEW` of Win32.
 final class _DisplayDevice extends Struct {
   @Uint32()
   external int cb;

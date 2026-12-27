@@ -14,20 +14,20 @@ import 'tools/sr_state.dart';
 import 'tools/stroke_smoothing_state.dart';
 import 'watermark/watermark_state.dart';
 
-/// 自动保存编辑
+/// Save edits automatically.
 final sidecarEnabledProvider = NotifierProvider<StoredSetting<bool>, bool>(() => StoredSetting('sidecar_enabled', true));
 
-/// 联机拍摄默认存到的文件夹
+/// Default folder for tethered photos.
 final tetherFolderProvider = NotifierProvider<StoredSetting<String?>, String?>(
   () => StoredSetting('tether_default_folder', null),
 );
 
-/// 上次导出的格式
+/// Format of the last export.
 final exportFormatProvider = NotifierProvider<StoredSetting<ExportFormat>, ExportFormat>(
   () => StoredSetting.ofEnum('export_format', ExportFormat.values, ExportFormat.png),
 );
 
-/// 上次导出到的文件夹
+/// Folder of the last export.
 final exportFolderProvider = NotifierProvider<StoredSetting<String?>, String?>(
   () => StoredSetting('export_folder', null),
 );
@@ -40,15 +40,15 @@ final exportTemplateProvider = NotifierProvider<StoredSetting<String>, String>(
   ),
 );
 
-/// 反馈问题写到一半的字
+/// Unfinished text of a problem report.
 final feedbackDraftProvider = NotifierProvider<StoredSetting<String>, String>(() => StoredSetting('feedback_draft', ''));
 
-/// 退出时不再询问
+/// Exit without asking.
 final skipExitConfirmProvider = NotifierProvider<StoredSetting<bool>, bool>(
   () => StoredSetting('skip_exit_confirm', false),
 );
 
-/// 启动时查有没有新版本
+/// Check for a new version at startup.
 final updateCheckOnStartProvider = NotifierProvider<StoredSetting<bool>, bool>(
   () => StoredSetting('update_check_on_start', true),
 );
@@ -57,12 +57,12 @@ final preserveHistoryProvider = NotifierProvider<StoredSetting<bool>, bool>(
   () => StoredSetting('preserve_history', true),
 );
 
-/// 启动时检查镜头库，有新的就下载
+/// Check the lens database at startup and download a newer one.
 final lensfunAutoUpdateProvider = NotifierProvider<StoredSetting<bool>, bool>(
   () => StoredSetting('lensfun_auto_update', false),
 );
 
-/// 启动时先读完的设置
+/// Loads the settings needed before the app starts.
 Future<void> loadSettings(ProviderContainer container) => Future.wait([
   for (final NotifierProvider<StoredSetting<Object?>, Object?> setting in [
     sidecarEnabledProvider,
@@ -91,9 +91,11 @@ Future<void> loadSettings(ProviderContainer container) => Future.wait([
     container.read(setting.notifier).loaded,
 ]);
 
-/// 触控笔模式。开着时画面上的局部调整、修饰工具里手指不画（只移动、缩放画面），笔落下即画，鼠标照常；关着时手指、
-/// 鼠标、笔都能画。[prompted]：第一次用笔时的提示已经处理过——提示过一次，或者用户在那之前自己拨过开关；之后不再
-/// 提示、不再自动改开关
+/// Stylus mode. When on, fingers do not paint with the local adjustment and retouch tools but only
+/// pan and zoom, while the stylus and the mouse paint. When off, all of them paint.
+///
+/// [prompted]: the hint for the first use of a stylus is done, either shown or made obsolete by the
+/// user changing the switch. After that there is no hint and no automatic change.
 @immutable
 class StylusModeState {
   final bool enabled;
@@ -114,10 +116,10 @@ class StylusModeNotifier extends Notifier<StylusModeState> {
   static const _kPrompted = 'stylus_mode_prompted';
   Future<void>? _loaded;
 
-  /// 读完之前改过（[set]、[penSeen]）：读回来的旧值不再盖上去
+  /// Changed before loading finished ([set], [penSeen]): the stored value must not overwrite it.
   bool _changed = false;
 
-  /// 保存的偏好读完时完成（读失败也算完成，按默认值）
+  /// Completes when the stored value is loaded, also after a failure, which leaves the default.
   Future<void> get loaded => _loaded ?? Future.value();
 
   @override
@@ -138,11 +140,13 @@ class StylusModeNotifier extends Notifier<StylusModeState> {
     }
   }
 
-  /// 用户拨开关：之后第一次用笔不再提示、不再自动打开
+  /// Set by the user. The first use of a stylus then neither shows the hint nor turns the mode on.
   Future<void> set(bool v) => _save(StylusModeState(enabled: v, prompted: true));
 
-  /// 收到了笔的事件（悬停或落下）。还没提示过（偏好读完才判断）：打开触控笔模式，返回 true，由调用方提示一次；
-  /// 否则什么都不改，返回 false
+  /// Handles an event from a stylus (hover or down).
+  ///
+  /// The first time it turns stylus mode on and returns true, and the caller shows the hint.
+  /// Otherwise it changes nothing and returns false. Decides only after loading.
   Future<bool> penSeen() async {
     await loaded;
     if (!ref.mounted || state.prompted) return false;

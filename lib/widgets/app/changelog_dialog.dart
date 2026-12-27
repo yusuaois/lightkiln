@@ -7,7 +7,8 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_typography.dart';
 
-/// 一个版本的更新内容。[notes] 是发布页上的说明；不给就用自带的这一版的
+/// Release notes of a version. [notes] has the text of the release page, null shows the bundled
+/// notes of this version.
 class ChangelogDialog extends StatelessWidget {
   const ChangelogDialog({super.key, required this.version, this.notes});
   final String version;
@@ -26,7 +27,7 @@ class ChangelogDialog extends StatelessWidget {
     blockquoteDecoration: BoxDecoration(color: AppColors.hairline, borderRadius: BorderRadius.circular(4)),
   );
 
-  /// 去掉没有内容的小节，和 `---` 后面的下载说明
+  /// Drop empty sections and the download instructions after `---`.
   static Future<String> _bundled() async {
     final raw = (await rootBundle.loadString('assets/changelog/CHANGELOG.md')).trim();
     final text = raw.replaceAll(RegExp(r'^##[^\n]*\s+(?=##|\Z)', multiLine: true, dotAll: true), '');

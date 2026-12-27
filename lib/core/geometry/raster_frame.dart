@@ -4,17 +4,17 @@ import 'package:flutter/foundation.dart';
 
 import 'vec.dart';
 
-/// 像素索引 → 连续坐标：像素 i 覆盖 [i, i+1)，中心在 i + 0.5
+/// Pixel index → continuous coordinate: pixel i covers [i, i + 1) and has its center at i + 0.5.
 ///
-/// 全项目只允许这一处写「+ 0.5」（§3.1.3「像素中心与归一化」）。S1 确认
-/// `FlutterFragCoord()` 和 `texture()` 的纹素中心都遵守同一约定，shader 侧不需要补偿
+/// The only place that may write "+ 0.5". `FlutterFragCoord()` and the texel centers of `texture()`
+/// follow the same convention, so shaders need no correction.
 double pixelCenter(int i) => i + 0.5;
 
-/// 一张位图在某个连续坐标空间里覆盖的区域
+/// The area a bitmap covers in a continuous coordinate space.
 ///
-/// [extent] 是该空间里的轴对齐矩形，位图有 [width]×[height] 个像素。映射只有一种写法：
-/// `u = (x − x0) · w / (x1 − x0)`，两个轴的比例各自独立，吸收了尺寸取整
-/// （例如代理图 `extent = [0, W] × [0, H]`、像素数 `Wp × Hp`）
+/// [extent] is an axis-aligned rectangle of that space, the bitmap has [width]×[height] pixels, and
+/// `u = (x − x0) · w / (x1 − x0)`. Each axis has its own scale, which absorbs rounded sizes, for
+/// example of a proxy with `extent = [0, W] × [0, H]` and `Wp × Hp` pixels.
 @immutable
 final class RasterFrame {
   final Rect extent;
@@ -23,7 +23,7 @@ final class RasterFrame {
 
   const RasterFrame(this.extent, this.width, this.height);
 
-  /// 覆盖 `[0, spaceW] × [0, spaceH]` 的 [width]×[height] 位图
+  /// A [width]×[height] bitmap that covers `[0, spaceW] × [0, spaceH]`.
   factory RasterFrame.covering(
     double spaceW,
     double spaceH,
@@ -34,40 +34,41 @@ final class RasterFrame {
   double get _sx => width / extent.width;
   double get _sy => height / extent.height;
 
-  /// 空间坐标 → 位图连续像素坐标（像素 i 覆盖 [i, i+1)）
+  /// Converts space coordinates to continuous pixel coordinates (pixel i covers [i, i + 1)).
   Vec2 toPixel(Vec2 p) =>
       Vec2((p.x - extent.left) * _sx, (p.y - extent.top) * _sy);
 
-  /// [toPixel] 的分量版本（逐像素循环里避免分配）
+  /// Components of [toPixel], to avoid allocations in pixel loops.
   double toPixelX(double x) => (x - extent.left) * _sx;
   double toPixelY(double y) => (y - extent.top) * _sy;
 
-  /// 像素中心 i 在空间里的 x / y 坐标（逐像素循环里避免分配）
+  /// x or y of the center of pixel i in the space, to avoid allocations in pixel loops.
   double centerX(int i) => extent.left + pixelCenter(i) / _sx;
   double centerY(int j) => extent.top + pixelCenter(j) / _sy;
 
-  /// 以「像素中心 = 整数索引」为坐标的采样位置（双线性插值的输入），分量版本
+  /// Sample position for bilinear interpolation, where pixel centers are integers. By component.
   double sampleIndexX(double x) => toPixelX(x) - pixelCenter(0);
   double sampleIndexY(double y) => toPixelY(y) - pixelCenter(0);
 
-  /// 位图连续像素坐标 → 空间坐标
+  /// Converts continuous pixel coordinates to space coordinates.
   Vec2 fromPixel(Vec2 u) =>
       Vec2(extent.left + u.x / _sx, extent.top + u.y / _sy);
 
-  /// 像素 (i, j) 的中心在空间里的位置
+  /// Center of pixel (i, j) in the space.
   Vec2 centerOf(int i, int j) => fromPixel(Vec2(pixelCenter(i), pixelCenter(j)));
 
-  /// 同 [centerOf]，索引可以是小数（旧接口里用 double 传像素索引）
+  /// Like [centerOf], with fractional indices.
   Vec2 centerOfIndex(double i, double j) =>
       fromPixel(Vec2(i + pixelCenter(0), j + pixelCenter(0)));
 
-  /// 空间坐标 → 以「像素中心 = 整数索引」为坐标的采样位置（双线性插值的输入）
+  /// Converts space coordinates to a sample position where pixel centers are integers (bilinear
+  /// input).
   Vec2 toSampleIndex(Vec2 p) {
     final u = toPixel(p);
     return Vec2(u.x - pixelCenter(0), u.y - pixelCenter(0));
   }
 
-  /// 包含空间点 [p] 的像素索引；落在位图外返回 null
+  /// Index of the pixel that contains [p], null outside the bitmap.
   (int, int)? pixelAt(Vec2 p) {
     final u = toPixel(p);
     final i = u.x.floor(), j = u.y.floor();
@@ -75,7 +76,7 @@ final class RasterFrame {
     return (i, j);
   }
 
-  /// 空间里的长度 → 位图像素长度（按 x 轴比例）
+  /// Converts a length in the space to pixels, with the scale of the x axis.
   double lengthToPixels(double l) => l * _sx;
 
   @override

@@ -12,14 +12,15 @@ import '../../state/update_state.dart';
 import 'app_exit_guard.dart';
 import 'changelog_dialog.dart';
 
-/// 首页下方的那一个：贴底的提示条要知道它在哪里，好让到它上面
+/// The notice on the start page. Messages at the bottom of the window need its position to float
+/// above it.
 final startPageUpdateNotice = GlobalKey();
 
-/// 更新走到哪一步、能做什么：首页和「关于」里同一块
+/// State of an update and what can be done, on the home page and in "About".
 class UpdateNotice extends ConsumerWidget {
   const UpdateNotice({super.key, this.margin = EdgeInsets.zero});
 
-  /// 有内容时四周留的空；没有时不占地方
+  /// Margin around the content. Takes no space without content.
   final EdgeInsets margin;
 
   @override
@@ -88,7 +89,7 @@ class UpdateNotice extends ConsumerWidget {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // 有更新内容时，标题和下面一行点哪里都打开它
+          // With release notes, the title and the line below open them wherever they are tapped.
           InkWell(
             onTap: notes == null ? null : () => showDialog<void>(context: context, builder: (_) => notes),
             child: Column(

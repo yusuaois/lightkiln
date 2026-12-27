@@ -15,7 +15,7 @@ import '../state/providers.dart';
 import '../widgets/app/file_name_text.dart';
 import '../widgets/app/format_label.dart';
 
-/// 选一个文件夹，在它里面挑照片。只列按 [mode] 会导入的
+/// Picks a folder, then photos inside it. Lists only what [mode] would import.
 Future<List<String>?> openFolderImport(NavigatorState navigator, ImportMode mode) async {
   final dir = await FilePicker.getDirectoryPath(
     dialogTitle: tr('folderImportPickDir'),
@@ -39,7 +39,7 @@ class _FolderImportScreen extends StatefulWidget {
 class _FolderImportScreenState extends State<_FolderImportScreen> {
   List<String> _rawPaths = [];
 
-  /// 按导入模式不会导入、没列出来的有几张
+  /// Number of photos not listed because of the import mode.
   int _hidden = 0;
   final Set<String> _selected = {};
   bool _loading = true;
@@ -75,7 +75,7 @@ class _FolderImportScreenState extends State<_FolderImportScreen> {
       setState(() {
         _rawPaths = filterByImportMode(paths, widget.mode);
         _hidden = paths.length - _rawPaths.length;
-        // 刷新之后文件可能少了
+        // Files may be gone after a refresh.
         _selected.retainAll(_rawPaths);
         _error = null;
         _loading = false;
@@ -89,7 +89,7 @@ class _FolderImportScreenState extends State<_FolderImportScreen> {
     }
   }
 
-  /// 手动下拉刷新：重新扫描目录
+  /// Scans the folder again after pull-to-refresh.
   Future<void> _refresh() => _scan();
 
   void _toggle(String path) {
@@ -197,7 +197,7 @@ class _FolderImportScreenState extends State<_FolderImportScreen> {
     );
   }
 
-  /// 让空/错误态也能下拉刷新
+  /// Allows pull-to-refresh on empty and error messages too.
   Widget _buildScrollableMessage(Widget child) {
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -252,7 +252,6 @@ class _RawGridTileState extends State<_RawGridTile> {
 
   @override
   void dispose() {
-    // 释放已解码缩略图
     _thumb.then((r) => r.thumbnail?.dispose());
     super.dispose();
   }

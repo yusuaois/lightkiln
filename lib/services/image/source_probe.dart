@@ -10,20 +10,22 @@ import '../../native/raw_bridge.dart';
 import '../../render/gpu_limits.dart';
 import 'image_loader.dart';
 
-/// 不解码像素就拿到一张图的规范空间网格（S0，§3.1.2）：读 v1 sidecar 时迁移要用它
-/// （§3.1.12「迁移链」）、同步 / 联机沿用参数要按它 retarget、只改了星级的图写 v2 文件要记下它。
+/// Finds the canonical grid of a photo without decoding its pixels.
 ///
-/// - RAW：`e4pix_read_metadata`（阶段 5a 补上的 S0，按 flip 交换后的非 half-size 输出尺寸）。
-///   文档记录的解码器是导出用的 AHD；预览用 PPG，网格相同（S4），几何不受影响
-/// - 标准图：`ImageDescriptor.encoded` 的宽高（与 `instantiateImageCodec` 解出的网格相同，
-///   S4 ①；太大的和解码时一样缩小）；读不出时（Android 上的 TIFF）完整解码一次
+/// Needed to migrate older sidecars, to retarget synced or tethered settings, and to write a
+/// sidecar for a photo that only got a rating.
+/// - RAW: `e4pix_read_metadata`, the full output size after the flip. Records AHD, the decoder of
+///   exports; the preview uses PPG on the same grid.
+/// - Standard images: the size from `ImageDescriptor.encoded`, reduced like the decode when too
+///   large. When that fails (TIFF on Android) the image is decoded once.
 ///
-/// 结果按路径缓存（同一会话里文件不会换成另一张图）。读不出时返回 null
+/// Results are cached by path, because a file does not become another photo during a run. Null when
+/// unreadable.
 abstract final class SourceProbe {
   static final _cache = <String, SourceInfo>{};
   static final _inFlight = <String, Future<SourceInfo?>>{};
 
-  /// 测试钩子：替换探测实现（flutter_tester 里没有 native 库）
+  /// Test hook: replaces the probe, since flutter_tester has no native library.
   @visibleForTesting
   static Future<SourceInfo?> Function(String path)? debugOverride;
 
@@ -33,10 +35,10 @@ abstract final class SourceProbe {
     _inFlight.clear();
   }
 
-  /// 已知的结果（解码过、或探测过）
+  /// The known result, from a decode or an earlier probe.
   static SourceInfo? peek(String path) => _cache[path];
 
-  /// 解码得到的网格比探测更可靠：打开图片后由图片状态记下
+  /// Records the grid of a decoded photo, which is more reliable than a probe.
   static void remember(String path, SourceInfo info) => _cache[path] = info;
 
   static Future<SourceInfo?> of(String path) {
@@ -75,7 +77,8 @@ abstract final class SourceProbe {
       (w, h) = await GpuLimits.fitted(d.width, d.height);
       d.dispose();
       buf.dispose();
-      // Android 上 TIFF 由 package:image 解码（ImageLoader），Flutter 自己的描述符不可信
+      // On Android package:image decodes TIFF ([ImageLoader]), so do not trust the descriptor of
+      // Flutter.
       if (Platform.isAndroid && ImageLoader.isTiff(bytes)) throw StateError('tiff');
     } catch (_) {
       final img = await ImageLoader.decodeBytes(bytes);
@@ -91,7 +94,7 @@ abstract final class SourceProbe {
     );
   }
 
-  /// LibRaw 版本（native 库读不到时 `unknown`，例如测试）
+  /// LibRaw version, `unknown` when the native library cannot be read, as in tests.
   static String librawVersion() {
     try {
       return RawBridge.libRawVersion();

@@ -2,7 +2,7 @@ import 'package:flutter/foundation.dart';
 
 import '../document/mask_component.dart';
 
-/// 预设里的一个组件：类型 + 组合方式（范围组件带预设曲线）
+/// A component of a preset: type and mode, plus a curve for range components.
 @immutable
 final class ComponentRecipe {
   final String typeId;
@@ -11,7 +11,7 @@ final class ComponentRecipe {
   const ComponentRecipe(this.typeId, this.op, {this.lumPreset});
 }
 
-/// 新建笔画时的默认值（半径是屏幕上的初始大小，5b 换算到 C）
+/// Defaults of new strokes. The radius is the initial size on screen.
 @immutable
 final class StrokeDefaults {
   final double hardness;
@@ -20,26 +20,28 @@ final class StrokeDefaults {
   const StrokeDefaults({this.hardness = 0.8, this.flow = 1.0, this.opacity = 1.0});
 }
 
-/// 扩展点 ③（§3.1.5）：UI 上的一支「画笔」= 组件配方 + 效果 + 笔刷默认值。
-/// 减淡 / 加深 / 海绵不再是独立的画笔系统，而是局部调整的预设（D4）。
+/// A brush in the UI: component recipe, effect and stroke defaults.
 ///
-/// 阶段 5a 只登记数据（迁移要用 [id] 写 `LocalAdjustment.presetId`）；5b 加默认名，图标、工具栏入口在 5c
+/// Dodge, burn and sponge are presets of local adjustments, not brush systems of their own. [id] is
+/// stored in `LocalAdjustment.presetId`.
 @immutable
 final class BrushToolPreset {
   final String id;
 
-  /// 翻译键（工具栏上的名字）
+  /// Translation key of the name in the toolbar.
   final String titleKey;
 
-  /// 用这支画笔建的局部调整名字为空时，界面显示的默认名的翻译键（带一个参数 `{}`：序号，恢复历史画面是快照的名字），
-  /// 见 `display_names.dart`（§3.5.11 决定 3）
+  /// Translation key of the default name of its local adjustments, shown while their name is empty.
+  ///
+  /// Has one argument `{}`: the number, or the snapshot name for a history restore. See
+  /// `display_names.dart`.
   final String defaultNameKey;
   final List<ComponentRecipe> recipe;
 
-  /// 效果类型（`params` / `historyRestore`）
+  /// Effect type: `params` or `historyRestore`.
   final String effectTypeId;
 
-  /// 参数效果里这支画笔调的局部参数键（减淡 / 加深：exposure；海绵：saturation）
+  /// Local parameter this brush changes (dodge / burn: exposure, sponge: saturation).
   final String? paramKey;
   final StrokeDefaults strokeDefaults;
 
@@ -59,8 +61,10 @@ final class BrushToolPreset {
   static const historyRestoreId = 'historyRestore';
 }
 
-/// 内置预设。减淡 / 加深：`[Brush(add), LuminanceRange(intersect, 范围)] + exposure ±EV`；
-/// 海绵：`[Brush(add)] + saturation ±`；恢复历史画面：`[Brush(add)] + historyRestore`
+/// Built-in presets.
+///
+/// Dodge / burn: `[Brush(add), LuminanceRange(intersect, range)] + exposure ±EV`; sponge:
+/// `[Brush(add)] + saturation ±`; history restore: `[Brush(add)] + historyRestore`.
 const brushToolPresets = <BrushToolPreset>[
   BrushToolPreset(
     id: BrushToolPreset.dodgeId,

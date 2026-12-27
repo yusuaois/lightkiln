@@ -17,11 +17,11 @@ import '../tiles/tile_id.dart';
 import '../watermark_geometry.dart';
 import 'export_pixels.dart';
 
-/// 水印合成逐块画时，每一块用到的原图不超过这么大见方（原图的像素）；原图不缩小时也就是画布上一块的边长。
-/// 与导出渲染的块一样大（阶段 6 子步骤 f 在手机上量的：2048 的块 pass 数少、显存里只有十几 MB 一张的纹理）
+/// Maximum edge of the photo part that one watermark tile uses, in photo pixels. Equals the canvas
+/// tile edge when the photo is not scaled down.
 const int kWatermarkTileEdge = 2048;
 
-/// 水印合成被 `isCancelled` 取消
+/// Thrown when `isCancelled` stops the watermark.
 class WatermarkCancelled implements Exception {
   const WatermarkCancelled();
 
@@ -29,31 +29,28 @@ class WatermarkCancelled implements Exception {
   String toString() => 'WatermarkCancelled';
 }
 
-/// 纯离屏 Canvas 水印边框合成器
+/// Draws the watermark border at export resolution.
 ///
-/// 使用 [WatermarkGeometry] 统一布局 + 动态 scale 因子：
-///   scale = fullResW × imageScale / geometry.imageRect.width
-///
-/// 所有尺寸 = geometry 参考值 × scale，保证与预览比例 100% 一致
-/// 文本使用 [ParagraphBuilder] 在导出分辨率上重绘，Logo 从源文件重新解码
+/// The layout comes from [WatermarkGeometry], as in the preview, with every size scaled by the same
+/// factor: full width × image scale / width of the reference image rectangle. Text is laid out
+/// again at export resolution and the logo is decoded from its file.
 class WatermarkExporter {
   WatermarkExporter._();
 
-  /// 测试用：代替按 [kWatermarkTileEdge] 算出的块边长（小图上也能测到多块）。null = 按常量
+  /// Replaces the tile edge derived from [kWatermarkTileEdge] in tests. Null uses the constant.
   @visibleForTesting
   static int? debugTileEdge;
 
-  /// 合成水印边框（阶段 6 子步骤 f：整幅图在 CPU 缓冲里，画布逐块画）。
+  /// Draws [image] with its watermark border and returns a new canvas, which the caller must
+  /// dispose.
   ///
-  /// [image] 是全分辨率的渲染结果（已裁剪、已调色；超分之后的话是超分的结果），不在这里释放。返回新分配的
-  /// 画布（调用方释放）。
+  /// [image] is the finished photo at full resolution and is not disposed.
   ///
-  /// 画布按块画：每一块录制同一组绘制命令（背景、阴影、原图、Logo、文字，坐标都是整幅画布上的，画布平移到
-  /// 这一块的左上角），原图只上传这一块用到的那部分（外扩几个像素给重采样的核）。所以显存里只有一块那么大的
-  /// 纹理，画布、原图的边长都可以超过 GPU 的最大纹理边长。块的边长按原图的缩放比例取，让每块用到的原图
-  /// 不超过 [kWatermarkTileEdge] 见方。
+  /// The canvas is drawn tile by tile: each tile records the same commands in canvas coordinates
+  /// under a translation, and uploads only the part of the photo it uses. So neither the canvas nor
+  /// the photo is limited by the maximum texture size.
   ///
-  /// [isCancelled] 在块之间检查，命中时抛 [WatermarkCancelled]；任何一块失败整次合成失败，已分配的都释放
+  /// [isCancelled] is checked between tiles and throws [WatermarkCancelled].
   static Future<ExportPixels> composite({
     required ExportPixels image,
     required WatermarkConfig config,
@@ -61,7 +58,7 @@ class WatermarkExporter {
     bool Function()? isCancelled,
   }) async {
     final w = image.width, h = image.height;
-    // ── 1. 几何布局（参考画布） ──
+    // ---- 1. Layout on the reference canvas ----
     final hasLogo = watermarkHasLogo(config);
     final exifStr = resolveWatermarkExif(config, metadata);
     final geometry = WatermarkGeometry.compute(
@@ -71,12 +68,12 @@ class WatermarkExporter {
       showExif: exifStr != null,
     );
 
-    // ── 2. 导出缩放因子、原图的位置（整像素） ──
+    // ---- 2. Export scale and photo position in whole pixels ----
     final scale = geometry.exportScale(w);
     final placement = imagePlacement(geometry, w, h);
     final (cw, ch) = _canvasSize(geometry, w, placement);
     final imageDst = placement.toRect();
-    // 原图不缩放：逐像素拷贝（最近邻 1:1），不重采样
+    // Not scaled: copies pixels 1:1 without resampling.
     final oneToOne = placement.width == w && placement.height == h;
     dev.log(
       '══╣ WatermarkExport Geometry Dump ╠══\n'
@@ -94,7 +91,7 @@ class WatermarkExporter {
     ui.Image? customBg;
     ExportPixels? out;
     try {
-      // ── 3. Logo（源文件重新解码）、EXIF 段落（导出分辨率）、背景图 ──
+      // ---- 3. Logo, EXIF paragraph and background ----
       if (hasLogo) logoImg = await WatermarkLogoLoader.load(config);
       final exifPara = exifStr == null ? null : textParagraph(exifStr, config, scale);
       exifPara?.layout(
@@ -119,11 +116,12 @@ class WatermarkExporter {
         background: bgBlur ?? customBg,
       );
 
-      // ── 4. 逐块画 ──
-      // 原图 → 画布的缩放（≤ 1）；块的边长让每块用到的原图不超过 kWatermarkTileEdge 见方
+      // ---- 4. Tiles ----
+      // Scale from photo to canvas, at most 1. The tile edge keeps the photo part within
+      // kWatermarkTileEdge.
       final sx = imageDst.width / w, sy = imageDst.height / h;
       final shrink = math.min(1.0, math.min(sx, sy));
-      // 也不超过最大纹理边长的一半（这一块的画布、它用到的那部分原图都要放得进一张纹理）
+      // Also at most half the maximum texture size, for the tile and its photo part.
       final maxTexture = GpuLimits.maxTextureSize ?? await GpuLimits.probe();
       final edge =
           debugTileEdge ??
@@ -134,10 +132,11 @@ class WatermarkExporter {
               math.max(256, (kWatermarkTileEdge * shrink).floor()),
             ),
           );
-      // 重采样读到的邻域（原图像素）：三次核 2 个纹素；缩小时带 mipmap 的后端按缩小倍数放大。1:1 拷贝不读邻域
+      // Neighborhood read by resampling, in photo pixels: 2 texels of the cubic kernel, scaled up
+      // when shrinking with mipmaps. A 1:1 copy reads none.
       final margin = oneToOne ? 0 : (2 / shrink).ceil() + 2;
-      // 缩小时把每块用到的原图对齐到 16 的整倍数：各块的 mipmap 落在同一个网格上，相邻两块在接缝两边取到的是
-      // 同一组平均值
+      // When shrinking, align the photo part to 16 so that all tiles build their mipmaps on the
+      // same grid and match along the seams.
       final align = shrink < 1 ? 16 : 1;
       final result = out = ExportPixels.allocate(cw, ch);
       final cornerR = math.min(
@@ -152,12 +151,14 @@ class WatermarkExporter {
       ];
       for (final tile in tiles) {
         if (isCancelled?.call() ?? false) throw const WatermarkCancelled();
-        // 这一块里的原图：画布上的范围 → 原图的像素范围，外扩 margin，裁到图内
+        // Photo part of this tile: canvas range → photo pixels, expanded by margin and clipped to
+        // the photo.
         final hit = tile.toRect().intersect(imageDst);
         ui.Image? part;
         ui.Rect? partDst;
         if (hit.width > 0 && hit.height > 0) {
-          // 向外取整到 align 的整倍数（先钳到 ≥ 0：Dart 的 ~/ 向零取整）
+          // Round outward to a multiple of align. Clamp to ≥ 0 first, because ~/ truncates toward
+          // zero.
           int down(double v) => math.max(0, v.floor() - margin) ~/ align * align;
           int up(double v) => (math.max(0, v.ceil() + margin) + align - 1) ~/ align * align;
           final src = TileRect(
@@ -168,7 +169,8 @@ class WatermarkExporter {
           ).intersect(TileRect(0, 0, w, h));
           if (!src.isEmpty) {
             part = await _upload(image.readRect(src), src.width, src.height);
-            // 整幅原图画在 imageDst 上时这一部分落在哪里（图的边就用 imageDst 的边，不经过乘除）
+            // Where this part lands when the whole photo is drawn to imageDst. Photo edges use the
+            // edges of imageDst directly, without rounding errors.
             partDst = ui.Rect.fromLTRB(
               src.left == 0 ? imageDst.left : imageDst.left + src.left * sx,
               src.top == 0 ? imageDst.top : imageDst.top + src.top * sy,
@@ -181,7 +183,7 @@ class WatermarkExporter {
           final rec = ui.PictureRecorder();
           final cvs = ui.Canvas(rec, ui.Rect.fromLTWH(0, 0, tile.width.toDouble(), tile.height.toDouble()));
           cvs.translate(-tile.left.toDouble(), -tile.top.toDouble());
-          // 这一块里有没有圆角：圆角的外包矩形（原图四个角上半径见方的一块）与它相交
+          // Whether the tile touches the bounding square of a rounded corner.
           final r = cornerR + 1;
           final hasCorner =
               cornerR > 0.5 &&
@@ -220,15 +222,15 @@ class WatermarkExporter {
     }
   }
 
-  /// 原图在导出画布上的位置：**整像素**（左上角、宽高都四舍五入）。
+  /// Returns the position of the photo on the export canvas, rounded to whole pixels.
   ///
-  /// 参考布局换算过来的位置一般是小数（边框宽 × 缩放因子）。画在小数位置上时整幅原图都要重采样（原图缩放
-  /// 1.0 时也是，比不带水印的导出软），四条直边各有一行半透明的像素。对齐之后：缩放 1.0 时宽高就是原图的
-  /// 宽高，[composite] 用最近邻 1:1 画，照片区域与不带水印的导出逐位相同；其他缩放下四条直边落在像素边界上，
-  /// 没有半透明的边。位置最多挪半个像素，宽高各最多差半个像素
+  /// At a fractional position the whole photo would be resampled and its straight edges would
+  /// become semitransparent. With whole pixels, an unscaled photo is copied 1:1 by [composite] and
+  /// equals the export without a watermark.
   static TileRect imagePlacement(WatermarkGeometry geometry, int imageWidth, int imageHeight) {
     final scale = geometry.exportScale(imageWidth);
-    // 参考布局里原图的宽高 × scale 就是原图的宽高 × imageScale；直接用后者，1.0 时没有浮点误差
+    // The scaled reference size equals the photo size × imageScale. The latter has no rounding
+    // error at 1.0.
     return TileRect.fromLTWH(
       (geometry.imageRect.left * scale).round(),
       (geometry.imageRect.top * scale).round(),
@@ -237,13 +239,14 @@ class WatermarkExporter {
     );
   }
 
-  /// 导出画布的宽高：参考画布 × 缩放因子向上取整，并且装得下取整后的原图
+  /// Returns the size of the export canvas: the scaled reference canvas, rounded up, large enough
+  /// for the rounded photo position.
   static (int, int) _canvasSize(WatermarkGeometry geometry, int imageWidth, TileRect placement) {
     final size = geometry.exportCanvasSize(imageWidth);
     return (math.max(size.width.ceil(), placement.right), math.max(size.height.ceil(), placement.bottom));
   }
 
-  /// [composite] 对一张 [width]×[height] 的图用的布局：画布的宽高、原图在画布上的位置（测试用）
+  /// Returns the layout that [composite] uses for a [width]×[height] photo.
   @visibleForTesting
   static ({int canvasWidth, int canvasHeight, TileRect image}) debugLayout({
     required int width,
@@ -262,17 +265,16 @@ class WatermarkExporter {
     return (canvasWidth: cw, canvasHeight: ch, image: placement);
   }
 
-  /// 画布一个方向上（长 [size]）块的边界：0、…、[size]，每块不超过 [edge]，并且**没有边界落在圆角的范围里**
-  /// （原图在这个方向上占 [lo]..[hi]，圆角半径 [radius]：`[lo, lo + radius]` 和 `[hi − radius, hi]`）。
+  /// Returns the tile boundaries along one canvas direction: 0, …, [size], at most [edge] apart,
+  /// with none inside a rounded corner.
   ///
-  /// 为什么：圆角是一条曲线，被画布的边界切开时，Skia 的软件光栅先把曲线在边界处切断再细分，切断后的那一段
-  /// 与没切时差零点几个像素，弧上的抗锯齿像素会差十几到几十级（flutter_tester 上量到的；直线的边没有这个
-  /// 问题）。圆角整个落在一块里就与画整幅时相同。圆角的范围连同它外面的边框算作一段（比 [edge] 长时在边框里
-  /// 再分），所以这一段可以比 [edge] 长，最长是圆角半径那么长
+  /// The photo covers [lo]..[hi] and its corners `[lo, lo + radius]` and `[hi − radius, hi]`. A
+  /// curve cut by the canvas edge is subdivided differently and its antialiased pixels change, so
+  /// each corner must lie in one tile. That tile may be longer than [edge], up to [radius].
   @visibleForTesting
   static List<int> tileCuts(int size, int edge, double lo, double hi, double radius) {
     final cuts = <int>{0, size};
-    // 不能切开的范围：[a, b)、[c, d)
+    // Ranges that must not be cut: [a, b) and [c, d).
     var keep = <(int, int)>[];
     if (radius > 0.5) {
       final a = math.max(0, lo.floor() - 1), b = math.min(size, (lo + radius).ceil() + 1);
@@ -304,8 +306,8 @@ class WatermarkExporter {
     return checkDecodedSize(await c.future, width, height);
   }
 
-  /// 模糊背景：原图的缩略图（长边 ≤ 256，CPU 上按块平均，在 isolate 里）→ 在缩略图上模糊。画布上再把它
-  /// 放大铺满（[_Layers.paint]）
+  /// Draws the blurred background: a thumbnail of the photo (long edge ≤ 256, averaged on the CPU
+  /// in an isolate), blurred. [_Layers.paint] scales it up.
   static Future<ui.Image> _makeBlurBg(
     ExportPixels src,
     double sigma,
@@ -349,8 +351,10 @@ class WatermarkExporter {
     }
   }
 
-  /// [sw]×[sh] 的 RGBA（地址 [address]）缩小成 [tw]×[th]：每个缩略图像素 = 落进它的那些源像素的平均。
-  /// 缩小倍数大时隔几个像素取一个（每个缩略图像素至少取 8×8 个样本）：结果还要模糊，不需要全取
+  /// Reduces the RGBA image at [address] from [sw]×[sh] to [tw]×[th] by averaging.
+  ///
+  /// Skips pixels at large ratios, with at least 8×8 samples per thumbnail pixel. That is enough
+  /// because the result is blurred.
   static Uint8List _boxThumb(int address, int sw, int sh, int tw, int th) {
     final src = ExportPixels.view(address, sw, sh).bytes;
     final sum = Uint32List(tw * th * 4);
@@ -397,24 +401,24 @@ class WatermarkExporter {
   }
 }
 
-/// 水印画布上的全部图层（坐标都是整幅画布上的像素）：每一块用同一组命令画一遍
+/// All layers of the watermark canvas, in canvas pixels. Every tile draws the same commands.
 class _Layers {
   final WatermarkConfig config;
   final WatermarkGeometry geometry;
   final double scale;
   final int canvasW, canvasH;
 
-  /// 原图在画布上的位置（整像素，[WatermarkExporter.imagePlacement]）
+  /// Position of the photo on the canvas in whole pixels ([WatermarkExporter.imagePlacement]).
   final ui.Rect imageDst;
 
-  /// 原图不缩放：[imageDst] 的宽高就是原图的宽高，1:1 画、不重采样
+  /// Whether [imageDst] has the size of the photo, which is then drawn 1:1 without resampling.
   final bool imageOneToOne;
   final ui.Image? logo;
 
-  /// 已经排好版的 EXIF 段落
+  /// Laid-out EXIF paragraph.
   final ui.Paragraph? exif;
 
-  /// 铺满画布的背景图（模糊后的缩略图，或者自定义背景）；纯色背景、或者图片加载失败时为 null
+  /// Background image that fills the canvas, or null for a solid color or a failed load.
   final ui.Image? background;
 
   const _Layers({
@@ -430,18 +434,17 @@ class _Layers {
     required this.background,
   });
 
-  /// [part]：原图的一部分（或整张），画在 [partDst]（它在整幅画布上的位置）；这一块里没有原图时为 null。
+  /// Draws the tile. [part] is the part of the photo that goes to [partDst] in canvas coordinates,
+  /// or null when the tile has none.
   ///
-  /// [roundedClip]：这一块里有原图的圆角，用圆角矩形裁剪；否则这一块里只有原图的直边（或内部），用矩形裁剪，
-  /// 两者在这一块里是同一个形状。不能一律用圆角矩形裁剪：后端按画布的范围选裁剪的实现（圆角不在画布里时
-  /// 化简成矩形），选法随块的大小变，直边上那一行抗锯齿像素会差几十级（Windows 的 GPU 后端上量到）。
-  /// 含圆角的块在任何分法下都是同一个矩形（[WatermarkExporter.tileCuts]），其余的块都用矩形裁剪，所以怎么分
-  /// 结果都一样
+  /// [roundedClip] says that the tile contains a rounded corner and clips with a rounded rectangle.
+  /// Other tiles must use a plain rectangle: the backend picks its clip implementation by the
+  /// canvas bounds, and antialiased edges would change with the tile size.
   void paint(ui.Canvas cvs, ui.Image? part, ui.Rect? partDst, {required bool roundedClip}) {
     final canvas = ui.Rect.fromLTWH(0, 0, canvasW.toDouble(), canvasH.toDouble());
     final cornerR = geometry.cornerRadius * scale;
 
-    // ── 背景 ──
+    // ---- Background ----
     final bg = background;
     if (config.backgroundType == BackgroundType.solidColor) {
       cvs.drawRect(canvas, ui.Paint()..color = config.backgroundColor);
@@ -451,7 +454,7 @@ class _Layers {
       cvs.drawRect(canvas, ui.Paint()..color = AppColors.fallbackBg);
     }
 
-    // ── 阴影 ──
+    // ---- Shadow ----
     if (config.shadowIntensity > 0.001) {
       final shadowAlpha = (config.shadowIntensity * 0.6 * 255).round().clamp(0, 255);
       cvs.drawRRect(
@@ -468,7 +471,7 @@ class _Layers {
       );
     }
 
-    // ── 原图（圆角裁剪） ──
+    // ---- Photo ----
     if (part != null) {
       cvs.save();
       if (roundedClip) {
@@ -480,13 +483,14 @@ class _Layers {
         part,
         ui.Rect.fromLTWH(0, 0, part.width.toDouble(), part.height.toDouble()),
         partDst!,
-        // 1:1 时 partDst 与这部分原图一样大、落在整像素上：最近邻就是逐像素拷贝
+        // At 1:1 partDst has the size of the part and whole-pixel edges, so nearest-neighbor copies
+        // pixels.
         ui.Paint()..filterQuality = imageOneToOne ? ui.FilterQuality.none : ui.FilterQuality.high,
       );
       cvs.restore();
     }
 
-    // ── Logo + EXIF（infoRect 内垂直居中） ──
+    // ---- Logo and EXIF, vertically centered in infoRect ----
     final logoImg = logo;
     final para = exif;
     if (logoImg == null && para == null) return;
@@ -500,7 +504,7 @@ class _Layers {
     if (para != null) contentH += para.height;
     var y = infoT + (infoH - contentH) / 2.0;
     if (logoImg != null) {
-      // 放不下这么宽的缩小了放
+      // Scaled down when too wide.
       paintImage(
         canvas: cvs,
         rect: ui.Rect.fromLTWH(infoL + textPad, y, infoW - 2 * textPad, logoH),

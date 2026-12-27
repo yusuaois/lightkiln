@@ -19,9 +19,11 @@ import 'history_restore_section.dart';
 import 'local_controls.dart';
 import 'local_view.dart';
 
-/// 局部调整面板（5c，文档 v2）：局部调整列表；选中项的蒙版（数量、反相、组件列表：加 / 减 / 交）
-/// 和局部参数。名字为空的项（迁移生成的、新建的）按预设 / 第一个组件类型显示翻译后的默认名
-/// （§3.5.11 决定 3，`display_names.dart`）
+/// Panel of the local adjustments: the list, and the mask (amount, invert, components) and
+/// parameters of the selected one.
+///
+/// Items with an empty name (new or migrated) show a translated default name from the preset or the
+/// type of the first component (`display_names.dart`).
 class LocalPanel extends ConsumerStatefulWidget {
   const LocalPanel({super.key});
 
@@ -32,8 +34,9 @@ class LocalPanel extends ConsumerStatefulWidget {
 class _LocalPanelState extends ConsumerState<LocalPanel> {
   final _lastRow = GlobalKey(), _mask = GlobalKey();
 
-  /// 新加的一项排在最后：它那一行到蒙版组件没有都看得见时，滚到那一行在面板顶上。面板放不下这一段、
-  /// 又开着取样时，先让最下面「取样」那一行看得见
+  /// Scrolls the new last item [id] to the top of the panel, unless everything from its row to the
+  /// mask components is visible. When the panel cannot show that part and sampling is on, makes the
+  /// "Sample" row at the bottom visible first.
   void _showAdded(NodeId? id) {
     if (id == null) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -146,7 +149,8 @@ class _AddButtons extends StatelessWidget {
   }
 }
 
-/// 局部调整的图标：恢复历史画面按效果类型，别的按预设，否则按第一个组件类型
+/// Icon of a local adjustment: by effect type for a history restore, otherwise by preset, then by
+/// the type of the first component.
 IconData localIcon(LocalAdjustment l) {
   if (l.effect is HistoryRestoreEffect) return Icons.settings_backup_restore_outlined;
   switch (l.presetId) {
@@ -176,7 +180,8 @@ IconData localIcon(LocalAdjustment l) {
   return Icons.layers_outlined;
 }
 
-/// 一行显示的东西：[shown] 是显示的名字，[given] 是用户起的（没有时为空），[missing] 是要用的快照缺失、读不懂
+/// What a row shows: [shown] is the displayed name, [given] the one set by the user (empty without
+/// one), and [missing] means that the snapshot it needs is missing or unreadable.
 typedef _RowView = ({
   NodeId id,
   String shown,
@@ -211,15 +216,18 @@ _RowView? _rowView(EditDocument? doc, int index) {
   );
 }
 
-/// 局部调整列表的一行：图标、名字（空名按默认名显示）、改名、显隐、删除。局部调整面板和减淡 / 加深、
-/// 海绵、恢复历史画面的面板共用。恢复历史画面的快照缺失、读不懂时图标换成提醒。只在自己显示的东西变了时重建
+/// A row in the list of local adjustments: icon, name, rename, visibility and delete. Shared by the
+/// panels of local adjustments, dodge and burn, sponge and history restore.
+///
+/// A history restore whose snapshot is missing or unreadable shows a warning icon. Rebuilds only
+/// when what it shows changes.
 class LocalRow extends ConsumerWidget {
-  /// 在文档的 `locals` 里排第几
+  /// Position in `locals` of the document.
   final int index;
   final bool isSelected;
   final bool readOnly;
 
-  /// 点这一行（默认：选中 / 取消选中）
+  /// Tap on the row. By default selects or deselects it.
   final VoidCallback? onTap;
   const LocalRow({
     super.key,
@@ -248,7 +256,7 @@ class LocalRow extends ConsumerWidget {
                         .set(isSelected ? null : row.id);
                     SamSession.instance.resetPoints();
                   },
-        // 选中：左边 2 的强调色条（和工具栏一样）
+        // Selected: a bar in the accent color on the left, 2 wide, as in the toolbar.
         child: Container(
           padding: const EdgeInsets.fromLTRB(14, 4, 16, 4),
           decoration: BoxDecoration(
@@ -301,13 +309,13 @@ class LocalRow extends ConsumerWidget {
   );
 
   Future<void> _rename(BuildContext context, WidgetRef ref, _RowView row) async {
-    // 对话框关掉时照片可能已经换了，这一行也不在了
+    // When the dialog closes, the photo may have changed and this row may be gone.
     final docs = ref.read(documentProvider.notifier), path = ref.read(documentProvider).path;
     final newName = await showDialog<String>(
       context: context,
       builder: (_) => _RenameDialog(initial: row.given.isEmpty ? row.shown : row.given),
     );
-    // 名字和界面显示的默认名相同：仍然留空（不把某种语言写进文件）
+    // Same as the default name shown: keep it empty, so that no language gets into the file.
     if (newName == null || newName == row.given) return;
     final value = newName == row.shown ? '' : newName;
     if (value == row.given) return;
@@ -319,7 +327,8 @@ class LocalRow extends ConsumerWidget {
   }
 }
 
-/// 改名的对话框：确定时返回去掉两头空白的名字，取消时返回 null。输入框的控制器跟着对话框走：关掉时的动画里还要用它
+/// Rename dialog. Returns the trimmed name, or null when cancelled. It owns the text controller,
+/// which its closing animation still needs.
 class _RenameDialog extends StatefulWidget {
   const _RenameDialog({required this.initial});
   final String initial;
@@ -356,7 +365,7 @@ class _RenameDialogState extends State<_RenameDialog> {
   );
 }
 
-/// 一行小滑块（局部调整面板用）
+/// Small slider in one row, for the local adjustments panel.
 class MiniSlider extends StatelessWidget {
   final String label;
   final double value;
@@ -365,7 +374,8 @@ class MiniSlider extends StatelessWidget {
   final ValueChanged<double>? onChanged;
   final String Function(double)? formatter;
 
-  /// 填充的起点（参数的中性值）；不给时双向的参数从 0 填，单向的从最小值那一端填
+  /// Start of the fill, the neutral value of the parameter. By default 0 for two-sided parameters
+  /// and the minimum for others.
   final double? neutral;
   const MiniSlider({
     super.key,
@@ -388,7 +398,7 @@ class MiniSlider extends StatelessWidget {
       label: label,
       slider: SliderTheme(
         data: SliderTheme.of(context).copyWith(trackHeight: 2, trackShape: NeutralTrackShape(neutral: neutralAt)),
-        // 只读（几何不匹配）时显示但不能拖
+        // When read-only (geometry mismatch) it is shown but cannot be dragged.
         child: IgnorePointer(
           ignoring: onChanged == null,
           child: Opacity(
@@ -406,13 +416,14 @@ class MiniSlider extends StatelessWidget {
   }
 }
 
-/// 一行两个把手的小滑块，和 [MiniSlider] 一个样子。两端在 0–1 里，右边写 0–100 的整数
+/// Small slider with two handles in one row, looking like [MiniSlider]. The ends are in 0–1 and
+/// shown as integers from 0 to 100.
 class MiniRangeSlider extends StatelessWidget {
   final String label;
   final double lo;
   final double hi;
 
-  /// 轨道两边画出来的羽化，0–1
+  /// Feather drawn on both sides of the range, 0–1.
   final double feather;
   final void Function(double lo, double hi) onChanged;
   const MiniRangeSlider({
@@ -424,7 +435,7 @@ class MiniRangeSlider extends StatelessWidget {
     this.feather = 0,
   });
 
-  /// 右边的字：两端取整之后是同一个数时只写一个
+  /// Text on the right. A single number when both ends round to the same.
   static String text(double lo, double hi) {
     final a = (lo * 100).round(), b = (hi * 100).round();
     return a == b ? '$a' : '$a–$b';
@@ -441,7 +452,7 @@ class MiniRangeSlider extends StatelessWidget {
         onChanged: (v) => onChanged(v.start, v.end),
       ),
     ),
-    // 最宽的是「99–100」：系统字号放大时缩小，不换行
+    // The widest text is "99–100": shrink it with a large system font instead of wrapping.
     value: FittedBox(
       fit: BoxFit.scaleDown,
       alignment: Alignment.centerRight,
@@ -455,7 +466,7 @@ class MiniRangeSlider extends StatelessWidget {
   );
 }
 
-/// 小滑块一行的排法：标签、滑块、数值
+/// Layout of a small slider row: label, slider, value.
 class _MiniRow extends StatelessWidget {
   final String label;
   final Widget slider;

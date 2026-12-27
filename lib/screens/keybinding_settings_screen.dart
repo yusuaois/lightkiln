@@ -33,7 +33,7 @@ class KeybindingSettingsScreen extends ConsumerWidget {
     'brush': [AppAction.brushSmaller, AppAction.brushLarger],
   };
 
-  /// 标题下面的说明：不能改绑的那几样
+  /// Notes below the group titles, on keys that cannot be changed.
   static Map<String, List<String>> get _hints => {
     'brush': ['keyBrushHint', if (brushDragSupported) 'keyBrushDragHint', 'keyStrokeSelectHint'],
   };
@@ -84,7 +84,7 @@ class KeybindingSettingsScreen extends ConsumerWidget {
   }
 
   Widget _buildBody(BuildContext context, WidgetRef ref, dynamic st) {
-    // 宽窗口里最宽 720、居中（和设置页一样）
+    // In wide windows at most 720 wide and centered, like the settings.
     return LayoutBuilder(
       builder: (context, c) => ListView(
       padding: EdgeInsets.symmetric(horizontal: c.maxWidth > 720 ? (c.maxWidth - 720) / 2 : 0),
@@ -155,13 +155,12 @@ class KeybindingSettingsScreen extends ConsumerWidget {
       builder: (_) => _KeyRecordDialog(action: action),
     );
     if (!context.mounted) return;
-    if (result == null) return; // 取消
+    if (result == null) return; // Cancelled
     if (result == 'CLEAR') {
       await notifier.clearBinding(action);
       return;
     }
     final key = result as LogicalKeyboardKey;
-    // 冲突预览
     final conflict = notifier.conflictFor(key, action);
     if (conflict != null) {
       final ok = await showDialog<bool>(
@@ -204,7 +203,7 @@ class _KeyRecordDialog extends StatefulWidget {
 class _KeyRecordDialogState extends State<_KeyRecordDialog> {
   String? _error;
 
-  /// 非 hold 型动作禁止绑定的键
+  /// Keys that cannot be bound to normal actions.
   static final _forbiddenNonHold = {
     LogicalKeyboardKey.escape,
     LogicalKeyboardKey.enter,
@@ -219,7 +218,7 @@ class _KeyRecordDialogState extends State<_KeyRecordDialog> {
     LogicalKeyboardKey.metaRight,
   };
 
-  /// hold 型动作只禁止 Esc / Enter
+  /// For held actions only Esc and Enter are ruled out.
   static final _forbiddenHold = {
     LogicalKeyboardKey.escape,
     LogicalKeyboardKey.enter,

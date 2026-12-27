@@ -11,17 +11,18 @@ import '../services/app/update_installer.dart';
 import '../services/app/update_service.dart';
 import 'app_settings_state.dart';
 
-/// 更新走到了哪一步
+/// Progress of an update.
 sealed class UpdateState {
   const UpdateState();
 }
 
-/// 没有可说的：没查、查不到、已经是最新的、这个版本跳过了
+/// Nothing to report: not checked, check failed, up to date, or version skipped.
 final class UpdateNone extends UpdateState {
   const UpdateNone();
 }
 
-/// 有新版本。[asset] 为 null：发布里没有给这里的文件，要到发布页去看。[installs]：能在应用里下载、安装
+/// A new version. [asset] is null when the release has no file for this system, only the release
+/// page. [installs]: it can be downloaded and installed in the app.
 final class UpdateFound extends UpdateState {
   const UpdateFound(this.info, this.asset, {required this.installs});
   final UpdateInfo info;
@@ -36,13 +37,13 @@ final class UpdateDownloading extends UpdateState {
   final int received;
 }
 
-/// 下载好了，核对过
+/// Downloaded and verified.
 final class UpdateReady extends UpdateState {
   const UpdateReady(this.info, this.asset, {required this.installsOnExit});
   final UpdateInfo info;
   final UpdateAsset asset;
 
-  /// 不点「重启并更新」，正常退出时也会装
+  /// Whether it is also installed on a normal exit, without "Restart and update".
   final bool installsOnExit;
 }
 
@@ -53,24 +54,24 @@ final class UpdateFailed extends UpdateState {
   final UpdateProblem problem;
 }
 
-/// 更新以后第一次打开
+/// First start after an update.
 final class UpdateDone extends UpdateState {
   const UpdateDone(this.version);
   final String version;
 }
 
-/// 查的结果
+/// Result of a check.
 enum UpdateCheck { failed, upToDate, found }
 
-/// 这一份应用用哪一种安装办法；null 是只能自己下载
+/// How this copy of the app installs updates, null when the user has to download them.
 final updateInstallerProvider = Provider<UpdateInstaller?>((ref) => platformInstaller());
 
-/// 下载的放在哪里
+/// Folder for downloads.
 final updateFolderProvider = FutureProvider<Directory>((ref) => updateFolder());
 
 final updateProvider = NotifierProvider<UpdateNotifier, UpdateState>(UpdateNotifier.new);
 
-/// 有要用户来看的：「设置」和收着它的菜单上标一个点
+/// Whether to show a dot on "Settings" and on the menu that contains it.
 final updateDotProvider = Provider<bool>(
   (ref) => switch (ref.watch(updateProvider)) {
     UpdateFound() || UpdateReady() || UpdateFailed() => true,
@@ -92,7 +93,7 @@ class UpdateNotifier extends Notifier<UpdateState> {
 
   Future<UpdateDownloader> get _downloader async => UpdateDownloader(await ref.read(updateFolderProvider.future));
 
-  /// 应用打开时做一次：刚更新过的说一声，上次没有装上的说一声，然后查有没有新的
+  /// Runs once at startup: reports a finished or failed update, then checks for a new version.
   Future<void> start() async {
     String? tried;
     try {
@@ -113,7 +114,7 @@ class UpdateNotifier extends Notifier<UpdateState> {
     if (ref.mounted && ref.read(updateCheckOnStartProvider)) await _check(automatic: true, tried: tried);
   }
 
-  /// 用户点了检查更新：跳过的版本也照样说
+  /// A check by the user also reports a skipped version.
   Future<UpdateCheck> check() => _check(automatic: false);
 
   Future<UpdateCheck> _check({required bool automatic, String? tried}) async {
@@ -140,7 +141,8 @@ class UpdateNotifier extends Notifier<UpdateState> {
       state = switch (ready) {
         true when tried == info.latestVersion => UpdateFailed(info, asset!, UpdateProblem.install),
         true => _ready(info, asset!),
-        // 应用里装不了的 Windows（文件夹不能写）给发布页：那里还有便携包
+        // Windows where the app cannot install (folder not writable): link the release page, which
+        // has the portable package.
         false => UpdateFound(info, installs || installer == null ? asset : null, installs: installs),
       };
       return UpdateCheck.found;
@@ -153,7 +155,7 @@ class UpdateNotifier extends Notifier<UpdateState> {
   UpdateReady _ready(UpdateInfo info, UpdateAsset asset) =>
       UpdateReady(info, asset, installsOnExit: ref.read(updateInstallerProvider)!.installsOnExit);
 
-  /// 开始下载；没下载成、没装上以后再点也是它
+  /// Starts the download, also when tapped again after a failed download or installation.
   Future<void> download() async {
     final (info, asset) = switch (state) {
       UpdateFound(:final info, :final asset?, installs: true) => (info, asset),
@@ -170,7 +172,7 @@ class UpdateNotifier extends Notifier<UpdateState> {
         asset,
         cancelled: cancel.future,
         onProgress: (received) {
-          // 界面上看得出变化才说
+          // Update only when the change is visible.
           if (received - shown < 1000 * 1000 && received != asset.size || !ref.mounted) return;
           shown = received;
           state = UpdateDownloading(info, asset, received);
@@ -193,17 +195,17 @@ class UpdateNotifier extends Notifier<UpdateState> {
     if (cancel != null && !cancel.isCompleted) cancel.complete();
   }
 
-  /// 收起来；下次打开应用再说
+  /// Hides it until the next start.
   void later() => state = const UpdateNone();
 
-  /// 这个版本不再说
+  /// Never reports this version again.
   Future<void> skip() async {
     final found = state;
     state = const UpdateNone();
     if (found is UpdateFound) await UpdateService.ignoreVersion(found.info.latestVersion);
   }
 
-  /// 装上下载好的。返回 true：应用现在就要退出，后面的由安装程序接着做
+  /// Installs the download. Returns true when the app must exit now and the installer continues.
   Future<bool> install({required bool reopen, required String language}) async {
     final ready = state;
     if (ready is! UpdateReady) return false;

@@ -14,7 +14,7 @@ import 'crop_state.dart';
 import 'develop_tool_state.dart';
 import 'local_state.dart';
 
-/// 在照片上取样：给哪个局部调整的哪个蒙版组件取
+/// Which component of which local adjustment is being sampled.
 @immutable
 class ComponentSampleTarget {
   final NodeId local, component;
@@ -28,14 +28,15 @@ class ComponentSampleTarget {
   int get hashCode => Object.hash(local, component);
 }
 
-/// 取到亮度 [y]（0–1）之后的明亮度范围：两端是 y ± 0.10（收在 0–1），羽化 0.10。y 先取整到 0.01，三个数都是
-/// 0.01 的整数倍；和组件原来的曲线无关
+/// Luminance range after sampling luminance [y] (0–1): y ± 0.10 within 0–1, feather 0.10. All three
+/// are multiples of 0.01. Does not depend on the previous curve.
 LumCustomCurve sampledLumRange(double y) {
   final c = (y.clamp(0.0, 1.0) * 100).round();
   return LumCustomCurve(lo: math.max(0, c - 10) / 100, hi: math.min(100, c + 10) / 100, feather: 0.10);
 }
 
-/// 取到的平均色 [rgb]（编码值）加在颜色范围 [c] 的颜色后面，每个分量取到四位小数；已经满了就原样
+/// Adds the average color [rgb] (encoded values, rounded to four decimals) to color range [c].
+/// Returns [c] when it is full.
 ColorRangeComponent withSampledColor(ColorRangeComponent c, ({double r, double g, double b}) rgb) {
   if (c.samples.length >= kColorRangeMaxSamples) return c;
   double round(double v) => (v.clamp(0.0, 1.0) * 1e4).round() / 1e4;
@@ -47,19 +48,23 @@ ColorRangeComponent withSampledColor(ColorRangeComponent c, ({double r, double g
   );
 }
 
-/// 取到的平均色 [rgb]（编码值）写进组件 [c]；不能取样的、已经取满的组件原样（同一个对象）
+/// Writes the average color [rgb] (encoded values) to [c]. Returns the same object when it is full
+/// or cannot be sampled.
 MaskComponent applySampledColor(MaskComponent c, ({double r, double g, double b}) rgb) => switch (c) {
   LuminanceRangeComponent() => c.copyWith(curve: sampledLumRange(MaskFoldItem.luminance(rgb.r, rgb.g, rgb.b))),
   ColorRangeComponent() => withSampledColor(c, rgb),
   _ => c,
 };
 
-/// 在照片上取样的开关：开着时是正在取的那个组件，否则为 null。
+/// Sampling on the photo: the component being sampled, null when off.
 ///
-/// 开着时照片上只能取样（没有画笔，手柄不能拖）；取一次、写进文档之后自己关掉。和顶栏的取色器只能开一个。
-/// 照片、选中的局部调整或组件换了，组件没了，文档变成只读，离开局部调整页，进裁剪：关掉，回来时不会还开着
+/// While on, the photo can only be sampled, without brush or handles. Turns itself off after one
+/// sample. Exclusive with the color picker in the top bar.
+///
+/// Also turns off when the photo, selected local adjustment or component changes or disappears, the
+/// document becomes read-only, the page changes, or crop opens.
 class ComponentSampleNotifier extends Notifier<ComponentSampleTarget?> {
-  /// 每按下一次、每关一次加一：读数回来时不是最新的那一次就不写
+  /// Raised on every press and when turned off: a reading that is not the latest is dropped.
   int _seq = 0;
 
   @override
@@ -84,7 +89,8 @@ class ComponentSampleNotifier extends Notifier<ComponentSampleTarget?> {
     return null;
   }
 
-  /// 点「取样」：开着的就是这个组件时关掉，否则给它开（顶栏的取色器跟着关）
+  /// Handles the "Sample" button: turns off for this component, otherwise on, which turns the color
+  /// picker off.
   void toggle(NodeId local, NodeId component) {
     final target = ComponentSampleTarget(local, component);
     if (state == target) return close();
@@ -98,11 +104,14 @@ class ComponentSampleNotifier extends Notifier<ComponentSampleTarget?> {
     if (state != null) state = null;
   }
 
-  /// 照片上又按下了：还没回来的读数作废
+  /// Another press on the photo: invalidates a pending reading.
   void pressed() => _seq++;
 
-  /// 在 L0 输出空间的点 [at] 取一次：读数回来之后写进组件（一条历史），然后关掉。读数回来之前一直开着；这期间
-  /// 又按下、关掉、换了照片、文档成了只读，或者读不到，都不写
+  /// Samples at [at] (output pixels at L0), writes the color to the component as one history entry,
+  /// and turns off.
+  ///
+  /// Stays on until the reading is there. Writes nothing when it was pressed again, turned off, the
+  /// photo changed, the document became read-only, or the reading fails.
   Future<void> take(ui.Offset at) async {
     final target = state;
     if (target == null) return;

@@ -1,27 +1,30 @@
-// denoise_chroma_down.frag —— 颜色降噪的第一步：把色度和亮度缩小到低分辨率（DocDenoiseNode；规范空间 C）
+// First chroma denoise step, in canonical space: averages chroma and luma over f×f blocks into a
+// low-resolution layer.
 //
-// 颜色降噪在低分辨率上求（shader 审计 Q8，阶段 6 子步骤 e）：这一 pass 把规范层每 f×f 一块的色度、亮度平均成
-// 低分辨率层的一个像素；`denoise_chroma.frag` 在低分辨率上做按亮度引导的双边；`denoise.frag` 按亮度引导上采样回来。
-// 低分辨率像素 (I, J) ↔ 规范层的像素 [f·I, f·I + f) × [f·J, f·J + f)：**网格锚在层的原点**，与画的是哪一块
-// 无关，所以整层和一块区域画出来的同一个像素逐位相同。f = 1 时不跑这一 pass（Dart 侧让下一步直接读 RGB）。
+// denoise_chroma.frag filters the result, and denoise.frag upsamples it. Not used when f = 1, where
+// the next step reads RGB directly.
 //
-// 输出的纹理是低分辨率层的**两倍宽**：低分辨率像素 (I, J) 占两个纹素，(2I, J) 存色度、(2I + 1, J) 存亮度
-// （一个 pass 写两样东西，又不动 alpha）。
+// Low-resolution pixel (I, J) averages canonical pixels [f·I, f·I + f) × [f·J, f·J + f). The grid
+// is anchored at the layer origin, so whole-layer and tiled renders match bit for bit. The output
+// texture has twice the width of the low-resolution layer: texel (2I, J) holds chroma and (2I + 1,
+// J) holds luma.
 //
-// 输入（按名字绑定）
-//   uImage      规范层的图（sRGB 编码，预乘 alpha = 1），是层里 uInRect 那一块。Dart 侧用 FilterQuality.none 绑定
-//   uInRect     uImage 在规范层里占的像素矩形：x, y = 左上角的下标，z, w = 尺寸
-//   uValidRect  规范层的有效范围（像素）：left, top, right, bottom。块里落在它外面的像素不算（层的边长不是
-//               f 的倍数时，最后一块只平均有效的像素）
-//   uFactor     f（2 或 4）
-// 画布：低分辨率层的纹素坐标（x 是两倍；画一块区域时 Dart 把画布平移到区域的左上角，FlutterFragCoord 不变）
-// 输出      偶数列：块内平均的 (Cb, Cr) 各 12 位：n = round(c·4095)，R = ⌊n_Cb / 16⌋ / 255，G = ⌊n_Cr / 16⌋ / 255，
-//           B = ((n_Cb mod 16)·16 + n_Cr mod 16) / 255。8 位的 Cb 一级约等于 B 通道的 1.86 级，平滑的天空上会出台阶。
-//           奇数列：块内平均的亮度 16 位：R = 高字节、G = 低字节，B = 0。A 都是 1
+// Inputs
+//   uImage      Part of the canonical layer, sRGB-encoded, premultiplied, alpha = 1. Bind with
+//               FilterQuality.none.
+//   uInRect     Pixel rectangle of the canonical layer that uImage holds: x, y, width, height.
+//   uValidRect  Valid range of the canonical layer in pixels: left, top, right, bottom. Pixels of a
+//               block outside it are not counted.
+//   uFactor     f: 2 or 4.
+// Canvas: texels of the low-resolution texture. Dart translates the canvas to draw a region.
 //
-// 坐标约定：像素 (i, j) 覆盖 [i, i+1)；FlutterFragCoord 在 Impeller 上是插值出来的，先取 floor 得到下标（§3.5.22）。
-// 颜色空间：**sRGB 编码值**的 YCbCr（BT.709 系数，Cb / Cr 偏移 0.5，范围 [0, 1]），与旧的降噪相同。
-// 保护：尺寸下限 1；有效像素数下限 1；下标钳到纹理内；循环上限是常量 4；输出钳到 [0, 1]。
+// Output, alpha = 1
+//   Even columns: mean (Cb, Cr), 12 bits each. With n = round(c·4095):
+//     R = ⌊n_Cb / 16⌋ / 255, G = ⌊n_Cr / 16⌋ / 255, B = ((n_Cb mod 16)·16 + n_Cr mod 16) / 255
+//   Odd columns: mean luma, 16 bits. R = high byte, G = low byte, B = 0.
+// 8 bits of chroma would show steps in smooth skies.
+//
+// Works in YCbCr (BT.709 coefficients, Cb and Cr offset by 0.5) of sRGB-encoded values.
 
 #include <flutter/runtime_effect.glsl>
 precision highp float;

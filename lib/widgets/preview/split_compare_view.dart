@@ -101,7 +101,7 @@ class _SplitCompareViewState extends ConsumerState<SplitCompareView> {
   }
 
   Widget _buildOriginalPreview() {
-    // 原图：用途表把文档换成「未编辑的原图」
+    // The original: this purpose replaces the document by the unedited one.
     return MultiPassPreview(
       shaders: widget.shaders,
       sourceImage: widget.image,
@@ -119,7 +119,7 @@ class _SplitCompareViewState extends ConsumerState<SplitCompareView> {
           builder: (context, divider, child) {
             return Stack(
               children: [
-                // 分隔线
+                // Divider.
                 Positioned(
                   left: displaySize.width * divider - 1,
                   top: 0,
@@ -128,7 +128,7 @@ class _SplitCompareViewState extends ConsumerState<SplitCompareView> {
                     child: Container(width: 2, color: AppColors.activeValue),
                   ),
                 ),
-                // 拖拽手柄
+                // Drag handle.
                 Positioned(
                   left: displaySize.width * divider - 32,
                   top: 0,

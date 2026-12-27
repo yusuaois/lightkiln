@@ -21,7 +21,7 @@ import '../state/render/render_state.dart';
 import '../utils/debouncer.dart';
 import '../utils/monotonic.dart';
 
-/// 缩略图渲染的统一状态
+/// State of all thumbnails.
 @immutable
 class ThumbnailRenderState {
   final Map<String, ui.Image> thumbs;
@@ -40,31 +40,33 @@ class ThumbnailRenderState {
   );
 }
 
-/// 通用缩略图渲染服务
+/// Renders thumbnails.
 ///
-/// key 命名空间：`lut:name` / `preset:id` / `history:id`
+/// Key namespaces: `lut:name`, `preset:id` and `history:id`.
 class ThumbnailRenderer extends Notifier<ThumbnailRenderState> {
   bool _disposed = false;
   int? _lastSourceKey;
   int _gen = 0;
 
-  // LUT 队列
+  // LUT queue.
   final _lutQueue = <_LutTask>[];
   bool _lutRunning = false;
 
-  // 依赖未就绪时的暂存请求
+  // Requests waiting for something that is not ready.
   final _pendingLuts = <String, LutEntry>{};
 
-  // 预设批量防抖；一批排成队，一张接一张画
+  // Preset requests are debounced into batches and drawn one after the other.
   final _presetDebouncer = Debouncer();
   final _pendingPresets = <String, DevelopParams>{};
   final _presetQueue = <_PresetTask>[];
   bool _presetRunning = false;
 
-  // 每个预设上一次要的是哪一份调色：照片自己留着的那几项变了，要的就不一样了
+  // Develop parameters last requested for each preset. They change with the settings that a preset
+  // leaves to the photo.
   final _presetAsked = <String, DevelopParams>{};
 
-  // 新管线的执行器，随 shader 注册表重建。LUT / 预设的色卡各是一份派生文档，只画一次，不进缓存
+  // Executor for LUT and preset thumbnails, recreated with the shader registry. Each thumbnail is a
+  // derived document drawn once and not cached.
   DocRenderExecutor? _executor;
 
   DocRenderExecutor _executorFor(ShaderRegistry shaders) {
@@ -73,8 +75,9 @@ class ThumbnailRenderer extends Notifier<ThumbnailRenderState> {
     return _executor = DocRenderExecutor(shaders);
   }
 
-  // 全管线缩略图（历史记录）用这张图的渲染缓存：与直方图同一层（长边 ≥ 240 / 256 的最粗一层通常是同一个
-  // LOD），当前文档的那一张直接从缓存取，别的历史记录也用得上修饰层、warp、蒙版的检查点
+  // Executor for full thumbnails (history), which uses the render cache of this photo. Thumbnails
+  // and the histogram usually share an LOD, so the current document comes from the cache, and other
+  // history entries can use its retouch, warp and mask checkpoints.
   DocRenderExecutor? _fullExecutor;
 
   DocRenderExecutor _fullExecutorFor(ShaderRegistry shaders) {
@@ -83,21 +86,23 @@ class ThumbnailRenderer extends Notifier<ThumbnailRenderState> {
     return _fullExecutor = DocRenderExecutor(shaders, cache: ref.read(renderCacheProvider));
   }
 
-  // 全管线缩略图排队，一张一张画
+  // Full thumbnails are queued and drawn one after the other.
   final _fullQueue = <_FullTask>[];
   bool _fullRunning = false;
 
-  /// 上一张全管线缩略图画完的时刻（单调时钟，[monotonicNow]；还没有画过时为 null）。不按系统时间记：系统时间
-  /// 往回调之后，一张一张来的缩略图要等「[fullThumbInterval] + 调回去的那么久」才画（阶段 6 审查的收尾）
+  /// When the last full thumbnail was done, on the monotonic clock ([monotonicNow]), or null.
+  /// System time could be set back and delay the next one.
   Duration? _lastFull;
 
-  /// 提交后一张一张来的全管线缩略图（历史面板开着时每次提交多一条记录）最多多久画一张
+  /// Minimum interval between full thumbnails that arrive one by one, as after each commit while
+  /// the history panel is open.
   static const fullThumbInterval = Duration(seconds: 1);
 
   @override
   ThumbnailRenderState build() {
-    // ref.listen 不触发初始值：若 image 已就绪则手动初始化 _lastSourceKey，
-    // 否则 _processLutQueue / _renderPreset 的 sourceKey 检查会丢弃所有渲染结果
+    // ref.listen does not report the initial value. If the image is ready, set _lastSourceKey here;
+    // otherwise the sourceKey checks in _processLutQueue and _renderPreset would discard every
+    // result.
     final initial = ref.read(imageNotifierProvider).value;
     if (initial != null && _lastSourceKey == null) {
       _lastSourceKey = _sourceKey(initial.uiImage);
@@ -127,9 +132,9 @@ class ThumbnailRenderer extends Notifier<ThumbnailRenderState> {
     return const ThumbnailRenderState();
   }
 
-  // ── 公开 API ──
+  // ---- Public API ----
 
-  /// 带 LUT 纹理的缩略图（串行队列）
+  /// Requests a LUT thumbnail (serial queue).
   void requestWithLut(LutEntry entry) {
     final key = 'lut:${entry.name}';
     if (_disposed ||
@@ -158,19 +163,24 @@ class ThumbnailRenderer extends Notifier<ThumbnailRenderState> {
     if (!_lutRunning) _processLutQueue();
   }
 
-  /// 预设缩略图：这个预设套到现在这张照片上的样子（[apply] 是预设的 `applyTo`：它没写的曝光、白平衡留着照片的），
-  /// 只渲染全局调色（见 [swatchDevelop]）。要的和上一次一样时不重画，拖动中不画；首帧防抖批量触发
+  /// Requests a preset thumbnail: how the preset looks on the current photo. [apply] is `applyTo`
+  /// of the preset, which keeps settings such as exposure and white balance that it does not
+  /// contain.
+  ///
+  /// Renders only global develop ([swatchDevelop]). Does nothing when the request has not changed
+  /// or during a drag. Requests are debounced into batches.
   void request(String id, AdjustmentParams Function(AdjustmentParams current) apply) {
     final document = ref.read(documentProvider);
     if (_disposed || document.inTransaction) return;
-    // 文档已经换成下一张的、图还是上一张：等图到了再要
+    // The document is already the next photo but the image is still the previous one: wait for the
+    // image.
     final shown = ref.read(imageNotifierProvider).value?.path;
     if (shown != null && document.path != null && shown != document.path) return;
     final develop = swatchDevelop(apply(document.doc?.v1Global ?? AdjustmentParams.neutral).toDevelop());
     final key = 'preset:$id';
     if (_presetAsked[key] == develop) return;
     _presetAsked[key] = develop;
-    // 还排着队的是旧的一份
+    // The queued request is outdated.
     _presetQueue.removeWhere((t) => t.key == key);
     _pendingPresets[key] = develop;
     _presetDebouncer.run(const Duration(milliseconds: 100), () {
@@ -178,9 +188,9 @@ class ThumbnailRenderer extends Notifier<ThumbnailRenderState> {
     });
   }
 
-  /// 全管线缩略图（[DocPurpose.thumbnail]，与预览同一张渲染图，长边 ≥ 240 的最粗一层）
-  ///
-  /// [namespace] = 键前缀（如 `history`），[id] = 唯一标识符，key 格式 `namespace:id`
+  /// Requests a full thumbnail: the same render graph as the preview, at the coarsest level with a
+  /// long edge of at least 240 ([DocPurpose.thumbnail]). The key is `namespace:id`, with a
+  /// [namespace] such as `history`.
   void requestFull(String namespace, String id, EditDocument document) {
     final key = '$namespace:$id';
     if (_disposed ||
@@ -195,8 +205,9 @@ class ThumbnailRenderer extends Notifier<ThumbnailRenderState> {
     _pumpFull();
   }
 
-  /// 全管线缩略图排队画。一次来一批的（打开历史面板）连着画；之后一张一张来的（面板开着时每次提交一条）
-  /// 节流到 [fullThumbInterval] 一张：缩略图不该和预览、超清抢 GPU
+  /// Draws the queued full thumbnails. A batch, as when the history panel opens, is drawn without
+  /// pauses. Single ones after that are limited to one per [fullThumbInterval], so that they do not
+  /// compete with the preview and tiles for the GPU.
   Future<void> _pumpFull() async {
     if (_fullRunning) return;
     _fullRunning = true;
@@ -209,7 +220,7 @@ class ThumbnailRenderer extends Notifier<ThumbnailRenderState> {
           final wait = last == null ? Duration.zero : fullThumbInterval - (monotonicNow() - last);
           if (wait > Duration.zero) {
             await Future<void>.delayed(wait);
-            continue; // 等的时候可能又来了几张，或者换了图
+            continue; // while waiting, more may have arrived or the photo may have changed
           }
         }
         final t = _fullQueue.removeAt(0);
@@ -221,7 +232,7 @@ class ThumbnailRenderer extends Notifier<ThumbnailRenderState> {
     }
   }
 
-  // LUT 渲染
+  // LUT rendering.
 
   void _processLutQueue() {
     if (_lutRunning || _lutQueue.isEmpty) return;
@@ -278,7 +289,7 @@ class ThumbnailRenderer extends Notifier<ThumbnailRenderState> {
     }
   }
 
-  // 预设渲染
+  // Preset rendering.
 
   void _renderPresetBatch(Map<String, DevelopParams> batch) {
     final image = ref.read(imageNotifierProvider).value;
@@ -293,8 +304,9 @@ class ThumbnailRenderer extends Notifier<ThumbnailRenderState> {
     _pumpPresets();
   }
 
-  /// 预设缩略图排队，一张接一张画，每张之前让出一帧：换照片时整批重画，一次全发出去会和预览抢 GPU。
-  /// 换照片时队列清空，正在画的那一张丢掉
+  /// Draws the queued preset thumbnails one by one and lets a frame through before each. A new
+  /// photo redraws the whole batch, which would otherwise compete with the preview for the GPU. It
+  /// also clears the queue and discards the one being drawn.
   Future<void> _pumpPresets() async {
     if (_presetRunning) return;
     _presetRunning = true;
@@ -314,7 +326,7 @@ class ThumbnailRenderer extends Notifier<ThumbnailRenderState> {
     if (stale()) return;
     ui.Image? safe;
     try {
-      // 源图可能已经释放：这一张放掉，后面的照常画
+      // The source may have been disposed: drop this thumbnail and go on with the rest.
       safe = t.source.clone();
       final result = await _renderSwatch(t.shaders, safe, t.source, t.develop);
       if (stale()) {
@@ -324,13 +336,14 @@ class ThumbnailRenderer extends Notifier<ThumbnailRenderState> {
       }
     } catch (_) {
     } finally {
-      // 过时的不碰状态：换照片时已经整个清掉，同一个键可能又排上了
+      // An outdated task leaves the state alone: a new photo has already cleared it, and the same
+      // key may be queued again.
       if (!stale()) state = state.copyWith(rendering: {...state.rendering}..remove(t.key));
       safe?.dispose();
     }
   }
 
-  // 全管线渲染
+  // Full rendering.
 
   Future<void> _renderFull(
     String key,
@@ -351,7 +364,7 @@ class ThumbnailRenderer extends Notifier<ThumbnailRenderState> {
     }
 
     final safe = source.clone();
-    // 后台一档：可见的 tile、整图预览在画的时候等它们画完（阶段 6 子步骤 h）
+    // Background lane: waits for visible tiles and whole previews.
     final ticket = ref.read(renderSchedulerProvider).begin(RenderLane.background);
     try {
       await ticket.turn();
@@ -360,9 +373,11 @@ class ThumbnailRenderer extends Notifier<ThumbnailRenderState> {
         DocRenderRequest(
           document: document,
           purpose: DocPurpose.thumbnail,
-          // 这个句柄是预览那张源图的 clone：算同一份源图，缓存才对得上
+          // This handle is a clone of the preview source. Count it as the same source, so that the
+          // cache matches.
           source: CanonicalSource(safe, document.source, identityOf: source),
-          // 历史记录的缩略图：缓存里最先淘汰（当前文档的那一张与直方图是同一个条目，不受影响）
+          // History thumbnails are evicted first. The current document shares its entry with the
+          // histogram and is not affected.
           transient: true,
           pause: ticket.pause,
         ),
@@ -380,7 +395,7 @@ class ThumbnailRenderer extends Notifier<ThumbnailRenderState> {
     }
   }
 
-  /// 移除指定前缀的所有缩略图
+  /// Removes all thumbnails with the given prefix.
   void removeNamespace(String prefix) {
     final toRemove = state.thumbs.keys
         .where((k) => k.startsWith('$prefix:'))
@@ -398,18 +413,20 @@ class ThumbnailRenderer extends Notifier<ThumbnailRenderState> {
     );
   }
 
-  // LUT / 预设缩略图
+  // LUT and preset thumbnails.
 
-  /// 「这个风格在这张图上什么样」：只保留全局调色（develop），去掉 LUT B、几何、局部调整、修饰、
-  /// 降噪和锐化（这么小看不出）。预设的（没有 [lutNameA]）带着它的曲线，LUT 的不带。
-  /// 渲染这份派生文档的完整渲染图（只剩 develop）
+  /// Returns the document that shows a style on this photo.
+  ///
+  /// Keeps only global develop, without LUT B, geometry, local adjustments, retouch, denoise and
+  /// sharpen, which do not show at this size. Presets (without [lutNameA]) keep their curves, LUTs
+  /// do not.
   static EditDocument swatchDocument(
     SourceInfo source,
     DevelopParams develop, {
     String lutNameA = '',
   }) => EditDocument(source: source, develop: swatchDevelop(develop, lutNameA: lutNameA));
 
-  /// [swatchDocument] 里的那份调色
+  /// Returns the develop parameters of [swatchDocument].
   static DevelopParams swatchDevelop(DevelopParams develop, {String lutNameA = ''}) => develop.copyWith(
     lutNameA: lutNameA,
     lutIntensityA: lutNameA.isEmpty ? 0.0 : 1.0,
@@ -421,7 +438,8 @@ class ThumbnailRenderer extends Notifier<ThumbnailRenderState> {
     denoiseColor: 0,
   );
 
-  /// [safe]：预览那张源图 [source] 的 clone，画的是它；宽照片的像素挂在 [source] 上
+  /// Draws a LUT or preset thumbnail from [safe], a clone of the preview source [source]. The
+  /// pixels of wide-range photos are attached to [source].
   Future<ui.Image?> _renderSwatch(
     ShaderRegistry shaders,
     ui.Image safe,
@@ -452,7 +470,7 @@ class ThumbnailRenderer extends Notifier<ThumbnailRenderState> {
     old?.dispose();
   }
 
-  // ── 重试暂存请求 ──
+  // ---- Retrying waiting requests ----
 
   void _retryPending() {
     for (final entry in Map.of(_pendingLuts).entries) {
@@ -466,7 +484,7 @@ class ThumbnailRenderer extends Notifier<ThumbnailRenderState> {
     }
   }
 
-  // ── 源图变更 ──
+  // ---- Source changes ----
 
   int _sourceKey(ui.Image src) => identityHashCode(src);
 
@@ -475,7 +493,7 @@ class ThumbnailRenderer extends Notifier<ThumbnailRenderState> {
     if (image == null) return;
     final key = _sourceKey(image.uiImage);
     if (key == _lastSourceKey) return;
-    // 首次初始化：仅记录 key，不清除暂存请求
+    // First call: record the key and keep the waiting requests.
     if (_lastSourceKey == null) {
       _lastSourceKey = key;
       return;

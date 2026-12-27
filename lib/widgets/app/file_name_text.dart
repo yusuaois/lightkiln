@@ -3,7 +3,8 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:path/path.dart' as p;
 
-/// 一行文件名，放不下时省略中间（[shortenFileName]）；省略了的，悬停或长按看全名
+/// A file name in one line, shortened in the middle when it does not fit ([shortenFileName]). Hover
+/// or long press then shows the full name.
 class FileNameText extends StatelessWidget {
   final String name;
   final TextStyle style;
@@ -12,7 +13,8 @@ class FileNameText extends StatelessWidget {
   @override
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, box) {
-      // 量的时候和 Text 画的时候用同一套：字号、粗体、挑字体用的地区
+      // Measure with the same settings as Text draws: size, bold text and the locale for font
+      // selection.
       final painter = TextPainter(
         textDirection: Directionality.of(context),
         textScaler: MediaQuery.textScalerOf(context),
@@ -35,8 +37,10 @@ class FileNameText extends StatelessWidget {
   );
 }
 
-/// [name] 省略中间，直到 [fits]。扩展名和它前面的 4 个字留着：连拍的照片只差在末尾那几位。
-/// 还放不下就从这 4 个字里减；连扩展名都放不下时是空的
+/// Shortens [name] in the middle until it [fits].
+///
+/// Keeps the extension and the 4 characters before it, where burst photos differ. Gives up those
+/// characters next, and returns an empty string when not even the extension fits.
 String shortenFileName(String name, bool Function(String) fits) {
   if (fits(name)) return name;
   final ext = p.extension(name);
@@ -48,7 +52,7 @@ String shortenFileName(String name, bool Function(String) fits) {
     if (tail == 0) return '';
     tail--;
   }
-  // 前面留放得下的最多的字，至少省掉一个
+  // Keep as much of the start as fits, but drop at least one character.
   var head = 0, most = math.max(0, stem.length - tail - 1);
   while (head < most) {
     final mid = (head + most + 1) ~/ 2;

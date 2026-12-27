@@ -3,39 +3,38 @@ import 'dart:ui' as ui;
 import '../../../core/registry/local_params.dart';
 import '../shader_registry.dart';
 
-/// 渲染图的 uniform 绑定（全部 shader）：float / vecN / 数组按名字，sampler 按 [shaderSamplerNames] 里的**声明顺序**
+/// Binds uniforms of all render graph shaders: floats, vectors and arrays by name, samplers by
+/// their **declaration order** in [shaderSamplerNames].
 ///
-/// sampler 不能用 dart:ui 的 `getImageSampler(name)`：它按运行时 shader 包的反射列表数下标，
-/// Impeller（Vulkan）上这个列表里 sampler 的顺序不是声明顺序，而引擎绑定纹理用的是声明顺序。
-/// 2304FPN6DC 上实测：clone.frag 的 uInput、history.frag 的 uSnapshot、mask_compose.frag 的 uPrev（6i 之前的写法）
-/// 按名字查到的下标都是 1（声明在第 0 个），结果是仿制 / 历史画笔读到覆盖率图、蒙版组合的两张图对调；
-/// 按声明顺序的下标绑定则读到正确的图（`test/render/v2/sampler_binding_test.dart`）。flutter_tester /
-/// Skia 上两者相同，S1 ⑤ 只用了单个 sampler 的 shader，所以没有发现。float uniform 在 Vulkan 上
-/// 反射成一个按声明顺序排列的结构体，按名字查是对的。
+/// Do not use `getImageSampler(name)` of dart:ui. It takes the index from the reflection list of
+/// the shader bundle, which on Impeller (Vulkan) is not in declaration order, while the engine
+/// binds textures in declaration order, so textures would be swapped. Floats are reflected as a
+/// struct in declaration order, so names work for them.
 ///
-/// float 的偏移按名字查一次（`getUniformFloat(name).shaderIndex`）后按 shader 缓存，之后直接
-/// `setFloat`。不在每次绑定时调 `getUniformFloat` / `getUniformVec4Array`：dart:ui 每次都新建槽位
-/// 对象并登记 WeakReference，`getUniformVec4Array` 还给每个元素建整个数组那么多的槽位（`uPts[32]`
-/// 一次 4096 个）。阶段 5b 的光栅化器每块调一次，N = 500 时每块约 1.5 ms 的 CPU 时间，是「局部画笔
-/// 多时每笔的固定开销」的主要来源（§3.5.13 第 7 条，Windows profile 实测）。
+/// Float offsets are looked up once per shader and name (`getUniformFloat(name).shaderIndex`) and
+/// then used with `setFloat`. Looking them up on every binding is slow: dart:ui creates a slot
+/// object with a WeakReference each time, and `getUniformVec4Array` creates the slots of the whole
+/// array for every element.
 ///
-/// [ShaderRegistry.shader] 已把整块 float uniform 写 0（引擎的 uniform 缓冲不清零，S1）。
-/// 这里再记下这次绑定写过哪些名字：每个节点的绑定函数结束前调用 [debugExpectAll]，debug 下核对
-/// 「.frag 声明的每个 uniform 都设置过」（名字表由 architecture test 与 .frag 核对）。
+/// [ShaderRegistry.shader] sets all floats to 0, because the engine does not clear uniform buffers.
+/// This class records the names written; every binding function ends with [debugExpectAll], which
+/// checks in debug builds that every declared uniform was set.
 ///
-/// 采样档位只允许 [ui.FilterQuality.none] / [ui.FilterQuality.low]（§3.5.10：`medium` / `high`
-/// 在 Skia 和 Impeller 上语义不同，Impeller 上 `high` 让同一次渲染不可重复）
+/// Only [ui.FilterQuality.none] and [ui.FilterQuality.low] are allowed. `medium` and `high` mean
+/// different things on Skia and Impeller, and `high` is not reproducible on Impeller.
 final class NamedUniforms {
   final ShaderId id;
 
-  /// [id] 的宽版（输入和结果是宽图，`core/wide.frag`）：uniform 与普通版相同
+  /// Whether this is the wide variant of [id], whose input and result are wide images
+  /// (`core/wide.frag`). The uniforms are the same.
   final bool wide;
   final ui.FragmentShader shader;
   final Set<String> _set = {};
 
   NamedUniforms._(this.id, this.wide, this.shader);
 
-  /// 新建 [id]（[wide]：它的宽版）的 shader 并包一层。用完（最后一次 draw 录进画布之后）必须 [dispose]
+  /// Creates and wraps a shader for [id], or its wide variant with [wide]. Must be [dispose]d after
+  /// the last draw has been recorded.
   factory NamedUniforms.of(ShaderRegistry registry, ShaderId id, {bool wide = false}) {
     assert(() {
       debugLiveCount++;
@@ -44,14 +43,15 @@ final class NamedUniforms {
     return NamedUniforms._(id, wide, registry.shader(id, wide: wide));
   }
 
-  /// 还没 [dispose] 的个数（只在 debug 下计数）。一次渲染结束后应当回到渲染前的值
-  /// （`raster_api_equivalence_test.dart`）
+  /// Number of instances not yet disposed, counted in debug builds only. Returns to its earlier
+  /// value after each render.
   static int debugLiveCount = 0;
 
-  /// 释放 shader。draw 录进画布时引擎已经复制了 uniform 和 sampler（S1 ④），之后不再需要 shader 对象。
+  /// Disposes the shader. The engine copies uniforms and samplers when a draw is recorded, so the
+  /// shader is not needed afterwards.
   ///
-  /// 必须调用：`FragmentShader` 一直引用着绑定给它的图，图 dispose 了、shader 还在，纹理就不释放；
-  /// 不显式释放的话要等 Dart GC（S10：120 个 1024² 的 pass，shader 都活着时多占 480 MB）
+  /// Required, because a `FragmentShader` keeps the images bound to it alive: their textures would
+  /// otherwise stay until garbage collection even after the images are disposed.
   void dispose() {
     shader.dispose();
     assert(() {
@@ -60,10 +60,11 @@ final class NamedUniforms {
     }());
   }
 
-  /// (shader, 名字) → float 偏移与个数。同一个 ShaderId 的所有 FragmentShader 布局相同
+  /// Offset and count of floats by shader and name. All instances of a shader share the layout.
   static final Map<ShaderId, Map<String, ({int offset, int size})>> _layout = {};
 
-  /// [name] 的第一个 float 的偏移；[vec4Array] 时 size 是整个数组的 float 数（只在第一次查）
+  /// Returns the offset of the first float of [name]. With [vec4Array], size counts the floats of
+  /// the whole array. Looked up only once.
   ({int offset, int size}) _slot(String name, {bool vec4Array = false}) {
     final byName = _layout.putIfAbsent(id, () => {});
     return byName[name] ??= (
@@ -95,13 +96,15 @@ final class NamedUniforms {
     _set.add(name);
   }
 
-  /// 每个 vec4 数组上一次写了多少个 float：下一次只把「上次写过、这次没写到」的那一段清零
+  /// Number of floats written last time to each vec4 array, so that the next write clears only what
+  /// it does not cover.
   final Map<String, int> _arrayWritten = {};
 
-  /// `uniform vec4 name[n]`：[values] 按 4 个 float 一组，不足的元素是 0。
+  /// Sets `uniform vec4 name[n]` from [values] in groups of 4. Missing elements are 0.
   ///
-  /// 新建的 shader 整块是 0（[ShaderRegistry.shader]），所以只需要清掉上一次写过的部分：大数组
-  /// （`dab_coverage.frag` 的 `uPts[256]`）每次 draw 只写用到的那一段
+  /// A new shader is all 0 ([ShaderRegistry.shader]), so only what the last write covered needs
+  /// clearing. For large arrays such as `uPts[256]` in `dab_coverage.frag`, each draw writes only
+  /// the part it uses.
   void vec4Array(String name, List<double> values) {
     final s = _slot(name, vec4Array: true);
     assert(values.length <= s.size, '$name 只有 ${s.size ~/ 4} 个元素');
@@ -130,14 +133,16 @@ final class NamedUniforms {
     _set.add(name);
   }
 
-  /// [name] 在 [id] 的 sampler 声明里的位置（引擎按声明顺序绑定纹理，见类说明）
+  /// Returns the position of [name] among the samplers that [id] declares. The engine binds
+  /// textures in declaration order, see the class comment.
   static int samplerIndexOf(ShaderId id, String name) {
     final i = shaderSamplerNames[id]?.indexOf(name) ?? -1;
     if (i < 0) throw ArgumentError('${id.asset} 没有 sampler $name');
     return i;
   }
 
-  /// debug 下核对 [names] 都写过（每个绑定函数列出自己 shader 的全部 uniform 名）
+  /// Checks in debug builds that all [names] have been written. Every binding function lists all
+  /// uniforms of its shader.
   void debugExpectAll(Iterable<String> names) {
     assert(() {
       final missing = [for (final n in names) if (!_set.contains(n)) n];
@@ -154,9 +159,8 @@ final class NamedUniforms {
   }
 }
 
-/// 每个 shader 声明的全部 uniform 名（float / vecN / 数组 / sampler）。
-/// `test/architecture_test.dart` 核对它与 .frag 的声明逐一对应；各节点的绑定函数用
-/// [NamedUniforms.debugExpectAll] 核对自己写满了这些名字
+/// All uniforms that each shader declares (floats, vectors, arrays, samplers). Must match the .frag
+/// files. Binding functions use it with [NamedUniforms.debugExpectAll].
 final Map<ShaderId, List<String>> shaderUniformNames = {
   ShaderId.develop: const [
     'uSize', 'uExposure', 'uTempScale', 'uTint', 'uSaturation', 'uVibrance', 'uTone', 'uToneInfo', //
@@ -238,8 +242,8 @@ final Map<ShaderId, List<String>> shaderUniformNames = {
   ShaderId.retouchHistory: const ['uCovFrame', 'uInRect', 'uOpacity', 'uSnapshot', 'uCoverage'],
 };
 
-/// 每个 shader 的 sampler，按 .frag 里的**声明顺序**：下标就是 `setImageSampler` 的下标
-/// （见 [NamedUniforms] 的说明）。`test/architecture_test.dart` 核对它与 .frag 的声明顺序相同
+/// Samplers of each shader in their **declaration order** in the .frag file, which must match. The
+/// position is the index for `setImageSampler`, see [NamedUniforms].
 const Map<ShaderId, List<String>> shaderSamplerNames = {
   ShaderId.develop: ['uImage', 'uLut', 'uLutB', 'uCurve'],
   ShaderId.denoise: ['uImage', 'uChroma'],

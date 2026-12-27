@@ -122,7 +122,7 @@ class QualityTiles extends ConsumerWidget {
   }
 }
 
-/// 滑块那一行右边的数
+/// Number on the right of a slider row.
 class _Value extends StatelessWidget {
   const _Value(this.value);
   final int value;

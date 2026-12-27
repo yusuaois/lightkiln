@@ -13,19 +13,21 @@ import '../../render/graph/v2/doc_purposes.dart';
 import '../../state/providers.dart';
 import '../../utils/shader_pass_util.dart';
 
-/// 离屏整图预览：按 [purpose] 经新管线的执行器（[DocRenderExecutor]）渲染整图。裁剪编辑、左右对比、水印预览用；
-/// 主预览不在这里（`ViewportRenderNotifier` + `ViewportBaseLayer`，阶段 6 子步骤 h）。
+/// Renders the whole image offscreen for [purpose] with [DocRenderExecutor]. Used for cropping,
+/// split comparison and the watermark preview. The main preview uses `ViewportRenderNotifier` and
+/// `ViewportBaseLayer` instead.
 ///
-/// 输出 LOD 让长边不超过预览质量档位的边长（拖动中用更小的边长，[wholeImageLod]）。
-/// 渲染失败（缺 shader、某个节点出错）时继续显示上一帧，不显示缺 pass 的结果
+/// The output level keeps the long edge within the limit of the preview quality, which is smaller
+/// during a drag ([wholeImageLod]). When a render fails (missing shader, failed node), the last
+/// frame stays.
 class MultiPassPreview extends ConsumerStatefulWidget {
   final ShaderRegistry shaders;
 
-  /// 源图（预览代理或全尺寸 S0），覆盖规范空间 `[0, W]×[0, H]`
+  /// Source image (preview proxy or full-size S0), covering `[0, W]×[0, H]` of canonical space.
   final ui.Image sourceImage;
   final EditDocument document;
 
-  /// [DocPurpose.viewport]、[DocPurpose.cropEditor] 或 [DocPurpose.compareBefore]
+  /// [DocPurpose.viewport], [DocPurpose.cropEditor] or [DocPurpose.compareBefore].
   final DocPurpose purpose;
   final int idleMaxEdge;
   final int draggingMaxEdge;
@@ -53,14 +55,15 @@ class _MultiPassPreviewState extends ConsumerState<MultiPassPreview> {
 
   bool _hasWarmedUp = false;
 
-  /// 用这张图的渲染缓存（[renderCacheProvider]，与超清、直方图、蒙版显示共用）：调色、画一笔、撤销时
-  /// 不用从头算
+  /// Shares the render cache of the photo ([renderCacheProvider]) with tiles, histogram and masks,
+  /// so that edits, strokes and undo do not render everything again.
   late DocRenderExecutor _executor = DocRenderExecutor(widget.shaders, cache: ref.read(renderCacheProvider));
 
-  /// 主预览：overlay 从它取输出图（修饰工具的涂抹示意）
+  /// Main preview: overlays take its output image.
   bool get _publishes => widget.purpose == DocPurpose.viewport;
 
-  /// 渲染代数（「这一帧出来了」）：主预览和裁剪编辑都发；对比原图不发
+  /// Whether it advances the render generation ("this frame is ready"). The main preview and
+  /// cropping do, the original in a comparison does not.
   bool get _countsFrames => widget.purpose != DocPurpose.compareBefore;
 
   @override
@@ -76,7 +79,8 @@ class _MultiPassPreviewState extends ConsumerState<MultiPassPreview> {
       _executor = DocRenderExecutor(widget.shaders, cache: ref.read(renderCacheProvider));
     }
     if (old.sourceImage != widget.sourceImage) {
-      // 换图后旧图的缓存由 renderCacheProvider 清掉（键里有源图身份，本来也不会再命中）
+      // renderCacheProvider clears the cache of the old image. Its keys contain the identity of the
+      // source, so nothing old can be hit.
       _hasWarmedUp = false;
       if (_publishes) ref.read(developOutputProvider.notifier).update(null);
     }
@@ -104,7 +108,7 @@ class _MultiPassPreviewState extends ConsumerState<MultiPassPreview> {
     _isRendering = true;
     _pendingRender = false;
 
-    // 与别的渲染的先后由调度器定（整图预览这一档：让可见的 tile 先画）
+    // The scheduler orders it among other renders, after the visible tiles.
     final ticket = ref.read(renderSchedulerProvider).begin(RenderLane.preview);
     try {
       final gen = ++_generation;
@@ -113,8 +117,8 @@ class _MultiPassPreviewState extends ConsumerState<MultiPassPreview> {
 
       final isDragging = ref.read(isUserDraggingSliderProvider);
       final maxEdge = isDragging ? widget.draggingMaxEdge : widget.idleMaxEdge;
-      // 还什么都没有显示（刚打开这张图）：先出一帧「拖动途中」的画面，再换成正式的。带降噪的文档的正式渲染要先在
-      // 全尺寸上降噪（执行器的 denoiseMode），手机上要等一两秒
+      // Nothing on screen yet: show a quick frame as in a drag first. The final render of a
+      // document with denoise starts at full size, which takes seconds on a phone.
       final draft = !isDragging && _rendered == null;
 
       final result = await _executor.render(
@@ -123,9 +127,10 @@ class _MultiPassPreviewState extends ConsumerState<MultiPassPreview> {
           purpose: widget.purpose,
           source: CanonicalSource(src, doc.source),
           outputLod: wholeImageLod(doc, widget.purpose, maxEdge),
-          // 拖动途中的结果下一步就过时：在缓存里最先淘汰
+          // Obsolete with the next step: evicted first.
           transient: isDragging || draft,
-          // 正式的渲染可以很久（全尺寸降噪）：有新的修改在等就让位，算好的部分留在缓存里
+          // A final render can take long (denoise at full size): yield to new changes. Finished
+          // parts stay in the cache.
           isCancelled: isDragging || draft ? null : () => _pendingRender || !mounted,
           pause: ticket.pause,
         ),
@@ -144,30 +149,31 @@ class _MultiPassPreviewState extends ConsumerState<MultiPassPreview> {
       }
       if (!_publishes) return;
 
-      // overlay（修饰工具的涂抹预览）从显示中的输出图取内容
+      // Retouch overlays take their preview from the displayed output.
       ref.read(developOutputProvider.notifier).update(result.image.clone());
       ref.read(lastRenderedDocumentProvider.notifier).set(doc);
 
-      // 递增渲染代数，通知 overlay / 超清 / 性能脚本「这一帧已经出来了」
+      // Tell overlays, tiles and performance scripts that this frame is ready.
       ref.read(renderedPreviewGenerationProvider.notifier).increment();
 
-      // 首次渲染后趁空闲按节点类型预热（内容不重要，只需一张纹理作 sampler）
+      // After the first render, warm up node by node when idle. Any texture will do as sampler.
       if (!_hasWarmedUp) {
         _hasWarmedUp = true;
         _runWarmup(result.image);
       }
-      // 这张图第一帧正式的画面出来了：趁空闲把源图细一层的层级算好
+      // The first real frame of this photo is done: compute the next finer level of the source
+      // while idle.
       if (!draft && !isDragging && !identical(_levelWarmedFor, src)) {
         _levelWarmedFor = src;
         unawaited(_prewarmSourceLevel(src, doc));
       }
     } on DocRenderCancelled {
-      // 让位给新的修改：下面的 finally 接着画
+      // Yielded to a new change, which the finally block handles.
     } on DisposedImageException {
-      // 纹理已 dispose，跳过本帧，等待下次渲染
+      // The texture is gone: skip this frame.
       debugPrint('[MultiPassPreview] Skipped render: source image disposed');
     } catch (e, st) {
-      // 缺 shader 或某个节点失败：保留上一帧，不显示缺 pass 的结果
+      // A missing shader or failed node: keep the last frame instead of showing an incomplete one.
       debugPrint('[MultiPassPreview] Render failed, keeping last frame: $e');
       debugPrint('$st');
     } finally {
@@ -180,12 +186,14 @@ class _MultiPassPreviewState extends ConsumerState<MultiPassPreview> {
     }
   }
 
-  /// 已经为哪张源图预热过细一层的层级（RAW 后台换成 AHD 时源图换了，再来一次）
+  /// Source for which the finer level is already prepared. Runs again when the source changes, as
+  /// when a RAW file is replaced by its AHD decode.
   ui.Image? _levelWarmedFor;
 
-  /// 源图比缩小图细一层的层级预先算好放进渲染缓存（[DocRenderExecutor.prewarmFinerLevel]）：文档第一次要
-  /// 重采样（旋转、拉直……）时的整图预览、放大到 50% 上下的超清都读它，不预热的话那一次要等它从全尺寸的像素
-  /// 缩小出来。换了图、或者这个预览不在了就停
+  /// Computes the next finer level of the source into the render cache
+  /// ([DocRenderExecutor.prewarmFinerLevel]). Previews that resample for the first time (rotate,
+  /// straighten) and tiles near 50% zoom read it, and would otherwise wait while it is reduced from
+  /// full size. Stops when the photo changes or this widget is gone.
   Future<void> _prewarmSourceLevel(ui.Image src, EditDocument doc) async {
     try {
       await _executor.prewarmFinerLevel(
@@ -193,9 +201,9 @@ class _MultiPassPreviewState extends ConsumerState<MultiPassPreview> {
         isCancelled: () => !mounted || !identical(widget.sourceImage, src),
       );
     } on DocRenderCancelled {
-      // 换图了
+      // The photo changed.
     } catch (e) {
-      // 只是预热：失败了用到时照常现算
+      // Only a warm-up: computed on demand after a failure.
       debugPrint('[MultiPassPreview] source level prewarm failed: $e');
     }
   }
@@ -228,7 +236,7 @@ class _MultiPassPreviewState extends ConsumerState<MultiPassPreview> {
   @override
   Widget build(BuildContext context) {
     ref.listen(isUserDraggingSliderProvider, (prev, next) {
-      // 拖动结束：按静止时的 LOD 重算
+      // The drag has ended: render again at the idle level.
       if (prev == true && next == false) _runRender();
     });
 

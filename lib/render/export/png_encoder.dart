@@ -1,18 +1,13 @@
 import 'dart:io' show ZLibEncoder;
 import 'dart:typed_data';
 
-/// 8 位 RGBA（[rgba]：行优先，[width]×[height]）编码成 PNG（阶段 6 子步骤 f：导出的整幅图在 CPU 缓冲里，
-/// 不再有一张整幅的 `ui.Image` 可以交给引擎编码）。
+/// Encodes 8-bit RGBA to PNG.
 ///
-/// 流式：一次过滤 [_kBandRows] 行、交给 zlib（dart:io 的原生实现），除了输出以外只占几 MB。
+/// [rgba] is row-major, premultiplied, [width]×[height]. The output is RGB when every alpha is 255,
+/// otherwise unpremultiplied RGBA; not interlaced, with an `sRGB` chunk.
 ///
-/// 文件：8 位、非隔行、带 `sRGB` 块（渲染意图 0，与引擎写的一样）。每个 alpha 都是 255 时写成 RGB（颜色
-/// 类型 2），否则 RGBA（类型 6）；[rgba] 按预乘 alpha 处理，写 RGBA 时还原成非预乘。导出的图都是不透明的，
-/// 所以平时写的是 RGB（引擎写的是 alpha 恒为 255 的 RGBA；解码出来的像素相同）。
-///
-/// 过滤固定用 Average、zlib 级别 [level] 默认 4：在 24MP 的导出图上量过（主机），28.7 MB / 1.4 s；
-/// 逐行在几种过滤里挑（libpng 的启发式）是 28.9 MB / 2.2–2.7 s，级别 6 是 27.5 MB / 5.5 s，
-/// 引擎（libpng 级别 6、RGBA）是 30.6 MB / 7.5 s。级别 3 比 4 慢也比 4 大（zlib 在 4 换了匹配策略）
+/// Streams bands of [_kBandRows] rows to zlib, so it needs only a few MB besides the output. The
+/// fixed Average filter at [level] 4 is close in size to picking filters per row and much faster.
 Uint8List encodePng(Uint8List rgba, int width, int height, {int level = 4}) {
   if (rgba.length != width * height * 4) {
     throw ArgumentError('像素数 ${rgba.length} 与 $width×$height 不符');
@@ -31,7 +26,7 @@ Uint8List encodePng(Uint8List rgba, int width, int height, {int level = 4}) {
   _chunk(out, 'IHDR', ihdr.buffer.asUint8List());
   _chunk(out, 'sRGB', Uint8List(1));
 
-  // zlib 的输出攒到 [_kIdatBytes] 写一个 IDAT 块
+  // Collects zlib output and writes an IDAT chunk every _kIdatBytes.
   final pending = BytesBuilder(copy: false);
   void flushIdat({bool all = false}) {
     if (pending.length >= _kIdatBytes || (all && pending.isNotEmpty)) {
@@ -46,16 +41,16 @@ Uint8List encodePng(Uint8List rgba, int width, int height, {int level = 4}) {
     }),
   );
 
-  // 当前行、上一行的样本（去掉 alpha / 还原预乘之后）
+  // Samples of the current and previous row, without alpha or unpremultiplied.
   var cur = Uint8List(rowBytes), prev = Uint8List(rowBytes);
   final stride = rowBytes + 1;
   for (var y0 = 0; y0 < height; y0 += _kBandRows) {
     final rows = y0 + _kBandRows <= height ? _kBandRows : height - y0;
-    // 每个条带一个新的缓冲：zlib 的 sink 可以留着它不拷贝
+    // A new buffer per band: the zlib sink may keep it without copying.
     final band = Uint8List(rows * stride);
     for (var r = 0; r < rows; r++) {
       _samples(rgba, (y0 + r) * width * 4, width, opaque, cur);
-      // 过滤类型 3（Average）：x − floor((左 + 上) / 2)，行首的「左」是 0
+      // Filter type 3 (Average): x − floor((left + up) / 2), with left = 0 at the start of a row.
       var o = r * stride;
       band[o++] = 3;
       for (var i = 0; i < bpp; i++) {
@@ -76,10 +71,10 @@ Uint8List encodePng(Uint8List rgba, int width, int height, {int level = 4}) {
   return out.takeBytes();
 }
 
-/// 一次交给 zlib 的行数
+/// Rows handed to zlib at a time.
 const int _kBandRows = 32;
 
-/// 一个 IDAT 块的大小（攒够这么多写一块）
+/// Size of an IDAT chunk.
 const int _kIdatBytes = 1 << 20;
 
 bool _isOpaque(Uint8List rgba) {
@@ -89,7 +84,8 @@ bool _isOpaque(Uint8List rgba) {
   return true;
 }
 
-/// 一行的样本：不透明时去掉 alpha；否则还原成非预乘（PNG 存的是非预乘）
+/// Extracts the samples of one row: drops alpha when opaque, otherwise unpremultiplies, as PNG
+/// requires.
 void _samples(Uint8List rgba, int offset, int width, bool opaque, Uint8List out) {
   if (opaque) {
     for (var x = 0, s = offset, d = 0; x < width; x++, s += 4, d += 3) {

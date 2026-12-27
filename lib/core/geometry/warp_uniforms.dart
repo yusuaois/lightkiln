@@ -1,41 +1,42 @@
 part of 'geometry_chain.dart';
 
-/// `assets/shaders/core/geometry_warp.frag` 的几何 uniform（§3.1.3「给 shader」）
+/// Geometry uniforms of `assets/shaders/core/geometry_warp.frag`.
 ///
-/// 唯一的几何逆在 shader 里只做两件事：用 [toLensCorrected]（3×3 齐次矩阵）把输出 LOD 像素
-/// 映射到镜头校正后的空间（L0 像素），再按 [GeometryChain] 同一个多项式做镜头逆（牛顿，结果
-/// 钳在 [rMono]），得到 C 的 L0 像素坐标。所有数都由同一份几何参数推出，shader 里没有第二份
-/// 几何定义。
+/// The shader maps an output LOD pixel with [toLensCorrected] to lens-corrected full-size pixels,
+/// then inverts the lens polynomial of [GeometryChain] (Newton, clamped to [rMono]) to reach
+/// canonical space. The matrix already divides out the lens scale: the shader solves the
+/// polynomial, the fold and the vignetting radius without it, whereas [GeoSpace.lensCorrected]
+/// includes it.
 ///
-/// 畸变的缩放在矩阵里已经除掉：shader 看到的镜头空间没有乘过缩放（[LensStage.fwd] 去掉 s），
-/// 解方程、折叠区、暗角的半径都在那里算。[GeoSpace.lensCorrected] 是乘过缩放的那个空间
-///
-/// 输出 LOD k 的像素 i 覆盖 L0 的 `[i·2^k, (i+1)·2^k)`。裁剪框的整数平移只在 L0 上取整
-/// （[CropStage]），LOD k 等于「L0 的整数偏移 / 2^k」，可以是小数（§3.5.10）
+/// Pixel i of output LOD k covers `[i·2^k, (i+1)·2^k)` at full size. The crop offset is rounded
+/// only at full size ([CropStage]), so at LOD k it can be fractional.
 @immutable
 final class WarpGeometry {
-  /// 输出 LOD 像素（绘制坐标）→ 镜头校正后、没有乘缩放的 L0 像素，齐次，行主序 m[0..8]。
-  /// 定义域内 w > 0
+  /// Output LOD pixels (drawing coordinates) → lens-corrected full-size pixels without the lens
+  /// scale.
+  ///
+  /// Homogeneous, row-major m[0..8], w > 0 inside the domain.
   final Float64List toLensCorrected;
 
-  /// 畸变的多项式是否为恒等（是时 shader 跳过镜头逆）。缩放在矩阵里，不算在内
+  /// Whether the polynomial is the identity, so the shader skips the inverse. The scale is in the
+  /// matrix and does not count.
   final bool lensIdentity;
 
-  /// 光心（L0 像素）
+  /// Optical center in full-size pixels.
   final Vec2 lensCenter;
 
-  /// 半对角线（L0 像素）
+  /// Half diagonal in full-size pixels.
   final double lensRadius;
   final double k1, k2, k3, k4, k5;
 
-  /// 单调区上限（半对角线归一化）。输出半径超过 [fAtMono] 的点没有原像
+  /// End of the monotonic range in half diagonals. Output radii above [fAtMono] have no preimage.
   final double rMono;
   final double fAtMono;
 
-  /// 输出 LOD 的缩放：1 个输出 LOD 像素 = [lodScale] 个 L0 像素（2^k）
+  /// Full-size pixels per output LOD pixel, 2^k.
   final double lodScale;
 
-  /// 输出 LOD k 下的像素尺寸：`ceil(L0 输出尺寸 / 2^k)`
+  /// Size at output LOD k: `ceil(full output size / 2^k)`.
   final Size2i outputSize;
 
   const WarpGeometry._({
@@ -54,17 +55,21 @@ final class WarpGeometry {
     required this.outputSize,
   });
 
-  /// 与 shader 相同的算法在 Dart 里求一个输出 LOD 像素位置（绘制坐标）对应的 C 点。
-  /// [iterations] 与 shader 的牛顿次数一致时，结果与 shader 只差 float32 舍入。
-  /// 没有原像时返回 null（透视 w ≤ 0，或镜头折叠区之外）
+  /// Canonical point of the output LOD position [q] (drawing coordinates), computed like the
+  /// shader.
+  ///
+  /// With the same number of [iterations] the result differs from the shader only by float32
+  /// rounding. Null without a preimage (perspective w ≤ 0 or beyond the lens fold).
   Vec2? canonicalOf(Vec2 q, {int iterations = kWarpNewtonIterations}) {
     final s = shaderSample(q, iterations: iterations);
     return s.valid ? s.c : null;
   }
 
-  /// shader 的 `toCanonical` 逐行照搬：输出 LOD 像素位置 [q] 算出的 C 点，以及它有没有原像。
-  /// 没有原像时 shader 仍然给出一个点（图像模式拿它钳边后取样）：透视 w ≤ 0 按 w = 1e-6 求值，
-  /// 镜头折叠区之外径向钳到 [rMono]
+  /// A copy of the shader's `toCanonical`: the canonical point of [q] and whether it has a
+  /// preimage.
+  ///
+  /// The shader also returns a point without a preimage and samples there in image mode: w ≤ 0 is
+  /// evaluated at w = 1e-6, and beyond the fold the radius is clamped to [rMono].
   ({Vec2 c, bool valid}) shaderSample(Vec2 q, {int iterations = kWarpNewtonIterations}) {
     final m = toLensCorrected;
     final w = m[6] * q.x + m[7] * q.y + m[8];
@@ -94,16 +99,17 @@ final class WarpGeometry {
     return (c: lensCenter + d * (rho / rOut), valid: valid);
   }
 
-  /// 画输出 LOD 像素矩形 [rect]（绘制坐标，像素 i 覆盖 [i, i+1)）时，shader 算出的 C 坐标的保守外包
-  /// （G 通道，TCA 之前、钳边之前）。矩形按面积算，所以超采样的取样点（都在各自像素的足迹里）也在内。
+  /// Conservative bounds of the canonical coordinates the shader computes for output LOD pixels in
+  /// [rect].
   ///
-  /// 做法：在矩形上取 `(n + 1)²` 个点，用 [canonicalOf]（与 shader 同一套算法）求值，取外包，再按
-  /// 相邻三点的二阶差分外扩：一维上两个取样点之间函数偏离端点的量不超过 `h²·max|f″| / 8`，二阶差分
-  /// 约等于 `h²·f″`，这里外扩 2 倍的二阶差分（两个轴各算一份），余量 8 倍以上。仿射映射（只有方向 /
-  /// 裁剪 / 拉直）时二阶差分是 0，外包就是四个角。
+  /// For the G channel, before clamping. [rect] is an area, so supersampling positions are
+  /// included. Takes `(n + 1)²` points with [canonicalOf] and expands their bounding box by twice
+  /// the second differences: between two samples a function leaves the range of its end points by
+  /// at most `h²·max|f″| / 8`, and a second difference is about `h²·f″`. For affine maps the bounds
+  /// are the four corners.
   ///
-  /// 有取样点没有原像（透视 w ≤ 0、镜头折叠区之外）时返回 null：那些像素在图像模式下钳到别处、
-  /// 靠近它们的地方坐标变化很快，外包没有意义；调用方读整层
+  /// Null when a sample has no preimage. Coordinates change quickly near such pixels and the bounds
+  /// would be meaningless, so the caller reads the whole layer.
   Rect? sampledBounds(Rect rect, {int n = 16}) {
     assert(n >= 2);
     final cols = n + 1;
@@ -142,14 +148,14 @@ final class WarpGeometry {
     return Rect.fromLTRB(minX - slack, minY - slack, maxX + slack, maxY + slack);
   }
 
-  /// 画输出 LOD 像素矩形 [rect] 时，shader 的双线性插值会读到输入层 [layer] 的哪些纹素：
-  /// 整数的像素矩形 `[left, right) × [top, bottom)`（层的像素下标），已裁到层内。没有保守的外包
-  /// （[sampledBounds] 为 null）时返回 null，调用方把整层交给 shader。
+  /// Texels of the input [layer] that the shader's bilinear sampling reads for output LOD pixels in
+  /// [rect].
   ///
-  /// 与 shader 的顺序相同：C 坐标 →（图像模式）TCA 的 R / B 通道按 [caRed] / [caBlue] 绕光心缩放 →
-  /// 钳到 [clampTo]（图像模式：源图矩形；覆盖率模式不钳）→ 层的像素坐标 → 钳到纹素中心之间 → 读
-  /// `floor(u)`、`floor(u) + 1` 两个纹素（u = 以纹素中心为整数的坐标）。最后每边再留 1 个纹素：
-  /// shader 用 float32 算坐标，与这里差在末位，恰好压在整数上时会读到隔壁
+  /// An integer rectangle `[left, right) × [top, bottom)` clipped to the layer, or null when
+  /// [sampledBounds] is null. Follows the order of the shader: canonical point, TCA scale [caRed] /
+  /// [caBlue] of R and B around the optical center (image mode), clamp to [clampTo] (the source
+  /// rectangle in image mode, none for coverage), layer pixels, clamp to the texel centers, then
+  /// texels `floor(u)` and `floor(u) + 1`. One more texel on each side covers float32 rounding.
   Rect? sampledTexels(
     Rect rect,
     RasterFrame layer, {
@@ -191,22 +197,19 @@ final class WarpGeometry {
   }
 }
 
-/// geometry_warp.frag 的牛顿迭代次数。shader 里的常量 `NEWTON_ITERATIONS` 必须与它相同
-/// （architecture test 核对）。
+/// Newton iterations of geometry_warp.frag. Must equal its constant `NEWTON_ITERATIONS`.
 ///
-/// §3.1.3 定的初值是 4、契约测试决定是否加到 6。实测（`test/geometry/warp_contract_test.dart`
-/// 的「牛顿次数」组，初值 ρ₀ = r/g(r)）：k1 ≤ −0.15 的强桶形在 24MP / 61MP 上，4 次时单调区内
-/// 条件良好（f′ ≥ 0.05）的点偏差 2–5 px；6 次时这些点 ≤ 3e-5 px，但折叠边附近的输出残差
-/// 在 61MP、k1 = −0.2 下是 8e-3 px（贴着 0.01 的上限）；8 次时两项都在 1e-10 量级。取 8
+/// Fewer iterations leave errors of several pixels in strong barrel distortion, or miss the 0.01 px
+/// limit near the fold.
 const kWarpNewtonIterations = 8;
 
 extension GeometryChainWarp on GeometryChain {
-  /// 输出 LOD [outputLod] 的 geometry_warp uniform。[outputOrigin] 是绘制坐标原点在 L0 输出空间里的
-  /// 位置（整层时为 0）。
+  /// Uniforms of geometry_warp at [outputLod]. [outputOrigin] is the drawing origin in full-size
+  /// output space.
   ///
-  /// 渲染 tile 时**不用** [outputOrigin]：把原点乘进矩阵会改变 float32 的舍入，同一个像素在 tile 里和在
-  /// 整层里算出的 C 坐标差在末位。执行器保持矩阵不变、把画布平移到 tile 的左上角
-  /// （`runGeometryWarp` 的 `outputRect`，阶段 6 子步骤 c）
+  /// Do not use [outputOrigin] for tiles: an origin inside the matrix changes float32 rounding, and
+  /// a pixel would differ between a tile and the whole layer. The executor keeps the matrix and
+  /// translates the canvas instead (`outputRect` of `runGeometryWarp`).
   WarpGeometry warpGeometry({required int outputLod, Vec2 outputOrigin = Vec2.zero}) {
     assert(outputLod >= 0);
     final s = math.pow(2, outputLod).toDouble();
@@ -215,8 +218,8 @@ extension GeometryChainWarp on GeometryChain {
       math.max(1, (out.width / s).ceil()),
       math.max(1, (out.height / s).ceil()),
     );
-    // q（LOD 像素）→ L0 输出：o = s·q + origin；K⁻¹：+ 裁剪框的整数偏移；
-    // O⁻¹：Linv·(x − outCenter) + inCenter。三者合成一个仿射 A
+    // q (LOD pixel) → full-size output: o = s·q + origin; K⁻¹ adds the integer crop offset; O⁻¹ is
+    // Linv·(x − outCenter) + inCenter. Together they form one affine map A.
     final li = orient._linearInv;
     final base = outputOrigin + crop.offset - orient.outCenter;
     final t = li.transform(base) + orient.inCenter;
@@ -227,7 +230,7 @@ extension GeometryChainWarp on GeometryChain {
         0, 0, 1,
       ]),
     );
-    // H⁻¹：输出像素 → 输入像素（与 PerspectiveStage.inv 同一个矩阵）
+    // H⁻¹: output → input pixels, the same matrix as in PerspectiveStage.inv.
     var m = perspective.isIdentity ? a : perspective._inv * a;
     if (lens.scale != 1) m = lens._unscale * m;
     final poly = lens.poly;

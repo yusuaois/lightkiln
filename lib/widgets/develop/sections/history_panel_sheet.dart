@@ -8,7 +8,7 @@ import '../../../core/theme/app_typography.dart';
 import '../../../render/thumbnail_renderer.dart';
 import '../../../state/providers.dart';
 
-/// 弹出 History 面板
+/// Shows the history panel.
 Future<void> showHistoryPanelSheet(BuildContext context, WidgetRef ref) async {
   await showModalBottomSheet<void>(
     context: context,

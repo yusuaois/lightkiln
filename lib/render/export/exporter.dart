@@ -44,7 +44,7 @@ extension ExportFormatExt on ExportFormat {
 
 typedef ExportProgress = void Function(double fraction, String stage);
 
-/// 水印边框合成（[WatermarkExporter.composite] 的签名）：[image] 不由它释放，返回新分配的画布
+/// Signature of [WatermarkExporter.composite]. Returns a new canvas and does not dispose [image].
 typedef WatermarkCompositor =
     Future<ExportPixels> Function({
       required ExportPixels image,
@@ -53,46 +53,43 @@ typedef WatermarkCompositor =
       bool Function()? isCancelled,
     });
 
-/// 取消检查回调：返回 true 表示该任务已被取消，应中止
+/// Returns true when the task was cancelled and must stop.
 typedef CancelCheck = bool Function();
 
-/// 导出被取消时抛出
+/// Thrown when an export is cancelled.
 class ExportCancelledException implements Exception {
   const ExportCancelledException();
   @override
   String toString() => 'ExportCancelledException';
 }
 
-/// 导出逐块渲染时一块的边长上限（输出层的像素）。
+/// Maximum edge of an export block, in pixels of the output layer.
 ///
-/// 手机（2304FPN6DC，Impeller）上量的（`docs/plan/06-stage6-plan.md`「6f 的选型」）：成本由 pass 数和笔画的
-/// draw 数决定，不是像素数。512 的 tile 每块都要把十几个 pass 跑一遍，24MP 带 500 笔的文档 6.9–7.3 s；2048 的
-/// 块 2.9 s，比整图一次渲染（3.1–3.4 s）还快，可用内存只降 0.3–0.5 GB（整图降 1.4–1.6 GB，2000 笔时整图直接
-/// 失败）；4096 的块不更快，内存多用两倍
+/// The cost depends on the number of passes and stroke draws, not on pixels: smaller blocks are
+/// slower, larger ones use more memory without being faster.
 const int kExportBlockEdge = 2048;
 
-/// 全分辨率导出
+/// Exports photos at full resolution.
 ///
-/// 解码 → 转 8-bit sRGB → [DocPurpose.export] 渲染（与预览同一张渲染图）→ 超分 → 水印 → 编码 →
-/// 写文件。任何一步失败整个任务失败，不导出缺效果的图。超分要的内存超过系统此刻的可用内存时不开始
-/// （[SrInsufficientMemoryException]），同样是任务失败
+/// Stages: decode → render with [DocPurpose.export] (same graph as the preview) → super-resolution
+/// → watermark → encode → write. A failure in any stage fails the export; an image without its
+/// effects is never written. Super-resolution does not start when memory is short
+/// ([SrInsufficientMemoryException]).
 ///
-/// 渲染逐块进行（阶段 6 子步骤 f）：输出层分成不超过 [kExportBlockEdge] 的块，每块渲染完读回、拷进一块 CPU
-/// 缓冲（[ExportPixels]），显存里除了源图只有一块的中间结果；之后的超分、水印、编码都在这块缓冲上做，不再有
-/// 整幅输出那么大的纹理，所以输出可以超过 GPU 的最大纹理边长。任何一块失败整次导出失败，不会写出拼了一半的图
+/// The output layer is rendered in blocks of at most [kExportBlockEdge], each read back into one
+/// CPU buffer ([ExportPixels]) that the later stages work on. No texture has the size of the
+/// output, which may exceed the maximum texture size.
 ///
-/// LUT、曲线：执行器按文档里的 LUT 名和曲线解析
-///
-/// 中断：[isCancelled] 在各阶段之间、渲染的节点之间、水印的块之间检查；命中则抛 [ExportCancelledException]。
-/// 取消、失败时中间结果（源图、块的纹理、CPU 缓冲）都已释放
+/// `isCancelled` is checked between stages, render nodes and watermark tiles, and throws
+/// [ExportCancelledException]. Everything intermediate is released on failure and cancellation.
 class Exporter {
   Exporter._();
 
-  /// 测试用：代替 [kExportBlockEdge]（小图上也能测到多块）。null = 按常量和最大纹理边长
+  /// Replaces [kExportBlockEdge] in tests. Null uses the constant and the maximum texture size.
   @visibleForTesting
   static int? debugBlockEdge;
 
-  /// 上一次 [renderPixels] 分了几块（测试用）
+  /// Number of blocks of the last [renderPixels].
   @visibleForTesting
   static int debugLastBlocks = 0;
 
@@ -100,11 +97,10 @@ class Exporter {
     if (isCancelled?.call() ?? false) throw const ExportCancelledException();
   }
 
-  /// app 的导出（[DocPurpose.export]，与预览同一张渲染图，源图是全尺寸 AHD 解码）。
+  /// Exports a photo from a full-size decode (AHD for RAW).
   ///
-  /// [document] 为 null（没编辑过、没打开过的图）时按解码出的网格导出原图；文档记录的网格与
-  /// 这次解码不符（Q8 只读）时按比例换过来导出，与预览显示的一致。渲染 → 超分 → 水印 → 编码 →
-  /// 写文件，任何一步失败整个任务失败
+  /// A null [document] exports the photo unedited, on its decoded grid. When the document was made
+  /// for another grid, it is scaled to this one, like in the preview.
   static Future<File> exportDocument({
     required String inputPath,
     required String outputDir,
@@ -120,21 +116,21 @@ class Exporter {
     WatermarkConfig? watermarkConfig,
     SrService? srService,
 
-    /// 这次导出的清单（渲染图 + 导出阶段）
+    /// Manifest of this export: render graph and export stages.
     void Function(DocManifest manifest)? onManifest,
     @visibleForTesting WatermarkCompositor? watermarkCompositor,
   }) async {
     _checkCancel(isCancelled);
-    // 开了超分：先看内存够不够（SrService.estimateFullBytes，与输出的像素数成正比）。明显不够时不必先花时间
-    // 解码、渲染；真正开始超分之前 SrService 还会再查一次（那时渲染结果已经占着内存）。不够时抛
-    // SrInsufficientMemoryException，任务失败：不导出没有超分的图，也不等系统来杀进程
+    // Checks the memory for super-resolution before spending time on decoding and rendering.
+    // SrService checks again right before it starts.
     if (document != null && document.output.srEnabled) {
       final size = document.chain.outputSize;
       (srService ?? SrService.instance).ensureMemoryFor(size.width, size.height);
     }
     onProgress?.call(0.05, tr('exportDecodingImage'));
 
-    // 源图：标准图是一整张图；RAW 是内存里的全尺寸像素（阶段 6 子步骤 g），渲染每一块时只上传它要读的那一块
+    // A standard photo is one image. A RAW stays in memory at full size, and each block uploads
+    // only what it reads.
     ui.Image? sourceImage;
     SourcePixels? sourcePixels;
     final RawMetadata metadata;
@@ -146,10 +142,9 @@ class Exporter {
       grid =
           meta.standardSourceInfo() ?? SourceInfo(image.width, image.height);
     } else {
-      // 原生侧直接出 8 位 sRGB（AHD），像素留在原生内存里：16 位的解码结果（61MP 是 366 MB）不进 Dart 堆，
-      // 也没有整幅的全尺寸纹理（61MP 在 Android 上实际占约 0.5 GB，而且某一边可以超过最大纹理边长）
-      // 经过全进程的全尺寸解码名额（Android 上同一时刻只有一次在解，`RawDecodeSlot`）：界面那边正在解的等它
-      // 解完；界面那边空闲时取回像素的那一次让给导出
+      // Decodes to 8-bit sRGB in native memory, without a full-size texture or a 16-bit copy in the
+      // Dart heap. On Android, only one full-size decode runs at a time (RawDecodeSlot). The export
+      // waits for one that is needed on screen and preempts an idle reload.
       final raw = await RawFullDecoder.decode(inputPath, ahd: true, preemptsIdle: true).result;
       sourcePixels = raw.pixels;
       metadata = raw.metadata;
@@ -167,7 +162,7 @@ class Exporter {
 
     final ({ExportPixels pixels, DocManifest manifest}) result;
     try {
-      _checkCancel(isCancelled); // 解码后检查点
+      _checkCancel(isCancelled);
       final stage = tr('exportRenderingImage');
       onProgress?.call(_kRenderStart, stage);
       result = await renderPixels(
@@ -181,11 +176,11 @@ class Exporter {
             onProgress?.call(_kRenderStart + (_kRenderEnd - _kRenderStart) * done / total, stage),
       );
     } finally {
-      // 源图渲染后即可释放
+      // The source is no longer needed after rendering.
       sourceImage?.dispose();
       sourcePixels?.release();
     }
-    // 导出的渲染图必须与同一份文档在预览里的渲染图一致（只差 LOD）
+    // The export must use the same render graph as the preview, apart from the LOD.
     assert(
       result.manifest.sameGraphAs(
         DocRenderExecutor.plan(doc, DocPurpose.viewport),
@@ -216,20 +211,11 @@ class Exporter {
     );
   }
 
-  /// 进度条上渲染阶段占的一段
+  /// Range of the progress bar that rendering takes.
   static const _kRenderStart = 0.45;
   static const _kRenderEnd = 0.80;
 
-  /// [document] 的导出渲染（[DocPurpose.export]，全尺寸）：逐块渲染，结果在一块 CPU 缓冲里（调用方释放）。
-  ///
-  /// 输出层均分成不超过 [kExportBlockEdge] 的块（[TileLayer.blocks]），每块一批
-  /// （[DocRenderExecutor.renderRegions]）：规范空间的节点只算这一块要读的区域，画笔覆盖率在这一块的区域上
-  /// 光栅化一次，修饰层的笔画补丁在块与块之间留着（每笔只算一次）。每个像素与整图一次渲染
-  /// （[DocRenderExecutor.render]）逐位相同。
-  ///
-  /// [isCancelled] 命中时抛 [ExportCancelledException]；任何一块失败时异常原样抛出。两种情况下缓冲和显存里的
-  /// 中间结果都已释放。[onBlock]：每渲染完一块调用一次
-  /// 测试：上一次 [renderPixels] 里搜不到源点、因此没有画的污点修复笔画数
+  /// Number of spot heal strokes without a source in the last [renderPixels], which were not drawn.
   @visibleForTesting
   static int debugLastUnresolvedSpotHeals = 0;
 
@@ -251,9 +237,8 @@ class Exporter {
     final executor = DocRenderExecutor(shaders);
     final pixels = ExportPixels.allocate(layer.bounds.width, layer.bounds.height);
     try {
-      // 还没有源点的污点修复（搜索回来之前存盘的文档、v1 迁移来的）：先在导出自己的源图上搜出来再渲染。渲染图里
-      // 它们是跳过的；导出不经过界面，不能指望那一侧已经把源点写回文档。搜不到合适源点的笔画没有可画的东西
-      // （界面那一侧会提示并把它撤掉）：记下来，不当作画过了
+      // Spot heals without a source, from files saved before the search returned or migrated from
+      // v1, are skipped by the render graph. Search them here on the export's own source.
       final resolved = await executor.resolvePendingSpotHeals(document, source, isCancelled: isCancelled);
       debugLastUnresolvedSpotHeals = resolved.notFound.length;
       if (resolved.notFound.isNotEmpty) {
@@ -266,7 +251,6 @@ class Exporter {
           purpose: DocPurpose.export,
           source: source,
           isCancelled: isCancelled,
-          // 测试钩子原样传下去
           // ignore: invalid_use_of_visible_for_testing_member
           debugOutputLod: debugOutputLod,
         ),
@@ -288,8 +272,8 @@ class Exporter {
     }
   }
 
-  /// 一块的边长：不超过 [kExportBlockEdge]，也不超过最大纹理边长的一半（带锐化时一块要外扩 halo；
-  /// 这一块读的规范层区域在旋转、拉直时比它大）
+  /// Returns the block edge: at most [kExportBlockEdge] and half the maximum texture size, because
+  /// a block reads more than its own size (sharpen halo, rotation).
   static Future<int> _blockEdge() async {
     final debug = debugBlockEdge;
     if (debug != null) return debug;
@@ -297,7 +281,8 @@ class Exporter {
     return math.max(256, math.min(kExportBlockEdge, max ~/ 2));
   }
 
-  /// 渲染之后的导出阶段：超分 → 水印 → 编码 → 写文件。[output] 归这里所有
+  /// Runs the stages after rendering: super-resolution, watermark, encoding and writing. Takes
+  /// ownership of [output].
   static Future<File> _finish({
     required ExportPixels output,
     required bool srEnabled,
@@ -317,17 +302,18 @@ class Exporter {
     required WatermarkCompositor? watermarkCompositor,
   }) async {
     final outputStages = <String>[];
-    // 当前这一步的结果：换成下一步的结果时释放旧的，最后（成功、失败、取消）释放剩下的那一份
+    // Result of the current stage. Replacing it releases the previous one; the last one is released
+    // at the end in every case.
     var current = output;
     try {
-      _checkCancel(isCancelled); // 渲染后检查点
+      _checkCancel(isCancelled);
 
-      // 超分辨率后处理
+      // Super-resolution
       if (srEnabled) {
         onProgress?.call(0.83, tr('exportSuperRes'));
 
-        // 另一个导出的超分还在跑时排队等待；失败抛 SrFailedException，
-        // 让任务失败，不导出没有超分的图
+        // Waits for another export's super-resolution. A failure throws SrFailedException and fails
+        // the task.
         final SrIsolateResult upscaled;
         try {
           upscaled = await (srService ?? SrService.instance).upscaleFull(
@@ -348,7 +334,7 @@ class Exporter {
         outputStages.add('superResolution');
       }
 
-      // 水印边框合成：失败让任务失败，不导出没有水印的图
+      // Watermark. A failure fails the task.
       if (watermarkConfig != null && watermarkConfig.enabled) {
         onProgress?.call(0.91, tr("exportWatermarkBorder"));
         final ExportPixels composited;
@@ -369,7 +355,6 @@ class Exporter {
       outputStages.add('encode:${format.extension}');
       onStages(outputStages);
 
-      // 文件名：模板 + metadata
       final base = ExportTemplate.apply(
         template: filenameTemplate,
         originalName: ExportTemplate.stripExtension(p.basename(inputPath)),
@@ -389,7 +374,7 @@ class Exporter {
         writeMeta ? metadata : null,
       );
 
-      _checkCancel(isCancelled); // 编码后检查点（写文件前）
+      _checkCancel(isCancelled); // Last check before writing the file
 
       onProgress?.call(0.95, tr('writingFile'));
       final file = await NewFile.create(
@@ -411,8 +396,8 @@ class Exporter {
       m.iso > 0 ||
       m.timestamp != null;
 
-  /// 在后台 isolate 里编码。整幅图在堆外（[ExportPixels]），只把地址传过去：不拷贝。
-  /// 调用方在返回之前不能释放那块缓冲（isolate 跑完才返回）
+  /// Encodes in a background isolate, which gets only the address of the pixels. The caller must
+  /// keep the buffer until this returns.
   static Future<Uint8List> _encode(
     int address,
     int width,
@@ -429,7 +414,8 @@ class Exporter {
       case ExportFormat.jpeg:
         return Isolate.run(() {
           final rgba = ExportPixels.view(address, width, height).bytes;
-          // image 包要自己的一份像素：直接建成 RGB（导出的图不透明，JPEG 也没有 alpha），比 RGBA 少四分之一
+          // The image package needs its own copy. RGB takes a quarter less than RGBA; exported
+          // images are opaque and JPEG has no alpha.
           final image = img_pkg.Image(width: width, height: height, numChannels: 3);
           final rgb = image.data!.toUint8List();
           for (var s = 0, d = 0; s < rgba.length; s += 4, d += 3) {

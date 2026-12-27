@@ -13,23 +13,27 @@ import 'graph/gpu_pacer.dart';
 import 'graph/intermediate_format.dart' show debugPassTrace;
 import 'tiles/tile_id.dart';
 
-/// 全尺寸源图的像素：8 位 sRGB 的 RGBA（行优先，alpha 恒为 255），放在 Dart 堆外（阶段 6 子步骤 g「源图分块」）。
+/// Pixels of the full-size source outside the Dart heap: 8-bit sRGB RGBA, row by row, with alpha
+/// always 255.
 ///
-/// 为什么不是一张 `ui.Image`：全尺寸的源图是显存里最大的一块（6100 万像素 244 MB），而且某一边可以超过
-/// GPU 的最大纹理边长。像素留在内存里，渲染要哪一块就把那一块上传成纹理（[upload]），整层的纹理不再存在。
-/// RAW 解码的结果直接是这块内存（原生侧分配，地址传回来，不经过 Dart 堆）；导出、后台再解码一次（PPG → AHD）
-/// 的 isolate 也只传地址。
+/// Not a `ui.Image`, because the full-size source would be the largest item in GPU memory and one
+/// edge can exceed the texture size limit. Renders upload only the blocks they need ([upload]). RAW
+/// decoding writes directly into this memory, and isolates for export or a second decode receive
+/// only its address.
 ///
-/// 所有权：引用计数。创建者持有一份；正在进行的渲染各自 [retain]、结束时 [release]——换源图（PPG → AHD）时
-/// 旧的像素要等用着它的渲染结束才释放。忘了释放时由 finalizer 兜底
+/// Reference counted. The creator holds one reference, and each running render calls [retain] and
+/// [release], so that replacing the source frees the old pixels only after the renders that use
+/// them. A finalizer covers forgotten releases.
 final class SourcePixels implements Finalizable {
   final int width;
   final int height;
 
-  /// 是宽图（[isWide]）：一个像素占左右两个纹素，每行的字节数是两倍；[width] 仍是像素数
+  /// Whether these are wide pixels ([isWide]): each takes two texels side by side, so rows have
+  /// twice the bytes. [width] still counts pixels.
   final bool wide;
 
-  /// 宽图：长边不超过 `kPreviewMaxEdge` 的那一层，也是宽图。归这块像素，一起释放
+  /// For wide pixels: the level whose long edge is within `kPreviewMaxEdge`, also a wide image.
+  /// Owned by this object and released with it.
   ui.Image? level;
   final Pointer<Uint8> _ptr;
   final Pointer<NativeFinalizerFunction> _free;
@@ -38,11 +42,12 @@ final class SourcePixels implements Finalizable {
 
   static final _finalizers = <int, NativeFinalizer>{};
 
-  /// 还没有释放的个数（测试用）
+  /// For tests: number of instances not yet freed.
   @visibleForTesting
   static int debugLiveCount = 0;
 
-  /// 累计上传成纹理的像素数（测试用：按 tile 渲染不应把整幅传上去）
+  /// For tests: total number of pixels uploaded to textures. Tiled renders should not upload the
+  /// whole source.
   @visibleForTesting
   static int debugUploadedPixels = 0;
 
@@ -52,8 +57,8 @@ final class SourcePixels implements Finalizable {
     debugLiveCount++;
   }
 
-  /// 接管一块已经分配好的内存（[address] 起 `width·height·4` 字节，[wide] 时两倍），用 [free] 释放（分配它的那个库的
-  /// 释放函数：原生解码的结果要用原生库自己的 `free`）
+  /// Takes ownership of memory at [address] of `width·height·4` bytes, twice that with [wide].
+  /// [free] must belong to the library that allocated it.
   factory SourcePixels.adopt(
     int address,
     int width,
@@ -65,7 +70,8 @@ final class SourcePixels implements Finalizable {
     return SourcePixels._(Pointer<Uint8>.fromAddress(address), width, height, free, wide);
   }
 
-  /// 把 [rgba]（[width]×[height]）拷进一块新分配的内存（测试、标准图）
+  /// Copies [rgba] of size [width]×[height] into newly allocated memory. For tests and ordinary
+  /// images.
   factory SourcePixels.copyOf(Uint8List rgba, int width, int height, {bool wide = false}) {
     if (rgba.length != width * height * (wide ? 8 : 4)) {
       throw ArgumentError('像素数 ${rgba.length} 与 $width×$height 不符');
@@ -78,18 +84,21 @@ final class SourcePixels implements Finalizable {
 
   static final _attached = Expando<SourcePixels>('sourcePixels');
 
-  /// 把全尺寸的像素挂在它的一张缩小图 [image]（金字塔的一层）上：拿这张图建 `CanonicalSource` 的地方
-  /// （预览、直方图、蒙版显示、缩略图……）不用改，就能在需要更细的层级时用到全尺寸的像素。
-  /// [pixels] 为 null = 摘掉。挂上不增加引用计数：谁创建谁释放，释放之后 [of] 给 null
+  /// Attaches full-size pixels to a reduced [image], a level of their pyramid. Code that builds a
+  /// `CanonicalSource` from the image can then use them for finer levels.
+  ///
+  /// Null [pixels] detaches. Does not add a reference: the creator still releases them, and [of]
+  /// returns null afterwards.
   static void attach(ui.Image image, SourcePixels? pixels) => _attached[image] = pixels;
 
-  /// 挂在 [image] 上、还没有释放的全尺寸像素
+  /// Returns the pixels attached to [image], unless they are freed.
   static SourcePixels? of(ui.Image image) {
     final p = _attached[image];
     return p == null || p._freed ? null : p;
   }
 
-  /// 内存的地址：可以发给另一个 isolate 只读（持有者保证这期间不释放）
+  /// Address of the memory. Can be sent to another isolate for reading while the holder keeps a
+  /// reference.
   int get address => _ptr.address;
 
   int get lengthInBytes => width * height * _pixelBytes;
@@ -98,19 +107,19 @@ final class SourcePixels implements Finalizable {
 
   bool get isFreed => _freed;
 
-  /// 像素（直接指向堆外内存，不拷贝）。释放之后不能再用
+  /// The pixels as a direct view of the native memory. Do not use after the release.
   Uint8List get bytes {
     if (_freed) throw StateError('SourcePixels 已释放');
     return _ptr.asTypedList(lengthInBytes);
   }
 
-  /// 多一个使用者（一次渲染）；用完 [release]
+  /// Adds a user, such as a render, which must call [release] when done.
   void retain() {
     if (_freed) throw StateError('SourcePixels 已释放');
     _refs++;
   }
 
-  /// 少一个使用者；最后一个放手时释放内存
+  /// Removes a user. The last one frees the memory.
   void release() {
     if (_freed) return;
     if (--_refs > 0) return;
@@ -121,10 +130,11 @@ final class SourcePixels implements Finalizable {
     debugLiveCount--;
   }
 
-  /// [upload] 一次拷这么多字节就让出一次界面线程
+  /// Bytes that [upload] copies before it yields the UI thread.
   static const int kUploadSliceBytes = 8 << 20;
 
-  /// 把 [rect]（源图的像素矩形）那一块上传成一张图（调用方释放；[wide] 时是宽图）。超过最大纹理边长时抛 [TextureTooLarge]
+  /// Uploads the pixel rectangle [rect] of the source as an image, a wide one for [wide] pixels.
+  /// The caller disposes it. Throws [TextureTooLarge] above the texture size limit.
   Future<ui.Image> upload(TileRect rect) async {
     if (rect.isEmpty || rect.left < 0 || rect.top < 0 || rect.right > width || rect.bottom > height) {
       throw ArgumentError('$rect 不在 $width×$height 之内');
@@ -135,9 +145,9 @@ final class SourcePixels implements Finalizable {
     debugUploadedPixels += rect.width * rect.height;
     final trace = debugPassTrace;
     final t0 = trace == null ? 0 : Timeline.now;
-    // 引擎建图时会把这份像素拷走；整行整行地拷（一块 2048² 是 16 MB）。大块分几次拷，中间让出界面线程：
-    // 修饰笔画多的文档一次要上传 1500–2000 万像素（60–80 MB），一口气拷完界面线程要卡 100–200 ms
-    // （帧的 build / raster 时间里看不出来，但这期间一帧也开始不了）
+    // The engine copies these bytes when it creates the image. Copy whole rows, and yield the UI
+    // thread between slices of large blocks: a document with many retouch strokes uploads tens of
+    // megabytes at once, during which no frame could start.
     final block = Uint8List(rowBytes * rect.height);
     final rowsPerSlice = math.max(1, kUploadSliceBytes ~/ rowBytes);
     for (var y0 = 0; y0 < rect.height; y0 += rowsPerSlice) {
@@ -156,7 +166,7 @@ final class SourcePixels implements Finalizable {
     ui.decodeImageFromPixels(block, texels, rect.height, ui.PixelFormat.rgba8888, done.complete);
     final image = checkDecodedSize(await done.future, texels, rect.height);
     trace?.call('upload', t0, Timeline.now, texels, rect.height);
-    // 按帧限量：上传也占一点 GPU 的队列
+    // Pacing: uploads take part of the GPU queue too.
     GpuPacer.submitted(image, GpuPacer.uploadCost(texels, rect.height));
     return image;
   }

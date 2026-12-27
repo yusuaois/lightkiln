@@ -18,23 +18,25 @@ import '../../persistence/tolerant_json.dart';
 
 export '../../persistence/sidecar_io_types.dart';
 
-/// 每张 RAW 旁的编辑 sidecar：rawpath.e4pix.json
+/// Reads and writes v1 sidecars, `<photo>.e4pix.json`.
 ///
-/// - 读取逐项容错：读不懂的局部调整、蒙版、marks 变成占位，原样写回；只有整份
-///   读不出来时（JSON 损坏、版本更新、已知字段结构不对）才返回读失败。
-/// - 写入前重新读一次现有文件，与调用方读到时的指纹（[SidecarFingerprint]）比较：
-///   不一致（读之后出现、被外部修改或删除）就不写也不删，返回
-///   [SidecarWriteConflict]。读不出来的原文件不会被覆盖，也不会被删除；
-///   有实际内容要写时先改名为 `.corrupt-<时间戳>`。现有文件里不认识的顶层键和
-///   params 键写回原位置。
-/// - SAM / 智能选区的栅格存为 PNG 资产（[AssetStore]），JSON 原子写（[AtomicFile]）。
-/// - 编码、解码都在 isolate 里做。同一路径不能并发写（由 SidecarWriter 保证）。
+/// - Reading is tolerant: unreadable locals, masks and marks become placeholders and are written
+///   back verbatim. Only damaged JSON, a newer version or a wrong known structure make the whole
+///   file unreadable.
+/// - Before a write the file is read again and compared with the fingerprint the caller holds
+///   ([SidecarFingerprint]). When it differs, nothing is written or deleted
+///   ([SidecarWriteConflict]).
+/// - An unreadable file is never overwritten or deleted. With edits to save it is first renamed to
+///   `.corrupt-<timestamp>`. Unknown top-level and params keys are written back in place.
+/// - Rasters of SAM and smart regions are stored as PNG assets ([AssetStore]), the JSON is written
+///   atomically ([AtomicFile]).
+/// - Coding runs in an isolate. Never write one path concurrently (SidecarWriter prevents it).
 class SidecarService {
   SidecarService._();
 
   static const _ext = '.e4pix.json';
 
-  /// 当前版本认识的顶层键，其余的写回时原样保留
+  /// Known top-level keys. All others are written back verbatim.
   static const _knownTopKeys = {
     'version',
     'params',
@@ -48,14 +50,17 @@ class SidecarService {
 
   static final _notices = StreamController<SidecarNotice>.broadcast();
 
-  /// 需要告诉用户的读写问题（读不出、写失败、原文件被改名）
+  /// Problems the user should know: unreadable files, failed writes, renamed files.
   static Stream<SidecarNotice> get notices => _notices.stream;
 
-  /// 同一路径连续的相同写入失败只提示一次，写成功后清除
+  /// Last failure per path: equal failures in a row are reported once. Cleared by a successful
+  /// write.
   static final _lastWriteFailure = <String, String>{};
 
-  /// 读取 sidecar。文件不存在返回 null；整份读不出来时返回 [SidecarData.failed]
-  /// （params 等为默认值，原文件不会被写入覆盖）
+  /// Reads the sidecar. Null when there is none.
+  ///
+  /// An unreadable file gives [SidecarData.failed] with default values, and writes will not
+  /// overwrite it.
   static Future<SidecarData?> read(String rawPath) async {
     final path = sidecarPath(rawPath);
     final List<int> bytes;
@@ -75,7 +80,8 @@ class SidecarService {
     }
     switch (decoded) {
       case _DecodeFailed(:final failure, :final detail):
-        // 内容本身读不懂：记下指纹，放弃时只改名这一份
+        // The content is unreadable: keep the fingerprint, so that discarding renames exactly this
+        // file.
         return _readFailed(
           rawPath,
           failure,
@@ -111,10 +117,11 @@ class SidecarService {
     return data;
   }
 
-  /// 放弃读不懂的 sidecar（[SidecarData.canDiscard]）：原文件改名为
-  /// `.corrupt-<时间戳>` 保留，之后这张图按「没有 sidecar」保存。磁盘上的文件
-  /// 必须还是读失败时的那一份（[expected]），否则返回 [SidecarWriteConflict]，
-  /// 什么都不动
+  /// Discards an unreadable sidecar ([SidecarData.canDiscard]).
+  ///
+  /// Renames it to `.corrupt-<timestamp>`; the photo then counts as having no sidecar. The file
+  /// must still be the one that failed to read ([expected]), otherwise returns
+  /// [SidecarWriteConflict] and changes nothing.
   static Future<SidecarWriteResult> discardUnreadable(
     String rawPath, {
     required SidecarFingerprint expected,
@@ -135,7 +142,8 @@ class SidecarService {
     return result;
   }
 
-  /// 原文件改名为 `.corrupt-<时间戳>`，选区栅格的旁路目录一起改名保留。返回 JSON 的新路径
+  /// Renames the file and its asset folder to `.corrupt-<timestamp>`. Returns the new path of the
+  /// JSON.
   static Future<String> _quarantine(String path, DateTime now) =>
       SidecarEnvelope.quarantineWithAssets(path, now);
 
@@ -150,10 +158,12 @@ class SidecarService {
   static SidecarWriteFailed _fsFailure(FileSystemException e) =>
       sidecarWriteFailureOf(e);
 
-  /// 写 sidecar。磁盘上的文件必须与 [expected]（读到时的指纹，或上一次写入
-  /// 返回的指纹）一致，否则返回 [SidecarWriteConflict]，不写也不删。
-  /// 全部是默认值时删除 sidecar（现有文件里有本版本不认识的内容时仍然写入）。
-  /// 失败时返回 [SidecarWriteFailed] 并发出提示，不会静默。
+  /// Writes the sidecar.
+  ///
+  /// The file on disk must match [expected], the fingerprint from reading or from the last write;
+  /// otherwise returns [SidecarWriteConflict] and changes nothing. With only default values the
+  /// file is deleted, unless it holds content unknown to this version. A failure is reported and
+  /// returned as [SidecarWriteFailed].
   static Future<SidecarWriteResult> write(
     String rawPath, {
     required AdjustmentParams params,
@@ -175,14 +185,15 @@ class SidecarService {
     return result;
   }
 
-  /// v2 读写（5c 起 app 走 `SidecarV2Io`）的写入结果走同一条提示
+  /// Reports the result of a v2 write through the same notices.
   static void reportWrite(String rawPath, SidecarWriteResult result) =>
       _report(rawPath, result);
 
-  /// 忘掉这几张上一次写失败的原因：再失败时重新提示，原因相同也提示
+  /// Forgets the last failures of these photos, so that the next one is reported even with the same
+  /// reason.
   static void forgetWriteFailures(Iterable<String> rawPaths) => rawPaths.forEach(_lastWriteFailure.remove);
 
-  /// v2 读取失败走同一条提示
+  /// Reports a failed v2 read through the same notices.
   static void reportReadFailure(
     String rawPath,
     SidecarReadFailure failure,
@@ -190,14 +201,14 @@ class SidecarService {
     SidecarFingerprint? fingerprint,
   }) => _readFailed(rawPath, failure, detail, fingerprint: fingerprint);
 
-  /// 状态层发现的冲突（例如 sidecar 关闭期间改过的图，打开后发现磁盘上也有
-  /// 编辑）走同一条提示
+  /// Reports a conflict found by the state layer, for example edits made while saving was off when
+  /// the disk holds edits too.
   static void reportConflict(String rawPath, SidecarConflictKind kind) {
     debugPrint('[Sidecar] 不写入 $rawPath：${kind.name}');
     _notices.add(SidecarConflictNotice(rawPath, kind));
   }
 
-  /// 磁盘上现在的指纹（测试用：绕过「读到时的指纹」直接写）
+  /// Fingerprint of the file now on disk, for tests that write without reading first.
   @visibleForTesting
   static Future<SidecarFingerprint> fingerprintOnDisk(String rawPath) =>
       _fingerprintOf(sidecarPath(rawPath));
@@ -234,7 +245,7 @@ class SidecarService {
     }
   }
 
-  // ── isolate 内 ──
+  // ---- Inside the isolate ----
 
   static Future<_Decoded> _decodeForRead(String path, List<int> bytes) async {
     final decoded = _decode(bytes);
@@ -276,7 +287,7 @@ class SidecarService {
     );
   }
 
-  /// bytes → 模型。读取和写入（检查现有文件）共用同一个判断标准
+  /// Decodes bytes to the model. Reading and the check before writing share it.
   static _Decoded _decode(List<int> bytes) {
     switch (SidecarEnvelope.decode(bytes)) {
       case EnvelopeCorrupt(:final message):
@@ -314,8 +325,10 @@ class SidecarService {
     }
   }
 
-  /// 逐个 mark 容错：未知画笔 id 的整个列表、已知画笔里解析失败的单个 mark
-  /// 都放进第二个 map，原样写回
+  /// Parses marks one by one.
+  ///
+  /// Lists of unknown brushes and single marks that cannot be parsed go to the second map and are
+  /// written back verbatim.
   static (Map<String, List<StampMark>>, Map<String, List<UnknownJson>>)
   _parseBrushMarks(Object? raw) {
     final known = <String, List<StampMark>>{};
@@ -350,7 +363,7 @@ class SidecarService {
     SidecarFingerprint expected,
   ) async {
     try {
-      // 1. 现有文件：必须还是调用方读到（或上次写出）的那一份
+      // The file must still be the one the caller read or last wrote.
       List<int>? oldBytes;
       try {
         oldBytes = await AtomicFile.readBytes(path);
@@ -368,7 +381,7 @@ class SidecarService {
           rating == 0 &&
           flag == ShotFlag.none;
 
-      // 2. 原文件读不出来：不覆盖、不删除
+      // An unreadable file is neither overwritten nor deleted.
       String? quarantinedTo;
       if (old case _DecodeFailed(:final failure, :final detail)) {
         if (isDefault) {
@@ -382,7 +395,7 @@ class SidecarService {
       }
       final oldOk = old as _DecodeOk?;
 
-      // 3. 不认识的顶层键、params 键
+      // Unknown top-level and params keys.
       final paramsJson = params.toJson();
       final topExtras = oldOk == null
           ? const <String, dynamic>{}
@@ -394,8 +407,8 @@ class SidecarService {
 
       final store = AssetStore(path);
 
-      // 4. 全默认：删除 sidecar 和资产。原来就没有 sidecar 时什么都不动
-      //    （资产目录可能是同步盘先落地的一半，不能当成孤儿清掉）
+      // Only defaults: delete the sidecar and its assets. Without a sidecar do nothing: a sync
+      // client may have brought the asset folder first.
       if (isDefault && topExtras.isEmpty && paramsExtras.isEmpty) {
         if (oldBytes == null) return const SidecarDeleted();
         await File(path).delete();
@@ -403,7 +416,7 @@ class SidecarService {
         return const SidecarDeleted();
       }
 
-      // 5. 栅格 → 资产
+      // Turn rasters into assets.
       paramsJson.addAll(paramsExtras);
       final localsJson = paramsJson['locals'] as List;
       final assets = <String, MaskAsset>{};
@@ -436,12 +449,12 @@ class SidecarService {
         ...topExtras,
       };
 
-      // 6. 迁移过的文件第一次写入前备份
+      // Back up a migrated file before its first write.
       if (oldOk != null && oldOk.fileVersion < kSidecarVersion) {
         await SidecarEnvelope.backupOnce(path, oldOk.fileVersion);
       }
 
-      // 7. 写 JSON，成功后清理不再引用的资产文件
+      // Clean up unused asset files only after the JSON was written.
       final bytes = utf8.encode(jsonEncode(json));
       await AtomicFile.writeBytes(path, bytes);
       try {
@@ -480,10 +493,12 @@ class SidecarData {
   final int rating;
   final ShotFlag flag;
 
-  /// 读到的文件的指纹。读失败时只有内容读不懂（读到了字节）才有
+  /// Fingerprint of the file as read. After a failure it is set only when the content is
+  /// unreadable.
   final SidecarFingerprint? fingerprint;
 
-  /// 非 null 表示整份文件读不出来：params 等为默认值，原文件不会被覆盖
+  /// Set when the whole file is unreadable. The other values are then defaults, and the file is not
+  /// overwritten.
   final SidecarReadFailure? failure;
   final String? failureDetail;
 
@@ -505,11 +520,11 @@ class SidecarData {
 
   bool get readFailed => failure != null;
 
-  /// 读失败、且是这份文件的内容读不懂：可以放弃它（[SidecarService.discardUnreadable]）
+  /// Whether the unreadable file can be discarded ([SidecarService.discardUnreadable]).
   bool get canDiscard => (failure?.canDiscard ?? false) && fingerprint != null;
 }
 
-/// 需要提示用户的 sidecar 问题
+/// A problem with a sidecar that the user should know.
 sealed class SidecarNotice {
   final String rawPath;
   const SidecarNotice(this.rawPath);
@@ -519,7 +534,7 @@ class SidecarReadFailedNotice extends SidecarNotice {
   final SidecarReadFailure failure;
   final String detail;
 
-  /// 文件内容读不懂，可以提供「放弃损坏的文件，重新开始」
+  /// Whether to offer to discard the damaged file and start over.
   final bool canDiscard;
   const SidecarReadFailedNotice(
     super.rawPath,
@@ -532,7 +547,7 @@ class SidecarReadFailedNotice extends SidecarNotice {
 class SidecarWriteFailedNotice extends SidecarNotice {
   final SidecarWriteFailed result;
 
-  /// 一起没存上的另外还有几张
+  /// Number of other photos that failed at the same time.
   final int more;
   const SidecarWriteFailedNotice(super.rawPath, this.result, {this.more = 0});
 }
@@ -542,15 +557,15 @@ class SidecarQuarantinedNotice extends SidecarNotice {
   const SidecarQuarantinedNotice(super.rawPath, this.movedTo);
 }
 
-/// 为什么不写：磁盘上的 sidecar 与这张图读到时的对不上
+/// Why a photo is not written: its sidecar differs from what was read.
 enum SidecarConflictKind {
-  /// 读之后被别的程序新建或修改
+  /// Created or changed by another program since the read.
   changedOnDisk,
 
-  /// 读之后被删除
+  /// Deleted since the read.
   removedOnDisk,
 
-  /// sidecar 关闭期间改过这张图，打开后发现磁盘上也有编辑
+  /// Edited while saving was off, and the disk holds edits too.
   editedWhileOff,
 }
 

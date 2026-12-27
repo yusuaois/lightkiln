@@ -12,8 +12,11 @@ import '../../state/providers.dart';
 import '../export/export_queue_panel.dart';
 import 'develop_top_bar.dart';
 
-/// 竖的布局里预览区上方的一栏：左边是往回走、看原图，右边是接下来做的，中间空着；少用的在右端的菜单里。
-/// 窗口多宽、联没联机，每个按钮都在原来的位置，用不上的变灰
+/// Bar above the preview in portrait: going back and the original on the left, next steps on the
+/// right, the rest in the menu at the right end.
+///
+/// Every button keeps its place at any width, with or without a tether. Those that do not apply are
+/// grayed out.
 class PortraitTopBar extends StatelessWidget {
   const PortraitTopBar({
     super.key,
@@ -28,16 +31,18 @@ class PortraitTopBar extends StatelessWidget {
 
   final VoidCallback onExport, onSync, onHdrMerge, onTetherFolder, onTetherCamera, onAI;
 
-  /// 进入多选。缩略图条没有摆出来时给：它右端的筛选、多选（[ThumbStripActions]）改在菜单里
+  /// Enters multi-select. Set when the filmstrip is not shown, whose filter and multi-select
+  /// buttons ([ThumbStripActions]) then move to the menu.
   final VoidCallback? onMultiSelect;
 
-  /// 一格的高和最大的宽；看得见的卡片矮一些，格子上下各伸出 [overhang]
+  /// Height and maximum width of a cell. The visible card is lower, and cells extend above and
+  /// below it by [overhang].
   static const _cell = AppSpacing.hitTouch;
   static const overhang = (_cell - _buttonSize) / 2;
 
   @override
   Widget build(BuildContext context) {
-    // 自己一层：预览区每帧重画时不连带重画这一栏
+    // A layer of its own, so that repaints of the preview do not repaint the bar.
     return RepaintBoundary(
       child: SizedBox(
         height: _cell,
@@ -66,7 +71,7 @@ class PortraitTopBar extends StatelessWidget {
                       : selection.multiSelectMode && !isCropping
                       ? _selecting(context, ref, selection.selectedPaths.length)
                       : _editing(context, ref, isCropping);
-                  // 摆得下六格就是最大的宽，摆不下一起变窄
+                  // Full width when six cells fit, otherwise all get narrower.
                   final width = math.min(_cell, box.maxWidth / 6);
                   Widget cell(Widget button) => SizedBox(
                     width: width,
@@ -238,7 +243,7 @@ class PortraitTopBar extends StatelessWidget {
   }) => PopupMenuItem(
     value: action,
     enabled: enabled,
-    // 字很大时一项写成两行，行与行之间也隔开
+    // Large text wraps an item into two lines: keep items apart.
     padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md, vertical: AppSpacing.sm),
     child: Row(
       children: [
@@ -253,7 +258,7 @@ class PortraitTopBar extends StatelessWidget {
     ),
   );
 
-  /// 从 [button] 那里接着弹出筛选菜单
+  /// Opens the filter menu at [button].
   Future<void> _showFilter(BuildContext button, WidgetRef ref) async {
     final box = button.findRenderObject()! as RenderBox;
     final overlay = Navigator.of(button).overlay!.context.findRenderObject()! as RenderBox;
@@ -272,10 +277,10 @@ class PortraitTopBar extends StatelessWidget {
       Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const SettingsScreen()));
 }
 
-/// 左边的、中间的、右边的
+/// Left, center, right.
 typedef _Buttons = (List<Widget>, Widget, List<Widget>);
 
-/// 缩略图条右端的两格：筛选、多选
+/// Filter and multi-select at the right end of the filmstrip.
 class ThumbStripActions extends ConsumerWidget {
   const ThumbStripActions({super.key});
 
@@ -318,7 +323,7 @@ class ThumbStripActions extends ConsumerWidget {
 
 IconData _filterIcon(bool isFiltering) => isFiltering ? Icons.filter_alt : Icons.filter_alt_outlined;
 
-/// 看得见的那个圆的直径；卡片和它一样高
+/// Diameter of the visible circle, also the height of the card.
 const _buttonSize = 36.0;
 
 ButtonStyle _style(BuildContext context, {Color color = AppColors.text, bool active = false}) => IconButton.styleFrom(
@@ -327,11 +332,11 @@ ButtonStyle _style(BuildContext context, {Color color = AppColors.text, bool act
   iconSize: 20,
   padding: EdgeInsets.zero,
   minimumSize: const Size.square(_buttonSize),
-  // 点击区撑到整格，鼠标用的平台上也一样
+  // Extend the tap target to the whole cell, also on platforms with a mouse.
   tapTargetSize: MaterialTapTargetSize.padded,
 );
 
-/// 长按另有用处的（[hasLongPress]），长按时不弹出名字
+/// With [hasLongPress] a long press does something else, so the tooltip must not appear.
 Widget _button(
   BuildContext context,
   IconData icon,

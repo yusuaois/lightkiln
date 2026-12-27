@@ -10,11 +10,11 @@ import '../../core/geometry/vec.dart';
 import '../../core/registry/registry.dart';
 import '../providers.dart';
 
-/// 当前正在编辑的局部调整；null 表示在编辑全局
+/// The local adjustment being edited, null for the global settings.
 class SelectedLocalIdNotifier extends Notifier<NodeId?> {
   @override
   NodeId? build() {
-    // 换图：选中的局部调整属于那张图
+    // The selection belongs to the previous photo.
     ref.listen(documentProvider.select((s) => s.path), (prev, next) {
       if (prev != next) state = null;
     });
@@ -29,7 +29,8 @@ final selectedLocalIdProvider =
       SelectedLocalIdNotifier.new,
     );
 
-/// 选中的局部调整里正在编辑的组件（画笔落到哪个画笔组件、拖哪个渐变）；null = 自动选
+/// The component being edited in the selected local adjustment (which brush gets a stroke, which
+/// gradient is dragged). Null chooses automatically.
 class SelectedComponentIdNotifier extends Notifier<NodeId?> {
   @override
   NodeId? build() {
@@ -47,8 +48,10 @@ final selectedComponentIdProvider =
       SelectedComponentIdNotifier.new,
     );
 
-/// 局部调整蒙版提示（红色）的显隐：局部调整面板、减淡 / 加深 / 海绵面板的开关和快捷键（默认 O）。
-/// 只管选中项的蒙版；涂抹中的笔迹示意总是显示
+/// Whether the mask hint is shown, controlled by the local adjustment and dodge, burn and sponge
+/// panels and a shortcut (O by default).
+///
+/// Only for the mask of the selection; traces are always shown while painting.
 class MaskOverlayVisibleNotifier extends Notifier<bool> {
   @override
   bool build() => true;
@@ -59,38 +62,40 @@ class MaskOverlayVisibleNotifier extends Notifier<bool> {
 final maskOverlayVisibleProvider =
     NotifierProvider<MaskOverlayVisibleNotifier, bool>(MaskOverlayVisibleNotifier.new);
 
-/// 当前选中的局部调整
+/// The selected local adjustment.
 final selectedLocalProvider = Provider<LocalAdjustment?>((ref) {
   final id = ref.watch(selectedLocalIdProvider);
   if (id == null) return null;
   return ref.watch(documentProvider.select((s) => s.doc?.localById(id)));
 });
 
-/// 读一个 provider 的当前值：控件的 `ref.read`，或者 `ProviderContainer.read`
+/// Reads the current value of a provider: `ref.read` of a widget or `ProviderContainer.read`.
 typedef ProviderReader = T Function<T>(ProviderListenable<T> provider);
 
-/// 一笔画笔笔画放进文档的哪里（阶段 7b）。涂抹中每帧的画面（实时会话）和松手时的提交用同一个 [apply]，所以
-/// 提交前最后一帧就是提交后的文档。落笔之前就定好（选中的局部调整、选中的组件、要新建的东西的 id）。
+/// Where a brush stroke goes in the document, decided before pointer down, including the ids of new
+/// items.
 ///
-/// 修饰工具的一笔（仿制、历史画笔，阶段 7c）也是它：[apply] 把这一笔包成修饰笔画追加到修饰层（取样偏移、快照、
-/// 要新建的层的 id 都是落笔前定的），[local] 为 null
+/// The live picture and the commit use the same [apply], so the last frame before the commit shows
+/// the committed document. Also used for retouch strokes, where [apply] adds a retouch stroke to
+/// its layer and [local] is null.
 @immutable
 class BrushStrokePlacement {
-  /// 这一笔所在的局部调整（预设画笔新建一个时是新建的那一个）；修饰工具的一笔为 null
+  /// The local adjustment of the stroke, new or existing. Null for a retouch stroke.
   final NodeId? local;
 
-  /// 把这一笔放进文档。纯函数：同样的文档、同样的笔画给出内容相同的文档（要新建的组件 / 局部调整的 id 在建这个
-  /// 对象时就取好了）
+  /// Puts the stroke into the document. A pure function: the same document and stroke give the same
+  /// content, because new ids were taken when this object was created.
   final EditDocument Function(EditDocument doc, Stroke stroke) apply;
 
-  /// 历史里这一步的名字
+  /// Labels of the history entry.
   final List<String> labelKeys;
 
-  /// 提交之后选中 [local]（它是这一笔新建的）
+  /// Whether to select [local] after the commit, because this stroke creates it.
   final bool selectsLocal;
 
-  /// 指的是不是同一个地方：选中的局部调整、组件、边缘感知、预设和它的参数都相同时相等（新取的 id 不算）。
-  /// 提前备好的实时会话按它判断落笔时还能不能用
+  /// Equal when the stroke goes to the same place: same local adjustment, component, edge-aware
+  /// refinement, preset and preset parameters, whatever the new ids. Decides whether a prepared
+  /// live session can be used.
   final Object key;
 
   const BrushStrokePlacement({
@@ -102,13 +107,14 @@ class BrushStrokePlacement {
   });
 }
 
-/// 局部调整的修改。所有坐标在规范空间 C（§3.1.2）：界面上的默认位置按当前几何从输出空间换过来
+/// Changes to local adjustments. All coordinates are canonical; default positions are converted
+/// from output space with the current geometry.
 class LocalAdjustmentActions {
   final ProviderReader _read;
   LocalAdjustmentActions(WidgetRef ref) : _read = ref.read;
 
-  /// 不经过控件的 `ref`：控件已经卸载、还要把画到一半的一笔提交进去时用（`ref` 在 dispose 之后不能用），
-  /// 传 `ProviderContainer.read`
+  /// For use without a widget `ref`, which is invalid after dispose, for example to commit an
+  /// unfinished stroke. Pass `ProviderContainer.read`.
   LocalAdjustmentActions.reading(ProviderReader read) : _read = read;
 
   DocumentNotifier get _doc => _read(documentProvider.notifier);
@@ -132,14 +138,15 @@ class LocalAdjustmentActions {
     return l.id;
   }
 
-  /// 输出空间（L0 像素）里的点 → C；落在定义域外时退回源图里同一相对位置
+  /// Output point (pixels at L0) → canonical space. Outside the domain, the same relative position
+  /// in the source.
   static Vec2 _toC(GeometryChain chain, double ox, double oy) {
     final out = chain.outputSize;
     final c = chain.toCanonical(Vec2(ox * out.width, oy * out.height));
     return c ?? Vec2(ox * chain.source.width, oy * chain.source.height);
   }
 
-  /// 线性渐变：画面上从顶边中点到中心（与 v1 的默认值相同，按当前几何换到 C）
+  /// Adds a linear gradient from the middle of the top edge to the center of the picture.
   NodeId? addLinear() {
     final d = _current;
     if (d == null) return null;
@@ -155,7 +162,7 @@ class LocalAdjustmentActions {
     );
   }
 
-  /// 径向渐变：画面中心、直径为画面短边一半的圆
+  /// Adds a radial gradient: a circle in the center with half the short side as diameter.
   NodeId? addRadial() {
     final d = _current;
     if (d == null) return null;
@@ -177,7 +184,8 @@ class LocalAdjustmentActions {
     );
   }
 
-  /// 只有一个颜色范围的局部调整：选中这个组件，马上开着取样（还没有颜色时它什么都不选）
+  /// Adds a local adjustment with a color range, selects that component and starts sampling, since
+  /// it selects nothing without a color.
   NodeId? addColorRange() {
     final c = ColorRangeComponent(id: NodeId.generate(NodeId.component), op: MaskOp.add);
     final id = _add(_newLocal([c]));
@@ -187,13 +195,16 @@ class LocalAdjustmentActions {
     return id;
   }
 
-  /// 空的画笔局部调整
+  /// Adds a local adjustment with an empty brush.
   NodeId? addBrush() => _add(
     _newLocal([BrushComponent(id: NodeId.generate(NodeId.component))]),
   );
 
-  /// 按画笔预设新建（减淡 / 加深 / 海绵，§3.1.5 ③）：组件配方 + 局部参数。[range] 覆盖配方里
-  /// 范围组件的预设曲线；[firstStroke] 直接放进画笔组件（落笔时新建：新建和这一笔是同一次编辑）
+  /// Adds a local adjustment from a brush preset (dodge, burn, sponge): components and local
+  /// parameters.
+  ///
+  /// [range] overrides the preset curve of its range component. [firstStroke] goes into the brush
+  /// in the same edit.
   NodeId? addFromPreset(
     BrushToolPreset preset, {
     double paramValue = 0,
@@ -201,7 +212,8 @@ class LocalAdjustmentActions {
     Stroke? firstStroke,
   }) => _add(_presetLocal(preset, paramValue: paramValue, range: range, firstStroke: firstStroke));
 
-  /// 预设 [preset] 的一个新的局部调整（还没有放进文档；id 是新取的）。[effect] 不给时是参数效果
+  /// A new local adjustment from [preset], not in the document yet. The effect defaults to the
+  /// parameters.
   LocalAdjustment _presetLocal(
     BrushToolPreset preset, {
     double paramValue = 0,
@@ -237,22 +249,24 @@ class LocalAdjustmentActions {
     );
   }
 
-  /// 落笔时按预设 [preset] 新建一个局部调整、这一笔放进它的画笔组件——作为一个放法（[BrushStrokePlacement]）。
-  /// 新的局部调整和它的组件的 id 现在就取好：涂抹中每帧算出来的文档与提交的是同一份
+  /// Placement of a stroke that creates a local adjustment from [preset]. The new ids are taken
+  /// now, so that every live frame computes the document that is committed.
   BrushStrokePlacement presetPlacement(BrushToolPreset preset, {double paramValue = 0, LumPreset? range}) =>
       _freshPlacement(
         _presetLocal(preset, paramValue: paramValue, range: range),
         key: ('preset', preset.id, paramValue, range),
       );
 
-  /// 落笔时用源 [source] 新建一个恢复历史画面（同 [presetPlacement]）：源的快照和它引用的快照与这一笔一起写进文档
+  /// Placement of a stroke that creates a history restore from [source], like [presetPlacement].
+  /// The snapshot and those it refers to are written together with the stroke.
   BrushStrokePlacement historyRestorePlacement(BrushToolPreset preset, HistoryBrushSource source) => _freshPlacement(
     _presetLocal(preset, effect: HistoryRestoreEffect(source.snapshotId)),
     key: ('preset', preset.id, source),
     prepare: source.writeInto,
   );
 
-  /// 新建 [fresh]、第一笔放进它的画笔组件。[prepare]：同一次编辑里先对文档做的事
+  /// Creates [fresh] with the first stroke in its brush. [prepare] changes the document first, in
+  /// the same edit.
   static BrushStrokePlacement _freshPlacement(
     LocalAdjustment fresh, {
     required Object key,
@@ -272,35 +286,37 @@ class LocalAdjustmentActions {
     ),
   );
 
-  /// 给 [id] 追加一笔（C 坐标）。落到选中的画笔组件；没有选中时落到最后一个画笔组件，
-  /// 没有画笔组件时新建一个（add）
+  /// Adds a stroke (canonical coordinates) to local adjustment [id]: to the selected brush
+  /// component, else to the last one, else to a new one that adds.
   void addStroke(NodeId id, Stroke stroke, {EdgeRefine? refine}) =>
       commitStroke(placementFor(id, refine: refine), stroke);
 
-  /// 往 [l] 里画的一笔落到哪个画笔组件：选中的（[selected]）那个，它不是画笔时最后一个；没有画笔组件时为 null
+  /// The brush component of [l] that gets a stroke: the selected one, or the last when that is no
+  /// brush. Null without any.
   static BrushComponent? brushTarget(LocalAdjustment l, NodeId? selected) {
     final sel = selected == null ? null : l.componentById(selected);
     return sel is BrushComponent ? sel : l.components.whereType<BrushComponent>().lastOrNull;
   }
 
-  /// 自动蒙版是画笔组件的：往 [l] 里画的一笔要落的组件（[brushTarget]）里有笔画时，开关和容差就是它的，画一笔不改它。
-  /// 没有笔画、没有组件时为 null：第一笔把画笔现在的设置写进去
+  /// The component whose Auto Mask settings apply to a stroke in [l]: that of [brushTarget] when it
+  /// has strokes, and painting does not change them. Null without component or strokes, where the
+  /// first stroke stores the settings of the brush.
   static BrushComponent? autoMaskTarget(LocalAdjustment l, NodeId? selected) {
     final t = brushTarget(l, selected);
     return t == null || t.strokes.isEmpty ? null : t;
   }
 
-  /// 现在往 [id] 里画的一笔擦除有没有可擦的：它要落的画笔组件里有笔画
+  /// Whether erasing in [id] can have an effect: the brush component has strokes.
   bool canErase(NodeId id) {
     final local = _read(documentProvider).doc?.localById(id);
     return local != null && (brushTarget(local, _read(selectedComponentIdProvider))?.strokes.isNotEmpty ?? false);
   }
 
-  /// 现在往 [id] 里画一笔会落在哪里（[addStroke] 的规则），作为一个放法。[refine]：画笔现在的自动蒙版设置，
-  /// [autoMaskTarget] 为 null 时写进组件
+  /// Placement of a stroke in [id] by the rules of [addStroke]. [refine] has the Auto Mask settings
+  /// of the brush, stored in the component when [autoMaskTarget] is null.
   BrushStrokePlacement placementFor(NodeId id, {EdgeRefine? refine}) {
     final selected = _read(selectedComponentIdProvider);
-    // 没有画笔组件时新建的那一个的 id：现在就取好（放法要是纯函数）
+    // Take the id of a new brush component now: the placement must be a pure function.
     final fresh = NodeId.generate(NodeId.component);
     return BrushStrokePlacement(
       local: id,
@@ -317,15 +333,16 @@ class LocalAdjustmentActions {
     );
   }
 
-  /// 按放法 [p] 把 [stroke] 提交进文档（一步历史）；放法新建了局部调整时选中它
+  /// Commits [stroke] with placement [p] as one history entry, and selects a local adjustment it
+  /// created.
   void commitStroke(BrushStrokePlacement p, Stroke stroke) {
     if (p.selectsLocal && !_doc.canEdit) return;
     _doc.apply((d) => p.apply(d, stroke), labelKeys: p.labelKeys);
     if (p.selectsLocal) _read(selectedLocalIdProvider.notifier).set(p.local);
   }
 
-  /// 改 [local] 的画笔组件 [component] 里 id 为 [stroke] 的那一笔（拖着滑块时一次拖动是一步历史）。
-  /// 历史快照里的同一笔不跟着变：快照是那个时刻的文档
+  /// Changes stroke [stroke] in brush [component] of [local]; one history entry per slider drag.
+  /// History snapshots keep their copy of the stroke.
   void editStroke(NodeId local, NodeId component, NodeId stroke, Stroke Function(Stroke s) f) {
     _doc.edit(
       (d) => d.updateLocal(
@@ -339,7 +356,8 @@ class LocalAdjustmentActions {
     );
   }
 
-  /// 改 [local] 的画笔组件 [component] 的自动蒙版（null = 关掉），它的笔画一起变（拖着滑块时一次拖动是一步历史）
+  /// Changes Auto Mask of brush [component] in [local] for all its strokes, null = off. One history
+  /// entry per slider drag.
   void setAutoMask(NodeId local, NodeId component, EdgeRefine? refine) {
     _doc.edit(
       (d) => d.updateLocal(
@@ -350,7 +368,7 @@ class LocalAdjustmentActions {
     );
   }
 
-  /// 删掉那一笔（一步历史）；组件留着
+  /// Deletes a stroke as one history entry. The component stays.
   void deleteStroke(NodeId local, NodeId component, NodeId stroke) {
     _doc.apply(
       (d) => d.updateLocal(
@@ -361,7 +379,7 @@ class LocalAdjustmentActions {
     );
   }
 
-  /// 清空 [id] 里所有画笔组件的笔画（保留组件本身和其他组件）
+  /// Removes all strokes from the brushes of [id]. The components stay.
   void clearBrushStrokes(NodeId id) {
     _doc.apply((d) => d.updateLocal(id, (l) => l.copyWith(
       components: [
@@ -371,8 +389,8 @@ class LocalAdjustmentActions {
     )), labelKeys: const ['localBrushStrokeClear']);
   }
 
-  /// SAM / 智能选区的结果：替换 [id] 里同一来源（[RasterProvenance.producer]）的栅格组件，
-  /// 没有时追加一个
+  /// Stores a result of SAM or smart select: replaces the raster component of [id] with the same
+  /// producer ([RasterProvenance.producer]), or adds one.
   void setRaster(NodeId id, RasterComponent raster) {
     final producer = raster.provenance?.producer;
     _doc.apply((d) => d.updateLocal(id, (l) {
@@ -394,19 +412,20 @@ class LocalAdjustmentActions {
     }), labelKeys: const ['local']);
   }
 
-  /// 去掉 [id] 里所有栅格组件（SAM / 智能选区），其余不动
+  /// Removes all raster components (SAM, smart select) from [id].
   void clearRasters(NodeId id) {
     _doc.apply((d) => d.updateLocal(id, (l) => l.copyWith(
       components: [for (final c in l.components) if (c is! RasterComponent) c],
     )), labelKeys: const ['localBrushIntellgentAreaClear']);
   }
 
-  /// 改 [id] 那一项（滑块类：拖动中预览、松手提交）
+  /// Changes local adjustment [id]: previewed while dragging a slider, committed on release.
   void updateLocal(NodeId id, LocalAdjustment Function(LocalAdjustment l) f) {
     _doc.edit((d) => d.updateLocal(id, f), labelKeys: const ['local']);
   }
 
-  /// 恢复历史画面 [id] 换成快照 [snapshotId]（一步历史）。换成的是还没有进文档的源时，它的快照和引用的一起写进去
+  /// Switches history restore [id] to snapshot [snapshotId] as one history entry. When that source
+  /// is not in the document yet, its snapshot and those it refers to are written too.
   void setHistorySnapshot(NodeId id, NodeId snapshotId) {
     final effect = _current?.localById(id)?.effect;
     if (effect is! HistoryRestoreEffect || effect.snapshotId == snapshotId) return;
@@ -427,7 +446,7 @@ class LocalAdjustmentActions {
     }
   }
 
-  /// 取消选中（返回到全局调整面板）
+  /// Clears the selection and returns to the global settings.
   void deselect() {
     _read(selectedLocalIdProvider.notifier).set(null);
   }

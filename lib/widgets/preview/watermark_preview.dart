@@ -16,15 +16,14 @@ import '../../services/watermark/watermark_logo_loader.dart';
 import '../../state/providers.dart';
 import 'multi_pass_preview.dart';
 
-/// 水印边框预览组件
+/// Preview of the watermark frame.
 ///
-/// 使用 [WatermarkGeometry] 统一布局模型 + [FittedBox] 锁死比例：
-/// - 内部画布为固定参考尺寸（由 geometry 决定），不随窗口拉伸改变排版
-/// - [FittedBox] 将整块画布等比缩放适配 UI 容器
+/// Uses the layout of [WatermarkGeometry] on a canvas of fixed reference size, scaled into the UI
+/// by a [FittedBox], so that the window size does not change the layout.
 ///
-/// Layer 0: 背景（纯色 / 图片 / 模糊原图）
-/// Layer 1: 清晰调色原图
-/// Layer 2: Logo + EXIF 信息
+/// - Layer 0: background (color, image or blurred photo)
+/// - Layer 1: the edited photo
+/// - Layer 2: logo and EXIF text
 class WatermarkPreview extends ConsumerWidget {
   final DecodedImageState state;
   final EditDocument params;
@@ -66,7 +65,7 @@ class WatermarkPreview extends ConsumerWidget {
     );
   }
 
-  // ── 背景层构建 ──
+  // ---- Background ----
 
   Widget? _buildBackground(
     WatermarkConfig config,
@@ -75,7 +74,7 @@ class WatermarkPreview extends ConsumerWidget {
   ) {
     switch (config.backgroundType) {
       case BackgroundType.solidColor:
-        return null; // 由 Container color 处理
+        return null; // The Container draws the color.
       case BackgroundType.blurredOriginal:
         return _BlurredBackgroundLayer(
           shaders: shaders,
@@ -93,9 +92,7 @@ class WatermarkPreview extends ConsumerWidget {
   }
 }
 
-// ──────────────────────────────────────────────────────────────
-// 画布容器：FittedBox + 绝对定位 Stack
-// ──────────────────────────────────────────────────────────────
+// ---- Canvas: FittedBox with an absolutely positioned Stack ----
 
 class _WatermarkCanvas extends StatelessWidget {
   final WatermarkGeometry geometry;
@@ -194,7 +191,7 @@ class _ComplexImageLayer extends ConsumerWidget {
     final previewQ = ref.watch(previewQualityProvider);
     final (idle, dragging) = previewQ.edges(isVertical: isVertical);
 
-    // 覆盖 idle/dragging 分辨率：以 geometry 中图片槽的较长边为准
+    // Replace the idle and dragging sizes by the long edge of the slot for the photo.
     final slotLongest = math
         .max(geometry.imageRect.width, geometry.imageRect.height)
         .ceil();
@@ -212,12 +209,10 @@ class _ComplexImageLayer extends ConsumerWidget {
   }
 }
 
-// ──────────────────────────────────────────────────────────────
-// Layer 0: 模糊原图背景
-// ──────────────────────────────────────────────────────────────
+// ---- Layer 0: blurred photo ----
 
-/// 背景：与导出相同，取完整管线的结果（裁剪后、全部 pass）降采样再模糊。
-/// 以前这里直接在 CustomPainter 里画 develop shader（未裁剪、只有 develop），与导出不一致
+/// Background made as in the export: the complete render result (cropped, all passes), reduced and
+/// then blurred.
 class _BlurredBackgroundLayer extends ConsumerStatefulWidget {
   final ShaderRegistry shaders;
   final ui.Image image;
@@ -273,7 +268,8 @@ class _BlurredBackgroundLayerState
   Future<void> _render() async {
     final gen = ++_gen;
     try {
-      // 缩略图用途：长边 ≥ 240 的最粗一层（拖动中与静止相同，模糊后看不出差别）
+      // Thumbnail purpose: the coarsest level with a long edge ≥ 240. The same during a drag, since
+      // the blur hides the difference.
       final doc = widget.params;
       final r = await _executor.render(
         DocRenderRequest(
@@ -299,7 +295,8 @@ class _BlurredBackgroundLayerState
     final bg = _background;
     if (bg == null) return const SizedBox.shrink();
 
-    // 模糊量按输出图（裁剪后 L0 尺寸）和实际渲染出的背景图尺寸计算
+    // Compute the blur from the output size (cropped, at L0) and the actual size of the rendered
+    // background.
     final out = widget.params.chain.outputSize;
     final b = computeBlurParams(
       srcWidth: out.width.toDouble(),
@@ -323,9 +320,7 @@ class _BlurredBackgroundLayerState
   }
 }
 
-// ──────────────────────────────────────────────────────────────
-// Layer 0b: 自定义图片背景
-// ──────────────────────────────────────────────────────────────
+// ---- Layer 0: custom image ----
 
 class _CustomImageBackground extends StatefulWidget {
   final String filename;
@@ -372,9 +367,7 @@ class _CustomImageBackgroundState extends State<_CustomImageBackground> {
   Widget build(BuildContext context) => RawImage(image: _image, fit: BoxFit.cover);
 }
 
-// ──────────────────────────────────────────────────────────────
-// Layer 2: Logo + EXIF 信息层
-// ──────────────────────────────────────────────────────────────
+// ---- Layer 2: logo and EXIF text ----
 
 class _InfoLayer extends StatelessWidget {
   final WatermarkConfig config;
@@ -392,7 +385,7 @@ class _InfoLayer extends StatelessWidget {
     final exifStr = exifText;
     final hasLogo = geometry.hasLogo;
 
-    // 上下不留边：内容按整个信息区居中，和导出一样
+    // No vertical padding: the content is centered in the whole info area, as in the export.
     return Padding(
       padding: EdgeInsets.symmetric(horizontal: geometry.textPad),
       child: Column(
@@ -421,9 +414,7 @@ class _InfoLayer extends StatelessWidget {
   }
 }
 
-// ──────────────────────────────────────────────────────────────
-// Logo 图片加载组件
-// ──────────────────────────────────────────────────────────────
+// ---- Logo ----
 
 class _LogoImage extends StatefulWidget {
   final WatermarkConfig? config;
@@ -437,7 +428,7 @@ class _LogoImage extends StatefulWidget {
 
 class _LogoImageState extends State<_LogoImage> {
   ui.Image? _image;
-  int _loadGen = 0; // 防止并发加载覆盖
+  int _loadGen = 0; // Lets only the latest load win.
 
   @override
   void initState() {
@@ -448,14 +439,15 @@ class _LogoImageState extends State<_LogoImage> {
   @override
   void didUpdateWidget(_LogoImage old) {
     super.didUpdateWidget(old);
-    // 仅比较影响 Logo 加载的字段，避免调整其他水印参数时重建 Logo 导致闪烁
+    // Compare only the fields that affect the logo, so that it does not flicker when other
+    // parameters change.
     final a = widget.config, b = old.config;
     final changed =
         a?.logoSource != b?.logoSource ||
         a?.logoBrand != b?.logoBrand ||
         a?.customLogoPath != b?.customLogoPath ||
         a?.colorMode != b?.colorMode;
-    if (changed) _load(); // 先加载新图，不立即销毁旧图
+    if (changed) _load(); // Load the new image before disposing the old one.
   }
 
   @override
@@ -469,10 +461,10 @@ class _LogoImageState extends State<_LogoImage> {
     final gen = ++_loadGen;
     final img = await WatermarkLogoLoader.load(widget.config!);
     if (!mounted || gen != _loadGen) {
-      img?.dispose(); // 过期结果，丢弃
+      img?.dispose(); // Stale result.
       return;
     }
-    // 新图加载成功后才换掉旧图，消除中间空白帧
+    // Replace the old image only after the new one has loaded, to avoid an empty frame.
     final old = _image;
     _image = img;
     old?.dispose();
@@ -493,6 +485,4 @@ class _LogoImageState extends State<_LogoImage> {
   }
 }
 
-// ──────────────────────────────────────────────────────────────
-// 辅助函数
-// ──────────────────────────────────────────────────────────────
+// ---- Helpers ----

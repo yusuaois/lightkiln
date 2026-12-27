@@ -17,9 +17,9 @@ class LensfunUpdateService {
   static const _repo = 'lensfun';
   static const _dbPath = 'data/db';
 
-  // ── 版本检查 ──────────────────────────────────────────────────────
+  // ---- Version check ----
 
-  /// 返回 lensfun 仓库 data/db 路径的最新 commit SHA，失败返回 null
+  /// SHA of the latest commit to data/db in the Lensfun repository, null on failure.
   static Future<String?> fetchLatestSha() async {
     try {
       final uri = Uri.parse(
@@ -49,9 +49,9 @@ class LensfunUpdateService {
     }
   }
 
-  // ── 本地版本 ──────────────────────────────────────────────────────
+  // ---- Local version ----
 
-  /// 返回已下载数据库的 SHA（来自 GitHub 更新），未更新过则返回 null
+  /// SHA of the downloaded database, null when it was never updated.
   static Future<String?> localSha() async {
     try {
       final prefs = await SharedPreferences.getInstance();
@@ -61,12 +61,12 @@ class LensfunUpdateService {
     }
   }
 
-  /// 目录里换回了自带的数据库：下载来的那一份已经不在
+  /// Clears the version record once the folder holds the bundled database again.
   static Future<void> clearLocalSha(SharedPreferences prefs) => prefs.remove(_versionKey);
 
-  // ── 启动时检查 ────────────────────────────────────────────────────
+  // ---- Check at startup ----
 
-  /// 有新的就下载，不提示；失败只记日志，下次启动再来
+  /// Downloads a newer database silently. A failure is only logged; the next start tries again.
   static Future<void> autoUpdate() async {
     try {
       final latestSha = await fetchLatestSha();
@@ -74,7 +74,7 @@ class LensfunUpdateService {
         debugPrint('[LensfunDB] Startup check: failed to fetch latest SHA');
         return;
       }
-      // 释放自带的数据库会清掉本地版本的记录，等它做完再读
+      // Releasing the bundled database clears the local version record, so wait before reading it.
       await LensfunDatabase.instance.ensureReleased();
       final current = await localSha();
       if (current == latestSha) {
@@ -93,13 +93,12 @@ class LensfunUpdateService {
     }
   }
 
-  // ── 下载 & 解压 ──────────────────────────────────────────────────
+  // ---- Download and extract ----
 
-  /// 下载 zipball 并提取 XML 文件换进 lensfun 目录。有一个读不了就都不换
-  /// 返回 true 表示成功
+  /// Downloads the zipball and puts its XML files into the lensfun folder. Returns whether it
+  /// succeeded; one unreadable file means none are replaced.
   static Future<bool> downloadAndExtract(String sha) async {
     try {
-      // 1. 下载 zip
       final uri = Uri.parse(
         'https://github.com/$_owner/$_repo/archive/$sha.zip',
       );
@@ -109,7 +108,7 @@ class LensfunUpdateService {
         return false;
       }
 
-      // 2. 解压，只提取 data/db/*.xml
+      // Extract only data/db/*.xml.
       final archive = ZipDecoder().decodeBytes(resp.bodyBytes);
       final xmlEntries = <String, List<int>>{}; // filename → bytes
 
@@ -123,9 +122,9 @@ class LensfunUpdateService {
           continue;
         }
         final filename = parts.last;
-        // 压缩包里的名字不能带 `\`、`:`：在 Windows 上会写到别的文件夹去
+        // No `\` or `:` in names from the archive: on Windows they would write to another folder.
         if (!RegExp(r'^[\w.-]+\.xml$').hasMatch(filename)) continue;
-        // 现在最大的一个不到 1 MB
+        // The largest file today is below 1 MB.
         final bytes = file.size > 64 << 20 ? null : file.readBytes();
         if (bytes == null || getCrc32(bytes) != file.crc32) throw FormatException('Damaged zip entry', filename);
         xmlEntries[filename] = bytes;
@@ -136,7 +135,6 @@ class LensfunUpdateService {
         return false;
       }
 
-      // 3. 换进 lensfun 目录
       final base = await getApplicationSupportDirectory();
       final targetDir = Directory(p.join(base.path, 'lensfun'));
       if (!await targetDir.exists()) {
@@ -147,7 +145,6 @@ class LensfunUpdateService {
         await AtomicFile.writeBytes(p.join(targetDir.path, entry.key), entry.value);
       }
 
-      // 4. 持久化 SHA
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString(_versionKey, sha);
 

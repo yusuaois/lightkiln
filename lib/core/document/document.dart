@@ -1,6 +1,8 @@
-/// 文档模型 v2（§3.1.4）。纯数据：不依赖 Riverpod、不持有 dart:ui 对象，可以在测试和
-/// isolate 里直接用。编解码、指纹、迁移在 `lib/persistence/codec_v2/` 和
-/// `lib/persistence/migrations/`。阶段 5a 只有模型和测试，没有接入 UI 和渲染
+/// Document model v2: pure data, independent of Riverpod and dart:ui objects, usable in tests and
+/// isolates.
+///
+/// Encoding, fingerprints and migrations are in `lib/persistence/codec_v2/` and
+/// `lib/persistence/migrations/`.
 library;
 
 export '../geometry/source_info.dart';

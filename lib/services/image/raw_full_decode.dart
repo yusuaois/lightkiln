@@ -7,37 +7,43 @@ import 'package:flutter/foundation.dart';
 import '../../native/raw_bridge.dart';
 import '../../render/source_pixels.dart';
 
-/// 一次全尺寸解码的结果：8 位 sRGB 的像素（在原生内存里，归调用方：用完 `release`）和元数据
+/// Result of a full-size decode: 8-bit sRGB pixels in native memory, which the caller must
+/// `release`, and the metadata.
 typedef RawFullDecoded = ({SourcePixels pixels, RawMetadata metadata});
 
-/// 全尺寸解码的名额（阶段 6 审查的收尾，第 6 项；2026-11-23 的决定）。
+/// The slot for full-size decodes: on Android only one runs in the whole process at a time.
 ///
-/// 一次全尺寸解码的峰值是每像素 16 字节（6100 万像素约 1 GB）。**Android 上全进程同一时刻只有一次在解**：
-/// `ImageNotifier`（打开、取回像素、换 AHD）和导出（`Exporter.exportDocument`）共用这一个名额，都从
-/// [RawFullDecoder.decode] 进来。原来只有 `ImageNotifier` 自己的几次解码互相等（`_decodesStopped`），导出的那一次
-/// 不在里面：开始导出之后翻图、或者停在一张从解码缓存取回的 RAW 上，两次解码就叠在一起。规则：
-/// - 先来先得，排队等前一次**在原生侧返回**（解完，或者取消生效、内存已经放掉）；
-/// - **空闲的解码**（[idle]：从解码缓存取回的 RAW 在空闲时把像素解回来，还没有人要用）让别人：有人在解或在等时
-///   它不开始（调用方先看 [busy]；轮到它时后面有人在等，也让出去）；它正在解的时候导出来了（`preemptsIdle`），
-///   它被取消（`onPreempt`）。被让掉的以 [RawDecodeCancelled] 结束，调用方回去重新等空闲；
-/// - 用户确实要用的（打开一张图、放大时要像素）不让，也不抢：等前面的解完。
-/// 桌面不限制（[enabled] 为 false：直接解）
+/// A full-size decode peaks at 16 bytes per pixel (about 1 GB for 61 megapixels). Opening a photo,
+/// getting its pixels back, switching to AHD and exporting all come here through
+/// [RawFullDecoder.decode].
+/// - First come, first served. A request waits until the previous decode has returned on the native
+///   side: finished, or cancelled with its memory freed.
+/// - An idle decode ([idle]: pixels of a RAW taken from the decode cache, not needed yet) gives
+///   way. It does not start while others decode or wait (the caller checks [busy] first), and an
+///   export (`preemptsIdle`) cancels it through `onPreempt`. It then ends with
+///   [RawDecodeCancelled], and the caller waits for idle time again.
+/// - A decode the user needs (opening a photo, zooming in) neither gives way nor preempts.
+///
+/// On desktop there is no limit ([enabled] is false).
 class RawDecodeSlot {
   RawDecodeSlot._();
   static final instance = RawDecodeSlot._();
 
-  /// 只在 Android 上限制。按 `Platform.isAndroid`，不按 `defaultTargetPlatform`（flutter_test 里它是 android，
-  /// §3.5.27 第 1 条）。测试可以改
+  /// Limited on Android only. Uses `Platform.isAndroid`, because `defaultTargetPlatform` is android
+  /// under flutter_test. Tests may change it.
   static bool enabled = Platform.isAndroid;
 
   _Waiter? _holder;
   final _queue = Queue<_Waiter>();
 
-  /// 有人在解或者在等（[enabled] 时）。空闲的解码看到它就不开始
+  /// Whether anyone is decoding or waiting, when [enabled]. An idle decode does not start then.
   bool get busy => enabled && (_holder != null || _queue.isNotEmpty);
 
-  /// 占着名额跑 [body]。[idle]：这一次现在是不是空闲的解码（可以随时变：用户放大了，它就不再是）；
-  /// [onPreempt]：它是空闲的、而 [preemptsIdle] 的请求来了时调用（取消自己的解码）
+  /// Runs [body] while holding the slot.
+  ///
+  /// [idle] tells whether this is an idle decode at the moment; it can change, for example when the
+  /// user zooms in. [onPreempt] is called on an idle one when a request with [preemptsIdle]
+  /// arrives, and must cancel the decode.
   Future<T> run<T>(
     Future<T> Function() body, {
     bool Function()? idle,
@@ -58,11 +64,11 @@ class RawDecodeSlot {
       assert(identical(_holder, me));
     }
     try {
-      // 空闲的这一次轮到了，后面却有人在等：让给他们
+      // The turn of an idle decode while others wait: let them go first.
       if ((idle?.call() ?? false) && _queue.isNotEmpty) throw const RawDecodeCancelled();
       return await body();
     } finally {
-      // 直接交给下一个（中间不留「没有人占着」的空档：这时进来的请求会以为名额空着）
+      // Hand over directly: with a gap in between, a new request would find the slot free.
       if (_queue.isEmpty) {
         _holder = null;
       } else {
@@ -81,11 +87,12 @@ class _Waiter {
   _Waiter(this.idle, this.onPreempt);
 }
 
-/// 一次全尺寸解码（排队中或者进行中）
+/// A full-size decode, waiting or running.
 final class RawFullDecodeJob {
   RawFullDecodeJob._();
 
-  /// 解出来的像素和元数据；被取消（[cancel]、被导出让掉）时以 [RawDecodeCancelled] 结束
+  /// The pixels and metadata. Ends with [RawDecodeCancelled] after [cancel] or when an export
+  /// preempts it.
   late final Future<RawFullDecoded> result;
 
   bool _cancelled = false;
@@ -93,7 +100,8 @@ final class RawFullDecodeJob {
 
   bool get isCancelled => _cancelled;
 
-  /// 取消：还在排队的不再开始；正在解的在原生侧的下一个检查点结束（内存都放掉）。可以调多次
+  /// Cancels: a waiting decode does not start, a running one ends at its next native checkpoint
+  /// with its memory freed. May be called repeatedly.
   void cancel() {
     if (_cancelled) return;
     _cancelled = true;
@@ -101,15 +109,19 @@ final class RawFullDecodeJob {
   }
 }
 
-/// RAW 的全尺寸解码（8 位 sRGB，像素留在原生内存里）的唯一入口：经过 [RawDecodeSlot]
+/// The only entry point for full-size RAW decodes (8-bit sRGB in native memory), which go through
+/// [RawDecodeSlot].
 abstract final class RawFullDecoder {
-  /// 测试用：代替原生的解码（主机测试里没有原生库）。返回结果和「请求取消」的函数；被取消时结果以
-  /// [RawDecodeCancelled] 结束
+  /// Test hook: replaces the native decode, which host tests lack.
+  ///
+  /// Returns the result and a function that requests a cancel, after which the result ends with
+  /// [RawDecodeCancelled].
   @visibleForTesting
   static ({Future<RawFullDecoded> result, void Function() cancel}) Function(String path, {required bool ahd})?
   debugDecode;
 
-  /// 解码 [path]（[ahd]：去马赛克用 AHD，否则 PPG）。[idle]、[preemptsIdle] 见 [RawDecodeSlot]
+  /// Decodes [path], with AHD demosaicing when [ahd] is set, otherwise PPG. For [idle] and
+  /// [preemptsIdle] see [RawDecodeSlot].
   static RawFullDecodeJob decode(
     String path, {
     required bool ahd,
@@ -119,7 +131,7 @@ abstract final class RawFullDecoder {
     final job = RawFullDecodeJob._();
     job.result = RawDecodeSlot.instance.run(
       () async {
-        // 排队的时候被取消了：不开始
+        // Cancelled while waiting: do not start.
         if (job._cancelled) throw const RawDecodeCancelled();
         final RawFullDecoded r;
         try {
@@ -128,7 +140,7 @@ abstract final class RawFullDecoder {
           job._cancelRunning = null;
         }
         if (job._cancelled) {
-          // 解完了才轮到取消：结果一样不会再用
+          // Cancelled too late to stop the decode: nobody uses the result.
           r.pixels.release();
           throw const RawDecodeCancelled();
         }
@@ -154,7 +166,7 @@ abstract final class RawFullDecoder {
     try {
       raw = await RawBridge.decodeRgba8(path, ahd: ahd, cancel: cancel);
     } finally {
-      // 原生侧返回了（解完、出错或者取消生效）：令牌可以放了
+      // The native side has returned (finished, failed or cancelled), so the token can go.
       job._cancelRunning = null;
       cancel.dispose();
     }

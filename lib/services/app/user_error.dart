@@ -11,41 +11,50 @@ import '../hdr/hdr_merge_job.dart';
 import '../hdr/raw_merge_job.dart';
 import '../sr/sr_service.dart';
 
-/// RAW 用的压缩格式解码器不支持（[RawUnsupportedCompressionException]）：参数是文件名、压缩格式的名字
+/// The compression of a RAW is not supported ([RawUnsupportedCompressionException]). Arguments:
+/// file name, name of the compression.
 const kRawUnsupportedCompressionKey = 'rawUnsupportedCompression';
 
-/// 全图超分的内存不够（[SrInsufficientMemoryException]）：参数是「要有多少可用内存」「现在有多少」（GB）
+/// Not enough memory for super-resolution of the whole photo ([SrInsufficientMemoryException]).
+/// Arguments: needed and available memory in GB.
 const kSuperResNotEnoughMemoryKey = 'superResNotEnoughMemory';
 
-/// HDR 合成的内存不够（[HdrNotEnoughMemoryException]）：参数同 [kSuperResNotEnoughMemoryKey]
+/// Not enough memory for an HDR merge ([HdrNotEnoughMemoryException]). Arguments as in
+/// [kSuperResNotEnoughMemoryKey].
 const kHdrNotEnoughMemoryKey = 'hdrNotEnoughMemory';
 
-/// 要合成的图尺寸不一样（[HdrSizeMismatchException]）
+/// The photos to merge differ in size ([HdrSizeMismatchException]).
 const kHdrSizeMismatchKey = 'hdrMergeSizeMismatch';
 
-/// 要合成的图有一张打不开、解不出（[HdrDecodeException]）：参数是文件名
+/// A photo to merge cannot be opened or decoded ([HdrDecodeException]). Argument: file name.
 const kHdrDecodeFailedKey = 'hdrMergeDecodeFailed';
 
-/// 要合成的 RAW 不是同一台相机、同样尺寸的（[RawMergeMismatchException]）
+/// The RAW files to merge differ in camera or size ([RawMergeMismatchException]).
 const kRawMergeMismatchKey = 'rawMergeMismatch';
 
-/// 有一张 RAW 合不成 DNG（[RawMergeUnsupportedException]）：参数是文件名。第二个是浮点的 DNG：合成好的 HDR
+/// A RAW cannot be merged to a DNG ([RawMergeUnsupportedException]). Argument: file name.
+///
+/// The second key is for floating-point DNG files, which are merged HDR photos already.
 const kRawMergeUnsupportedKey = 'rawMergeUnsupported', kRawMergeAlreadyHdrKey = 'rawMergeAlreadyHdr';
 
-/// 盘上放不下（[RawMergeNotEnoughDiskException]）：参数是「要多少」「有多少」；第二个前面还有盘符
+/// Not enough disk space ([RawMergeNotEnoughDiskException]). Arguments: needed and available space.
+///
+/// The second key has the drive letter before them.
 const kRawMergeDiskFullKey = 'rawMergeDiskFull', kRawMergeDriveFullKey = 'rawMergeDriveFull';
 
-/// 合成的结果写不进去（[FileSystemException]）：参数是文件夹
+/// The merged file cannot be written ([FileSystemException]). Argument: folder.
 const kMergeFolderUnwritableKey = 'mergeFolderUnwritable';
 
-/// 导出的照片存过的编辑读不出来（[ExportEditsUnreadableException]）
+/// The saved edits of an exported photo cannot be read ([ExportEditsUnreadableException]).
 const kExportEditsUnreadableKey = 'exportEditsUnreadable';
 
-/// 导出用到的 LUT 找不到、读不出（[LutMissingException]）：参数是 LUT 的名字
+/// A LUT used by an export is missing or unreadable ([LutMissingException]). Argument: its name.
 const kExportLutMissingKey = 'exportLutMissing';
 
-/// 给用户看的错误说明：认识的错误给翻译键和参数（说清楚是什么问题、是哪个文件），其余的原样显示
-/// （`toString()`）。[path]：出错的文件，说明里要带文件名的错误用它
+/// Message for the user: a translation key with arguments for known errors, `toString()` for the
+/// others.
+///
+/// [path] is the file that failed, for messages that name it.
 DisplayName userErrorMessage(Object error, {String? path}) {
   if (error is RawUnsupportedCompressionException && path != null) {
     return DisplayName.key(kRawUnsupportedCompressionKey, [_fileName(path), error.compression]);
@@ -62,7 +71,7 @@ DisplayName userErrorMessage(Object error, {String? path}) {
   return DisplayName.literal(error.toString());
 }
 
-/// 几张合成一张（[MergeJob]）做不了的原因；认不出的错误回 null
+/// Why a [MergeJob] is impossible, null for unknown errors.
 DisplayName? mergeErrorMessage(Object error) {
   switch (error) {
     case HdrNotEnoughMemoryException():
@@ -72,7 +81,7 @@ DisplayName? mergeErrorMessage(Object error) {
       ]);
     case HdrSizeMismatchException():
       return const DisplayName.key(kHdrSizeMismatchKey);
-    // 用的是不支持的压缩格式：说明是哪一张、什么格式
+    // Unsupported compression: name the photo and the format.
     case HdrDecodeException(:final path, cause: final RawUnsupportedCompressionException cause):
       return userErrorMessage(cause, path: path);
     case HdrDecodeException(:final path):
@@ -95,18 +104,20 @@ DisplayName? mergeErrorMessage(Object error) {
 
 String _gb(int bytes) => (bytes / (1 << 30)).toStringAsFixed(1);
 
-/// 带单位，不到 1 GB 的用 MB
+/// Size with a unit, in MB below 1 GB.
 String _size(int bytes) => bytes < 1 << 30 ? '${bytes >> 20} MB' : '${_gb(bytes)} GB';
 
-/// 路径里的文件名。两种分隔符都认：Windows 上选的文件带反斜杠，Android 上是正斜杠
+/// File name of a path with either separator: Windows paths have backslashes, Android ones do not.
 String _fileName(String path) => p.basename(path.replaceAll('\\', '/'));
 
-/// [userErrorMessage] 按当前语言解析成文字
+/// [userErrorMessage] in the current language.
 String userErrorText(Object error, {String? path}) =>
     userErrorMessage(error, path: path).resolve((key, args) => tr(key, args: args));
 
-/// [mergeErrorMessage] 按当前语言解析成文字，还认得写不进去的：读照片出的错已经包成 [HdrDecodeException]，剩下的
-/// [FileSystemException] 都是写的时候出的
+/// [mergeErrorMessage] in the current language, plus write errors.
+///
+/// Errors from reading photos are already wrapped in [HdrDecodeException], so any
+/// [FileSystemException] here comes from writing.
 String? mergeErrorText(Object error) => switch (error) {
   FileSystemException(:final path?) => tr(kMergeFolderUnwritableKey, args: [p.dirname(path)]),
   _ => mergeErrorMessage(error)?.resolve((key, args) => tr(key, args: args)),

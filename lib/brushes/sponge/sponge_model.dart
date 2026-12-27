@@ -4,41 +4,38 @@ import 'package:flutter/foundation.dart';
 
 import '../shared/stamp/stamp_mark.dart';
 
-/// 海绵模式
 enum SpongeMode {
-  /// 饱和 — 增加色彩饱和度
+  /// Increases saturation.
   saturate,
 
-  /// 去饱和 — 降低色彩饱和度
+  /// Decreases saturation.
   desaturate,
 }
 
-/// 海绵工具笔触标记
+/// A mark of the v1 sponge brush.
 ///
-/// 每个标记独立存储其渲染参数（模式/流量）
-/// 落笔时冻结当前工具设置，后续切换不影响已有笔画
+/// Each mark stores the mode and flow that were set when it was painted.
 @immutable
 class SpongeMark implements StampMark {
-  /// 无源点偏移：效果类画笔从同位置处理
+  /// Effect brushes have no source offset.
   @override
   Offset get source => target;
 
-  /// 目标圆心（归一化 [0..1] 全图坐标）
+  /// Center, normalized to the uncropped source image.
   @override
   final Offset target;
 
-  /// 半径（归一化，相对于源图宽度）
+  /// Radius as a fraction of the source width.
   @override
   final double radius;
 
-  /// 硬度：1=硬边 step，0=柔边 smoothstep 全半径
+  /// Hardness: 1 is a hard step, 0 a smoothstep over the whole radius.
   @override
   final double hardness;
 
-  /// 饱和/去饱和模式（落笔时冻结）
   final SpongeMode mode;
 
-  /// 流量强度 0..1（落笔时冻结）
+  /// Flow, 0–1.
   final double flow;
 
   @override

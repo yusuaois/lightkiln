@@ -14,68 +14,78 @@ import '../graph/v2/named_uniforms.dart';
 import 'stroke_fold.dart';
 import 'stroke_gate.dart';
 
-/// 一块最多的点数（`dab_coverage.frag` 的 CHUNK_PTS）
+/// Maximum number of points per chunk (CHUNK_PTS in `dab_coverage.frag`).
 const kStrokeChunkPoints = 32;
 
-/// 一次 draw 最多的块数（`dab_coverage.frag` 的 MAX_CHUNKS）。受 uniform 缓冲的上限限制
-/// （Impeller 的 runtime stage 是 6208 字节，8 块用 5440 字节）。一笔的块数超过它时按空间分成几个
-/// 区域、每个区域一次 draw（见 [StrokeRasterizer]）
+/// Maximum number of chunks per draw (MAX_CHUNKS in `dab_coverage.frag`), limited by the uniform
+/// buffer: a runtime stage of Impeller has 6208 bytes, and 8 chunks take 5440. Strokes with more
+/// chunks are split into regions with a draw each (see [StrokeRasterizer]).
 const kStrokeChunksPerDraw = 8;
 
-/// 带颜色门的 shader 一次 draw 最多的块数（`dab_coverage_gated.frag` 的 MAX_CHUNKS）：参照色也占 uniform，放不下 8 块
+/// Maximum number of chunks per draw with a color gate (MAX_CHUNKS in `dab_coverage_gated.frag`).
+/// The reference colors take uniform space too, so 8 do not fit.
 const kStrokeGatedChunksPerDraw = 7;
 
-/// 分区域时的最小边长（画布像素）：不大于它的区域不再分
+/// Smallest edge in canvas pixels when splitting into regions. Regions up to this size are not
+/// split further.
 const kStrokeMinRegion = 64.0;
 
-/// 用中间 pass 接力的区域的最大边长（画布像素）：中间图最大 1024² = 4 MB。更大的区域只能分开
-/// （24MP 的规范层上整笔那么大的中间图是 96 MB，Skia 上还要读回才能释放）
+/// Largest edge in canvas pixels of a region chained through intermediate passes, which limits an
+/// intermediate to 1024² (4 MB). Larger regions must be split: an intermediate for a whole stroke
+/// on a large canonical layer would take about 100 MB, and Skia frees it only after a readback.
 const kStrokeMaxChainRegion = 1024.0;
 
-/// 还没释放的中间图累计到这么多字节（标称，8 位 RGBA）时，先等它们栅化完、释放掉，再接着画：
-/// 一条接力链之内等到最新的一张完成（[settleDeferredPass]），两次 draw 之间把覆盖率画布栅格化一次。
-/// 一张中间图最大 4 MB（[kStrokeMaxChainRegion]），只有很长的接力链、或很多个分不开的区域连在一起时
-/// 才会到这个数
+/// Size of unreleased intermediates in bytes (nominal, 8-bit RGBA) at which the rasterizer waits
+/// for them and disposes them before going on. Within a chain it waits for the latest one
+/// ([settleDeferredPass]); between draws it rasterizes the coverage canvas. Reached only by very
+/// long chains or many adjacent regions that cannot be split.
 const kStrokeTempBudgetBytes = 64 << 20;
 
-/// shader 里按组剔除的每组线段数（`dab_coverage.frag` 的 GROUP_SEGS；8 组覆盖一块的 31 段）
+/// Segments per group for culling in the shader (GROUP_SEGS in `dab_coverage.frag`). 8 groups cover
+/// the 31 segments of a chunk.
 const _kGroupSegments = 4;
 
-/// 一块的组数（`dab_coverage.frag` 的 CHUNK_GROUPS）
+/// Groups per chunk (CHUNK_GROUPS in `dab_coverage.frag`).
 const _kChunkGroups = 8;
 
-/// flow = 1 时传给 shader 的 ln(1 − flow)（exp(−30·F) 在 F ≥ 0.5 时已经低于 8-bit 精度）
+/// Value of ln(1 − flow) passed to the shader for flow = 1. exp(−30·F) is below 8-bit precision for
+/// F ≥ 0.5.
 const _kLogFlowOne = -30.0;
 
-/// 抗锯齿宽度（LOD 像素）：软边窄于它时按它展开，0.5 等值线不动
+/// Antialiasing width in LOD pixels. Narrower soft edges are widened to it around their 0.5
+/// contour.
 const kStrokeAaPx = 1.0;
 
-/// 一笔在某个画布（覆盖率 frame）上的折线：每点画布坐标、半径（画布像素，含压力）、ln(1 − flow)
+/// Polyline of a stroke on a canvas (the coverage frame): canvas position, radius in canvas pixels
+/// including pressure, and ln(1 − flow) per point.
 ///
-/// 确定性：同一笔、同一个 frame，结果逐位相同（交互预览可以直接晋升为缓存，§3.1.7）。
-/// 输入点直接作为折线顶点，不按间距重采样；只合并相距不到 [minStep] 画布像素的相邻点
-/// （粗 LOD 下限制工作量，误差在亚像素以内），端点总是保留
+/// Deterministic: the same stroke and frame give bit-identical results, so live frames can be
+/// promoted into the cache. Input points are used directly as vertices without resampling. Only
+/// neighbors closer than [minStep] canvas pixels are merged, which limits the work on coarse LODs
+/// with an error below a pixel. Both ends are always kept.
 @immutable
 final class StrokePolyline {
   final Float64List x, y, r, logFlow;
 
-  /// 每个点是这一笔的第几个点（相距太近的点合并之后留下来的那些）
+  /// Index of each kept point in the stroke, after merging points that are too close.
   final Int32List index;
 
   const StrokePolyline._(this.x, this.y, this.r, this.logFlow, this.index);
 
   int get length => x.length;
 
-  /// 最大半径（画布像素）
+  /// Largest radius in canvas pixels.
   double get maxRadius => r.fold(0.0, math.max);
 
-  /// 有 flow < 1 的点：这一笔要算累积 `1 − (1 − flow)^F`；否则覆盖率就是 fMax
+  /// Whether any point has flow < 1. The stroke then needs the accumulated value `1 − (1 −
+  /// flow)^F`; otherwise its coverage is fMax.
   bool get needsAccum => logFlow.any((v) => v > _kLogFlowOne);
 
   factory StrokePolyline.of(Stroke s, RasterFrame frame, {double minStep = 0.25}) {
     final pts = s.points;
     final n = pts.length;
-    // 半径换算：C 像素 → 画布像素（两个轴的比例取几何平均，frame 一般是各向同性的）
+    // Radius from C pixels to canvas pixels: the geometric mean of both axes, which are usually
+    // equal.
     final sx = frame.width / frame.extent.width;
     final sy = frame.height / frame.extent.height;
     final scale = math.sqrt(sx * sy);
@@ -88,7 +98,8 @@ final class StrokePolyline {
     final keep = <int>[0];
     for (var i = 1; i < n; i++) {
       if (i == n - 1) {
-        // 终点总是保留；它离上一个保留点太近时去掉那个点（起点除外）
+        // Always keep the last point. If it is too close to the previously kept one, drop that one
+        // unless it is the first.
         if (keep.length > 1 && d2(keep.last, i) < min2) keep.removeLast();
         keep.add(i);
       } else if (d2(keep.last, i) >= min2) {
@@ -97,7 +108,7 @@ final class StrokePolyline {
     }
     final m = keep.length;
     final x = Float64List(m), y = Float64List(m), r = Float64List(m), lf = Float64List(m);
-    // 压力映射（D10）：大小 `mix(minSize, 1, curve(p))`，流量 `mix(minFlow, 1, curve(p))`
+    // Pressure mapping: size `mix(minSize, 1, curve(p))`, flow `mix(minFlow, 1, curve(p))`.
     final map = s.pressure;
     final gamma = map.size || map.flow ? map.gamma : 1.0;
     for (var k = 0; k < m; k++) {
@@ -112,16 +123,17 @@ final class StrokePolyline {
     return StrokePolyline._(x, y, r, lf, Int32List.fromList(keep));
   }
 
-  /// 按 [kStrokeChunkPoints] 分块：相邻两块共用一个端点（每段只属于一块）。一共几块
+  /// Number of chunks of [kStrokeChunkPoints] points. Adjacent chunks share a point, so each
+  /// segment belongs to one chunk.
   int get chunkCount => length <= kStrokeChunkPoints ? 1 : (length - 2) ~/ (kStrokeChunkPoints - 1) + 1;
 
-  /// 第 [k] 块是哪些点
+  /// Returns the points of chunk [k].
   ({int start, int end}) chunkAt(int k) {
     final start = k * (kStrokeChunkPoints - 1);
     return (start: start, end: math.min(start + kStrokeChunkPoints, length));
   }
 
-  /// [start, end) 这些点的外包（含半径和抗锯齿边）
+  /// Returns the bounds of the points [start, end), including radius and antialiased edge.
   ui.Rect boundsOf(int start, int end, double pad) {
     var minX = double.infinity, minY = double.infinity;
     var maxX = double.negativeInfinity, maxY = double.negativeInfinity;
@@ -136,77 +148,72 @@ final class StrokePolyline {
   }
 }
 
-/// 统一光栅化器（§3.1.7）：局部调整的画笔组件、修饰笔画的覆盖率都走这里。没有 CPU 路径。
+/// Rasterizes the coverage of brush components of local adjustments and of retouch strokes. There
+/// is no CPU path.
 ///
-/// 一笔之内：`c = min(fMax, 1 − (1 − flow)^F)`（见 `dab_coverage.frag`）；flow = 1 时横截面就是
-/// 笔尖曲线。笔画之间：paint = srcOver，erase = dstOut；opacity 是这一笔的上限（PS 的不透明度）。
-/// 覆盖率存成预乘白色，读 alpha
+/// Within a stroke, `c = min(fMax, 1 − (1 − flow)^F)` (see `dab_coverage.frag`). With flow = 1 the
+/// cross-section is the tip curve. Between strokes, paint uses srcOver and erase dstOut, with the
+/// opacity as the limit of the stroke. Coverage is stored as premultiplied white and read from
+/// alpha.
 ///
-/// **不用高级混合、不用 saveLayer**（阶段 6 子步骤 b，§3.5.22）。Impeller（2304FPN6DC，Vulkan）上
-/// lighten / screen / darken 每次 draw 0.9–3.9 ms、每个 saveLayer 约 6 ms，原来「每笔一个图层、
-/// 块之间 lighten / screen」的做法每笔 60–94 ms（S10）。现在块之间的 max / 累积 / min 和不透明度
-/// 都在 shader 里，一次 draw 算完最多 [kStrokeChunksPerDraw] 块，直接用 srcOver / dstOut 画进覆盖率
-/// 画布：
-/// - 一笔不超过 [kStrokeChunksPerDraw] 块：一次 draw，画这一笔的外包；
-/// - 更长的笔画：把外包按空间对半分成互不重叠的区域（[planRegions]），每个区域一次 draw，只带与
-///   它相交的那几块（别的块在这个区域里的贡献恰好是 0）；每个像素只合成一次。一条不回头的长笔画
-///   这样分完就没有哪个区域超过 [kStrokeChunksPerDraw] 块；
-/// - 涂抹中的一笔（`rasterize` 的 `fold`）：已经定下来的块折好的结果逐帧留着（[StrokeFold]），每一帧从它接着画，
-///   中间 pass 的个数不随这一笔变长而涨（[_drawFolded]）；
-/// - 分不开的区域（笔尖比区域还大，或者在一小块地方来回涂）：这个区域里按 8 块一组接力，前面的组
-///   各是一个中间 pass（区域那么大的 8 位图，最大 [kStrokeMaxChainRegion]²，存着到目前为止的 fMax
-///   和累积），最后一组读它、画进覆盖率画布。中间 pass 不单独等（`rasterizePass` 的 `deferred`）。
-/// 结果与怎么分区域、每次 draw 几块无关（shader 每块之后量化到 8 位，见 `dab_coverage.frag`）。
+/// Uses **neither advanced blend modes nor saveLayer**, which are slow on Impeller. The shader
+/// combines up to [kStrokeChunksPerDraw] chunks in one draw onto the coverage canvas:
+/// - A stroke within that limit takes one draw on its bounds.
+/// - A longer one is split in space into disjoint regions ([planRegions]), each drawn once with
+///   only the chunks that touch it.
+/// - A stroke being painted (`fold` of `rasterize`) continues from its final chunks ([StrokeFold]),
+///   so the number of passes does not grow with it ([_drawFolded]).
+/// - Regions that cannot be split (large tip, scribbling in one place) chain groups of chunks
+///   through deferred intermediate passes, up to [kStrokeMaxChainRegion]², which hold fMax and the
+///   accumulated value. The last group draws onto the canvas.
+/// The result does not depend on regions or chunks per draw, because the shader quantizes to 8 bits
+/// after each chunk. All draw rectangles lie on whole pixels ([_pixelAligned]); they are bounds
+/// with a margin, so rounding outward changes nothing.
 ///
-/// 为什么不用「整笔那么大的中间图」接力：24MP 的规范层上一张就是 96 MB，Skia 上还要读回才能释放
-/// （`toImageSync` 的链），全尺寸导出慢 2–3 倍（S10）。
-///
-/// 所有 draw 的矩形都在整像素上（[_pixelAligned]）。矩形只是带余量的外包，向外取整不改变结果
-/// （多出的像素覆盖率为 0）
-///
-/// **按帧限量**（阶段 6 子步骤 h，[GpuPacer]）：原来几百笔的覆盖率是一次提交的，GPU 要做 100–300 ms，这期间出的
-/// 帧都得等它。现在一次提交的 draw 不超过一段：
-/// - 大画布（[kStrokeSplitMinPixels] 以上）、笔画多：按格子分开画，每一格只带碰到它的笔画，最后拼成一张
-///   （[_cellsFor]）；
-/// - 一张画布（或者一格）上的 draw 还是攒够了一段（[GpuPacer.pieceFull]）：先把它栅格化、在结果上接着画，
-///   与中间图攒得太多时的做法相同。
-/// 段与段、格与格之间可以等 GPU、可以出帧、可以取消；结果逐位不变
+/// Work is paced by frame ([GpuPacer]), so that hundreds of strokes do not block the GPU:
+/// - Large canvases (from [kStrokeSplitMinPixels]) with many strokes are drawn cell by cell and
+///   assembled ([_cellsFor]).
+/// - When the draws on a canvas or cell fill a piece ([GpuPacer.pieceFull]), it is rasterized and
+///   drawing continues on the result.
+/// Between pieces and cells it can wait for the GPU, let frames through or cancel.
 final class StrokeRasterizer {
   final ShaderRegistry shaders;
 
   StrokeRasterizer(this.shaders);
 
-  /// 测试 / 探针用：一次 draw 最多几块（1..[kStrokeChunksPerDraw]）。结果不随它变化
+  /// For tests: maximum number of chunks per draw (1..[kStrokeChunksPerDraw]). Does not affect the
+  /// result.
   @visibleForTesting
   static int? debugChunksPerDraw;
 
-  /// 测试用：代替 [kStrokeTempBudgetBytes]（设得很小时每个中间 pass 之后都等、每次 draw 之后都把
-  /// 画布栅格化一次）。结果不随它变化
+  /// For tests: replaces [kStrokeTempBudgetBytes]. A very small value waits after every
+  /// intermediate pass and rasterizes the canvas after every draw. Does not affect the result.
   @visibleForTesting
   static int? debugTempBudgetBytes;
 
-  /// 上一次 [rasterize] 用了几个中间 pass、往覆盖率画布上画了几次（测试用）
+  /// For tests: intermediate passes and draws onto the coverage canvas in the last [rasterize].
   @visibleForTesting
   int debugLastIntermediatePasses = 0;
   @visibleForTesting
   int debugLastDraws = 0;
 
-  /// 上一次 [rasterize] 中途把画布栅格化了几次（中间图攒得太多，或者按帧限量攒够了一段）
+  /// For tests: how often the last [rasterize] rasterized the canvas midway, because of too many
+  /// intermediates or a full piece.
   @visibleForTesting
   int debugLastFlushes = 0;
 
-  /// 上一次 [rasterize] 按格子分开画了几格（0 = 没有分，整张画布一次画）
+  /// For tests: number of cells in the last [rasterize], 0 when the canvas was drawn as a whole.
   @visibleForTesting
   int debugLastCells = 0;
 
-  /// 上一次 [rasterize]：各次 draw（含中间 pass）估的成本之和（[GpuPacer.strokeDrawCost]）、画的面积之和（像素）。
-  /// 标定成本模型用（探针不入库：`docs/plan/spikes/probes/6h/`）
+  /// Total estimated cost of all draws in the last [rasterize], including intermediate passes
+  /// ([GpuPacer.strokeDrawCost]), and their total area in pixels. For calibrating the cost model.
   double debugLastCost = 0;
   double debugLastDrawArea = 0;
 
-  /// 进程里所有光栅化器累计：[rasterize] 的次数、往覆盖率画布上画的次数、中间 pass 数（测试、探针的计数
-  /// 断言用；只增不减，用差值）。Impeller 上笔画类节点的成本由它们决定，不是像素数（每次 draw 约 0.5 ms、
-  /// 每个 pass 约 2 ms）
+  /// Totals over all rasterizers of the process: calls of [rasterize], draws onto coverage canvases
+  /// and intermediate passes. They only grow, so use differences. On Impeller these counts, not the
+  /// pixels, determine the cost of strokes.
   @visibleForTesting
   static int debugTotalRasterizations = 0;
   @visibleForTesting
@@ -214,7 +221,7 @@ final class StrokeRasterizer {
   @visibleForTesting
   static int debugTotalIntermediatePasses = 0;
 
-  /// 向外取整到整像素
+  /// Returns [r] rounded outward to whole pixels.
   static ui.Rect _pixelAligned(ui.Rect r) => ui.Rect.fromLTRB(
     r.left.floorToDouble(),
     r.top.floorToDouble(),
@@ -222,30 +229,35 @@ final class StrokeRasterizer {
     r.bottom.ceilToDouble(),
   );
 
-  /// [strokes] 在 [frame] 上的覆盖率图（调用方持有）。画布像素 = [frame] 的像素。
+  /// Returns the coverage of [strokes] on [frame]. The caller owns the image. Canvas pixels are the
+  /// pixels of [frame].
   ///
-  /// [region]：只画 [frame] 的像素网格上的这个矩形（整数；可以伸到 `[0, width) × [0, height)` 之外，
-  /// 例如比源图大的覆盖率 frame、规范空间的一个 tile），结果是矩形那么大的图。不给时是整个 frame。
-  /// 画布平移到矩形的左上角，**点的坐标和 shader 里的像素坐标都不变**，所以矩形里每个像素的结果与
-  /// 画整个 frame 时逐位相同（把点平移到矩形局部的话 float32 的舍入不同，会差 1 级）；外包与矩形
-  /// 不相交的笔画和块直接跳过。
+  /// [region] limits the drawing to a rectangle on the pixel grid of [frame] and gives an image of
+  /// that size. It is in whole pixels and may extend outside the frame, for example for a coverage
+  /// frame larger than the source. The canvas is translated while **points and shader coordinates
+  /// stay the same**, so every pixel is bit-identical to drawing the whole frame. Moving the points
+  /// instead would round differently in float32. Strokes and chunks that do not touch the region
+  /// are skipped.
   ///
-  /// [base]：同一个 [frame]、同一个 [region] 上前面那些笔画的覆盖率图，接着往上画。笔画按顺序合成进
-  /// 画布，画布与中间图都是 8 位，所以结果与把前面的笔画和 [strokes] 一起从头画相同（跨次渲染的
-  /// 覆盖率缓存靠这一点）
+  /// [base] holds the coverage of the preceding strokes on the same [frame] and [region] to
+  /// continue from. Strokes are composited in order into 8-bit images, so the result equals drawing
+  /// all of them from scratch. The coverage cache relies on this.
   ///
-  /// [baseOrigin]：[base] 的左上角在 [frame] 的像素网格上的位置（整数）。给了它 [base] 可以比 [region] 大——只用
-  /// 落在 [region] 里的那一块（原样拷贝，逐字节），但必须盖住 [region]。实时会话每帧在一小块脏矩形上接着已提交的
-  /// 整块覆盖率画（阶段 7b）：不用先把那一小块裁出来（少一个 pass）。不给时 [base] 就是 [region] 那么大
+  /// [baseOrigin] is the integer position of the top-left corner of [base] on the grid of [frame].
+  /// With it, [base] may be larger than [region] but must contain it; the part inside is copied
+  /// exactly. Live frames use this to draw on a small part of the committed coverage without
+  /// cropping it first.
   ///
-  /// [deferred]：最后那个画布的 pass 不等它提交完（`rasterizePass` 的 `deferred`；实时会话每帧的 pass）。调用方保证
-  /// 后面有人用到这张图；这时中间 pass 栅化失败不在这里报
+  /// With [deferred], the final canvas pass does not wait until it is submitted (`rasterizePass`).
+  /// The caller must use the image afterwards, and failures of intermediate passes are not reported
+  /// here.
   ///
-  /// [fold]：[strokes] 的最后一笔是涂抹中的一笔，它已经定下来的块折好的结果在这里面（同一个 [frame]），这一次接着用、
-  /// 接着折。结果与不给时逐位相同。[region] 伸到它的 `clip` 外面时当没有给
+  /// [fold] holds the final chunks of the last stroke, which is being painted, on the same [frame].
+  /// They are reused and extended with a bit-identical result. Ignored when [region] extends
+  /// outside its `clip`.
   ///
-  /// [checkpoint]：每次中途把画布栅格化之后调用并等它（按帧限量把一张画布切成了几段时，段与段之间）。调用方在
-  /// 这里让路、取消（抛异常：中间结果都已释放）
+  /// [checkpoint] is awaited each time the canvas was rasterized midway because of pacing. The
+  /// caller can yield there, or cancel by throwing; intermediates are already disposed.
   Future<ui.Image> rasterize(
     RasterFrame frame,
     Iterable<Stroke> strokes, {
@@ -260,10 +272,13 @@ final class StrokeRasterizer {
     base: base, baseOrigin: baseOrigin, region: region, fold: fold, checkpoint: checkpoint, deferred: deferred,
   );
 
-  /// 带颜色门的光栅化（自动蒙版）：参数和结果的约定与 [rasterize] 相同；[strokes] 的每一笔（擦除的也是）每一段的
-  /// 笔尖值和沉积再乘这一段的颜色门（`dab_coverage_gated.frag`）。[gate] 的导向图要盖住 [StrokeGate.neededFor] 画的矩形；
-  /// 给了 [fold] 时是它的 [StrokeFold.clip] 要读的，而且用着同一份 [fold] 的各次的门相同（容差、导向图的内容、定下来
-  /// 的点的参照色）
+  /// Rasterizes with a color gate (Auto Mask). Parameters and result are as for [rasterize].
+  ///
+  /// The tip value and deposit of every segment of every stroke, erasing ones included, are
+  /// multiplied by the gate of that segment (`dab_coverage_gated.frag`). The guide image of [gate]
+  /// must contain [StrokeGate.neededFor] of what is drawn, or of [StrokeFold.clip] with [fold]. All
+  /// calls that share a [fold] must use the same gate: tolerance, guide content and reference
+  /// colors of the final points.
   Future<ui.Image> rasterizeGated(
     RasterFrame frame,
     Iterable<Stroke> strokes,
@@ -325,7 +340,8 @@ final class StrokeRasterizer {
     final trace = debugPassTrace;
     final traceStart = trace == null ? 0 : Timeline.now;
 
-    // 每一笔在这个 frame 上的折线和外包（整像素）；碰不到画布的不要
+    // Polyline and bounds in whole pixels of each stroke on this frame, without strokes that miss
+    // the canvas.
     final prepared = <_PreparedStroke>[];
     if (fold != null && fold.clip.expandToInclude(canvasRect) != fold.clip) fold = null;
     assert(fold == null || fold.frame == frame);
@@ -357,23 +373,23 @@ final class StrokeRasterizer {
     return result;
   }
 
-  /// 大画布上笔画多的时候按格子分开画的门槛：画布不小于这么多像素（更小的画布中途停一次只多拷一小张图，不用分）
+  /// Smallest canvas in pixels that is drawn cell by cell when it has many strokes. On smaller
+  /// ones, stopping midway only costs copying a small image.
   static const int kStrokeSplitMinPixels = 1500000;
 
-  /// 测试用：代替 [kStrokeSplitMinPixels]
+  /// For tests: replaces [kStrokeSplitMinPixels].
   @visibleForTesting
   static int? debugSplitMinPixels;
 
-  /// 分格时格子的边长范围（画布像素）
+  /// Range of the cell edge in canvas pixels.
   static const double kStrokeCellMinEdge = 256, kStrokeCellMaxEdge = 1024;
 
-  /// 按帧限量开着、画布大、笔画的成本超过两段时：把画布 [canvasRect] 均分成几格，每一格大约一段的工作。
-  /// 不用分时为 null。
+  /// Splits [canvasRect] evenly into cells of about one piece of work each, when pacing is on, the
+  /// canvas is large and the strokes cost more than two pieces. Otherwise returns null.
   ///
-  /// 为什么大画布不「画一段、栅格化、在结果上接着画」：每停一次要多一个画满整张画布的 pass（拷底图、MSAA 的
-  /// resolve、栅格线程分配渲染目标），2304FPN6DC 上 7 MP 的画布一个这样的 pass 要 35–60 ms——三个组件的整幅
-  /// 覆盖率切成 57 段，提交裁剪 → 预览从 1.6 s 变成 3.3 s。按格子分开画，每一格只画自己那么大的 pass（加起来还是
-  /// 一张画布的面积），最后拼一次：多出来的只有拼的那一个 pass，与分成几段无关。没有笔画的格子不画
+  /// Rasterizing a large canvas midway and continuing on it would add a pass over the whole canvas
+  /// at every stop. Cells only draw their own area, which adds up to one canvas, and are assembled
+  /// once at the end, however many there are. Cells without strokes are not drawn.
   List<ui.Rect>? _cellsFor(List<_PreparedStroke> strokes, ui.Rect canvasRect) {
     if (!GpuPacer.enabled) return null;
     final area = canvasRect.width * canvasRect.height;
@@ -398,8 +414,9 @@ final class StrokeRasterizer {
     ];
   }
 
-  /// 按格子（[cells]，互不重叠、盖满 [canvasRect]）分开画，再拼成一张。每一格是 frame 的像素网格上的一个矩形，
-  /// 画法与单独以它为 `region` 时相同（画布平移、点坐标不变、只带碰到它的笔画），所以拼起来与整张一次画逐位相同
+  /// Draws disjoint [cells] that cover [canvasRect] one by one and assembles them. Each cell is
+  /// drawn as if it were the `region` of its own call, so the result is bit-identical to drawing
+  /// the canvas as a whole.
   Future<ui.Image> _rasterizeCells(
     List<_PreparedStroke> strokes,
     ui.Rect canvasRect,
@@ -412,12 +429,13 @@ final class StrokeRasterizer {
     try {
       for (final cell in cells) {
         final mine = [for (final p in strokes) if (p.bounds.overlaps(cell)) p];
-        // 没有笔画碰到这一格：拼的时候就是底图的这一块（没有底图时是空的）
+        // No stroke touches this cell: the assembled image shows the base there, or nothing without
+        // one.
         if (mine.isEmpty) continue;
         final img = await _rasterizeCanvas(mine, cell, base: base, baseOrigin: baseOrigin, checkpoint: checkpoint);
         parts.add((img, cell));
         debugLastCells++;
-        // 格与格之间：调用方可以在这里让路、取消
+        // Between cells the caller can yield or cancel.
         if (checkpoint != null) await checkpoint();
       }
       final recorder = ui.PictureRecorder();
@@ -440,8 +458,9 @@ final class StrokeRasterizer {
     }
   }
 
-  /// 把 [strokes]（按顺序）画进 frame 的像素网格上的矩形 [canvasRect]，结果是它那么大的图。[base]：前面那些笔画的
-  /// 结果，它的左上角在 [baseOrigin]（可以比 [canvasRect] 大：只用到落在里面的那一块）。[fold] 是最后一笔的
+  /// Draws [strokes] in order on [canvasRect], a rectangle on the pixel grid of the frame, and
+  /// returns an image of that size. [base] holds the preceding strokes, with its top-left corner at
+  /// [baseOrigin], and may be larger than [canvasRect]. [fold] belongs to the last stroke.
   Future<ui.Image> _rasterizeCanvas(
     List<_PreparedStroke> strokes,
     ui.Rect canvasRect, {
@@ -453,13 +472,14 @@ final class StrokeRasterizer {
   }) async {
     final width = canvasRect.width.toInt(), height = canvasRect.height.toInt();
     final origin = canvasRect.topLeft;
-    // 一次光栅化里的笔画要么都带门，要么都不带
+    // Either all or none of the strokes in a call have a gate.
     final gated = strokes.isNotEmpty && strokes.first.gate != null;
     final maxChunks = gated ? kStrokeGatedChunksPerDraw : kStrokeChunksPerDraw;
     final perDraw = (debugChunksPerDraw ?? maxChunks).clamp(1, maxChunks);
     final budget = debugTempBudgetBytes ?? kStrokeTempBudgetBytes;
 
-    // 画布平移到 canvasRect 的左上角（整数）；之后的 draw 都用 frame 的像素坐标
+    // Translate the canvas to the integer top-left corner of canvasRect. All draws then use pixel
+    // coordinates of the frame.
     ui.Canvas begin(ui.PictureRecorder r, ui.Image? under, ui.Offset at) {
       final c = ui.Canvas(r)..translate(-origin.dx, -origin.dy);
       if (under != null) {
@@ -470,12 +490,13 @@ final class StrokeRasterizer {
 
     ui.PictureRecorder? recorder = ui.PictureRecorder();
     var canvas = begin(recorder, base, baseOrigin);
-    // 画布这个 pass 本身的成本（接着画时拷一遍底图）；这张画布上已经录了多少笔画 draw 的成本在 temps 里（[GpuPacer]）
+    // Cost of the canvas pass itself, which copies the base when continuing. The cost of the
+    // recorded stroke draws is in temps ([GpuPacer]).
     final canvasCost = GpuPacer.passCost(width, height);
-    // 覆盖率画布这个 pass 的 shader（一个 pass 一个，录制完释放）
+    // Shader of the coverage canvas pass: one per pass, disposed after recording.
     NamedUniforms? u;
-    // 还没检查、没释放的图：中间图（deferred，画布这个 pass 等完之后检查）、上一次中途栅格化的
-    // 画布。画布栅格化之后释放
+    // Images not yet checked and disposed: deferred intermediates, checked after the canvas pass,
+    // and the canvas of the last midway rasterization. Disposed once the canvas is rasterized.
     final temps = _Temps();
     final live = fold == null ? null : strokes.last.stroke;
     try {
@@ -490,7 +511,7 @@ final class StrokeRasterizer {
         final paint = ui.Paint()
           ..blendMode = s.mode == StrokeMode.erase ? ui.BlendMode.dstOut : ui.BlendMode.srcOver;
 
-        // 每个区域的最后一组画进覆盖率画布
+        // Draws the last group of a region onto the coverage canvas.
         Future<void> draw(_RegionDraw d) async {
           final shader = u ??= NamedUniforms.of(shaders, _shaderOf(p));
           _bind(shader, p, d, accum: accum, output: true);
@@ -499,11 +520,13 @@ final class StrokeRasterizer {
           debugTotalDraws++;
           temps.cost += _account(p, d.drawRect, accum: accum);
 
-          // 按帧限量：这张画布上的 draw 攒够一段就停（大画布上每停一次要拷一整张底图：一段至少是它的几倍）
+          // Pacing: stop once the draws on this canvas fill a piece. On a large canvas a piece
+          // costs several times the copy of the base that each stop needs.
           if (temps.bytes < budget && !GpuPacer.pieceFull(temps.cost, canvasCost: canvasCost)) return;
-          // 中间图攒得太多，或者这张画布上的 draw 攒够了一段（按帧限量）：把到目前为止的画布栅格化，
-          // 释放中间图，在结果上接着画。区域互不重叠、每个区域的 draw 已经是这一笔在那里的完整结果，
-          // 所以可以在一笔中间停下（与 base 同理，结果不变）
+          // Too many intermediates, or a full piece: rasterize the canvas so far, dispose the
+          // intermediates and continue on the result. Regions are disjoint and each draw is the
+          // complete result of the stroke there, so stopping within a stroke does not change the
+          // result.
           final pic = recorder!.endRecording();
           recorder = null;
           shader.dispose();
@@ -525,7 +548,7 @@ final class StrokeRasterizer {
           temps
             ..dispose()
             ..images.add(soFar);
-          // 段与段之间：调用方可以在这里让路、取消
+          // Between pieces the caller can yield or cancel.
           if (checkpoint != null) await checkpoint();
           final r = recorder = ui.PictureRecorder();
           canvas = begin(r, soFar, origin);
@@ -547,7 +570,8 @@ final class StrokeRasterizer {
       } finally {
         pic.dispose();
       }
-      // 不等的时候中间图的栅化任务还没有执行，查不出失败（见 [rasterize] 的 `deferred`）
+      // Without waiting, the raster tasks of the intermediates have not run yet and failures cannot
+      // be detected (see `deferred` of [rasterize]).
       if (deferred) return result;
       try {
         temps.check();
@@ -563,12 +587,17 @@ final class StrokeRasterizer {
     }
   }
 
-  /// 涂抹中的一笔（[fold]）画在 [rect] 里，画出来的与 [_drawChunks] 带上全部的块逐位相同。
+  /// Draws a stroke being painted ([fold]) in [rect], bit-identical to [_drawChunks] with all
+  /// chunks.
   ///
-  /// 碰到的格子都还没有折好的图、每个区域一次 draw 就装得下时，画法也与它相同。否则一格一格地画：从那一格折好的图
-  /// 接着画余下的块（折过的之后、碰到这里的）；一次 draw 装不下时当场把定下来的都折进去，余下的就只有末尾没有定下来的
-  /// 一两块。这一帧没有当场折过时再挑一格折好、给之后的帧用，最多一格：余下的块快装不下了的（[StrokeFold.ahead]）、
-  /// 攒了很多块还没有折的（[StrokeFold.first]）
+  /// If no touched cell has a folded image and each region fits in one draw, draws like that.
+  /// Otherwise goes cell by cell and continues from the folded image with the remaining chunks that
+  /// touch the area. If those do not fit in one draw, folds all final chunks right away, which
+  /// leaves only the one or two chunks at the end that are not final.
+  ///
+  /// If nothing was folded in this frame, folds at most one cell for later frames: one whose
+  /// remaining chunks almost fill a draw ([StrokeFold.ahead]), or one with many chunks and no image
+  /// yet ([StrokeFold.first]).
   Future<void> _drawFolded(
     _PreparedStroke p,
     StrokeFold fold,
@@ -618,7 +647,8 @@ final class StrokeRasterizer {
         if (prev == null) continue;
         chunks = [_StrokeChunk.none];
       }
-      // 整格一起画，不再分区域：没有块碰到的地方也要把 [prev] 带过来
+      // Draw the whole cell without splitting it into regions, because [prev] must be carried over
+      // where no chunk touches.
       await draw(
         chunks.length <= perDraw
             ? _RegionDraw(region, chunks, prev)
@@ -630,11 +660,13 @@ final class StrokeRasterizer {
     fold.trim();
   }
 
-  /// 把 [cell] 里定下来的、还没有折的块都折进它的图：一个 pass——旧图原样拷过去，新的块接在它上面画（模式 0）；
-  /// 一次 draw 装不下的区域先接力。图留到之后的帧，所以另存一份、不带着它的输入（[detachImage]）
+  /// Folds the final chunks of [cell] that are not in its image yet, in one pass: copies the old
+  /// image and draws the new chunks on it (mode 0), chaining where one draw is not enough. The
+  /// image serves later frames, so it is detached from its inputs ([detachImage]).
   Future<void> _foldCell(_PreparedStroke p, StrokeFoldCell cell, int perDraw) async {
     StrokeFold.debugFolds++;
-    // 压力控制流量的一笔，后面的点流量可以小于 1，开头却还没有：累积也要留着
+    // With pressure on flow, later points can have flow < 1 even if the first ones do not, so keep
+    // the accumulated value too.
     final accum = p.line.needsAccum || p.stroke.pressure.flow;
     final chunks = _StrokeChunk.of(p.line, cell.bounds, cell.unfolded);
     final prev = cell.image == null ? null : (image: cell.image!, rect: cell.rect);
@@ -667,7 +699,8 @@ final class StrokeRasterizer {
       debugLastIntermediatePasses++;
       debugTotalIntermediatePasses++;
       try {
-        // 另存等过的话中间图也都栅化过了；不等的那条路上由调用方查（`rasterizePass` 的 `deferred`）
+        // If detaching waited, the intermediates are rasterized as well. Otherwise the caller
+        // checks (`deferred` of `rasterizePass`).
         if (!deferredResultsNeedMark) temps.check();
       } catch (_) {
         image.dispose();
@@ -680,9 +713,11 @@ final class StrokeRasterizer {
     }
   }
 
-  /// 把一笔的 [chunks]（按笔画里的顺序）画在 [rect] 里，接在 [from] 后面：分成互不重叠的区域（[planRegions]），每个区域
-  /// 只带与它相交的那几块；一次 draw 装不下的区域先接力（[_relay]），最后一组交给 [draw]。没有块的区域不画，那里的
-  /// [from] 由调用方先拷好
+  /// Draws the [chunks] of a stroke, in stroke order, in [rect] on top of [from].
+  ///
+  /// Splits into disjoint regions ([planRegions]), each with only the chunks that touch it. Regions
+  /// that need more than one draw are chained first ([_relay]), and [draw] receives the last group.
+  /// Regions without chunks are not drawn; the caller must have copied [from] there.
   Future<void> _drawChunks(
     _PreparedStroke p,
     List<_StrokeChunk> chunks,
@@ -702,8 +737,9 @@ final class StrokeRasterizer {
     }
   }
 
-  /// 一个区域里按 [perDraw] 块一组接力，第一组接在 [from] 后面：除最后一组外各一个中间 pass；返回最后一组和它要读的
-  /// 那张图。途中的图都在 [temps] 里
+  /// Chains the chunks of a region in groups of [perDraw], starting on top of [from]. Each group
+  /// except the last takes an intermediate pass. Returns the last group with the image it reads.
+  /// [temps] holds the images on the way.
   Future<_RegionDraw> _relay(
     _PreparedStroke p,
     List<_StrokeChunk> chunks,
@@ -716,7 +752,7 @@ final class StrokeRasterizer {
     final budget = debugTempBudgetBytes ?? kStrokeTempBudgetBytes;
     final last = (chunks.length - 1) ~/ perDraw * perDraw;
     _PrevImage? prev;
-    // 这条链上更早的中间图，后一张的绘制记录引用着它们
+    // Earlier intermediates of this chain, still referenced by the display lists of later ones.
     final older = _Temps();
     try {
       for (var c0 = 0; c0 < last; c0 += perDraw) {
@@ -728,8 +764,9 @@ final class StrokeRasterizer {
         debugLastIntermediatePasses++;
         debugTotalIntermediatePasses++;
         if (older.images.isNotEmpty && temps.bytes + older.bytes >= budget) {
-          // 这条链攒得太多：等最新的一张完成（它前面的都已经完成），检查并释放更早的
-          prev = null; // 失败时 settleDeferredPass 已经把它释放了
+          // The chain has grown too large: wait for the latest image, which implies all earlier
+          // ones, then check and dispose those.
+          prev = null; // settleDeferredPass has already disposed it on failure
           prev = (image: await settleDeferredPass(next), rect: rect);
           older
             ..check()
@@ -746,8 +783,9 @@ final class StrokeRasterizer {
     return _RegionDraw(rect, chunks.sublist(last), prev);
   }
 
-  /// 测试用：[stroke] 在 [rect]（frame 的像素网格上的整数矩形）里的头 [count] 块的中间图（模式 0：R = 到这一组为止的
-  /// fMax，G = 累积）。[gate] 不为 null 时是带门的
+  /// Returns the intermediate of the first [count] chunks of [stroke] in [rect], an integer
+  /// rectangle on the grid of the frame (mode 0: R = fMax so far, G = accumulated), with a color
+  /// gate if [gate] is given. For tests.
   @visibleForTesting
   Future<ui.Image> debugIntermediate(RasterFrame frame, Stroke stroke, ui.Rect rect, int count, {StrokeGate? gate}) async {
     final line = StrokePolyline.of(stroke, frame);
@@ -760,7 +798,8 @@ final class StrokeRasterizer {
 
   static ShaderId _shaderOf(_PreparedStroke p) => p.gate == null ? ShaderId.dabCoverage : ShaderId.dabCoverageGated;
 
-  /// 一次 draw（或者一个中间 pass）的成本：[p] 这一笔画 [rect] 里的像素；[accum] = 要算 flow 的累积
+  /// Returns the cost of a draw or intermediate pass for the pixels of stroke [p] in [rect].
+  /// [accum] is whether the accumulated flow is needed.
   double _account(_PreparedStroke p, ui.Rect rect, {required bool accum}) {
     final area = rect.width * rect.height;
     final cost = GpuPacer.strokeDrawCost(area, accum: accum, gated: p.gate != null);
@@ -769,23 +808,27 @@ final class StrokeRasterizer {
     return cost;
   }
 
-  /// 把一笔的外包 [rect] 分成互不重叠的区域，每个区域带着与它相交的块的下标（按笔画里的顺序）。
-  /// [chunkRects] 是各块的外包（整像素）。没有块的区域不出现在结果里。
+  /// Splits the bounds [rect] of a stroke into disjoint regions, each with the indices of the
+  /// chunks that touch it, in stroke order. [chunkRects] are the bounds of the chunks in whole
+  /// pixels. Regions without chunks are left out.
   ///
-  /// 块数不超过 [perDraw] 的区域一次 draw 画完，不再分。超过的有两种办法：在这个区域里接力
-  /// （每 [perDraw] 块一组，除最后一组外各一个中间 pass），或者沿长边对半分（分在整像素上）、两边
-  /// 各自再选。选中间 pass 少的；一样多时选 draw 少的。约束：
-  /// - 大于 [kStrokeMaxChainRegion] 的区域不接力（中间图太大），只能分；
-  /// - 不大于 [kStrokeMinRegion] 的区域不再分。
-  /// 一条不回头的长笔画分成几个区域就都不超过 [perDraw] 块了，没有中间 pass；笔尖比区域还大、或者
-  /// 在一小块地方来回涂时，怎么分每一边都与差不多全部的块相交，分开只会各接力一遍，所以整个接力
+  /// A region with at most [perDraw] chunks takes one draw. Others are either chained, with an
+  /// intermediate pass per group except the last, or halved along the longer edge on whole pixels,
+  /// each half choosing again. Picks the option with fewer intermediate passes, then fewer draws,
+  /// subject to:
+  /// - Regions larger than [kStrokeMaxChainRegion] cannot be chained, because the intermediate
+  ///   would be too large.
+  /// - Regions up to [kStrokeMinRegion] are not split.
+  /// A long stroke that does not turn back needs no intermediate pass. With a tip larger than the
+  /// region, or scribbling in one place, both halves touch nearly all chunks, so the region is
+  /// chained as a whole.
   @visibleForTesting
   static List<({ui.Rect rect, List<int> chunks})> planRegions(
     ui.Rect rect,
     List<ui.Rect> chunkRects,
     int perDraw,
   ) {
-    // 代价 = 中间 pass 数 + 很小的系数 × draw 数
+    // Cost = intermediate passes + a tiny factor × draws.
     const drawCost = 1 / 1024;
     ({double cost, List<({ui.Rect rect, List<int> chunks})> regions}) best(ui.Rect r, List<int> c) {
       if (c.isEmpty) return (cost: 0, regions: const []);
@@ -808,7 +851,8 @@ final class StrokeRasterizer {
       final ca = [for (final i in c) if (chunkRects[i].overlaps(a)) i];
       final cb = [for (final i in c) if (chunkRects[i].overlaps(b)) i];
       final canChain = size <= kStrokeMaxChainRegion;
-      // 两边都还与全部块相交：再分也分不开（每一半的代价都不会比整个低），不用往下试
+      // Both halves still touch all chunks, so splitting cannot help: neither half would cost less
+      // than the whole.
       if (canChain && ca.length == c.length && cb.length == c.length) return whole;
       final sa = best(a, ca), sb = best(b, cb);
       final split = (cost: sa.cost + sb.cost, regions: [...sa.regions, ...sb.regions]);
@@ -818,25 +862,28 @@ final class StrokeRasterizer {
     return best(rect, [for (var i = 0; i < chunkRects.length; i++) i]).regions;
   }
 
-  /// 一个区域里一组块的中间 pass：区域那么大的图，R = 到这一组为止的 fMax，G = 累积（`dab_coverage.frag` 的
-  /// 模式 0）。`d.prev` 是前面的结果（不由这里释放）
+  /// Runs the intermediate pass of a group of chunks in a region. The image has the size of the
+  /// region, with R = fMax so far and G = accumulated (mode 0 of `dab_coverage.frag`). `d.prev` is
+  /// the preceding result and is not disposed here.
   Future<ui.Image> _intermediatePass(_PreparedStroke p, _RegionDraw d, {required bool accum}) async {
     final rect = d.rect;
     final recorder = ui.PictureRecorder();
     final u = NamedUniforms.of(shaders, _shaderOf(p));
     final ui.Picture pic;
     try {
-      // 画布平移到 rect 的左上角（整数）；shader 里的坐标仍是覆盖率画布的像素
+      // Translate the canvas to the integer top-left corner of rect. Shader coordinates remain
+      // pixels of the coverage canvas.
       final canvas = ui.Canvas(recorder)..translate(-rect.left, -rect.top);
       _bind(u, p, d, accum: accum, output: false);
-      // 没画到的地方是透明黑 = (fMax 0, 累积 0)。shader 输出的 alpha 是 1，srcOver 就是覆盖
+      // Undrawn parts are transparent black = (fMax 0, accumulated 0). The shader outputs alpha 1,
+      // so srcOver replaces.
       canvas.drawRect(d.drawRect, ui.Paint()..shader = u.shader);
     } finally {
       pic = recorder.endRecording();
       u.dispose();
     }
     try {
-      // 成本由调用方记在画布这个 pass 上（它是 deferred，自己不等）
+      // The caller adds the cost to the canvas pass, because this one is deferred.
       return await rasterizePass(
         pic,
         rect.width.toInt(),
@@ -850,9 +897,9 @@ final class StrokeRasterizer {
     }
   }
 
-  /// 把一次 draw 的块（`d.chunks`，最多 [kStrokeChunksPerDraw] 块，带门的 [kStrokeGatedChunksPerDraw] 块，按笔画里的
-  /// 顺序，不必相邻）绑定到 [u]。
-  /// [output] = true 是画进覆盖率画布的 draw，false 写中间图
+  /// Binds the chunks of a draw (`d.chunks`) to [u]: up to [kStrokeChunksPerDraw], or
+  /// [kStrokeGatedChunksPerDraw] with a gate, in stroke order and not necessarily adjacent.
+  /// [output] is true for a draw onto the coverage canvas and false for an intermediate.
   void _bind(NamedUniforms u, _PreparedStroke p, _RegionDraw d, {required bool accum, required bool output}) {
     final s = p.stroke, line = p.line, chunks = d.chunks, prev = d.prev;
     final gate = p.gate;
@@ -881,14 +928,14 @@ final class StrokeRasterizer {
     } else {
       u.vec4('uPrevRect', 0, 0, 1, 1);
     }
-    // 没有 uPrev 的 draw 也要绑一张图
+    // A draw without uPrev still needs an image bound.
     u.sampler('uPrev', prev?.image ?? blankSamplerImage());
     if (gate != null) gate.bind(u, line, chunks);
     u.debugExpectAll(shaderUniformNames[_shaderOf(p)]!);
   }
 }
 
-/// 一笔带门的光栅化要的东西：门的参数、这一笔每个点的参照色
+/// What a gated stroke needs: the gate and the reference color of each point.
 final class _GatedStroke {
   final StrokeGate gate;
   final Uint8List refs;
@@ -901,7 +948,8 @@ final class _GatedStroke {
     return _GatedStroke._(gate, refs);
   }
 
-  /// `dab_coverage_gated.frag` 比不带门的多出来的那些：容差、导向图、[chunks] 的参照色
+  /// Binds what `dab_coverage_gated.frag` has in addition: the tolerance, the guide image and the
+  /// reference colors of [chunks].
   void bind(NamedUniforms u, StrokePolyline line, List<_StrokeChunk> chunks) {
     u.vec4('uGate', f32Div(1, gate.tolerance.clamp(kAutoMaskMinTolerance, 1.0)), 0, 0, 0);
     final g = gate.guideRect, v = gate.layerRect;
@@ -910,7 +958,7 @@ final class _GatedStroke {
     u.sampler('uGuide', gate.guide);
     final last = line.index[line.length - 1] * 3;
     u.vec4('uLastRef', refs[last].toDouble(), refs[last + 1].toDouble(), refs[last + 2].toDouble(), 0);
-    // 每个点一个 float，R·65536 + G·256 + B
+    // One float per point: R·65536 + G·256 + B.
     final packed = <double>[];
     for (final c in chunks) {
       final n = c.info[0].toInt();
@@ -923,14 +971,16 @@ final class _GatedStroke {
   }
 }
 
-/// 一笔在某个 frame 上准备好的东西：折线、外包（含半径和抗锯齿边，向外取整到整像素，没有裁到画布）
-/// [gate]：带颜色门时它的参数和这一笔的参照色
+/// A stroke prepared for a frame: its polyline and its bounds, which include radius and antialiased
+/// edge, rounded outward to whole pixels and not clipped to the canvas. [gate] holds the color gate
+/// and reference colors, if any.
 typedef _PreparedStroke = ({Stroke stroke, StrokePolyline line, ui.Rect bounds, _GatedStroke? gate});
 
-/// 前面那些块的结果（`dab_coverage.frag` 的模式 0 的输出）和它在画布上的矩形；矩形之外当 0
+/// Result of the preceding chunks (output of mode 0 of `dab_coverage.frag`) and its rectangle on
+/// the canvas. Counts as 0 outside.
 typedef _PrevImage = ({ui.Image image, ui.Rect rect});
 
-/// 一个区域 [rect] 里的一次 draw：带 [chunks] 这几块，接在 [prev] 后面
+/// A draw in region [rect] with [chunks], on top of [prev].
 final class _RegionDraw {
   final ui.Rect rect;
   final List<_StrokeChunk> chunks;
@@ -938,7 +988,8 @@ final class _RegionDraw {
 
   const _RegionDraw(this.rect, this.chunks, this.prev);
 
-  /// 要画的矩形：这几块的外包（整像素）；有 [prev] 时连同它的矩形（那里前面的块都可能有贡献）
+  /// Rectangle to draw: the bounds of the chunks in whole pixels, joined with the rectangle of
+  /// [prev], where preceding chunks may contribute.
   ui.Rect get drawRect {
     var all = prev?.rect ?? chunks.first.rect;
     for (final c in chunks) {
@@ -948,11 +999,11 @@ final class _RegionDraw {
   }
 }
 
-/// 还没检查、没释放的图，和记在同一个 pass 账上的成本
+/// Images not yet checked and disposed, and the cost recorded for the same pass.
 final class _Temps {
   final images = <ui.Image>[];
 
-  /// [add] 进来的图一共多少字节（标称，8 位 RGBA）
+  /// Total size in bytes of the images passed to [add] (nominal, 8-bit RGBA).
   int bytes = 0;
   double cost = 0;
 
@@ -961,8 +1012,9 @@ final class _Temps {
     bytes += image.width * image.height * 4;
   }
 
-  /// 不单独等的中间 pass（`rasterizePass` 的 `deferred`）栅化失败时不会自己报出来：后面那个 pass 等完之后
-  /// （它们的栅化任务都排在前面）逐个检查
+  /// Checks each image for rasterization failures. Deferred intermediate passes (`rasterizePass`)
+  /// do not report them, so call this after waiting for a later pass, whose raster task runs after
+  /// theirs.
   void check() => images.forEach(throwIfRasterizationFailed);
 
   void dispose() {
@@ -974,35 +1026,40 @@ final class _Temps {
   }
 }
 
-/// 一笔的一块（最多 [kStrokeChunkPoints] 个点），按 `dab_coverage.frag` 的 uniform 布局准备好的数据
+/// A chunk of a stroke, up to [kStrokeChunkPoints] points, prepared in the uniform layout of
+/// `dab_coverage.frag`.
 final class _StrokeChunk {
-  /// 点：每个点 x, y, R, ln(1 − flow)，共 [kStrokeChunkPoints] 个（不足的补 0）
+  /// Points as x, y, R, ln(1 − flow), padded with 0 to [kStrokeChunkPoints] points.
   final Float64List points;
 
-  /// 每 4 段一组的外包（与块的外包同样外扩 R + 抗锯齿宽度），共 8 组（不足的补 0）：像素在外包之外时
-  /// shader 跳过整组
+  /// Bounds of each group of 4 segments, expanded by R and the antialiasing width like those of the
+  /// chunk, padded with 0 to 8 groups. The shader skips groups whose bounds exclude the pixel.
   final Float64List groups;
 
-  /// 全部点的外包（外扩 R + 抗锯齿宽度）；像素在它之外时这一块的贡献恰好是 0
+  /// Bounds of all points, expanded by R and the antialiasing width. The chunk contributes exactly
+  /// 0 to pixels outside.
   final ui.Rect box;
 
-  /// [box] 向外取整到整像素、与这一笔在画布内的外包相交
+  /// [box] rounded outward to whole pixels and clipped to the bounds of the stroke on the canvas.
   final ui.Rect rect;
 
-  /// 点数、第一个点是不是这一笔的起点、最后一个点是不是终点、所有点的 R 是否相同（各 0 / 1）
+  /// Number of points, then three flags (0 or 1): the first point starts the stroke, the last point
+  /// ends it, all points have the same R.
   final List<double> info;
 
-  /// 第一个点在折线里的下标
+  /// Index of the first point in the polyline.
   final int start;
 
   const _StrokeChunk(this.points, this.groups, this.box, this.rect, this.info, this.start);
 
-  /// 一个点都没有的一块：在哪里都没有贡献（只把前面的结果带过来的 draw 用）
+  /// A chunk without points, which contributes nowhere. For draws that only carry over the
+  /// preceding result.
   static final none = _StrokeChunk(
     Float64List(kStrokeChunkPoints * 4), Float64List(_kChunkGroups * 4), ui.Rect.zero, ui.Rect.zero, const [0, 0, 0, 0], 0, //
   );
 
-  /// [line] 的各块（给了 [only] 时只要这几块，递增的序号），去掉完全在 [clip]（这一笔在画布内的外包）之外的
+  /// Returns the chunks of [line], or only those in [only] (increasing indices), without those
+  /// completely outside [clip], the bounds of the stroke on the canvas.
   static List<_StrokeChunk> of(StrokePolyline line, ui.Rect clip, [Iterable<int>? only]) {
     final last = line.length - 1;
     final out = <_StrokeChunk>[];

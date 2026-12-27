@@ -3,19 +3,22 @@ import '../document/node_id.dart';
 import 'json_support.dart';
 import 'local_params.dart';
 
-/// 扩展点 ⑤（§3.5.2）：一种局部效果的数据侧（类型 id、版本、编解码）。求值节点在渲染图里按效果的种类放
-/// （`DocGraphBuilder._placeLocals` 的穷尽 switch），shader 在 `ShaderRegistry`
+/// Data side of a local effect: type id, version, codec.
+///
+/// `DocGraphBuilder._placeLocals` places the nodes in an exhaustive switch; the shaders are in
+/// `ShaderRegistry`.
 abstract class LocalEffectType<E extends LocalEffect> {
   const LocalEffectType();
 
   String get typeId;
 
-  /// 文件里的 `v`。读到比它大的版本时效果变成 [UnknownEffect]，原样保留
+  /// The `v` in files. An effect with a higher version becomes [UnknownEffect] and is kept
+  /// verbatim.
   int get schemaVersion;
 
   bool accepts(LocalEffect e) => e is E;
 
-  /// 读效果体（`type`、`v` 已经读过）
+  /// Reads the body of the effect. `type` and `v` were already read.
   E decode(JsonReader r);
 
   void encodeBody(E e, Map<String, Object?> out);
@@ -47,8 +50,8 @@ final class ParamsEffectType extends LocalEffectType<ParamsEffect> {
     );
   }
 
-  /// 稀疏、规范：按 [localParamDefs] 的顺序，只写非中性值（编码和指纹与 [LocalParamValues]
-  /// 是怎么构造的无关）
+  /// Writes only values that are not neutral, in the order of [localParamDefs], so that encoding
+  /// and fingerprint do not depend on how [LocalParamValues] was made.
   @override
   void encodeBody(ParamsEffect e, Map<String, Object?> out) {
     out['params'] = withExtras({
@@ -59,7 +62,7 @@ final class ParamsEffectType extends LocalEffectType<ParamsEffect> {
   }
 }
 
-/// H2「恢复历史画面」
+/// History restore.
 final class HistoryRestoreEffectType
     extends LocalEffectType<HistoryRestoreEffect> {
   const HistoryRestoreEffectType();

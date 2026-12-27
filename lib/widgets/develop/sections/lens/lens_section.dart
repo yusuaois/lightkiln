@@ -23,7 +23,8 @@ class _LensSectionState extends ConsumerState<LensSection> {
   @override
   void initState() {
     super.initState();
-    // 读镜头库要等一会儿：打开这一页就先读，点「自动」时多半已经好了。读不了的，点的时候再说
+    // Loading the database takes a moment: start when this page opens, so that it is ready for
+    // "Auto". An error is reported when that is pressed.
     LensfunDatabase.instance.load().ignore();
   }
 
@@ -33,7 +34,7 @@ class _LensSectionState extends ConsumerState<LensSection> {
     );
   }
 
-  /// 自动检测：一次离散的修改（不跟随滑块拖动）
+  /// Applies the detected correction as one discrete edit.
   void _applyLens(LensCorrectionParams v) {
     ref.read(documentProvider.notifier).apply(
       (d) => d.copyWith(geometry: d.geometry.copyWith(lens: v)),
@@ -62,7 +63,7 @@ class _LensSectionState extends ConsumerState<LensSection> {
         found = await LensfunDatabase.instance.auto(
           cameraMake: metadata.cameraMake,
           cameraModel: metadata.cameraModel,
-          // 有的机身把镜头的名字记在厂名那一栏
+          // Some cameras store the lens name in the field for the maker.
           lensNames: [metadata.lensModel, metadata.lensMake],
           focalLength: metadata.focalLength,
           aperture: metadata.aperture,
@@ -74,7 +75,8 @@ class _LensSectionState extends ConsumerState<LensSection> {
         if (mounted) _snack(context, tr('loadFailed', args: [tr('lensfunDatabase')]));
         return;
       }
-      // 换照片时文档先换、图后到：[metadata] 可能不是现在这份文档的
+      // When switching photos the document changes first and the image follows, so [metadata] may
+      // belong to another document.
       if (!mounted || ref.read(documentProvider).path != image.path) return;
       if (found == null) {
         final lens = metadata.lensModel.trim();
@@ -84,7 +86,7 @@ class _LensSectionState extends ConsumerState<LensSection> {
         );
         return;
       }
-      // 整份换掉：镜头库里没有的那一样关着，原来自己拖的数也不留
+      // Replace everything: what the database lacks is off, and manual values do not stay.
       _applyLens(found.params);
       _snack(context, tr('lensApplied', namedArgs: {'lens': found.lens}));
     } finally {
@@ -95,7 +97,7 @@ class _LensSectionState extends ConsumerState<LensSection> {
   // ── CA + Distortion + Vignetting ──
   List<Widget> _buildLensControls(LensCorrectionParams lens) {
     return [
-      // CA 色差校正
+      // Lateral chromatic aberration.
       SwitchTile.header(
         label: tr('lensCAEnabled'),
         value: lens.enabled,
@@ -125,7 +127,7 @@ class _LensSectionState extends ConsumerState<LensSection> {
         ],
       ),
 
-      // 畸变校正
+      // Distortion.
       SwitchTile.header(
         label: tr('lensDistortionEnabled'),
         value: lens.distortionEnabled,
@@ -191,7 +193,7 @@ class _LensSectionState extends ConsumerState<LensSection> {
         ],
       ),
 
-      // 暗角校正
+      // Vignetting.
       SwitchTile.header(
         label: tr('lensVignettingEnabled'),
         value: lens.vignettingEnabled,
@@ -290,7 +292,8 @@ class _LensSectionState extends ConsumerState<LensSection> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         const SectionLabel(title: SectionTags.perspective),
-        // 四角不能由滑块表示（旧版本的「按轴缩放」等）：照原样渲染，滑块显示 0
+        // Corners that the sliders cannot express (such as scaling per axis in older versions) are
+        // rendered as they are, with the sliders at 0.
         if (persp.isCustom)
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),

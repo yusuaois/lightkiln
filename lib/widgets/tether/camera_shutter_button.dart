@@ -4,7 +4,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../state/providers.dart';
 
-/// 联机时按相机的快门；相机断开、在等它回来时按不了
+/// Shutter button for a tethered camera. Disabled while the camera is disconnected and expected
+/// back.
 class CameraShutterButton extends ConsumerWidget {
   const CameraShutterButton({super.key, required this.size, required this.iconSize});
 

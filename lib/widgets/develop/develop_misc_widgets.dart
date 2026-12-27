@@ -12,8 +12,8 @@ import '../../state/providers.dart';
 
 typedef _Marks = ({String path, int rating, ShotFlag flag});
 
-/// 「放弃损坏的文件，重新开始」：确认后原文件改名为 `.corrupt-<时间戳>` 保留，
-/// 这张图恢复正常保存（提示条和星级旁的 ⚠ 菜单共用）
+/// Asks before discarding a corrupt sidecar, which is renamed to `.corrupt-<timestamp>`. The photo
+/// can then be saved again. Used by the notice and by the ⚠ menu next to the rating.
 Future<void> confirmDiscardCorruptSidecar(
   BuildContext context,
   WidgetRef ref,
@@ -40,19 +40,19 @@ Future<void> confirmDiscardCorruptSidecar(
   await ref.read(sidecarSyncProvider.notifier).discardCorrupt(path);
 }
 
-// 星级 + 旗标条
+// Rating and flag.
 class RatingFlagBar extends ConsumerWidget {
   final bool compact;
   const RatingFlagBar({super.key, this.compact = false});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    // 不 watch activeShotProvider：它在改星级 / 旗标时不通知（见其注释）
+    // Do not watch activeShotProvider: it does not notify when rating or flag change.
     final active = ref.watch(activeShotMarksProvider);
     if (active == null) return const SizedBox.shrink();
     final notifier = ref.read(shotsNotifierProvider.notifier);
-    // 编辑文件读不出或对不上：修改不会保存，常驻一个「重新读取」入口；
-    // 文件损坏时再加「放弃损坏的文件，重新开始」
+    // The sidecar is unreadable or does not match, so edits are not saved: offer to reload it, and
+    // also to discard a corrupt one.
     final status = ref.watch(sidecarSyncProvider.select((m) => m[active.path]));
     final notSaved = status?.blocked ?? false;
     final canDiscard = status is SidecarLoadFailed && status.canDiscard;
@@ -112,7 +112,7 @@ class RatingFlagBar extends ConsumerWidget {
   }
 
   Widget _buildStars(_Marks active, ShotsNotifier notifier) {
-    // 每颗星的整格（含留白）都能点；悬停、按下有反馈
+    // The whole cell of a star is clickable, with feedback on hover and press.
     return Material(
       type: MaterialType.transparency,
       child: Row(
@@ -305,9 +305,12 @@ class AIBanner extends ConsumerWidget {
   }
 }
 
-/// 几何不匹配（Q8）：sidecar 记录的源图尺寸与这次解码不一致（例如 LibRaw 升级后裁边规则变了）。
-/// 只读打开：画面按比例换算后显示，修改不会保存；「按比例重映射」把文档里的空间数据按比例换到
-/// 这张图的网格上，先把原文件备份成 `.v2.bak` 再写入（§3.5.4 Q8）
+/// Banner for a geometry mismatch: the canonical size in the sidecar differs from this decode, for
+/// example after a LibRaw update changed the borders.
+///
+/// The photo opens read-only, scaled for display, and edits are not saved. "Remap proportionally"
+/// converts the spatial data to the grid of this photo and backs up the file as `.v2.bak` before
+/// writing.
 class SourceMismatchBanner extends ConsumerWidget {
   const SourceMismatchBanner({super.key});
 

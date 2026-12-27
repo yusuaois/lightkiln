@@ -7,13 +7,14 @@ import '../../core/constants/app_info.dart';
 import '../debug/debug_log_service.dart';
 import 'log_redactor.dart';
 
-/// 一份问题反馈的文字。页面上看到的、复制的、填进 GitHub 的、日志文件开头的都从这里来
+/// Text of a problem report. The page, the copied text, the GitHub issue and the start of the log
+/// file all come from here.
 @immutable
 class FeedbackReport {
-  /// 发生了什么
+  /// What happened.
   final String what;
 
-  /// 一起发出的信息：版本、系统……
+  /// Data sent with it: version, system and so on.
   final String info;
 
   const FeedbackReport({required this.what, required this.info});
@@ -21,7 +22,7 @@ class FeedbackReport {
   static const _issues = '${AppInfo.repoUrl}/issues';
   static const _titleLength = 40;
 
-  /// `github.com/…/issues`，给要自己打开的人看
+  /// `github.com/…/issues`, for users who open it themselves.
   static const issuesDisplay = '${AppInfo.repoDisplay}/issues';
 
   String get text => [
@@ -29,14 +30,16 @@ class FeedbackReport {
       if (part.isNotEmpty) part,
   ].join('\n\n');
 
-  /// 第一行，太长的截掉
+  /// The first line, shortened when it is too long.
   String get title {
     final line = what.trim().split('\n').first.trim().characters;
     return line.length <= _titleLength ? line.string : '${line.take(_titleLength - 1)}…';
   }
 
-  /// 填好标题和正文的新议题页。全文太长、放不进地址时正文换成 [pasteHint]，[complete] 为 false。
-  /// 不带标签：没有权限的人带了标签会打不开
+  /// Address of a new issue with title and body filled in.
+  ///
+  /// When the full text does not fit into an address, [pasteHint] becomes the body and `complete`
+  /// is false. No labels, because the page fails for users who may not set them.
   ({Uri uri, bool complete}) issue({required String pasteHint, required TargetPlatform platform}) {
     final full = _newIssue(text);
     return fits(full, platform) ? (uri: full, complete: true) : (uri: _newIssue(pasteHint), complete: false);
@@ -45,28 +48,31 @@ class FeedbackReport {
   Uri _newIssue(String body) =>
       Uri.parse('$_issues/new?title=${Uri.encodeComponent(title)}&body=${Uri.encodeComponent(body)}');
 
-  /// Windows 打开网址最多 2081 个字符。没有登录 GitHub 的人先到登录页，整个地址再编码一次放进它的参数里，
-  /// 超过约 7600 就丢掉，登录以后回到首页
+  /// Whether the address is short enough.
+  ///
+  /// Windows opens at most 2081 characters. Without a login GitHub goes to its login page and
+  /// encodes the address again as a parameter; above about 7600 characters it is dropped, and the
+  /// login leads to the home page.
   @visibleForTesting
   static bool fits(Uri uri, TargetPlatform platform) {
     final url = uri.toString();
-    // encodeComponent 不动这几个字，GitHub 会编码
+    // encodeComponent leaves these characters alone, GitHub encodes them.
     final login = '$_login${Uri.encodeComponent(url).replaceAll(RegExp(r"[!'()*~]"), '%21')}';
     return login.length <= 7500 && (platform != TargetPlatform.windows || url.length <= 2000);
   }
 
   static const _login = 'https://github.com/login?return_to=';
 
-  /// 日志文件的内容：全文，然后是 [redactLog] 出来的日志
+  /// Content of the log file: the full text, then the log from [redactLog].
   String logFile(String log) => '$text\n\n$log\n';
 
-  /// 日志，去掉个人信息
+  /// The log without personal data.
   static String redactLog(Iterable<LogEntry> entries, LogRedactor redactor) =>
       redactor.apply([for (final e in entries) ...e.toLine().split('\n')].map(_shorten).join('\n'));
 
   static const _lineLength = 2000;
 
-  /// 太长的一行截在空白处：截断的密钥、文件名认不出来
+  /// Cuts long lines at whitespace: a key or file name that is cut in two would not be recognized.
   static String _shorten(String line) => line.length <= _lineLength
       ? line
       : '${line.substring(0, max(0, line.lastIndexOf(RegExp(r'\s'), _lineLength)))} …';

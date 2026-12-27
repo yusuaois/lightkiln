@@ -2,7 +2,7 @@ import 'package:flutter/services.dart';
 
 String keyDisplayName(LogicalKeyboardKey? k) {
   if (k == null) return '—';
-  // 特殊键映射
+  // Keys that have no printable label.
   const special = {0x00000020: 'Space'};
   if (k == LogicalKeyboardKey.backslash) return '\\';
   if (k == LogicalKeyboardKey.slash) return '/';
@@ -14,11 +14,12 @@ String keyDisplayName(LogicalKeyboardKey? k) {
   return k.debugName ?? 'Key';
 }
 
-/// 可自定义的快捷动作（单键 / hold 型）
-/// 不含 Ctrl 组合键（撤销/重做、缩放）和上下文键（裁剪 Esc/Enter、全屏 Esc）
+/// Actions whose key can be changed: single keys and holds.
+///
+/// Shortcuts with Ctrl (undo, zoom) and keys that depend on context (Esc, Enter) are not included.
 enum AppAction {
   toggleFullscreen,
-  compareHold, // hold 型：按下生效、松开恢复
+  compareHold, // Active while the key is held
   enterCrop,
   rate0,
   rate1,
@@ -32,16 +33,16 @@ enum AppAction {
   prevImage,
   toggleMaskOverlay,
   zoomToggle,
-  panHold, // hold 型
-  brushSmaller, // 加按 Shift：硬度
+  panHold, // Active while the key is held
+  brushSmaller, // With Shift: hardness
   brushLarger,
 }
 
 extension AppActionMeta on AppAction {
-  /// 是否 hold 型
+  /// Whether the action lasts only while its key is held.
   bool get isHold => this == AppAction.compareHold || this == AppAction.panHold;
 
-  /// 可读标签 key
+  /// Translation key of the label.
   String get labelKey => switch (this) {
     AppAction.toggleFullscreen => 'keyActFullscreen',
     AppAction.compareHold => 'keyActCompare',
@@ -64,7 +65,7 @@ extension AppActionMeta on AppAction {
   };
 }
 
-/// 默认键绑定
+/// Default key bindings.
 const Map<AppAction, LogicalKeyboardKey> kDefaultBindings = {
   AppAction.toggleFullscreen: LogicalKeyboardKey.f11,
   AppAction.compareHold: LogicalKeyboardKey.backslash,

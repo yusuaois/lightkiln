@@ -6,7 +6,7 @@ import '../../../../core/models/tone_curve.dart';
 import '../../../../state/providers.dart';
 import '../../../../utils/throttler.dart';
 
-// 通道：0 = RGB, 1 = R, 2 = G, 3 = B, 4 = 明度
+// Channels: 0 = RGB, 1 = R, 2 = G, 3 = B, 4 = luminance.
 
 ToneCurve curveOfChannel(RgbCurves c, int channel) => switch (channel) {
   1 => c.red,
@@ -24,7 +24,7 @@ RgbCurves withCurveChannel(RgbCurves c, int channel, ToneCurve nc) => switch (ch
   _ => c.copyWith(master: nc),
 };
 
-/// 没有在拖的一下（加点、删点、重置）：直接是一条历史
+/// A change without a drag (add, delete, reset) is one history entry.
 void editCurve(DocumentNotifier docs, int channel, ToneCurve next) => docs.edit(
   (d) => _withCurve(d, channel, next),
   labelKeys: const ['curve'],
@@ -34,8 +34,8 @@ EditDocument _withCurve(EditDocument d, int channel, ToneCurve next) => d.copyWi
   develop: d.develop.copyWith(curves: withCurveChannel(d.develop.curves, channel, next)),
 );
 
-/// 拖曲线上的一个点。从按中它到松手是一个事务、一个通道；这个事务没了（换了照片、撤销了、别处写了文档），
-/// 剩下的拖动不写
+/// Drag of a curve point: one transaction and one channel from press to release. When the
+/// transaction is gone (another photo, undo, a write from elsewhere), the rest is dropped.
 class CurvePointDrag {
   CurvePointDrag(this._docs, this._scheduler);
 
@@ -44,7 +44,7 @@ class CurvePointDrag {
   final _throttle = Throttler<ToneCurve>();
   ({int tx, int point, int channel})? _held;
 
-  /// [point] 为 null（没按中点）时不开始
+  /// Does nothing when [point] is null (no point hit).
   void start(int? point, int channel) {
     end();
     if (point == null) return;
@@ -54,7 +54,7 @@ class CurvePointDrag {
     _scheduler.handleDragBegan();
   }
 
-  /// [curve] 是现在画着的那条
+  /// [curve] is the one now drawn.
   void update(Offset local, Size size, ToneCurve curve) {
     final next = handlePanUpdate(local, size, curve, _held?.point);
     if (next != null) _throttle.throttle(next, _write);
@@ -66,7 +66,7 @@ class CurvePointDrag {
     if (!_docs.previewIn(held.tx, (d) => _withCurve(d, held.channel, next))) _release();
   }
 
-  /// 松手、被取消、换通道之前
+  /// On release or cancel, and before the channel changes.
   void end() {
     _throttle.flush(_write);
     final held = _held;
@@ -75,7 +75,7 @@ class CurvePointDrag {
     _release();
   }
 
-  /// 控件卸载时（在它的 dispose 里）
+  /// Call from dispose of the widget.
   void dispose() {
     final held = _held;
     if (held != null) {
@@ -92,19 +92,19 @@ class CurvePointDrag {
   }
 }
 
-// 坐标转换与手势计算
+// Coordinates and gestures.
 
-/// 局部像素坐标 → 归一化 [0,1] 空间
+/// Local pixels → normalized [0, 1].
 Offset2 toNorm(Offset local, Size size) => Offset2(
   (local.dx / size.width).clamp(0.0, 1.0),
   (1 - local.dy / size.height).clamp(0.0, 1.0),
 );
 
-/// 归一化点 → 像素坐标
+/// Normalized point → pixels.
 Offset toScreen(Offset2 p, Size size) =>
     Offset(p.x * size.width, (1 - p.y) * size.height);
 
-/// 命中测试：返回 [local] 处最近的控制点索引，否则 null
+/// Index of the control point near [local], null without one.
 int? hitTest(
   Offset local,
   Size size,
@@ -119,7 +119,7 @@ int? hitTest(
   return null;
 }
 
-/// 点击添加控制点，返回新的 [ToneCurve]；命中已有控制点则返回 null
+/// Adds a control point and returns the new [ToneCurve]. Null when [local] hits an existing one.
 ToneCurve? handleTapUp(Offset local, Size size, ToneCurve curve) {
   if (hitTest(local, size, curve) != null) return null;
   final n = toNorm(local, size);
@@ -128,7 +128,8 @@ ToneCurve? handleTapUp(Offset local, Size size, ToneCurve curve) {
   return ToneCurve(pts);
 }
 
-/// 拖拽移动控制点，返回新的 [ToneCurve]；[dragIndex] 为 null、曲线已经没有这个点时返回 null
+/// Moves a control point and returns the new [ToneCurve]. Null when [dragIndex] is null or the
+/// curve no longer has that point.
 ToneCurve? handlePanUpdate(
   Offset local,
   Size size,
@@ -145,7 +146,7 @@ ToneCurve? handlePanUpdate(
   } else if (isLast) {
     nx = 1.0;
   } else {
-    // 两边横向相距不到 0.02 时左右没有地方可去，只上下动
+    // With the neighbors less than 0.02 apart there is no room to the side: move only up and down.
     final from = pts[dragIndex - 1].x + 0.01, to = pts[dragIndex + 1].x - 0.01;
     nx = from <= to ? n.x.clamp(from, to) : pts[dragIndex].x;
   }
@@ -153,7 +154,7 @@ ToneCurve? handlePanUpdate(
   return ToneCurve(pts);
 }
 
-/// 长按删除控制点，返回新的 [ToneCurve]；不可删除首尾控制点
+/// Deletes a control point and returns the new [ToneCurve]. The first and last cannot be deleted.
 ToneCurve? handleLongPress(Offset local, Size size, ToneCurve curve) {
   final hit = hitTest(local, size, curve);
   if (hit == null || hit == 0 || hit == curve.points.length - 1) return null;

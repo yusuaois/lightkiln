@@ -3,8 +3,9 @@ import 'dart:ui' as ui;
 import '../../tiles/tile_id.dart';
 import 'doc_executor.dart';
 
-/// [req] 的输出层 [layer] 上，像素矩形 [patch] 里的平均色（编码值 0–1）。只画 [patch] 碰到的 tile。
-/// 有哪一块没有交回来时回 null：不拿半块的平均当结果
+/// Returns the mean color, as encoded values in 0–1, of the pixel rectangle [patch] on the output
+/// layer [layer] of [req]. Draws only the tiles that [patch] touches. Returns null when any tile is
+/// missing.
 Future<({double r, double g, double b})?> averageOverTiles(
   DocRenderExecutor executor,
   DocRenderRequest req,

@@ -5,23 +5,26 @@ import 'local_adjustment.dart';
 import 'raw_json.dart';
 import 'retouch.dart';
 
-/// `doc.snapshots` 里的一项：H1（修饰层里的历史工具）和 H2（局部效果「恢复历史画面」）共用
+/// An entry of `doc.snapshots`, used by history brush strokes and by history restores.
 sealed class Snapshot {
   const Snapshot();
 }
 
-/// 一个历史时刻的完整内容（§3.5.2）：develop（含降噪）+ 修饰层 + 局部调整。
-/// **不含几何**：渲染时总是套用当前几何。H1 只用其中的降噪和 [retouch]，H2 全部都用。
+/// Full content of a moment in the history: develop with denoise, retouch layers and local
+/// adjustments.
 ///
-/// 持久化时存完整内容、不存差异；体积靠「笔画按 id + fp 引用去重」控制（codec_v2）
+/// It holds no geometry: rendering always uses the current one. History brush strokes use only the
+/// denoise settings and [retouch], history restores use everything. Files store the full content,
+/// not a difference; strokes are shared by id + fp to keep them small (codec_v2).
 @immutable
 final class HistorySnapshot extends Snapshot {
   final String label;
 
-  /// 创建时间（UTC）。H2 局部调整只能引用比所在快照更早的快照（无环）
+  /// Creation time, UTC. A local adjustment inside a snapshot may only refer to earlier snapshots,
+  /// so there are no cycles.
   final DateTime at;
 
-  /// 从哪个文档版本（`EditDocument.revision`）生成
+  /// Document version (`EditDocument.revision`) it was made from.
   final int fromRevision;
   final DevelopParams develop;
   final RetouchStack retouch;
@@ -39,7 +42,7 @@ final class HistorySnapshot extends Snapshot {
     JsonExtras? extras,
   }) : _extras = extras;
 
-  /// 同一个快照，修饰层换成 [retouch]（污点修复的源点写回：同一笔到处一个结果）
+  /// The same snapshot with another [retouch] stack, for storing the source found for a spot heal.
   HistorySnapshot withRetouch(RetouchStack retouch) => HistorySnapshot(
     label: label,
     at: at,
@@ -74,8 +77,8 @@ final class HistorySnapshot extends Snapshot {
   );
 }
 
-/// 读不懂的快照（结构不对、笔画引用解析不了……）：原样保留；引用它的 H1 笔画和
-/// H2 局部调整渲染时禁用
+/// Unreadable snapshot, kept verbatim. Strokes and local adjustments that refer to it are disabled
+/// when rendering.
 @immutable
 final class UnknownSnapshot extends Snapshot {
   final RawJson raw;

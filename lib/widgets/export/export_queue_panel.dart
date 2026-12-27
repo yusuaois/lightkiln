@@ -7,7 +7,7 @@ import '../../core/models/export_job.dart';
 import '../../core/theme/app_typography.dart';
 import '../../state/providers.dart';
 
-/// 打开导出队列
+/// Opens the export queue.
 Future<void> showExportQueue(BuildContext context) => showModalBottomSheet(
   context: context,
   backgroundColor: AppColors.raised,
@@ -15,7 +15,7 @@ Future<void> showExportQueue(BuildContext context) => showModalBottomSheet(
   builder: (_) => const ExportQueuePanel(),
 );
 
-/// 导出队列面板（底部弹出） 实时显示每个任务的状态/进度，可取消
+/// Export queue in a bottom sheet, with the state and progress of each task and a cancel button.
 class ExportQueuePanel extends ConsumerWidget {
   const ExportQueuePanel({super.key});
 
@@ -91,7 +91,7 @@ class ExportQueuePanel extends ConsumerWidget {
   }
 
   Widget _buildBottomActions(dynamic notifier, int pending, bool hasFinished) {
-    // 一行放不下时各占一行
+    // On separate lines when they do not fit into one.
     return Wrap(
       alignment: WrapAlignment.spaceBetween,
       children: [
@@ -212,7 +212,8 @@ class _JobRow extends StatelessWidget {
           style: AppTypography.caption.copyWith(
             color: AppColors.error,
           ),
-          // 说明性的错误（内存不够、不支持的压缩格式）一行放不下
+          // Longer error messages (out of memory, unsupported compression) do not fit into one
+          // line.
           maxLines: 4,
           overflow: TextOverflow.ellipsis,
         ),
@@ -234,7 +235,7 @@ class _JobRow extends StatelessWidget {
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
         ),
-        // 导出了，图里少了一块
+        // Exported, but part of the picture is missing.
         if (job.selectionMissing)
           Text(tr('localComponentMissingAsset'), style: AppTypography.caption.copyWith(color: AppColors.warning)),
       ],

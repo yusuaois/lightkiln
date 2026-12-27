@@ -1,13 +1,20 @@
-// wide.frag —— 宽图：一个像素占左右两个纹素，存 16 位（左边是高 8 位，右边是低 8 位），A = 1
+// Wide images: a pixel takes two texels side by side and stores 16 bits, the high byte on the left
+// and the low byte on the right, alpha = 1.
 //
-// 值是 sRGB 编码函数按同一个幂函数延伸出去的编码值：1 = 白，最高 TOP = 线性光里的 LINEAR_TOP（白的 16 倍）。
-// 单独编译时是「宽图 → 8 位图」的 pass：uImage 是宽图，uSize 是它的像素尺寸（纹理的宽是两倍），画布和它一样大；
-// 超过 1 的钳到 1，四舍五入，不抖动。别的 shader 先 #define WIDE 再包含它时，只给下面的常量和函数，顶替普通版里
-// 同名的：读一个像素用 TEXEL，写用 quantize8 / quantize8Near（16 位够细，不抖动，也不用留原值）。
+// Values are sRGB-encoded, with the encoding function extended by the same power function: 1 =
+// white, and the maximum TOP corresponds to LINEAR_TOP in linear light (16 × white).
 //
-// 坐标约定：宽的输出，画布是逻辑坐标（一个像素一个单位），Dart 侧横向放大 2 倍画进两倍宽的目标，所以
-// floor(FlutterFragCoord().xy) 仍是像素下标，x 的小数部分不到一半的是左边那个纹素。
-// 保护：写之前钳到 [0, TOP]；尺寸下限 1；两个字节各自先取整再拼。
+// Compiled alone, this is the pass from a wide to an 8-bit image. uImage is the wide image and
+// uSize its size in pixels (the texture is twice as wide); the canvas has the same size. Values
+// above 1 are clamped and rounded without dither.
+//
+// Included after #define WIDE, it provides only the constants and functions below, which replace
+// those of the standard version. Read a pixel with TEXEL and write with quantize8 or quantize8Near.
+// 16 bits need no dither.
+//
+// For a wide output the canvas uses logical coordinates, one unit per pixel, and Dart scales it by
+// 2 horizontally. floor(FlutterFragCoord().xy) is still the pixel index; the left texel is the one
+// whose x has a fraction below one half.
 
 #include <flutter/runtime_effect.glsl>
 precision highp float;
@@ -19,7 +26,7 @@ vec3 joinHalves(vec3 high, vec3 low) {
     return (floor(high * 255.0 + 0.5) * 256.0 + floor(low * 255.0 + 0.5)) * (TOP / 65535.0);
 }
 
-// 第 t 个像素（下标）；tsz 是图的像素尺寸
+// Pixel with index t. tsz is the image size in pixels.
 #define TEXEL(tex, t, tsz) joinHalves( \
     texture(tex, vec2((t).x + 0.25, (t).y + 0.5) / (tsz)).rgb, \
     texture(tex, vec2((t).x + 0.75, (t).y + 0.5) / (tsz)).rgb)
@@ -34,7 +41,7 @@ vec3 quantize8Near(vec3 v, vec3 ref, vec2 pixel) {
     return quantize8(v, pixel);
 }
 
-// 降噪的中间图里亮度、色度（0.5 是灰）存在 [0, 1]：按 TOP 缩进去
+// The denoise intermediates store luma and chroma (0.5 = gray) in [0, 1], scaled by TOP.
 #define STORE_LUMA(y) ((y) / TOP)
 #define LOAD_LUMA(y) ((y) * TOP)
 #define STORE_CHROMA(c) (((c) - 0.5) / TOP + 0.5)

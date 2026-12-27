@@ -14,7 +14,8 @@ import '../../core/models/tone_curve.dart';
 import '../../core/registry/registry.dart';
 import 'fingerprint.dart';
 
-/// 笔画点的打包格式：每点 x、y（float32 LE）、p（uint8）、dt（uint16 LE），共 11 字节
+/// Packed format of stroke points: x, y (float32 LE), p (uint8), dt (uint16 LE), 11 bytes per
+/// point.
 const kPointsFormat = 'f32x2u8u16/1';
 const _pointBytes = 11;
 
@@ -54,16 +55,18 @@ StrokePoints unpackPoints(Uint8List bytes, int n) {
   }
 }
 
-// ═══════════════════════════════ 指纹 ═══════════════════════════════
+// ---- Fingerprints ----
 
-/// 内容指纹（§3.1.4）：把对象按持久化格式编码，去掉 [renderIrrelevant] 里的键，求 64 位哈希。
-/// 子对象（局部调整、组件、笔画、修饰层、快照）用它们自己的指纹代替完整编码，并记忆在
-/// 不可变对象上，所以修改一笔只重算从这一笔到根的路径
+/// Content fingerprints: a 64-bit hash of the encoded object without the keys in
+/// [renderIrrelevant].
+///
+/// Child objects contribute their own fingerprint, memoized on the immutable object, so changing a
+/// stroke recomputes only the path from it to the root.
 abstract final class DocumentFingerprint {
   static final _memo = Expando<int>('fp');
 
-  /// [node]：[EditDocument]、[LocalAdjustment]、[MaskComponent]、[Stroke]、[RetouchItem]、
-  /// [RetouchLayer]、[Snapshot]
+  /// Fingerprint of [node], which is an [EditDocument], [LocalAdjustment], [MaskComponent],
+  /// [Stroke], [RetouchItem], [RetouchLayer] or [Snapshot].
   static int of(Object node) {
     final hit = _memo[node];
     if (hit != null) return hit;
@@ -103,33 +106,34 @@ extension SnapshotFp on Snapshot {
   int get fp => DocumentFingerprint.of(this);
 }
 
-// ═══════════════════════════════ 编码 ═══════════════════════════════
+// ---- Encoding ----
 
-/// 文档 → 编码树（规范编码：固定键顺序；数用 Dart 的最短往返表示）。
+/// Encodes a document as a tree with fixed key order and Dart's shortest round-trip numbers.
 ///
-/// 写文件时（[DocumentEncoder.write]）笔画点是 deflate + base64 字符串；快照里与本文件中更早
-/// 内联写出的笔画 id 和指纹都相同的笔画写成 `{"ref", "fp"}`（§3.5.2）。算指纹时子对象换成
-/// [FpRef]、笔画点是 [BinaryBlob]
+/// In files stroke points are deflated base64 strings, and a stroke inside a snapshot whose id and
+/// fingerprint equal one written earlier becomes `{"ref", "fp"}`. For fingerprints children are
+/// [FpRef] and stroke points [BinaryBlob].
 final class DocumentEncoder implements ComponentEncodeContext {
   final bool _fingerprint;
 
-  /// 已经内联写出的笔画：id → 指纹十六进制（局部调整的笔画、修饰笔画分开记）
+  /// Strokes already written in full: id → fingerprint in hex, separately for mask and retouch
+  /// strokes.
   final _maskStrokes = <String, String>{};
   final _retouchStrokes = <String, String>{};
   bool _inSnapshot = false;
 
-  /// 这次编码引用到的栅格资产，按第一次出现的顺序
+  /// Raster assets referenced by this encoding, in the order of first use.
   final assets = <String, AssetRef>{};
 
   DocumentEncoder._({required bool fingerprint}) : _fingerprint = fingerprint;
 
   DocumentEncoder.write() : this._(fingerprint: false);
 
-  /// 子对象：写文件时完整编码，算指纹时用它的指纹
+  /// A child: encoded in full for files, as its fingerprint for fingerprints.
   Object? _child(Object node) =>
       _fingerprint ? FpRef(DocumentFingerprint.of(node)) : _own(node).$2;
 
-  /// [node] 自己这一层的编码
+  /// Encoding of [node] at its own level.
   (FpKind, Object?) _own(Object node) => switch (node) {
     final EditDocument d => (FpKind.document, document(d)),
     final LocalAdjustment l =>
@@ -152,7 +156,7 @@ final class DocumentEncoder implements ComponentEncodeContext {
     'geometry': geometry(d.geometry),
     'retouch': _retouchStack(d.retouch),
     'locals': [for (final l in d.locals) _child(l)],
-    // 快照在局部调整之后：笔画引用只指向更早内联写出的笔画
+    // After the locals: stroke references point only to strokes written earlier.
     'snapshots': {
       for (final e in d.snapshots.entries) e.key.value: _child(e.value),
     },
@@ -220,7 +224,7 @@ final class DocumentEncoder implements ComponentEncodeContext {
     'colorPreservation': g.colorPreservation,
   }, x);
 
-  // ── 几何 ──
+  // ---- Geometry ----
 
   Map<String, Object?> geometry(DocumentGeometry g) {
     final x = g.extras;
@@ -229,7 +233,8 @@ final class DocumentEncoder implements ComponentEncodeContext {
       'lens': withExtras({
         'distortionEnabled': l.distortionEnabled,
         'k': [l.distortionK1, l.distortionK2, l.distortionK3, l.distortionK4, l.distortionK5],
-        // 1 不写：没有用到缩放的文档，编码和指纹都和没有这个字段时一样
+        // Not written when 1, so that documents without a scale keep their encoding and
+        // fingerprint.
         if (l.distortionScale != 1.0) 'scale': l.distortionScale,
         'center': [l.opticalCenterX, l.opticalCenterY],
         'caEnabled': l.enabled,
@@ -238,7 +243,8 @@ final class DocumentEncoder implements ComponentEncodeContext {
         'vignettingEnabled': l.vignettingEnabled,
         'vignettingK': [l.vignettingK1, l.vignettingK2, l.vignettingK3],
       }, x.nestedOf('lens')),
-      // 四角相对原始角的偏移（归一化），顺序：左上、右上、右下、左下
+      // Offsets from the original corners, normalized: top left, top right, bottom right, bottom
+      // left.
       'perspective': withExtras({
         'corners': [
           [p.topLeftX, p.topLeftY],
@@ -253,7 +259,7 @@ final class DocumentEncoder implements ComponentEncodeContext {
         'flipH': g.orient.flipH,
         'flipV': g.orient.flipV,
       }, x.nestedOf('orient')),
-      // oriented 空间的归一化矩形（语义与 v1 相同）
+      // Normalized rectangle in oriented space, as in v1.
       'crop': withExtras({
         'x': g.crop.x,
         'y': g.crop.y,
@@ -270,7 +276,7 @@ final class DocumentEncoder implements ComponentEncodeContext {
     }, o.extras.nestedOf('sr')),
   }, o.extras);
 
-  // ── 修饰层 ──
+  // ---- Retouch layers ----
 
   Map<String, Object?> _retouchStack(RetouchStack s) => withExtras({
     'layers': [for (final l in s.layers) _child(l)],
@@ -310,7 +316,7 @@ final class DocumentEncoder implements ComponentEncodeContext {
     }, x);
   }
 
-  // ── 笔画 ──
+  // ---- Strokes ----
 
   @override
   Object? stroke(Stroke s) {
@@ -340,7 +346,7 @@ final class DocumentEncoder implements ComponentEncodeContext {
         'flow': s.pressure.flow,
         'curve': s.pressure.curve,
         'minSize': s.pressure.minSize,
-        // 0 不写：没有用到流量下限的笔画，写出来的与加这个键之前逐字节相同
+        // Not written when 0, so that strokes without a minimum flow keep their encoding.
         if (s.pressure.minFlow != 0) 'minFlow': s.pressure.minFlow,
       }, x.nestedOf('pressure')),
       'pts': withExtras({
@@ -354,7 +360,7 @@ final class DocumentEncoder implements ComponentEncodeContext {
     };
   }
 
-  // ── 局部调整 ──
+  // ---- Local adjustments ----
 
   Map<String, Object?> _local(LocalAdjustment l) => withExtras({
     'id': l.id.value,
@@ -399,7 +405,7 @@ final class DocumentEncoder implements ComponentEncodeContext {
     if (!_fingerprint) assets.putIfAbsent(a.id, () => a);
   }
 
-  // ── 快照 ──
+  // ---- Snapshots ----
 
   Map<String, Object?> _snapshot(HistorySnapshot s) {
     final prev = _inSnapshot;
@@ -419,9 +425,10 @@ final class DocumentEncoder implements ComponentEncodeContext {
   }
 }
 
-// ═══════════════════════════════ 解码 ═══════════════════════════════
+// ---- Decoding ----
 
-/// 快照里的笔画引用解析不了：整个快照变成 [UnknownSnapshot]（不能只让一个组件变成占位）
+/// Thrown when a stroke reference in a snapshot cannot be resolved. The whole snapshot then becomes
+/// an [UnknownSnapshot], not one component of it.
 final class UnresolvedStrokeRef implements Exception {
   final String message;
   const UnresolvedStrokeRef(this.message);
@@ -429,19 +436,21 @@ final class UnresolvedStrokeRef implements Exception {
   String toString() => 'UnresolvedStrokeRef($message)';
 }
 
-/// 编码树 → 文档。逐项容错（T3）：列表里读不懂的项变成 `Unknown*` 占位（保留原始 JSON），
-/// 其余内容照常读出。document / develop / geometry / output 这些非列表的已知结构读不懂时抛
-/// [FormatException]，由外层当作整份读失败（不覆盖原文件）
+/// Decodes a tree to a document, item by item.
+///
+/// Unreadable items of a list become `Unknown*` placeholders with their original JSON, and the rest
+/// is read as usual. An unreadable known structure (document, develop, geometry, output) throws
+/// [FormatException]: the caller treats the whole file as unreadable and does not overwrite it.
 final class DocumentDecoder implements ComponentDecodeContext {
-  /// 资产 id → 像素（资产表里能读出来的）
+  /// Asset id → pixels, for assets that could be read.
   final Uint8List? Function(String id) pixelsOf;
 
-  /// 已经读到的内联笔画：id → (笔画, 指纹十六进制)
+  /// Strokes read in full so far: id → (stroke, fingerprint in hex).
   final _maskStrokes = <String, (Stroke, String)>{};
   final _retouchStrokes = <String, (RetouchStroke, String)>{};
   bool _inSnapshot = false;
 
-  /// 读不懂、变成占位的项（路径 + 原因），供日志和 UI
+  /// Items that became placeholders, with path and reason, for logs and the UI.
   final unknowns = <String>[];
 
   DocumentDecoder({required this.pixelsOf});
@@ -451,7 +460,7 @@ final class DocumentDecoder implements ComponentDecodeContext {
     final revision = r.intOr('revision', 0);
     final develop = this.develop(r.child('develop'));
     final geometry = this.geometry(r.child('geometry'));
-    // 修饰层、局部调整先读：快照里的笔画引用指向它们
+    // Before the snapshots, whose stroke references point to these.
     final retouch = _retouchStack(r.child('retouch'), 'retouch');
     final locals = _locals(r.list('locals'), 'locals');
     final snapshots = _snapshots(r.raw('snapshots'));
@@ -540,7 +549,7 @@ final class DocumentDecoder implements ComponentDecodeContext {
     );
   }
 
-  // ── 几何 ──
+  // ---- Geometry ----
 
   DocumentGeometry geometry(JsonReader r) {
     final l = r.child('lens');
@@ -611,7 +620,7 @@ final class DocumentDecoder implements ComponentDecodeContext {
     );
   }
 
-  // ── 修饰层 ──
+  // ---- Retouch layers ----
 
   RetouchStack _retouchStack(JsonReader r, String path) {
     final raw = r.list('layers');
@@ -686,7 +695,7 @@ final class DocumentDecoder implements ComponentDecodeContext {
     return rs;
   }
 
-  // ── 笔画 ──
+  // ---- Strokes ----
 
   @override
   Stroke stroke(Object? json, String path) {
@@ -712,7 +721,8 @@ final class DocumentDecoder implements ComponentDecodeContext {
     return (r.str('ref'), r.str('fp'));
   }
 
-  /// 读笔画字段（[r] 的其余键由调用方先读完，再把 extras 交给返回的函数）
+  /// Reads the fields of a stroke. The caller reads its other keys of [r] first, then passes the
+  /// extras to the returned function.
   Stroke Function(JsonExtras) _strokeFields(JsonReader r) {
     final id = _id(r, NodeId.stroke);
     final mode = r.enumOf('mode', StrokeMode.values);
@@ -726,7 +736,7 @@ final class DocumentDecoder implements ComponentDecodeContext {
       size: pr.boolean('size'),
       flow: pr.boolean('flow'),
       curve: PressureMapping.normalizedCurve(pr.str('curve')),
-      // 钳到 [0, 1]：逐点的半径不能超过 radius（外包按 radius 算）
+      // Clamped to 0–1: no point may exceed radius, which the bounding boxes rely on.
       minSize: pr.dbl('minSize').clamp(0.0, 1.0).toDouble(),
       minFlow: pr.dblOr('minFlow', 0).clamp(0.0, 1.0).toDouble(),
     );
@@ -757,7 +767,7 @@ final class DocumentDecoder implements ComponentDecodeContext {
     );
   }
 
-  // ── 局部调整 ──
+  // ---- Local adjustments ----
 
   List<LocalAdjustment> _locals(List<Object?> raw, String path) {
     final out = <LocalAdjustment>[];
@@ -802,7 +812,8 @@ final class DocumentDecoder implements ComponentDecodeContext {
   }
 
   LocalEffect _effect(Object? json, String path) {
-    // 不是对象：整个局部调整读不懂（交给外层变成占位）
+    // Not an object: the whole local adjustment is unreadable, and the caller makes it a
+    // placeholder.
     final r = JsonReader(json, path);
     try {
       final type = r.str('type');
@@ -857,7 +868,7 @@ final class DocumentDecoder implements ComponentDecodeContext {
     return AssetRef(id, width, height, px);
   }
 
-  // ── 快照 ──
+  // ---- Snapshots ----
 
   Map<NodeId, Snapshot> _snapshots(Object? raw) {
     if (raw is! Map) throw FormatException('snapshots 应为对象：${raw.runtimeType}');
@@ -912,5 +923,5 @@ final class DocumentDecoder implements ComponentDecodeContext {
   }
 }
 
-/// [Vec2] 的 JSON（`[x, y]`），给迁移和测试用
+/// JSON of a [Vec2] (`[x, y]`), for migrations and tests.
 List<double> vecJson(Vec2 v) => vec2Json(v);

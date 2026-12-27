@@ -2,17 +2,21 @@ import 'dart:io';
 
 import 'package:path/path.dart' as p;
 
-/// 往用户的文件夹里写一个**新**文件（导出的图、合成的结果……）：绝不盖掉已有的。
+/// Writes a new file into a folder of the user (an export, a merge result) and never replaces an
+/// existing one.
 ///
-/// 名字被占了就 `_1`、`_2`…… 往下排。占名字用 `O_EXCL` 创建，不先查再写：
-/// 几个任务、别的程序同时往这里写也不会撞上。
-///
-/// 不走 [AtomicFile]：改名会盖掉已有的，Android 的相册文件夹里也建不了 `.tmp-…` 这种扩展名的文件
+/// When the name is taken it tries `_1`, `_2` and so on. The name is claimed by an exclusive create
+/// (`O_EXCL`) rather than a check before writing, so concurrent jobs and other programs cannot
+/// collide. [AtomicFile] does not fit: its rename replaces files, and Android media folders refuse
+/// the `.tmp-…` extension.
 class NewFile {
   NewFile._();
 
-  /// 占住 `<base>.<extension>`（或者往下排的那个），交给 [write] 写，回真正用上的文件。[extension] 可以是空的。
-  /// [write] 失败时删掉占着的那个，错误原样抛出。[isTaken] 是「被占」的额外条件
+  /// Claims `<base>.<extension>` or the next free name, lets [write] fill it and returns the file
+  /// used.
+  ///
+  /// [extension] may be empty. When [write] fails, the claimed file is deleted and the error
+  /// rethrown. [isTaken] adds a condition for names that count as taken.
   static Future<File> create({
     required String dir,
     required String base,
@@ -47,7 +51,8 @@ class NewFile {
       } on PathExistsException {
         continue;
       } on FileSystemException {
-        // 同名的是一个文件夹时，有的平台抛的不是上面那一种。查不到东西就是真的写不了
+        // For a folder of that name some platforms throw another exception. If nothing is there,
+        // the write really failed.
         if (await FileSystemEntity.type(file.path) == FileSystemEntityType.notFound) rethrow;
       }
     }

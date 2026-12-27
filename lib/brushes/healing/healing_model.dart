@@ -4,27 +4,25 @@ import 'package:flutter/foundation.dart';
 
 import '../shared/stamp/stamp_mark.dart';
 
-/// 修复画笔标记
+/// A mark of the v1 healing brush.
 ///
-/// 与图章（直接像素复制）不同，修复画笔使用频域分离混合：
-/// 转移源纹理细节，同时保留目标颜色/亮度上下文
-///
-/// 所有坐标归一化 [0..1]，相对源图（裁剪前）坐标系
+/// Transfers the texture of the source and keeps the color and brightness of the target.
+/// Coordinates are normalized to 0–1 in the uncropped source image.
 @immutable
 class HealingMark implements StampMark {
-  /// 采样源位置（归一化 [0..1]，源图坐标系）
+  /// Source point, normalized to the source image.
   @override
   final Offset source;
 
-  /// 修复目标位置（归一化 [0..1]，源图坐标系）
+  /// Target point, normalized to the source image.
   @override
   final Offset target;
 
-  /// 笔刷半径（归一化，相对源图宽度），默认 0.02 = 源图宽度的 2%
+  /// Radius as a fraction of the source width. 0.02 is 2% of the width.
   @override
   final double radius;
 
-  /// 边缘硬度 0..1，1=硬边，0=柔边
+  /// Edge hardness 0–1: 1 is a hard edge, 0 a soft one.
   @override
   final double hardness;
 

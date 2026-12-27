@@ -2,23 +2,23 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 
-/// 读不懂、但必须原样写回的一段 JSON（未知类型的蒙版、未知画笔 id 的 marks、
-/// 解析失败的列表项……）。
+/// A piece of unreadable JSON that must be written back verbatim: a mask of unknown type, marks of
+/// an unknown brush, a list item that failed to parse.
 ///
-/// 相等比较和哈希用规范编码（`jsonEncode`），所以放进不可变模型里也能参与
-/// `==`。[value] 是 `jsonDecode` 出来的原始对象，不要修改它。
+/// Equality and hash use the canonical encoding (`jsonEncode`). [value] comes from `jsonDecode`; do
+/// not modify it.
 @immutable
 class UnknownJson {
   final Object? value;
 
-  /// 读不懂的原因，只用于日志和 UI，不参与相等比较
+  /// Why it is unreadable. For logs and the UI only, not part of equality.
   final String reason;
 
   final String _encoded;
 
   UnknownJson(this.value, {this.reason = ''}) : _encoded = jsonEncode(value);
 
-  /// 写回时用的规范编码
+  /// Canonical encoding that is written back.
   String get encoded => _encoded;
 
   @override
@@ -33,9 +33,11 @@ class UnknownJson {
   String toString() => 'UnknownJson($reason: $_encoded)';
 }
 
-/// 逐项容错地解析 JSON 列表：某一项解析时抛出任何异常，就交给 [onUnknown]
-/// 生成占位项，其余项照常解析。[raw] 为 null 时返回空列表；不是列表时抛
-/// [FormatException]（列表本身读不懂没法逐项保留，交给上层整体处理，不能当成空列表写回）
+/// Parses a JSON list item by item. An item that throws goes to [onUnknown], which makes a
+/// placeholder.
+///
+/// Null gives an empty list. Anything else that is not a list throws [FormatException]: it must not
+/// be written back as an empty list.
 List<T> parseListTolerant<T>(
   Object? raw,
   T Function(Object? item, int index) parse,
@@ -55,7 +57,8 @@ List<T> parseListTolerant<T>(
   return out;
 }
 
-/// [json] 里不在 [knownKeys] 中的键，按原顺序返回。写回时放回同一层，不丢。
+/// The keys of [json] that are not in [knownKeys], in their original order, to be written back at
+/// the same level.
 Map<String, dynamic> extraKeys(
   Map<String, dynamic> json,
   Iterable<String> knownKeys,

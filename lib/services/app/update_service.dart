@@ -8,13 +8,14 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../core/constants/app_info.dart';
 import 'update_http.dart';
 
-/// 发布页上的一个文件
+/// A file of a release.
 class UpdateAsset {
   final String name;
   final String url;
   final int size;
 
-  /// GitHub 上传时算的 SHA-256（十六进制小写）；没有的不能在应用里装
+  /// SHA-256 in lowercase hex, computed by GitHub on upload. Without it the file cannot be
+  /// installed from the app.
   final String? sha256;
 
   const UpdateAsset({required this.name, required this.url, required this.size, this.sha256});
@@ -38,11 +39,12 @@ class UpdateInfo {
   });
 }
 
-/// 这一份应用是怎么装上的，决定更新时拿哪个文件、谁来装
+/// How this copy of the app was installed. Decides which file an update uses and who installs it.
 enum InstallKind { windows, macos, android, appImage, deb, tarGz }
 
-/// [executable]：正在跑的程序；[environment]：AppImage 的运行时会设 `APPIMAGE`、`APPDIR`，从它里面打开的别的程序
-/// 也看得到，所以还要看程序在不在 `APPDIR` 里
+/// [executable] is the running program. [environment] has `APPIMAGE` and `APPDIR` inside an
+/// AppImage, but programs started from it inherit them, so the program must also be inside
+/// `APPDIR`.
 InstallKind? installKindOf({
   required String os,
   required String executable,
@@ -65,10 +67,15 @@ InstallKind? installKindOf({
   return null;
 }
 
-/// 给这一份应用的文件；发布里没有合适的返回 null。[abi]：安卓设备自己的架构，没有单独给它的包就用通用的。
+/// The file for this copy of the app, null when the release has none.
 ///
-/// 只认名字的结尾，整个结尾都要对上。已经装出去的版本改不了这张表：每一种包以后一直叫这个名字，
-/// 别的架构的包另起名字（不以这些结尾收尾），否则旧版本会把它当成自己的装上
+/// [abi] is the architecture of an Android device. Without a package of its own it gets the
+/// universal one.
+///
+/// Compares only the ending of the name, which must match completely. Installed versions cannot
+/// change this table, so every kind of package keeps its name for good. A package for another
+/// architecture needs a name with a different ending, or old versions would install it as their
+/// own.
 UpdateAsset? pickAsset(List<UpdateAsset> assets, InstallKind kind, {String? abi}) {
   final endings = switch (kind) {
     InstallKind.windows => const ['_windows_setup.exe'],
@@ -115,11 +122,11 @@ class UpdateService {
     final json =
         jsonDecode(utf8.decode(resp.bodyBytes)) as Map<String, dynamic>;
     final info = await PackageInfo.fromPlatform();
-    return parseRelease(json, current: info.version); // 如 2.6.3
+    return parseRelease(json, current: info.version); // For example 2.6.3
   }
 
-  /// GitHub 的 release → 更新信息；没有版本号的返回 null。哪一项不是该有的样子就当它没有：只要读得出版本号，
-  /// 就说得出有新版本
+  /// Converts a GitHub release, null without a version. Fields that are not as expected count as
+  /// missing, so that a readable version number is enough to report an update.
   static UpdateInfo? parseRelease(Map<String, dynamic> json, {required String current}) {
     final tag = _text(json['tag_name']);
     final latest = tag.startsWith('v') ? tag.substring(1) : tag;
@@ -154,7 +161,7 @@ class UpdateService {
     return scheme == 'https' || AppInfo.testRelease && scheme == 'http';
   }
 
-  /// 文件名要拿来当路径、网址要拿来下载：不像样的不要
+  /// Rejects odd names and addresses: the name becomes a path and the address is downloaded.
   static UpdateAsset? _asset(Map<String, dynamic> m) {
     final name = _text(m['name']);
     final url = _text(m['browser_download_url']);
@@ -168,7 +175,8 @@ class UpdateService {
     );
   }
 
-  /// 版本号 [a] 比 [b] 新：先比数字，一样时正式版比带 `-rc.1` 的新。`+97` 不比
+  /// Whether version [a] is newer than [b]. A release is newer than its own `-rc.1`. `+97` is
+  /// ignored.
   static bool isNewer(String a, String b) {
     a = a.split('+').first;
     b = b.split('+').first;

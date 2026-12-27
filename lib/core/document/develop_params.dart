@@ -5,10 +5,11 @@ import '../models/hsl_bands.dart';
 import '../models/rgb_curves.dart';
 import 'raw_json.dart';
 
-/// 全局调色（§3.1.4）：曝光…颗粒、LUT、曲线、HSL、降噪、锐化。不含几何
+/// Global develop parameters: exposure to grain, LUT, curves, HSL, denoise, sharpening. No
+/// geometry.
 ///
-/// 字段语义与 v1 的 `AdjustmentParams` 相同（迁移原样复制）。曲线、HSL、颗粒沿用 v1 的值类型，
-/// 编码由 `lib/persistence/codec_v2/` 负责（不用它们的 toJson）
+/// Fields mean the same as in the v1 `AdjustmentParams`. Curves, HSL and grain reuse the v1 value
+/// types, but are encoded by `lib/persistence/codec_v2/`, not by their own toJson.
 @immutable
 final class DevelopParams {
   final double exposure; // EV [-5, +5]
@@ -34,7 +35,7 @@ final class DevelopParams {
   final HslBands hsl;
   final GrainParams grain;
 
-  /// 读不懂的键（含 curves / hsl / grain 子对象里的，见 [JsonExtras.nested]）
+  /// Unknown keys, including those in curves / hsl / grain (see [JsonExtras.nested]).
   JsonExtras get extras => _extras ?? JsonExtras.empty;
   final JsonExtras? _extras;
 
@@ -66,10 +67,11 @@ final class DevelopParams {
 
   static const neutral = DevelopParams();
 
-  /// 降噪参数（H1 快照只用这部分和修饰层）
+  /// Whether any denoising is on. History brush snapshots use only denoising and the retouch
+  /// layers.
   bool get hasDenoise => denoiseLuma > 0 || denoiseColor > 0;
 
-  /// 读不懂的键原样带着
+  /// Unknown keys are carried over.
   DevelopParams copyWith({
     double? exposure,
     int? temperature,

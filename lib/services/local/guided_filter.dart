@@ -1,12 +1,11 @@
 import 'dart:math' as math;
 import 'dart:typed_data';
 
-/// 导向滤波收边（He et al. 2010，快速版：先按 s 倍下采样求系数，再双线性放大）。智能选区用它把
-/// 颜色相似度得到的选区贴合到图像边缘。从旧局部画笔光栅化器（render/brush/brush_rasterizer.dart，
-/// 阶段 5c 收尾删除）移来，算法不变
+/// Aligns a selection by color similarity to the image edges with a fast guided filter, for smart
+/// select. Coefficients are computed at reduced size and upsampled bilinearly.
 ///
-/// [mask] 是 [w]×[h] 的选区（0..1，原地改写）；[guide] 是同尺寸的 RGBA 引导图；[r] 窗口半径；
-/// [eps] 正则项
+/// [mask] is the selection, [w]×[h], 0–1, changed in place. [guide] is RGBA of the same size, [r]
+/// the window radius, [eps] the regularization.
 void refineMaskEdges(
   Float32List mask,
   Uint8List guide,

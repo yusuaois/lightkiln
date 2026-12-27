@@ -3,8 +3,11 @@ import 'dart:math' as math;
 import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 
-/// [center] 在正中，[bottom] 贴着下边。[bottom] 出现、收起时 [center] 不动；高度不够、两个要叠上时 [center] 往上让。
-/// 连着放也放不下时比最小高度高，要放在能滚动的里面
+/// Lays out [center] in the middle and [bottom] at the lower edge.
+///
+/// [center] does not move when [bottom] appears or goes away, and shifts up only when they would
+/// overlap. Taller than the minimum height when both do not fit below each other, so put it into a
+/// scroll view.
 class CenterAboveBottom extends MultiChildRenderObjectWidget {
   CenterAboveBottom({super.key, required Widget center, required Widget bottom}) : super(children: [center, bottom]);
 

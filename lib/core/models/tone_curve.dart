@@ -2,11 +2,11 @@ import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 
-/// 一条色调曲线，由控制点定义（归一化 [0,1]）
-/// 默认 [(0,0),(1,1)] = 直线（不改变）
+/// A tone curve given by control points, normalized to 0–1. The default [(0,0),(1,1)] changes
+/// nothing.
 @immutable
 class ToneCurve {
-  /// 控制点，按 x 升序
+  /// Control points by ascending x.
   final List<Offset2> points;
 
   const ToneCurve(this.points);
@@ -23,7 +23,7 @@ class ToneCurve {
   ToneCurve copyWith({List<Offset2>? points}) =>
       ToneCurve(points ?? this.points);
 
-  /// 采样成 [count] 个点的查找表（y 值，0..1），单调三次插值
+  /// Samples the curve into a table of [count] values (0–1) by monotone cubic interpolation.
   Float32List toLut({int count = 256}) {
     final out = Float32List(count);
     final pts = [...points]..sort((a, b) => a.x.compareTo(b.x));
@@ -39,14 +39,14 @@ class ToneCurve {
     final xs = [for (final p in pts) p.x];
     final ys = [for (final p in pts) p.y];
 
-    // 段斜率
+    // Slopes of the segments.
     final d = List<double>.filled(n - 1, 0);
     for (int i = 0; i < n - 1; i++) {
       final dx = xs[i + 1] - xs[i];
       d[i] = dx.abs() < 1e-6 ? 0 : (ys[i + 1] - ys[i]) / dx;
     }
 
-    // 各点切线
+    // Tangents at the points.
     final m = List<double>.filled(n, 0);
     m[0] = d[0];
     m[n - 1] = d[n - 2];
@@ -58,7 +58,7 @@ class ToneCurve {
       }
     }
 
-    // 防过冲
+    // Prevent overshoot.
     for (int i = 0; i < n - 1; i++) {
       if (d[i] == 0) {
         m[i] = 0;
@@ -75,7 +75,6 @@ class ToneCurve {
       }
     }
 
-    // 采样
     int seg = 0;
     for (int j = 0; j < count; j++) {
       final x = j / (count - 1);

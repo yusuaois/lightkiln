@@ -5,54 +5,50 @@ import 'package:flutter/material.dart';
 import '../core/models/watermark_config.dart';
 import '../native/raw_bridge.dart';
 
-/// 水印边框统一几何布局模型
+/// Layout of the watermark border, shared by the preview and the export.
 ///
-/// **核心设计**：
-/// - 所有尺寸基于固定宽度的参考画布（[kBaseWidth]=1000px），不依赖屏幕尺寸
-/// - Preview 和 Export 共用此模型
-/// - 导出时用 [exportScale] 将参考尺寸映射到全分辨率像素
+/// All sizes refer to a canvas of fixed width ([kBaseWidth]) and do not depend on the screen.
+/// [exportScale] converts them to full-resolution pixels.
 class WatermarkGeometry {
-  /// 参考画布基准宽度（逻辑像素）
+  /// Width of the reference canvas in logical pixels.
   static const double kBaseWidth = 1000.0;
 
-  // ────────────────────────────────────────────────────────────
-  // 输出（均为参考画布上的绝对像素）
-  // ────────────────────────────────────────────────────────────
+  // ---- Output: absolute pixels on the reference canvas ----
 
-  /// 参考画布尺寸
+  /// Size of the reference canvas.
   final Size canvasSize;
 
-  /// 原图显示区域（圆角裁剪区）
+  /// Area of the photo, clipped with rounded corners.
   final Rect imageRect;
 
-  /// 信息层区域（Logo + EXIF）
+  /// Area of the information layer (logo and EXIF).
   final Rect infoRect;
 
-  /// 边框宽度
+  /// Border width.
   final double borderWidth;
 
-  /// 圆角半径
+  /// Corner radius.
   final double cornerRadius;
 
-  /// 阴影模糊半径
+  /// Blur radius of the shadow.
   final double shadowBlur;
 
-  /// 阴影 Y 偏移
+  /// Vertical offset of the shadow.
   final double shadowOffsetY;
 
-  /// Logo 最大高度
+  /// Maximum logo height.
   final double logoMaxH;
 
-  /// 文字/内容边距
+  /// Padding of text and content.
   final double textPad;
 
-  /// 是否有 Logo
+  /// Whether there is a logo.
   final bool hasLogo;
 
-  /// 是否有 EXIF
+  /// Whether there is EXIF text.
   final bool hasExif;
 
-  /// 原图缩放比例（config.imageScale 的快照）
+  /// Scale of the photo, copied from config.imageScale.
   final double imageScale;
 
   const WatermarkGeometry({
@@ -70,14 +66,11 @@ class WatermarkGeometry {
     required this.imageScale,
   });
 
-  // ────────────────────────────────────────────────────────────
-  // 工厂方法
-  // ────────────────────────────────────────────────────────────
+  // ---- Factory ----
 
-  /// 根据图片宽高比和水印配置计算布局
-  ///
-  /// [imageAspectRatio] = width / height（裁剪后的原图宽高比）
-  /// [showExif] 覆盖 config.showExif，允许调用方传入 EXIF 是否真正有内容
+  /// Computes the layout for a photo with the given aspect ratio (width / height after cropping).
+  /// [showExif] overrides config.showExif, so that the caller can say whether there is any EXIF
+  /// text.
   factory WatermarkGeometry.compute({
     required double imageAspectRatio,
     required WatermarkConfig config,
@@ -89,25 +82,24 @@ class WatermarkGeometry {
     final placement = config.infoPlacement;
     final isOverlay = placement.isOverlay;
 
-    // ── 原图显示区域 ──
+    // ---- Photo area ----
     final availW = (kBaseWidth - 2 * borderW).clamp(1.0, kBaseWidth);
     final imageDisplayW = availW * imageScale;
     final imageDisplayH = imageDisplayW / imageAspectRatio;
 
-    // ── 信息层高度 ──
+    // ---- Height of the information layer ----
     final logoH = hasLogo ? config.logoSize * 48.0 : 0.0;
     final estTextH = showExif ? config.fontSize * kWatermarkTextLines : 0.0;
     final gap = (hasLogo && showExif) ? config.textPadding / 2.0 : 0.0;
     final infoContentH = logoH + gap + estTextH + 2 * config.textPadding;
     final infoH = infoContentH;
 
-    // 叠加模式下信息层宽度限制为原图的 75%
+    // In overlay mode the information layer is at most 75% as wide as the photo.
     final infoW = isOverlay
         ? (imageDisplayW * 0.75).clamp(120.0, imageDisplayW)
         : imageDisplayW;
 
-    // ── 画布尺寸 ──
-    // 叠加模式：画布不需要 info 层额外空间
+    // Canvas size. In overlay mode the canvas needs no extra space for the information layer.
     final contentW = imageDisplayW + 2 * borderW;
     final contentH = isOverlay
         ? imageDisplayH + 2 * borderW
@@ -127,11 +119,11 @@ class WatermarkGeometry {
     final offsetX = (canvasW - contentW) / 2.0;
     final offsetY = (canvasH - contentH) / 2.0;
 
-    // ── 各层坐标 ──
+    // ---- Positions ----
     final imageX = offsetX + borderW;
     final imageY = offsetY + borderW + (placement == InfoPlacement.above ? infoH : 0);
 
-    // 信息层坐标
+    // Position of the information layer.
     final double infoX, infoY;
     final overlayPad = config.textPadding;
 
@@ -177,30 +169,25 @@ class WatermarkGeometry {
     );
   }
 
-  // ────────────────────────────────────────────────────────────
-  // 导出缩放
-  // ────────────────────────────────────────────────────────────
+  // ---- Export scale ----
 
-  /// 水平居中边距（参考画布）
-  ///
-  /// 由于 canvas 紧贴内容，左右边距相等且正好等于 [borderWidth]
+  /// Left and right margin on the reference canvas. The canvas fits its content, so both equal
+  /// [borderWidth].
   double get horizontalMargin => borderWidth;
 
-  /// 计算从参考画布到导出画布的缩放因子
-  ///
-  /// [fullResImageWidth] 是全分辨率渲染原图的宽度（像素）
-  /// 导出时所有参考尺寸都应乘以该因子
+  /// Returns the factor from the reference canvas to the export canvas. [fullResImageWidth] is the
+  /// width of the full-resolution render in pixels. Multiply all reference sizes by this factor
+  /// when exporting.
   double exportScale(int fullResImageWidth) {
     return (fullResImageWidth * imageScale) / imageRect.width;
   }
 
-  /// 导出画布尺寸（像素）
+  /// Returns the size of the export canvas in pixels.
   Size exportCanvasSize(int fullResImageWidth) {
     final s = exportScale(fullResImageWidth);
     return Size(canvasSize.width * s, canvasSize.height * s);
   }
 
-  // 调试
 
   @override
   String toString() {
@@ -220,11 +207,9 @@ class WatermarkGeometry {
   }
 }
 
-// ──────────────────────────────────────────────────────────────
-// 辅助判断（不依赖 WatermarkExporter，纯数据函数）
-// ──────────────────────────────────────────────────────────────
+// ---- Helpers that depend only on the configuration ----
 
-/// 判断配置中是否包含 Logo
+/// Whether the configuration shows a logo.
 bool watermarkHasLogo(WatermarkConfig c) {
   if (c.logoSource == LogoSource.custom && c.customLogoPath != null) {
     return true;
@@ -233,7 +218,8 @@ bool watermarkHasLogo(WatermarkConfig c) {
   return false;
 }
 
-/// 边框上要写的那行字：自定义模式下是用户输入的，自动模式下从 [metadata] 提取。关着、没有内容时为 null
+/// Returns the text on the border: what the user typed in custom mode, otherwise text from
+/// [metadata]. Null when it is disabled or empty.
 String? resolveWatermarkExif(WatermarkConfig config, RawMetadata? metadata) {
   if (!config.showExif) return null;
   if (config.exifMode == ExifMode.custom) {
@@ -245,10 +231,11 @@ String? resolveWatermarkExif(WatermarkConfig config, RawMetadata? metadata) {
   return s.isEmpty ? null : s;
 }
 
-/// 那行字最多几行：[WatermarkGeometry] 给信息区留的就是两行
+/// Maximum number of text lines. [WatermarkGeometry] reserves space for as many.
 const int kWatermarkTextLines = 2;
 
-/// 那行字的样式，预览和导出同一份；不接界面主题的样式。[scale]：参考画布 → 实际画布
+/// Returns the style of the border text for the preview and the export. Does not inherit from the
+/// UI theme. [scale] converts from the reference canvas to the actual one.
 TextStyle watermarkTextStyle(WatermarkConfig config, {double scale = 1}) => TextStyle(
   inherit: false,
   fontSize: config.fontSize * scale,
@@ -260,7 +247,7 @@ TextStyle watermarkTextStyle(WatermarkConfig config, {double scale = 1}) => Text
   locale: config.locale,
 );
 
-/// 将 0–4 索引映射为 [FontWeight]
+/// Maps an index of 0–4 to a [FontWeight].
 FontWeight fontWeightFromIndex(int index) {
   const map = [
     FontWeight.w400,
@@ -272,15 +259,15 @@ FontWeight fontWeightFromIndex(int index) {
   return map[index.clamp(0, map.length - 1)];
 }
 
-/// Logo 资源路径
+/// Returns the asset path of a logo.
 String logoAssetPath(String brand, WatermarkColorMode mode) {
   final dir = mode == WatermarkColorMode.light ? 'light' : 'dark';
   return 'assets/borders/logos/$dir/$brand.webp';
 }
 
-/// 背景模糊降采样参数
-///
-/// 导出先在缩略图上模糊再放大铺满画布，用 thumbSigma；预览直接在参考画布上模糊，用 canvasSigma。两者一样糊
+/// Returns the parameters for blurring the background. The export blurs a thumbnail with thumbSigma
+/// and enlarges it to the canvas; the preview blurs on the reference canvas with canvasSigma. Both
+/// look equally blurred.
 ({int thumbW, int thumbH, double canvasSigma, double thumbSigma}) computeBlurParams({
   required double srcWidth,
   required double srcHeight,

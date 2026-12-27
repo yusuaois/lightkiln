@@ -5,13 +5,13 @@ import 'dart:ui';
 import '../../core/constants/hdr_constants.dart';
 import 'gray_level.dart';
 
-/// 小图上的一个像素
+/// A pixel of a reduced level.
 typedef PixelAt = ({int x, int y});
 
-/// 配好的点：[src] 里的第 i 个对 [dst] 里的第 i 个
+/// Matched points: item i of `src` belongs to item i of `dst`.
 typedef PointPairs = ({List<Offset> src, List<Offset> dst});
 
-/// 角点检测和块匹配
+/// Finds corners and matches blocks.
 class FeatureDetector {
   FeatureDetector._();
 
@@ -20,10 +20,10 @@ class FeatureDetector {
   static const double _harrisSigma = 1.5;
   static const int _nmsRadius = 3;
 
-  /// 块里的方差（总和）不到这么多：平的，没有东西可配
+  /// Summed variance below which a block is flat and cannot be matched.
   static const double _flat = 1e-9;
 
-  /// Harris 角点，响应大的在前，一样大的按位置。分格取，每格有名额
+  /// Harris corners, strongest first, ties by position. Picked per cell with a quota.
   static List<PixelAt> detectCorners(GrayLevel level) {
     final gray = level.data, w = level.width, h = level.height;
     final response = _harris(gray, w, h);
@@ -60,7 +60,8 @@ class FeatureDetector {
     return out;
   }
 
-  /// Harris 响应：Sobel 3×3 的梯度，5×5 高斯窗；窗口出了画面的是 0
+  /// Harris response with 3×3 Sobel gradients and a 5×5 Gaussian window. 0 where the window leaves
+  /// the image.
   static Float32List _harris(Float32List gray, int w, int h) {
     final ix = Float32List(w * h), iy = Float32List(w * h);
     for (var y = 1; y < h - 1; y++) {
@@ -99,8 +100,11 @@ class FeatureDetector {
     return response;
   }
 
-  /// 块匹配：[src] 里 [points] 的每一个，在 [ref] 里 [predicted] 前后左右 [searchRadius] 以内找归一化互相关（NCC）
-  /// 最大的，再用三点抛物线取到小数。NCC 不到 [minNcc]、最大的落在窗口边上（不是一个峰）的不要
+  /// Matches the block around each of [points] in [src] to [ref].
+  ///
+  /// Takes the largest normalized cross-correlation (NCC) within [searchRadius] of [predicted],
+  /// refined by a parabola through three points. Drops matches below [minNcc] and those at the edge
+  /// of the window, which are not peaks.
   static PointPairs matchPatches({
     required GrayLevel src,
     required GrayLevel ref,
@@ -126,7 +130,7 @@ class FeatureDetector {
       final right = math.min(ref.width - r - 1, predicted[n].x + searchRadius);
       final top = math.max(r, predicted[n].y - searchRadius);
       final bottom = math.min(ref.height - r - 1, predicted[n].y + searchRadius);
-      // 至少 3×3 个位置才说得上哪个是峰
+      // A peak needs at least 3×3 positions.
       final columns = right - left + 1, rows = bottom - top + 1;
       if (columns < 3 || rows < 3) continue;
 
@@ -151,7 +155,7 @@ class FeatureDetector {
     return pairs;
   }
 
-  /// ([x], [y]) 周围的一块减去它的平均写进 [out]，回平方和
+  /// Writes the block around ([x], [y]) minus its mean to [out] and returns the sum of squares.
   static double _centerPatch(Float32List gray, int w, int x, int y, int r, Float64List out) {
     var sum = 0.0;
     for (var dy = -r, k = 0; dy <= r; dy++) {
@@ -168,7 +172,8 @@ class FeatureDetector {
     return squares;
   }
 
-  /// [patch]（已经减去平均，平方和是 [variance]）和 [gray] 里 ([x], [y]) 周围那一块的 NCC；那一块是平的回 0
+  /// NCC of [patch] (mean removed, sum of squares [variance]) with the block of [gray] around ([x],
+  /// [y]). 0 for a flat block.
   static double _ncc(Float64List patch, double variance, Float32List gray, int w, int x, int y, int r) {
     var sum = 0.0, squares = 0.0, dot = 0.0;
     for (var dy = -r, k = 0; dy <= r; dy++) {
@@ -183,7 +188,7 @@ class FeatureDetector {
     return other < _flat ? 0 : dot / math.sqrt(variance * other);
   }
 
-  /// 三点抛物线的顶点离中间那个多远
+  /// Offset of the vertex of a parabola through three points from the middle one.
   static double _peak(double before, double at, double after) {
     final curve = before - 2 * at + after;
     return curve == 0 ? 0 : ((before - after) / (2 * curve)).clamp(-1 / 2, 1 / 2);

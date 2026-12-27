@@ -1,23 +1,23 @@
 import 'package:flutter/foundation.dart';
 
-/// 规范空间 C 的网格怎么来的：方向约定（§3.1.2、spike S4）
+/// How the grid of canonical space came about.
 ///
-/// - RAW（[SourceOrientation.libraw]）：LibRaw 默认 `user_flip = -1` 时按 `sizes.flip` 摆正后的
-///   输出。[flip] 是 LibRaw 的 flip **位域**（bit0 水平镜像、bit1 垂直镜像、bit2 转置），实际见到
-///   0 / 3 / 5 / 6，**不是** EXIF 1–8。解码输出已经是精确旋转后的网格
-/// - 标准图（[SourceOrientation.flutterCodec]）：C 就是 `ui.instantiateImageCodec`（Android 上的
-///   TIFF 是 package:image）解出的像素网格，**不能**理解成「按 EXIF 摆正」：JPEG / WebP 应用了
-///   EXIF 方向，PNG（eXIf）和 TIFF 不应用（S4 ①）。[exif] 只记下文件里的 EXIF Orientation 原值，
-///   供诊断（例如带 eXIf 方向的 PNG 在这里是横的、系统相册里是竖的）
+/// - RAW ([SourceOrientation.libraw]): the LibRaw output, already turned by `sizes.flip`. [flip] is
+///   a LibRaw bit field (bit 0 mirrors horizontally, bit 1 vertically, bit 2 transposes), not an
+///   EXIF value.
+/// - Standard images ([SourceOrientation.flutterCodec]): the pixel grid as decoded by
+///   `ui.instantiateImageCodec`, or package:image for TIFF on Android. EXIF orientation is applied
+///   for JPEG and WebP, but not for PNG (eXIf) and TIFF. [exif] only records the value in the file.
 @immutable
 final class SourceOrientation {
-  /// `libraw-default-flip` | `flutter-codec` | 以后的约定（读到不认识的值原样保留）
+  /// `libraw-default-flip`, `flutter-codec` or a later convention. Unknown values are kept
+  /// verbatim.
   final String convention;
 
-  /// LibRaw flip 位域（只有 [libraw] 约定有）
+  /// LibRaw flip bit field, only for [libraw].
   final int? flip;
 
-  /// 文件里的 EXIF Orientation 原值 1–8（只有 [flutterCodec] 约定有；没有 EXIF 时为 null）
+  /// EXIF orientation 1–8 in the file, only for [flutterCodec]. Null without EXIF.
   final int? exif;
 
   const SourceOrientation._(this.convention, {this.flip, this.exif});
@@ -28,15 +28,16 @@ final class SourceOrientation {
   static const librawConvention = 'libraw-default-flip';
   static const flutterCodecConvention = 'flutter-codec';
 
-  /// RAW：LibRaw 默认方向（按 [flip] 摆正）
+  /// RAW in the default orientation of LibRaw, turned by [flip].
   const SourceOrientation.libraw(int flip)
     : this._(librawConvention, flip: flip);
 
-  /// 标准图：Flutter 解码器给出的网格（[exif] 是文件里的原值，不代表网格被它摆正过）
+  /// Standard image on the grid given by the Flutter decoder. [exif] does not mean that it was
+  /// applied.
   const SourceOrientation.flutterCodec({int? exif})
     : this._(flutterCodecConvention, exif: exif);
 
-  /// 方向约定未知（旧数据、测试）
+  /// Unknown convention: old data and tests.
   static const unknown = SourceOrientation._('unknown');
 
   bool get isLibraw => convention == librawConvention;
@@ -58,26 +59,26 @@ final class SourceOrientation {
       '${exif != null ? ', exif $exif' : ''})';
 }
 
-/// 去马赛克质量（LibRaw `user_qual`）。算作源图身份的一部分（§3.5.10）：同一张 RAW 的 PPG 结果
-/// 和 AHD 结果是两份不同的源图。网格尺寸相同（S4），所以几何不受影响
+/// Demosaic quality (`user_qual` of LibRaw), part of the source identity: PPG and AHD results of
+/// one RAW are different source images. The grid is the same, so geometry is not affected.
 abstract final class Demosaic {
-  /// `user_qual = 2`，预览解码（`e4pix_decode_preview`）
+  /// `user_qual = 2`, for previews (`e4pix_decode_preview`).
   static const ppg = 'ppg';
 
-  /// `user_qual = 3`，全尺寸解码（`e4pix_decode_full`）
+  /// `user_qual = 3`, for full-size decoding (`e4pix_decode_full`).
   static const ahd = 'ahd';
 }
 
-/// 产生 C 网格像素的解码器
+/// Decoder that produced the pixels of the canonical grid.
 @immutable
 final class SourceDecoder {
-  /// `libraw` | `flutter` | `package:image` | 以后的解码器
+  /// `libraw`, `flutter`, `package:image` or a later decoder.
   final String name;
 
-  /// 解码器版本（LibRaw 的 `LibRaw::version()`；Flutter 拿不到 SDK 版本时为 null）
+  /// Version of the decoder (`LibRaw::version()`). Null when unknown, as for the Flutter SDK.
   final String? version;
 
-  /// 去马赛克质量（[Demosaic] 的常量；标准图为 null）
+  /// Demosaic quality, a constant of [Demosaic]. Null for standard images.
   final String? demosaic;
 
   const SourceDecoder(this.name, {this.version, this.demosaic});
@@ -87,7 +88,7 @@ final class SourceDecoder {
   const SourceDecoder.libraw(String version, String demosaic)
     : this('libraw', version: version, demosaic: demosaic);
 
-  /// 宽范围的线性 DNG
+  /// Linear DNG with a wide range.
   const SourceDecoder.wide(String version) : this(_wide, version: version);
 
   static const _wide = 'wide-dng';
@@ -111,11 +112,11 @@ final class SourceDecoder {
       '${demosaic != null ? '/$demosaic' : ''})';
 }
 
-/// 源图描述：规范空间 C 的网格尺寸（S0：非 half-size 解码、按方向约定摆正之后的宽高），
-/// 以及它是怎么来的（方向约定、解码器、去马赛克质量）
+/// Describes the source image: the size of the canonical grid (full decode, oriented) and its
+/// origin.
 ///
-/// 几何只用 [width] / [height]：[GeometryChain] 的相等和指纹只看网格尺寸，方向约定和解码器
-/// 不同的两份源图（例如 PPG 与 AHD）几何相同
+/// Geometry uses only [width] and [height], so sources that differ only in convention or decoder
+/// have equal geometry.
 @immutable
 final class SourceInfo {
   final int width;
@@ -130,10 +131,14 @@ final class SourceInfo {
     this.decoder = SourceDecoder.unknown,
   });
 
-  /// 像素是「宽图」：一个像素占左右两个纹素（高 8 位、低 8 位），装得下比白更亮的内容（`core/wide.frag`）
+  /// Whether this is a wide-range photo.
+  ///
+  /// Each pixel takes two texels side by side (high and low 8 bits) and can be brighter than white
+  /// (`core/wide.frag`).
   bool get wide => decoder.name == SourceDecoder._wide;
 
-  /// 网格相同（Q8：sidecar 记录的尺寸与解码结果不符时进入「几何不匹配」）
+  /// Whether the grids are equal. When the size in a sidecar differs from the decoded one, the
+  /// geometry does not match.
   bool sameGrid(SourceInfo other) =>
       other.width == width && other.height == height;
 

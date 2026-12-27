@@ -9,31 +9,37 @@ import '../../state/providers.dart';
 import 'canonical_guide.dart';
 import 'sam_session.dart';
 
-/// [SegmentationService.compute] 的结果
+/// Result of [SegmentationService.compute].
 enum SegmentationResult {
   ok,
 
-  /// 模型没加载（文件缺失、运行库不可用）
+  /// The model is not loaded: file or runtime missing.
   modelUnavailable,
 
-  /// 点在几何定义域外（强桶形折叠区、透视地平线以外）
+  /// The point is outside the domain of the geometry: folded barrel distortion, or beyond the
+  /// horizon of the perspective.
   seedOutside,
 
-  /// 还没算完就换了照片，结果没有写
+  /// The photo changed during the computation, and the result was not written.
   photoChanged,
 
-  /// 其他失败（渲染、推理出错），日志里有原因
+  /// Any other failure in rendering or inference. The log has the reason.
   failed,
 }
 
 class SegmentationService {
-  /// 这一轮 SAM 点击的种子（C 坐标，正 1 / 负 −1），写进栅格组件的 provenance。
-  /// 与 [SamSession] 累积的点同步：会话只剩一个点时重新开始
+  /// Seeds of this round of SAM clicks (canonical coordinates, 1 = positive, −1 = negative),
+  /// written to the provenance of the raster component.
+  ///
+  /// In step with the points in [SamSession]: starts over when the session has only one.
   static final _seeds = <(double, double, int)>[];
 
-  /// 主体分割（SAM）：guide 走 [DocPurpose.samGuide]（`retouched`，C，长边 ≤ 1024），
-  /// 结果写成局部调整 [localId] 的栅格组件（§3.1.10）。[seed] 是输出空间的归一化坐标。
-  /// 只写给开始时的那张照片：批量同步过的照片，局部调整的 id 一样
+  /// Segments the subject with SAM and writes the result as raster component of local adjustment
+  /// [localId].
+  ///
+  /// The guide is [DocPurpose.samGuide] (`retouched`, canonical space, long edge ≤ 1024). [seed] is
+  /// in normalized output space. Writes only to the photo that was current at the start: synced
+  /// photos have local adjustments with the same ids.
   static Future<SegmentationResult> compute(
     WidgetRef ref, {
     required NodeId localId,
@@ -98,7 +104,7 @@ class SegmentationService {
     }
   }
 
-  /// 写到 [path] 上；它已经不是当前照片的不写
+  /// Writes to [path], but only while it is the current photo.
   @visibleForTesting
   static SegmentationResult write(WidgetRef ref, String? path, NodeId localId, RasterComponent raster) {
     if (ref.read(documentProvider).path != path) return SegmentationResult.photoChanged;

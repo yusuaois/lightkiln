@@ -11,7 +11,7 @@ import '../document/document.dart';
 
 enum ShotFlag { none, pick, reject }
 
-/// **不可变** —— 改 document / thumbnail 需要 copyWith 返回新实例
+/// Immutable: use copyWith to change the document or the thumbnail.
 @immutable
 class TetheredShot {
   final String path;
@@ -20,8 +20,8 @@ class TetheredShot {
   final ui.Image? thumbnail;
   final String? error;
 
-  /// 这张图的编辑（文档 v2）。null = 没有编辑、也还不知道源图网格（没有 sidecar、还没打开过）：
-  /// 打开时按解码出的网格建 [EditDocument.original]
+  /// Edits of this photo. Null without edits while the source grid is unknown, because it has no
+  /// sidecar and was never opened. Opening it creates [EditDocument.original] on the decoded grid.
   final EditDocument? document;
   final int rating;
   final ShotFlag flag;
@@ -57,14 +57,17 @@ class TetheredShot {
     );
   }
 
-  /// 有没有编辑（没有文档时视为没有）
+  /// Whether the photo has edits. False without a document.
   bool get hasEdits => document?.hasEdits ?? false;
 
-  /// 缩略图按这个宽解码：它一直留在内存里，直到照片离开列表
+  /// Thumbnails are decoded at this width because they stay in memory as long as the photo is
+  /// listed.
   static const _thumbnailWidth = 512;
 
-  /// 解码 [path] 的缩略图，最宽 [width]；解不出时回错误。只回结果，不回照片：解码期间这张照片可能改过，
-  /// 由调用方补到列表里现在的那一条上
+  /// Decodes the thumbnail of [path], at most [width] wide, or returns the error.
+  ///
+  /// Returns only the result, not a photo: the photo may be edited meanwhile, so the caller adds
+  /// the thumbnail to its current entry in the list.
   static Future<({ui.Image? thumbnail, String? error})> loadThumbnail(
     String path, {
     int width = _thumbnailWidth,
@@ -72,7 +75,8 @@ class TetheredShot {
     ui.Image? thumbnail;
     String? error;
     try {
-      // 标准图片：与全图同一个解码入口（Android 上 TIFF 要走 package:image）
+      // Standard images use the same decoder as the full image (TIFF needs package:image on
+      // Android).
       thumbnail = RawFormats.isStandard(path)
           ? await ImageLoader.decodeThumbnail(path, maxEdge: width)
           : await decodeEmbedded(await RawBridge.extractThumbnail(path), width: width);
@@ -83,11 +87,12 @@ class TetheredShot {
     return (thumbnail: thumbnail, error: error);
   }
 
-  /// 测试钩子：缩略图解完之后、交回去之前等它
+  /// Test hook: awaited after a thumbnail is decoded, before it is returned.
   @visibleForTesting
   static Future<void> Function(String path, ui.Image? thumbnail)? debugThumbnailGate;
 
-  /// RAW 内嵌的预览 → 缩略图：JPEG，或者没有压缩的 8 位 RGB（别的格式回 null）
+  /// Makes a thumbnail from the preview embedded in a RAW: JPEG or uncompressed 8-bit RGB, null for
+  /// others.
   @visibleForTesting
   static Future<ui.Image?> decodeEmbedded(RawDecodedImage raw, {int width = _thumbnailWidth}) async {
     final px = raw.pixels;

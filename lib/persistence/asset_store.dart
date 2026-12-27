@@ -8,13 +8,14 @@ import 'package:path/path.dart' as p;
 
 import 'atomic_file.dart';
 
-/// 嵌入 sidecar 的资产 PNG 总量上限，超过后新资产改存旁路目录（§3.1.12）
+/// Limit for the total PNG size embedded in a sidecar. Beyond it, new assets go to a folder next to
+/// it.
 const kAssetEmbedLimitBytes = 2 * 1024 * 1024;
 
-/// 单通道 8 位蒙版资产（SAM / 智能选区的 baseRaster）。
+/// An 8-bit single-channel mask asset: the baseRaster of SAM or a smart region.
 ///
-/// 内容寻址：[sha256] 对 `mask8:<w>x<h>:` 加像素计算，[id] 取它的前 32 位。
-/// 同样的栅格在任何文件里都得到同一个 id。
+/// Addressed by content: [sha256] covers `mask8:<w>x<h>:` and the pixels, and [id] is its first 32
+/// digits, so the same raster has the same id in every file.
 class MaskAsset {
   static const kind = 'mask8';
 
@@ -53,7 +54,7 @@ class MaskAsset {
     ),
   );
 
-  /// 解出 PNG 的单通道像素；不是 [width]×[height] 或解码失败时返回 null
+  /// Decodes a single-channel PNG. Null when that fails or the size is not [width]×[height].
   static Uint8List? decodePng(Uint8List png, int width, int height) {
     final image = img.decodePng(png);
     if (image == null || image.width != width || image.height != height) {
@@ -72,8 +73,9 @@ class _DigestSink implements Sink<crypto.Digest> {
   void close() {}
 }
 
-/// JSON 里所有 `"asset": "a_…"` 引用（包括未知项、未解析引用里的）。
-/// 写入后的清理以它为准，所以读不懂的数据引用的资产也不会被删。
+/// All `"asset": "a_…"` references in the JSON, including those in unknown items.
+///
+/// The cleanup after a write relies on it, so assets of unreadable data are kept.
 Set<String> collectAssetRefs(Object? json) {
   final out = <String>{};
   void walk(Object? v) {
@@ -97,15 +99,15 @@ Set<String> collectAssetRefs(Object? json) {
 final _assetIdPattern = RegExp(r'^a_[0-9a-f]{32}$');
 bool _isAssetId(Object? s) => s is String && _assetIdPattern.hasMatch(s);
 
-/// 一个 sidecar 的资产存储。资产表（sidecar 的 `assets`）的条目：
-/// `{ "kind": "mask8", "w", "h", "sha256", "png": "<base64>" }`，
-/// 或者存在旁路目录 `<raw>.e4pix.assets/` 里：`{ …, "file": "<目录名>/<id>.mask" }`。
+/// Asset storage of one sidecar.
 ///
-/// 旁路文件内容是 PNG，但扩展名故意不用 `.png`：联机拍摄的目录监听是递归的、
-/// 会把 `.png` 当成新照片导入；Android 媒体库也会把它们收进相册。
+/// An entry of its `assets` table is `{ "kind": "mask8", "w", "h", "sha256", "png": "<base64>" }`,
+/// or has `"file": "<folder>/<id>.mask"` instead of `png` for a file in `<raw>.e4pix.assets/`.
+/// Those files are PNG with another extension on purpose: folder watching during tethering would
+/// import a `.png` as a new photo, and Android would list it in the gallery.
 ///
-/// 所有方法都只用 dart:io，可以在 isolate 里调用。同一个 sidecar 不能并发写
-/// （由 SidecarWriter 保证），否则清理可能删掉另一次写入刚写的文件。
+/// Uses only dart:io, so it works in isolates. Never write one sidecar concurrently (SidecarWriter
+/// prevents it), or the cleanup may delete files another write has just made.
 class AssetStore {
   final String sidecarPath;
   AssetStore(this.sidecarPath);
@@ -119,8 +121,10 @@ class AssetStore {
 
   String _relFile(String id) => '${p.basename(dirPath)}/$id$_fileExt';
 
-  /// 解出资产表里能读出的蒙版：id → 像素。缺文件、PNG 坏、尺寸或哈希不符的
-  /// 不在结果里，引用它们的数据保持未解析、原样写回。
+  /// Reads the masks of an asset table: id → pixels.
+  ///
+  /// Entries with a missing file, damaged PNG, or wrong size or hash are left out. Data that refers
+  /// to them stays unresolved and is written back verbatim.
   Future<Map<String, Uint8List>> load(Object? table) async {
     final out = <String, Uint8List>{};
     if (table is! Map) return out;
@@ -135,7 +139,7 @@ class AssetStore {
         if (entry['png'] is String) {
           png = base64.decode(entry['png'] as String);
         } else if (entry['file'] == _relFile(id as String)) {
-          // 只认我们自己的命名，不跟随任意路径
+          // Accept only names in this format, not arbitrary paths.
           png = Uint8List.fromList(
             await AtomicFile.readBytes(p.join(dirPath, '$id$_fileExt')),
           );
@@ -146,18 +150,19 @@ class AssetStore {
         if (pixels == null || MaskAsset.digest(pixels, w, h) != sha) continue;
         out[id as String] = pixels;
       } catch (_) {
-        // 读不出就当缺失
+        // Unreadable counts as missing.
       }
     }
     return out;
   }
 
-  /// 生成新的资产表并写旁路文件。
+  /// Writes the asset files and returns the new asset table.
   ///
-  /// [assets] 是这次要写的栅格；[carried] 是旧资产表里仍被引用、这次没有新数据的
-  /// 条目（未知项、未解析的引用），原样保留。新资产 PNG 总量不超过
-  /// [kAssetEmbedLimitBytes] 时嵌入 base64，否则每个都写成旁路文件（tmp + rename；
-  /// 内容寻址，同名同大小的文件已存在就跳过）。旁路文件必须在 JSON 之前写。
+  /// [assets] are the rasters to write. [carried] are entries of the old table that are still
+  /// referenced but have no pixels here (unknown items, unresolved references); they are kept
+  /// verbatim. New assets are embedded as base64 up to [kAssetEmbedLimitBytes] in total, otherwise
+  /// each becomes a file; an existing file of the same name and size is reused. Call this before
+  /// writing the JSON.
   Future<Map<String, dynamic>> store(
     Map<String, MaskAsset> assets, {
     Map<String, dynamic> carried = const {},
@@ -190,14 +195,13 @@ class AssetStore {
     'sha256': a.sha256,
   };
 
-  /// 嵌入式条目（base64 PNG）。与 [store] 在不超过阈值时写出的条目相同；
-  /// 不碰文件，可以在纯函数（迁移、内存里的编码）里用
+  /// An embedded entry with a base64 PNG, as [store] writes it. Pure, without file access.
   static Map<String, dynamic> embeddedEntry(MaskAsset a, [Uint8List? png]) => {
     ..._entryHead(a),
     'png': base64.encode(png ?? a.encodePng()),
   };
 
-  /// 只解嵌入式条目（不读旁路文件），同步。规则与 [load] 相同：解不出、尺寸或哈希不符的不在结果里
+  /// Reads only the embedded entries, synchronously. Same rules as [load].
   static Map<String, Uint8List> loadEmbedded(Object? table) {
     final out = <String, Uint8List>{};
     if (table is! Map) return out;
@@ -212,14 +216,16 @@ class AssetStore {
         if (pixels == null || MaskAsset.digest(pixels, w, h) != sha) continue;
         out[id as String] = pixels;
       } catch (_) {
-        // 读不出就当缺失
+        // Unreadable counts as missing.
       }
     }
     return out;
   }
 
-  /// JSON 写成功（或 sidecar 被删除）之后调用：删掉旁路目录里不在 [keepIds] 中的
-  /// 资产文件，目录空了就删掉目录。只删 `a_<32 位十六进制>.mask`，不碰别的文件。
+  /// Deletes asset files that are not in [keepIds], and the folder when it is empty.
+  ///
+  /// Call it after the JSON was written or the sidecar was deleted. Touches only `a_<32 hex
+  /// digits>.mask`.
   Future<void> cleanup(Set<String> keepIds) async {
     final dir = Directory(dirPath);
     if (!await dir.exists()) return;

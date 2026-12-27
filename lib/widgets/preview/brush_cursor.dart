@@ -8,18 +8,20 @@ import '../../core/geometry/vec.dart';
 import '../../core/geometry/view_transform.dart';
 import '../../input/stroke_input_sampler.dart';
 
-/// 平滑的笔尖落后指针超过这么远（屏幕上的逻辑像素）时，光标的圈和笔尖之间连一条线
+/// When the smoothed tip lags more than this behind the pointer (logical pixels on screen), a line
+/// connects the cursor ring to the tip.
 const double kBrushLeashAbove = 2;
 
-/// 正在画的一笔 [stroke] 要不要从光标 [cursor] 连一条线到笔尖：要的话是笔尖的位置（显示坐标），不要时为 null。
-/// [markScale] = 1 / 缩放
+/// Position of the tip in display coordinates when a line should connect [cursor] to the tip of the
+/// current [stroke], otherwise null. [markScale] = 1 / zoom.
 Offset? brushLeashEnd(StrokeInputSampler? stroke, Offset? cursor, double markScale) {
   final tip = stroke?.smoothedTip;
   if (tip == null || cursor == null) return null;
   return (tip - cursor).distance > kBrushLeashAbove * markScale ? tip : null;
 }
 
-/// 从光标的圈心 [cursor] 到笔尖 [end] 的细线，笔尖那一头一个小圆点。线与点选十字同样；[scale] = 1 / 缩放
+/// Draws a thin line from the center of the cursor ring at [cursor] to the tip at [end], with a dot
+/// at the tip. [scale] = 1 / zoom.
 void drawBrushLeash(Canvas canvas, Offset cursor, Offset end, {double scale = 1}) {
   final outline = Paint()
     ..color = Colors.black54
@@ -33,35 +35,40 @@ void drawBrushLeash(Canvas canvas, Offset cursor, Offset end, {double scale = 1}
   canvas.drawCircle(end, 2 * scale, Paint()..color = Colors.white);
 }
 
-/// 画笔光标上的笔尖：C 里以 [center] 为圆心、半径 [radiusC] 的圆（一笔的一个点实际画到的范围）在显示坐标里的样子。
+/// Tip of the brush at the cursor: the circle in canonical space around [center] with radius
+/// [radiusC], which is the area one point of a stroke paints, as it looks in display coordinates.
 ///
-/// 没有镜头校正、透视时几何是相似变换，笔尖在显示坐标里仍是圆（[circle]：圆心、半径）；有的时候把圆上的点逐个经
-/// 几何链映射到输出、再到显示（[outer]），透视、镜头校正下是椭圆一类的形状。[inner]：硬度的内圈（覆盖率从这里往外
-/// 变淡：半径 hardness · radiusC），硬度是 0 或 1 时没有。圆上没有像的点跳过，只画有像的那几段
+/// Without lens correction and perspective the geometry is a similarity and the tip stays a circle
+/// ([circle]). Otherwise points on the circle are mapped one by one through the geometry chain
+/// ([outer]). [inner] is the ring where the coverage starts to fall off, with radius hardness ·
+/// radiusC; there is none when the hardness is 0 or 1. Points without an image are skipped, and
+/// only the remaining arcs are drawn.
 class BrushTip {
-  /// 圆心在显示坐标里的位置
+  /// Center in display coordinates.
   final Offset at;
 
-  /// 相似变换时：外圈的半径（显示坐标）。否则为 null
+  /// Radius of the outer ring in display coordinates when the geometry is a similarity, otherwise
+  /// null.
   final double? circle;
 
-  /// 不是相似变换时的外圈、内圈
+  /// Outer and inner ring when the geometry is not a similarity.
   final Path? outer;
   final Path? inner;
 
-  /// 内圈的半径与外圈之比（0 = 没有内圈）
+  /// Radius of the inner ring relative to the outer one, 0 without an inner ring.
   final double innerRatio;
 
-  /// 外圈在显示坐标里的外包
+  /// Bounds of the outer ring in display coordinates.
   final Rect bounds;
 
   const BrushTip._(this.at, this.circle, this.outer, this.inner, this.innerRatio, this.bounds);
 
-  /// 映射圆周时取的点数
+  /// Number of points used to map a circle.
   static const int segments = 96;
 
-  /// [center]（C）没有像（定义域外）时为 null。[display]：圆心在显示坐标里的已知位置（指针所在处），相似变换时圆画在
-  /// 这里，不经过 C 来回换算
+  /// Returns null when [center] (canonical space) has no image, outside the domain. [display] is
+  /// the known center in display coordinates (the pointer): with a similarity the circle is drawn
+  /// there, without a round trip through canonical space.
   static BrushTip? of(
     GeometryChain chain,
     ViewTransform view,
@@ -109,10 +116,12 @@ class BrushTip {
     return any ? (path, Rect.fromLTRB(l, t, rt, b)) : null;
   }
 
-  /// 外圈在屏幕上的大小（逻辑像素；[markScale] = 1 / 缩放）：外包较短的那一边的一半
+  /// Size of the outer ring on screen in logical pixels: half of the shorter side of its bounds.
+  /// [markScale] = 1 / zoom.
   double screenRadius(double markScale) => math.min(bounds.width, bounds.height) / 2 / markScale;
 
-  /// 画出来：外圈白线、黑色细边；内圈半透明的细线。线宽是屏幕上的大小（[markScale]）
+  /// Draws the outer ring in white with thin black edges and the inner one as a thin translucent
+  /// line. [markScale] keeps line widths constant on screen.
   void paint(Canvas canvas, {double markScale = 1}) {
     final white = Paint()
       ..style = PaintingStyle.stroke

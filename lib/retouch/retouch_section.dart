@@ -11,8 +11,8 @@ import '../widgets/develop/sections/local/pressure_controls.dart';
 import '../widgets/develop/sections/shared.dart';
 import 'retouch_tool_state.dart';
 
-/// 修饰工具的面板（仿制 / 修复 / 污点修复 / 历史画笔）：工具栏上选中这一页就是在用这支工具。
-/// 笔画都进最后一个修饰层（5c 没有修饰层列表）
+/// Panel of the retouch tools (clone stamp, healing brush, spot heal, history brush). A tool is
+/// active while its page is selected in the toolbar. All strokes go to the last retouch layer.
 class RetouchSection extends ConsumerWidget {
   final RetouchToolKind tool;
   const RetouchSection({super.key, required this.tool});
@@ -26,7 +26,7 @@ class RetouchSection extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    // 每画一笔取样点都会挪：只看有没有
+    // The sample point moves with every stroke, so watch only whether there is one.
     final (hasSource, sampling) = ref.watch(retouchToolProvider.select((s) => (s.source != null, s.sampling)));
     final n = ref.read(retouchToolProvider.notifier);
     final hud = ref.read(brushHudProvider.notifier);
@@ -126,7 +126,7 @@ class RetouchSection extends ConsumerWidget {
   }
 }
 
-/// 清除这支工具的全部笔画；没有笔画时不显示
+/// Removes all strokes of this tool. Hidden when there are none.
 class _ClearStrokes extends ConsumerWidget {
   final RetouchToolKind tool;
   const _ClearStrokes({required this.tool});

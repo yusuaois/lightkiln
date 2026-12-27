@@ -41,12 +41,12 @@ class Histogram {
       b[bi]++;
       l[((ri * 54 + gi * 183 + bi * 19) >> 8).clamp(0, 255)]++;
 
-      // Hue 计算
+      // Hue.
       final maxC = ri > gi ? (ri > bi ? ri : bi) : (gi > bi ? gi : bi);
       final minC = ri < gi ? (ri < bi ? ri : bi) : (gi < bi ? gi : bi);
       final delta = maxC - minC;
       if (delta > 12) {
-        // 阈值：太灰的不计入（避免噪点污染色相分布）
+        // Skip colors that are almost gray: noise would distort the hue distribution.
         double hh;
         if (maxC == ri) {
           hh = ((gi - bi) / delta) % 6;
@@ -58,7 +58,7 @@ class Histogram {
         int deg = (hh * 60).round();
         if (deg < 0) deg += 360;
         if (deg >= 360) deg -= 360;
-        // 按饱和度加权：越鲜艳贡献越大
+        // Weight by saturation.
         hueBuf[deg] += delta;
       }
     }
@@ -89,7 +89,7 @@ class LiveHistogramPanel extends ConsumerStatefulWidget {
     this.margin,
   });
 
-  /// 性能脚本 / 测试：每次直方图按一份文档算完、换上去时调用（「抬笔之后多久直方图更新」）
+  /// For performance scripts and tests: called when the histogram of a document is on screen.
   @visibleForTesting
   static void Function(EditDocument doc)? debugOnComputed;
 
@@ -103,16 +103,17 @@ class _LiveHistogramPanelState extends ConsumerState<LiveHistogramPanel> {
   final _debounce = Debouncer();
   bool _computing = false;
 
-  /// 正在算的时候文档又变了：算完（或者让位）之后按最新的再算一次
+  /// The document changed during the computation: compute again afterwards.
   bool _again = false;
   ProviderSubscription<bool>? _dragSub;
-  /// 用这张图的渲染缓存（与预览共用）：每次编辑后重算直方图时不用从头画所有笔画
+  /// Shares the render cache of the photo with the preview, so that not every edit renders all
+  /// strokes again.
   late DocRenderExecutor _executor = DocRenderExecutor(widget.shaders, cache: ref.read(renderCacheProvider));
 
   @override
   void initState() {
     super.initState();
-    // 拖动结束后强制重算一次
+    // Compute once more after a drag.
     _dragSub = ref.listenManual<bool>(isUserDraggingSliderProvider, (
       prev,
       next,
@@ -131,7 +132,7 @@ class _LiveHistogramPanelState extends ConsumerState<LiveHistogramPanel> {
     if (!identical(old.params, widget.params) ||
         old.sourceImage != widget.sourceImage ||
         old.shaders != widget.shaders) {
-      // 拖动期间不算
+      // Not during a drag.
       if (ref.read(isUserDraggingSliderProvider)) return;
       _schedule();
     }
@@ -145,7 +146,7 @@ class _LiveHistogramPanelState extends ConsumerState<LiveHistogramPanel> {
   }
 
   void _schedule() {
-    // 50ms 防抖：直方图不需要逐帧更新，略长于预览渲染周期（33ms）减少 GPU 争抢
+    // A little longer than the preview interval (33 ms), to compete less for the GPU.
     _debounce.run(const Duration(milliseconds: 50), _recompute);
   }
 
@@ -153,28 +154,30 @@ class _LiveHistogramPanelState extends ConsumerState<LiveHistogramPanel> {
     final doc = widget.params;
     if (!mounted || widget.sourceImage == null || doc == null) return;
     if (_computing) {
-      // 上一次还没算完（它排在可见的 tile、整图预览后面，可以等上几百毫秒）：记下来，不然这一次修改之后的直方图
-      // 要等到下一次修改才更新
+      // The last one is still running or waiting behind tiles and base: remember this change, or
+      // the histogram would only update with the next one.
       _again = true;
       return;
     }
     _computing = true;
     _again = false;
     final captured = widget.sourceImage!;
-    // 后台一档：可见的 tile、整图预览在画的时候等它们画完（阶段 6 子步骤 h）
+    // In the background lane, after visible tiles and the base.
     final ticket = ref.read(renderSchedulerProvider).begin(RenderLane.background);
     try {
       await ticket.turn();
       final src = captured;
       if (!mounted || widget.sourceImage != captured) return;
 
-      // 与预览同一张渲染图（用途只决定 LOD：长边 ≥ 256 的最粗一层），读数才与画面一致
+      // The same render graph as the preview, so that the values match the picture. The purpose
+      // only sets the level: the coarsest with a long edge ≥ 256.
       final result = await _executor.render(
         DocRenderRequest(
           document: doc,
           purpose: DocPurpose.histogram,
           source: CanonicalSource(src, doc.source),
-          // 文档又变了：这一份不用算完（算好的中间结果留在缓存里），马上按新的算
+          // The document changed again: stop and compute the new one. Intermediate results stay in
+          // the cache.
           isCancelled: () => !mounted || _again,
           pause: ticket.pause,
         ),
@@ -193,12 +196,12 @@ class _LiveHistogramPanelState extends ConsumerState<LiveHistogramPanel> {
         rendered.dispose();
       }
     } on DocRenderCancelled {
-      // 让位给更新的文档：下面接着算
+      // Yielded to a newer document, computed below.
     } on DisposedImageException {
-      // 纹理已 dispose，跳过本帧
+      // The texture is gone: skip this one.
       debugPrint('[Histogram] Skipped compute: source image disposed');
     } catch (e) {
-      // 缺 shader 或某个 pass 失败：保留上一次的直方图
+      // A shader is missing or a pass failed: keep the last histogram.
       debugPrint('[Histogram] Render failed: $e');
     } finally {
       ticket.end();
@@ -229,7 +232,7 @@ class _LiveHistogramPanelState extends ConsumerState<LiveHistogramPanel> {
             Positioned.fill(
               child: CustomPaint(painter: _HistogramPainter(_hist, _mode)),
             ),
-            // 模式标签
+            // Mode label.
             Positioned(
               top: 4,
               right: 6,
@@ -271,7 +274,7 @@ class _HistogramPainter extends CustomPainter {
     }
   }
 
-  // RGB：三通道叠加
+  // RGB: the three channels over each other.
   void _paintRgb(Canvas canvas, Size size) {
     _drawSubtleGrid(canvas, size);
     int peak = 1;
@@ -317,7 +320,7 @@ class _HistogramPainter extends CustomPainter {
     _clipWarn(canvas, size);
   }
 
-  // Luma：单亮度填充
+  // Luma as one filled curve.
   void _paintLuma(Canvas canvas, Size size) {
     _drawSubtleGrid(canvas, size);
     int peak = 1;
@@ -339,7 +342,7 @@ class _HistogramPainter extends CustomPainter {
     _clipWarn(canvas, size);
   }
 
-  // Color：Hue 分布，每个柱用对应色相的颜色
+  // Hue distribution, each bar in its own hue.
   void _paintColor(Canvas canvas, Size size) {
     _drawSubtleGrid(canvas, size);
     int peak = 1;

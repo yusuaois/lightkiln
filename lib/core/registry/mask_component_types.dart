@@ -9,24 +9,27 @@ import '../document/stroke.dart';
 import '../geometry/raster_frame.dart';
 import 'json_support.dart';
 
-/// 编解码器给组件类型的回调（实现在 `lib/persistence/codec_v2/`）
+/// Callbacks of the codec for component types, implemented in `lib/persistence/codec_v2/`.
 abstract interface class ComponentDecodeContext {
-  /// 解出一笔。快照里可以是 `{"ref", "fp"}` 引用（§3.5.2）；读不懂或引用解析不了时抛异常
+  /// Decodes a stroke, which inside snapshots may be a `{"ref", "fp"}` reference. Throws when it is
+  /// unreadable or the reference cannot be resolved.
   Stroke stroke(Object? json, String path);
 
-  /// 资产表里能读出的蒙版；缺失（文件丢了、哈希不符）时为 null
+  /// Mask from the asset table. Null when the file is missing or its hash does not match.
   AssetRef? asset(String id, int width, int height);
 }
 
 abstract interface class ComponentEncodeContext {
-  /// 一笔的编码：写文件时是完整对象（快照里可能是引用），算指纹时是这一笔的指纹
+  /// Encodes a stroke: the full object or, inside snapshots, a reference. For fingerprints, the
+  /// fingerprint of the stroke.
   Object? stroke(Stroke s);
 
-  /// 登记要写进资产表的栅格
+  /// Registers a raster to be written to the asset table.
   void asset(AssetRef a);
 }
 
-/// 资产缺失：编解码器把这个组件变成 `UnknownComponent(missingAsset)`，原样保留
+/// Thrown for a missing asset. The codec keeps the component verbatim as
+/// `UnknownComponent(missingAsset)`.
 final class MissingAssetException implements Exception {
   final String assetId;
   const MissingAssetException(this.assetId);
@@ -34,19 +37,19 @@ final class MissingAssetException implements Exception {
   String toString() => 'MissingAssetException($assetId)';
 }
 
-/// 组件在哪个空间求值（§3.1.5 ②）
+/// Space in which a component is evaluated.
 enum ComponentSpace {
-  /// 在 C 里光栅化，再经 warp 到输出（画笔、栅格）
+  /// Rasterized in canonical space, then warped to the output (brush, raster).
   canonicalRaster,
 
-  /// 在输出空间解析求值，锚点由 GeometryChain 前向映射（线性、径向渐变）
+  /// Evaluated analytically in output space; GeometryChain maps the anchors forward (gradients).
   outputAnalytic,
 
-  /// 在输出空间读图（范围组件读 `Tap.developed`）
+  /// Reads an image in output space (range components read `Tap.developed`).
   outputImageDependent,
 }
 
-/// 所有组件共有的头部字段（编解码器读写：`id`、`type`、`v`、`op`、`enabled`、`opacity`）
+/// Header fields of every component: `id`, `type`, `v`, `op`, `enabled`, `opacity`.
 @immutable
 final class ComponentHeader {
   final NodeId id;
@@ -56,26 +59,29 @@ final class ComponentHeader {
   const ComponentHeader(this.id, this.op, this.enabled, this.opacity);
 }
 
-/// 扩展点 ②（§3.1.5）：一种蒙版组件。阶段 5a 只有数据侧（类型 id、版本、编解码、空间、外包）；
-/// 求值节点、依赖的图像截断点和编辑手柄在 5b 加
+/// Data side of a mask component type: type id, version, codec, space and bounds.
 abstract class MaskComponentType<C extends MaskComponent> {
   const MaskComponentType();
 
   String get typeId;
 
-  /// 文件里的 `v`。读到比它大的版本时这一项变成 `UnknownComponent`，原样保留
+  /// The `v` in files. A component with a higher version becomes `UnknownComponent` and is kept
+  /// verbatim.
   int get schemaVersion;
   ComponentSpace get space;
 
   bool accepts(MaskComponent c) => c is C;
 
-  /// 读组件体（头部已经读过，[r] 是整个组件对象）。最后用 `r.extras()` 收集读不懂的键
+  /// Reads the body of a component.
+  ///
+  /// The header was already read; [r] is the whole object. Ends with `r.extras()` to collect
+  /// unknown keys.
   C decode(ComponentHeader h, JsonReader r, ComponentDecodeContext ctx);
 
-  /// 写组件体（头部由编解码器写）
+  /// Writes the body of a component. The codec writes the header.
   void encodeBody(C c, Map<String, Object?> out, ComponentEncodeContext ctx);
 
-  /// C 中的外包；null = 全图（渐变、范围组件）
+  /// Bounding box in canonical space. Null means the whole image (gradients, range components).
   Rect? canonicalBounds(C c) => null;
 
   void encodeBodyOf(
@@ -400,7 +406,7 @@ final class ColorRangeComponentType extends MaskComponentType<ColorRangeComponen
   }
 }
 
-/// 组件类型注册表（编码时按 [MaskComponentType.accepts] 找，解码时按 `type` 找）
+/// All component types. Encoding finds them by [MaskComponentType.accepts], decoding by `type`.
 const maskComponentTypes = <MaskComponentType>[
   BrushComponentType(),
   LinearGradientComponentType(),

@@ -1,7 +1,6 @@
 import '../../core/document/document.dart';
 
-/// 历史条目的标签：比较提交前后的文档，列出改了什么（翻译键，显示时翻译）。
-/// 以前由 `HistoryNotifier._diffLabel` 按 v1 参数列出英文名；这里按文档各部分给翻译键
+/// Labels of a history entry: translation keys for what differs between two documents.
 List<String> describeChange(EditDocument before, EditDocument after) {
   final keys = <String>[];
   final a = before.develop, b = after.develop;

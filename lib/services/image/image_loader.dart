@@ -14,12 +14,12 @@ import '../../render/graph/intermediate_format.dart';
 import '../debug/debug_log_service.dart';
 import 'icc_to_srgb.dart';
 
-/// 图片加载：RAW LibRaw，标准图片 Flutter 原生解码
-/// 产物为 8-bit sRGB ui.Image
+/// Decodes photos to 8-bit sRGB [ui.Image]: RAW with LibRaw, standard images with the Flutter
+/// codecs.
 class ImageLoader {
   ImageLoader._();
 
-  /// 标准图片：空 metadata
+  /// Empty metadata for standard images.
   static const emptyMetadata = RawMetadata(
     iso: 0,
     shutter: 0,
@@ -32,10 +32,10 @@ class ImageLoader {
     cameraWhiteBalance: [1, 1, 1, 1],
   );
 
-  /// 全分辨率解码为 8-bit sRGB ui.Image
-  /// 返回 (image, metadata)：JPG 读 EXIF，PNG / 失败用 emptyMetadata；metadata 的 S0 是解码出的
-  /// 图像尺寸（标准图的规范空间就是 `ui.instantiateImageCodec` 的结果，见 [decodeBytes]）。
-  /// EXIF 解析在 Isolate 中执行，避免主线程阻塞。[onShrunk] 见 [decodeBytes]
+  /// Decodes at full size. Returns the image and its metadata, [emptyMetadata] without EXIF.
+  ///
+  /// The canonical size in the metadata is that of the decoded image. EXIF is parsed in an isolate.
+  /// For [onShrunk] see [decodeBytes].
   static Future<(ui.Image, RawMetadata)> decodeFull(
     String path, {
     void Function(int width, int height)? onShrunk,
@@ -51,7 +51,7 @@ class ImageLoader {
     return (image, meta.withS0(image.width, image.height));
   }
 
-  /// 缩略图解码（按宽缩放到 [maxEdge]）
+  /// Decodes a thumbnail that is [maxEdge] wide.
   static Future<ui.Image> decodeThumbnail(
     String path, {
     int maxEdge = 320,
@@ -60,19 +60,17 @@ class ImageLoader {
     return decodeBytes(bytes, targetWidth: maxEdge);
   }
 
-  /// 标准图解码的唯一入口（全图、缩略图都走这里）。[targetWidth] 同
-  /// `ui.instantiateImageCodec`：按宽缩小、保持比例，比它窄的不放大。
+  /// The only entry point for decoding standard images, thumbnails included.
   ///
-  /// TIFF：Flutter 在 Android 上没有 TIFF 解码器（S4：`Invalid image data`），在 Windows
-  /// 上能解、不应用 EXIF 方向。Android 上 TIFF 直接用 package:image 解码；其他平台
-  /// Flutter 解不了时也回退到它。package:image 解 TIFF 同样不应用方向，所以两条路径
-  /// 得到同一个像素网格（S4 ①：标准图的规范空间是 Flutter 解出的网格，不按 EXIF 摆正）。
+  /// [targetWidth] scales down to that width as in `ui.instantiateImageCodec`, never up. Without
+  /// it, a photo larger than the largest texture is reduced in proportion ([GpuLimits.fitted]), and
+  /// [onShrunk] gets its original size.
   ///
-  /// 没有给 [targetWidth]、照片又比一张纹理放得下的还大时，按比例缩小（[GpuLimits.fitted]），
-  /// 并用原来的宽高调一次 [onShrunk]。
+  /// Flutter cannot decode TIFF on Android, so package:image is used there, and elsewhere when
+  /// Flutter fails. Neither applies the EXIF orientation, so both give the same grid.
   ///
-  /// 照片带着不是 sRGB 的颜色配置、或者只在 EXIF 里标着 Adobe RGB 时换算成 sRGB（[IccToSrgb]）：
-  /// 引擎解码时照配置换算过的不再换
+  /// A photo with a color profile other than sRGB, or tagged Adobe RGB in EXIF only, is converted
+  /// ([IccToSrgb]), unless the engine did that already.
   static Future<ui.Image> decodeBytes(
     Uint8List bytes, {
     int? targetWidth,
@@ -97,7 +95,7 @@ class ImageLoader {
     try {
       if (toSrgb.embedded && await _engineConverts(tiff: tiff)) return image.clone();
       rgba = Uint8List(width * height * 4);
-      // 一条一条读回来换算：多占的内存只有结果这一份
+      // Read back and convert in strips: the only extra memory is the result.
       final rows = math.max(1, _stripPixels ~/ width);
       for (var top = 0; top < height; top += rows) {
         final strip = await _pixelsAsDrawn(image, top, math.min(rows, height - top));
@@ -111,21 +109,24 @@ class ImageLoader {
 
   static const _stripPixels = 4 << 20;
 
-  /// 后台换算。单独一个函数：交给那边的闭包只带着这两样
+  /// Converts in an isolate. A function of its own, so that the closure captures only these two
+  /// values.
   static Future<Uint8List> _convert(Uint8List rgba, IccToSrgb toSrgb) => Isolate.run(() {
     toSrgb.apply(rgba);
     return rgba;
   });
 
-  /// [image] 从 [top] 起的 [rows] 行画进渲染的中间图之后的像素（预乘的 RGBA）。不能直接读 [image]：Skia 的图带着
-  /// 照片的颜色空间，读回来时照它换算，画进中间图时却不换算
+  /// Premultiplied RGBA of [rows] rows of [image] from [top], as drawn into a render target.
+  ///
+  /// Do not read [image] itself: on Skia it carries the color space of the photo, which reading
+  /// back applies but drawing does not.
   static Future<Uint8List> _pixelsAsDrawn(ui.Image image, int top, int rows) async {
     final recorder = ui.PictureRecorder();
     ui.Canvas(recorder).drawImage(image, ui.Offset(0, -1.0 * top), ui.Paint()..blendMode = ui.BlendMode.src);
     final picture = recorder.endRecording();
     final ui.Image drawn;
     try {
-      // 小图也等它画完再读
+      // Wait until it is drawn, even when it is small.
       drawn = await rasterizePass(picture, image.width, rows, heavy: true);
     } finally {
       picture.dispose();
@@ -137,8 +138,11 @@ class ImageLoader {
     }
   }
 
-  /// 引擎解出来的图照没照颜色配置换算过：解一张 1×1、Display P3 的，看数变了没有，一次运行只量一次。
-  /// JPEG、PNG、WebP 在引擎里是同一条路，缩不缩小也一样；TIFF 是系统解的，另量
+  /// Whether the engine applies color profiles when decoding, measured once per run with a 1×1
+  /// Display P3 image.
+  ///
+  /// JPEG, PNG and WebP take the same path in the engine, with or without scaling. TIFF is decoded
+  /// by the system and measured separately.
   static Future<bool> _engineConverts({required bool tiff}) async {
     if (debugEngineConverts case final forced?) return forced;
     if (_engineConvertsMeasured[tiff] case final known?) return known;
@@ -152,18 +156,18 @@ class ImageLoader {
 
   static final _engineConvertsMeasured = <bool, bool>{};
 
-  /// 测试钩子：当作引擎换算过（true）、没有换算过（false）；null = 量出来的
+  /// Test hook: pretend that the engine converts (true) or not (false). Null measures it.
   @visibleForTesting
   static bool? debugEngineConverts;
 
-  /// 1×1，Display P3 的 (90, 160, 110)，换算过是 (61, 162, 105)
+  /// 1×1 pixel, Display P3 (90, 160, 110), which is (61, 162, 105) when converted.
   static const _p3Png =
       'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAA3WlDQ1BQMwAAeNpjYGBcwgAELAoMDLl5JUVB7k4KEZFRCuyvGBiBEAwSk4sLGPCC'
       'b9cgai/rMpAOOFNSi5OB9AcgVkguKCphYGAUALJVyksKQGwTIFukCOgoINsDxE6HsGNA7CQIuwCsJiTIGchuAZmTjsROQmLn5pQmQ+0FuZgnNS80'
       'GOR9IJZhCGAwxiHPBpZ3BkIDBgZQ+KD7GyHWfJ+BwXb/////dyPEvPYzMGw0Z2Dg2okQ07BgYBDkZmA4sbMgsSgRLMQMxExpaQwMn5YzMPBGMjAI'
       'XwDqiQYAj8E8UwEgzU8AAAAMSURBVHjaY4hakAcAAsABaUKvo+IAAAAASUVORK5CYII=';
 
-  /// 同一张图的 TIFF
+  /// The same image as TIFF.
   static const _p3Tiff =
       'SUkqAAgAAAAKAAABAwABAAAAAQAAAAEBAwABAAAAAQAAAAIBAwADAAAAhgAAAAMBAwABAAAAAQAAAAYBAwABAAAAAgAAABEBBAABAAAAMgIAABUB'
       'AwABAAAAAwAAABYBAwABAAAAAQAAABcBBAABAAAAAwAAAHOHBwCkAQAAjgAAAAAAAAAIAAgACAAAAAAAAaQAAAAABCAAAG1udHJSR0IgWFlaIAfq'
@@ -205,13 +209,15 @@ class ImageLoader {
     }
   }
 
-  /// 引擎照文件里写的尺寸要内存。平均一个字节超过这么多像素的，是写坏的尺寸：JPEG 最多 512 个，8 位的 PNG 1032 个
+  /// The engine allocates by the size stated in the file. More pixels per byte on average mean a
+  /// damaged size: JPEG has at most 512, 8-bit PNG 1032.
   static const _maxPixelsPerByte = 1100;
 
-  /// 不超过一亿像素的不看：内存要得不多，纯色的小图能压得更小
+  /// Up to 100 million pixels anything is allowed: that needs little memory, and small flat images
+  /// compress better.
   static const _anyRatio = 100000000;
 
-  /// 文件头是 TIFF（`II*\0` / `MM\0*`，BigTIFF 为 `II+\0` / `MM\0+`）
+  /// Whether the header is that of a TIFF (`II*\0` / `MM\0*`, or `II+\0` / `MM\0+` for BigTIFF).
   static bool isTiff(Uint8List b) =>
       b.length >= 4 &&
       ((b[0] == 0x49 &&
@@ -223,12 +229,15 @@ class ImageLoader {
               b[2] == 0 &&
               (b[3] == 0x2A || b[3] == 0x2B)));
 
-  /// 走 package:image 解 TIFF 的次数（测试用来确认走了哪条路径）
+  /// Number of TIFF files decoded by package:image, so that tests can tell the path.
   @visibleForTesting
   static int debugTiffFallbackCount = 0;
 
-  /// package:image 解 TIFF（后台 isolate）：只取第一页，转成 8 位 RGBA，不应用 EXIF 方向。
-  /// 有 [targetWidth] 且比原图窄时按面积平均缩小（不放大）；没有给它时，比纹理放得下的还大才缩
+  /// Decodes the first page of a TIFF with package:image in an isolate, to 8-bit RGBA without EXIF
+  /// orientation.
+  ///
+  /// With [targetWidth] it reduces by area averaging, never enlarges. Without it, only photos
+  /// larger than the largest texture are reduced.
   static Future<ui.Image> _decodeTiff(
     Uint8List bytes,
     IccToSrgb? toSrgb, {
@@ -263,7 +272,8 @@ class ImageLoader {
     }
   }
 
-  /// 第四项：长边超过 [maxEdge]、缩小了的，原来的宽高
+  /// The fourth value is the original size when the long edge was above [maxEdge] and the image was
+  /// reduced.
   static (Uint8List, int, int, (int, int)?) _tiffToRgba(
     Uint8List bytes,
     IccToSrgb? toSrgb,
@@ -289,14 +299,16 @@ class ImageLoader {
     return (rgba, image.width, image.height, shrunkFrom);
   }
 
-  /// 只读第一张目录：目录一张指着下一张，坏文件能让它们连成圈，`decodeTiff` 会一直读下去
+  /// Reads only the first directory. In a damaged file the directories can form a loop, which
+  /// `decodeTiff` would follow forever.
   static img_pkg.Image _decodeFirstPage(Uint8List bytes) {
     final data = ByteData.sublistView(bytes);
     final endian = bytes[0] == 0x4D ? Endian.big : Endian.little;
     if (data.getUint16(2, endian) != 42) throw const FormatException('Invalid image data (TIFF)');
     final input = img_pkg.InputBuffer(bytes, bigEndian: endian == Endian.big);
     final page = img_pkg.TiffImage(img_pkg.InputBuffer.from(input)..offset = data.getUint32(4, endian));
-    // 一条的行数可以写得比图高（整张图是一条），解码照它分配、循环
+    // The rows per strip may exceed the height (the whole image as one strip), and decoding
+    // allocates and loops by that value.
     if (!page.tiled) page.tileHeight = math.min(page.tileHeight, page.height);
     final pixels = math.max(1.0 * page.width * page.height, 1.0 * page.tileWidth * page.tileHeight);
     final size = pixels * page.samplesPerPixel * page.bitsPerSample / 8;
@@ -309,19 +321,23 @@ class ImageLoader {
     return page.decode(input);
   }
 
-  /// RGBA 是 2 GB，Skia 一张图的上限。最大的真照片（像素位移拼出来的）约 4 亿像素
+  /// 2 GB of RGBA, the limit of Skia for one image. The largest real photos (pixel shift) have
+  /// about 400 million pixels.
   static const _maxTiffPixels = 1 << 29;
 
-  /// 像素比文件大这么多倍的，是写坏的尺寸：一片纯色 LZW 最多压到 1/1340，deflate 1/1032。
-  /// 1 位的图不算：传真的压法一行白的只占 1 位，没有边
+  /// More pixels per byte than this mean a damaged size: a flat color compresses at most 1340:1
+  /// with LZW and 1032:1 with deflate.
+  ///
+  /// Does not apply to 1-bit images: fax compression stores a white row in one bit.
   static const _maxTiffRatio = 2000;
 
-  /// JPEG 里 EXIF 那一段的拷贝，从 TIFF 头开始；图像数据之前没有它时为 null
+  /// A copy of the EXIF segment of a JPEG, from the TIFF header on. Null when there is none before
+  /// the image data.
   static Uint8List? _exifBlock(Uint8List jpeg) {
     if (jpeg.length < 2 || jpeg[0] != 0xFF || jpeg[1] != 0xD8) return null;
     var at = 2;
     while (true) {
-      // 标记是 0xFF（可以重复）后面跟一个不是 0 的字节
+      // A marker is 0xFF, possibly repeated, followed by a byte other than 0.
       while (at < jpeg.length && jpeg[at] != 0xFF) {
         at++;
       }
@@ -341,15 +357,16 @@ class ImageLoader {
     }
   }
 
-  /// 从 JPG 的 EXIF 读 metadata（失败/无 EXIF 返回 null）。
+  /// Reads metadata from the EXIF of a JPEG. Null without EXIF or on failure.
   ///
-  /// 只读 EXIF 段：`decodeJpg` 会完整解码一遍像素，并且把方向烘焙进像素、
-  /// 清掉 `Orientation`，读出来永远是 1（spike S4 的 B2 / B3）
+  /// Reads the EXIF segment only: `decodeJpg` would decode all pixels, apply the orientation to
+  /// them and clear `Orientation`, which would then always read as 1.
   static RawMetadata? readExif(Uint8List bytes) {
     try {
       final block = _exifBlock(bytes);
       if (block == null) return null;
-      // 同 [_decodeFirstPage]：第一张目录末尾指向下一张的那一格写成 0
+      // As in [_decodeFirstPage]: clear the offset to the next directory at the end of the first
+      // one.
       final data = ByteData.sublistView(block);
       final endian = block[0] == 0x4D ? Endian.big : Endian.little;
       final first = data.getUint32(4, endian);
@@ -375,7 +392,8 @@ class ImageLoader {
 
       iso = exifIfd[0x8827]?.toInt() ?? 0; // PhotographicSensitivity
       if (iso == 0 || iso == 0xFFFF) {
-        // 没有，或者 16 位写满了：真的数在 RecommendedExposureIndex、ISOSpeed、StandardOutputSensitivity 里的一格
+        // Missing, or at the 16-bit limit: the real value is in RecommendedExposureIndex, ISOSpeed
+        // or StandardOutputSensitivity.
         for (final tag in const [0x8832, 0x8833, 0x8831]) {
           final value = exifIfd[tag]?.toInt() ?? 0;
           if (value <= 0) continue;
@@ -390,7 +408,7 @@ class ImageLoader {
       final dtVal = exifIfd[0x9003]?.toString(); // DateTimeOriginal
       if (dtVal != null) ts = _parseExifDate(dtVal);
 
-      // 全部字段为空/0 → 视为无有效 EXIF
+      // Every field empty or 0: no usable EXIF.
       if (make.isEmpty &&
           model.isEmpty &&
           orientation == null &&
@@ -412,7 +430,7 @@ class ImageLoader {
         cameraModel: model,
         lensModel: lens,
         timestamp: ts,
-        cameraWhiteBalance: const [1, 1, 1, 1], // 标准图无 RAW 白平衡系数
+        cameraWhiteBalance: const [1, 1, 1, 1], // standard images have no RAW white balance
       );
     } catch (e) {
       debugPrint('[ImageLoader] EXIF parse failed: $e');

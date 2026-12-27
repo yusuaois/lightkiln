@@ -5,14 +5,15 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../state/providers.dart';
 
-/// 第一次收到笔的事件（悬停或落下）时打开触控笔模式，并提示一次；每次运行第一次收到时记下「这台设备收到过笔」
-/// （`penSeenProvider`）。
+/// Turns on stylus mode at the first stylus event (hover or down) and shows a hint once. Also
+/// records once per run that this device has a stylus (`penSeenProvider`).
 ///
-/// 任何平台、任何控件上、不管当时选着什么工具都算：听的是指针路由的全局路由，收到第一个笔的事件之后就不再听。
-/// 提示过一次、或者用户在那之前自己拨过开关（[StylusModeState.prompted]）就什么都不做。提示是不挡操作的提示条：
-/// 这时可能正在画一笔，开关只对下一次落下的指针起作用，这一笔照原来的路画完。
+/// Works on every platform, over every widget and with every tool: it listens on the global pointer
+/// route until the first stylus event. Does nothing when the hint was shown before or the user has
+/// changed the switch ([StylusModeState.prompted]). The hint does not block, because a stroke may
+/// be running; the mode only affects the next pointer down.
 ///
-/// 放在 MaterialApp 的 home 里：提示条用根上的 ScaffoldMessenger
+/// Belongs into the home of MaterialApp, because the hint uses the root ScaffoldMessenger.
 class StylusModeGuard extends ConsumerStatefulWidget {
   const StylusModeGuard({super.key, required this.child});
   final Widget child;
@@ -29,7 +30,7 @@ class _StylusModeGuardState extends ConsumerState<StylusModeGuard> {
     super.initState();
     GestureBinding.instance.pointerRouter.addGlobalRoute(_onPointer);
     _listening = true;
-    // 压感的选项、「收到过笔」现在就从偏好里读：落笔时读选项是同步的，等第一笔才开始读就晚了
+    // Load these preferences now: pointer down reads the options synchronously.
     ref.read(pressureOptionsProvider);
     ref.read(penSeenProvider);
   }
@@ -50,7 +51,7 @@ class _StylusModeGuardState extends ConsumerState<StylusModeGuard> {
     if (e.kind != PointerDeviceKind.stylus && e.kind != PointerDeviceKind.invertedStylus) return;
     if (e is! PointerHoverEvent && e is! PointerDownEvent) return;
     _stopListening();
-    // 这台设备收到过笔了（压感的选项从这时起显示）：与触控笔模式提示过没有无关
+    // Show the pressure options from now on, whether or not the hint was shown.
     ref.read(penSeenProvider.notifier).mark();
     _prompt();
   }

@@ -22,36 +22,36 @@ class AdjustmentParams {
   final double blacks;
   final double saturation;
   final double vibrance;
-  final double sharpenAmount; // 0-100，默认 0（不锐化）
-  final double sharpenRadius; // 0.5-3.0 像素，默认 1.0
-  final double sharpenMasking; // 0-100，默认 0（全图锐化）
-  final double denoiseLuma; // 明度降噪 0-100，默认 0
-  final double denoiseColor; // 颜色降噪 0-100，默认 0
+  final double sharpenAmount; // 0–100, 0 = off
+  final double sharpenRadius; // 0.5–3.0 pixels
+  final double sharpenMasking; // 0–100, 0 sharpens the whole image
+  final double denoiseLuma; // 0–100
+  final double denoiseColor; // 0–100
   final String lutNameA;
   final double lutIntensity;
   final String lutNameB;
   final double lutIntensityB;
   final RgbCurves curves;
   final HslBands hsl;
-  final GrainParams grain; // 胶片颗粒
+  final GrainParams grain;
   final CropParams crop;
   final List<LocalAdjustment> locals;
   final LensCorrectionParams lensCorrection;
   final PerspectiveParams perspective;
 
-  /// 超分辨率开关
+  /// Whether super-resolution is on.
   final bool srEnabled;
 
-  /// 超分辨率放大倍数（目前固定 2，后续可扩展）
+  /// Super-resolution factor. Always 2 so far.
   final int srScale;
 
-  /// 聚合所有画笔 marks，按 [BrushManifest.id] 索引
-  /// 值类型为 [List<StampMark>]，读取时由各画笔 state cast 到具体类型
+  /// Marks of all brushes, by [BrushManifest.id].
   final Map<String, List<StampMark>> brushMarks;
 
-  /// sidecar 里读不懂的 marks，按画笔 id 索引，原样保留、原样写回：
-  /// 未知画笔 id 的整个列表，以及已知画笔里解析失败的单个 mark（未知枚举值等）。
-  /// 渲染和 UI 都不使用它们
+  /// Unreadable marks of the sidecar by brush id, kept and written back verbatim.
+  ///
+  /// Holds the whole list of an unknown brush id, and single marks of known brushes that cannot be
+  /// parsed. Neither rendering nor the UI uses them.
   final Map<String, List<UnknownJson>> unknownBrushMarks;
 
   const AdjustmentParams({
@@ -277,8 +277,9 @@ class AdjustmentParams {
     },
   };
 
-  /// 局部调整逐项容错：读不懂的项变成 [LocalAdjustment.unparsedItem] 占位。
-  /// marks 由调用方解析好传进来（sidecar_service 按画笔清单逐项容错解析）
+  /// Parses the parameters. An unreadable local adjustment becomes [LocalAdjustment.unparsedItem].
+  ///
+  /// The caller parses the marks (`SidecarService`, mark by mark).
   factory AdjustmentParams.fromJson(
     Map<String, dynamic> j, {
     Map<String, List<StampMark>>? brushMarks,

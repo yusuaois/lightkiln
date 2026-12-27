@@ -135,7 +135,7 @@ const _mono = TextStyle(
   letterSpacing: 0.3,
 );
 
-/// 分组项
+/// An item of the grouped list.
 sealed class _GroupItem {
   const _GroupItem();
 }
@@ -161,7 +161,7 @@ class _GroupEntryItem extends _GroupItem {
   const _GroupEntryItem(this.entry, {required this.isAlt});
 }
 
-/// 分组折叠头部
+/// Collapsible header of a group.
 class _GroupHeader extends StatelessWidget {
   final String tag;
   final Color color;
@@ -331,7 +331,8 @@ class DebugLogScreen extends StatefulWidget {
   State<DebugLogScreen> createState() => _DebugLogScreenState();
 }
 
-/// 把导出好的日志 [source] 放进 [dir]；同名的已经有了就换名字（一分钟里导出两次，名字一样）
+/// Puts the exported log [source] into [dir] under a free name: two exports within a minute have
+/// the same one.
 Future<File> saveExportedLog(String dir, File source) => NewFile.create(
   dir: dir,
   base: p.basenameWithoutExtension(source.path),
@@ -383,11 +384,9 @@ class _DebugLogScreenState extends State<DebugLogScreen> {
   // ── Filter logic ──
 
   bool _matchesFilter(LogEntry entry, _ParsedLogEntry parsed) {
-    // 时间范围筛
     if (_timeFilterCutoff != null) {
       if (entry.time.isBefore(_timeFilterCutoff!)) return false;
     }
-    // 搜索
     if (_searchQuery.isNotEmpty) {
       final inMsg = entry.message.toLowerCase().contains(_searchQuery);
       final inTag = parsed.tag?.toLowerCase().contains(_searchQuery) ?? false;
@@ -431,7 +430,6 @@ class _DebugLogScreenState extends State<DebugLogScreen> {
   ) {
     final counts = <_Filter, int>{for (final f in _Filter.values) f: 0};
     for (final entry in entries) {
-      // 时间范围预筛
       if (_timeFilterCutoff != null &&
           entry.time.isBefore(_timeFilterCutoff!)) {
         continue;
@@ -443,7 +441,7 @@ class _DebugLogScreenState extends State<DebugLogScreen> {
         }
       }
     }
-    // All 计数 = 时间范围内条目总数
+    // The "All" count covers the selected time range.
     final timeFiltered = _timeFilterCutoff == null
         ? entries.length
         : entries.where((e) => !e.time.isBefore(_timeFilterCutoff!)).length;
@@ -634,7 +632,6 @@ class _DebugLogScreenState extends State<DebugLogScreen> {
     List<LogEntry> filtered,
     Map<LogEntry, _ParsedLogEntry> parsedMap,
   ) {
-    // tag 分组
     final groups = <String, List<LogEntry>>{};
     for (final entry in filtered) {
       final parsed = parsedMap[entry]!;
@@ -642,7 +639,7 @@ class _DebugLogScreenState extends State<DebugLogScreen> {
       groups.putIfAbsent(tag, () => []).add(entry);
     }
 
-    // 按最新条目时间降序排列组
+    // Groups with the latest entry come first.
     final sortedTags = groups.keys.toList()
       ..sort((a, b) {
         final aLast = groups[a]!.last.time;
@@ -845,7 +842,6 @@ class _DebugLogScreenState extends State<DebugLogScreen> {
             tr('debugFilterExport'),
             counts[_Filter.export] ?? 0,
           ),
-          // 分隔线 + 时间范围 + 分组
           const Padding(
             padding: EdgeInsets.symmetric(horizontal: 6),
             child: VerticalDivider(
@@ -917,7 +913,7 @@ class _DebugLogScreenState extends State<DebugLogScreen> {
       hPad: 10,
       onTap: () => setState(() {
         _timeRange = value;
-        // 冻结截止时间：点击时设定，点击其他时间范围时重置
+        // The cutoff is fixed when a range is tapped, until another one is chosen.
         switch (value) {
           case _TimeRange.all:
             _timeFilterCutoff = null;

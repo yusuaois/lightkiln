@@ -1,10 +1,10 @@
 import 'dart:math' as math;
 import 'dart:typed_data';
 
-/// 16-bit 线性光 → 8-bit sRGB 编码查找表
+/// Lookup table from 16-bit linear light to 8-bit sRGB.
 final Uint8List srgbLut16To8 = _build();
 
-/// 线性光 → sRGB 编码值（都是 0–1）
+/// Encodes linear light as sRGB, both 0–1.
 double srgbEncode(double l) => l <= 0.0031308 ? l * 12.92 : 1.055 * math.pow(l, 1.0 / 2.4) - 0.055;
 
 Uint8List _build() {

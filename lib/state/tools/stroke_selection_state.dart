@@ -11,19 +11,22 @@ import 'crop_state.dart';
 import 'develop_tool_state.dart';
 import 'local_state.dart';
 
-/// 画过的笔画里选中的一笔。[radius] 是选中时的半径（C 像素）：大小是相对它改的
+/// The selected stroke. [radius] is its radius in canonical pixels when it was selected: size
+/// changes are relative to it.
 typedef SelectedStroke = ({NodeId local, NodeId component, NodeId id, double radius});
 
-/// 改画过的笔画：选中的是哪一笔，「选择笔画」开没开。两样各是各的，都不进历史、不存盘
+/// Editing painted strokes: the selected stroke, and whether "Select stroke" is on. Independent of
+/// each other, neither in the history nor saved.
 @immutable
 class StrokeSelection {
   final SelectedStroke? stroke;
 
-  /// 「选择笔画」是给哪个局部调整开的，关着时为 null。开着时点一下照片是选一笔，不画
+  /// The local adjustment for which "Select stroke" is on, null when off. A tap on the photo then
+  /// selects a stroke instead of painting.
   final NodeId? picking;
   const StrokeSelection({this.stroke, this.picking});
 
-  /// 在哪个局部调整里；两样都关着时为 null
+  /// The local adjustment this belongs to, null when both are off.
   NodeId? get local => stroke?.local ?? picking;
 
   @override
@@ -33,24 +36,29 @@ class StrokeSelection {
   int get hashCode => Object.hash(stroke, picking);
 }
 
-/// [l] 里能选的笔画所在的组件：开着的画笔组件里有笔画的
+/// Components of [l] whose strokes can be selected: enabled brushes with strokes.
 Iterable<BrushComponent> pickableBrushes(LocalAdjustment l) =>
     l.components.whereType<BrushComponent>().where((c) => c.enabled && c.strokes.isNotEmpty);
 
-/// 「上一笔」看的画笔组件：现在往 [l] 里画的一笔会落进的那一个（选中的组件是 [selectedComponent]）。它关着、
-/// 还没有笔画，或者这一笔要新建组件时为 null
+/// The brush searched by "Previous stroke": the one that would get a stroke in [l] now, with
+/// [selectedComponent] selected. Null when it is off, has no strokes, or the stroke would create a
+/// component.
 BrushComponent? previousStrokeTarget(LocalAdjustment l, NodeId? selectedComponent) {
   final t = LocalAdjustmentActions.brushTarget(l, selectedComponent);
   return t != null && t.enabled && t.strokes.isNotEmpty ? t : null;
 }
 
-/// 这一页上现在落笔会接着画进去的局部调整：画过的笔画只在它里面选、改。
+/// The local adjustment that a stroke on this page would continue. Only its strokes can be selected
+/// and edited.
 ///
-/// 局部调整页是选中的那一个，手里要是画笔（手绘模式）；减淡 / 加深、海绵、恢复历史画面页上，
-/// 选中的要是这支画笔自己生成的、能接着画的。别的页面、只读、裁剪、左右对比时为 null
+/// On the local adjustments page the selected one, when the tool is a brush in painting mode. On
+/// the dodge and burn, sponge and history restore pages the selected one, when it was created by
+/// that tool and can be continued. Null on other pages, when read-only, and during crop or
+/// side-by-side compare.
 final strokeEditLocalProvider = Provider<NodeId?>((ref) => _strokeEditLocal(ref.watch));
 
-/// [strokeEditLocalProvider] 的值，用 [get] 读：`ref.watch`，或者要当下的值时 `ref.read`
+/// Value of [strokeEditLocalProvider], read with [get]: `ref.watch`, or `ref.read` for the value at
+/// this moment.
 NodeId? _strokeEditLocal(ProviderReader get) {
   if (get(cropEditModeProvider) || get(compareViewModeProvider) == CompareViewMode.split) return null;
   final id = get(selectedLocalIdProvider);
@@ -71,12 +79,14 @@ NodeId? _strokeEditLocal(ProviderReader get) {
   );
 }
 
-/// 改画过的笔画的状态。
+/// State of stroke editing.
 ///
-/// 只取消选中：那一笔不在文档里了，它的组件关掉了，选中的组件换成了别的画笔组件。
-/// 两样都关：[strokeEditLocalProvider] 换了（换了局部调整、它没了、只读、离开这一页、进裁剪、左右对比、
-/// 画笔换成点选、选中的组件不是画笔了），换了照片，开着「选择笔画」时一笔能选的都没有了。都是主动关：回来时不会还开着。
-/// 「选择笔画」和顶栏的取色器只能开一个；在照片上取样时选中的组件不是画笔，这里本来就关着
+/// Only the selection is cleared when the stroke is gone, its component is turned off, or another
+/// brush component is selected. Both are turned off when [strokeEditLocalProvider] or the photo
+/// changes, or when "Select stroke" has nothing left to select, so neither is still on when the
+/// user returns.
+///
+/// "Select stroke" and the color picker of the top bar exclude each other.
 class StrokeSelectionNotifier extends Notifier<StrokeSelection> {
   @override
   StrokeSelection build() {
@@ -100,10 +110,11 @@ class StrokeSelectionNotifier extends Notifier<StrokeSelection> {
 
   LocalAdjustment? _local(NodeId id) => ref.read(documentProvider).doc?.localById(id);
 
-  /// 当下的 [strokeEditLocalProvider]：它自己要到下一次刷新才跟上刚变的那一样
+  /// [strokeEditLocalProvider] at this moment; the provider itself only follows with the next
+  /// refresh.
   NodeId? get _editLocal => _strokeEditLocal(ref.read);
 
-  /// 开着的那些还站不站得住
+  /// Checks whether what is on may stay on.
   void _recheck() {
     final local = state.local;
     if (local == null) return;
@@ -116,13 +127,14 @@ class StrokeSelectionNotifier extends Notifier<StrokeSelection> {
     if (state.picking != null && pickableBrushes(l).isEmpty) close();
   }
 
-  /// 选中现在能选的局部调整里 [component] 的那一笔 [stroke]；那里没有这一笔、组件关着时不选
+  /// Selects stroke [stroke] of [component] in the current local adjustment. Does nothing when it
+  /// is not there or the component is off.
   void select(NodeId component, NodeId stroke) {
     final local = _editLocal;
     final c = local == null ? null : _local(local)?.componentById(component);
     final s = c is BrushComponent && c.enabled ? c.strokeById(stroke) : null;
     if (local == null || s == null) return;
-    // 先换选中的组件：反过来的话，刚选中的这一笔会被「选中的组件换了」取消掉
+    // Change the component first: the other way round, its change would clear the new selection.
     ref.read(selectedComponentIdProvider.notifier).set(component);
     state = StrokeSelection(
       stroke: (local: local, component: component, id: stroke, radius: s.radius),
@@ -130,7 +142,8 @@ class StrokeSelectionNotifier extends Notifier<StrokeSelection> {
     );
   }
 
-  /// 「上一笔」：[previousStrokeTarget] 的最后一笔；选中的一笔就在那个组件里时，是它前面的那一笔，到头了回到最后一笔
+  /// "Previous stroke": the last one of [previousStrokeTarget], or the one before the selected
+  /// stroke when that is in this component. Wraps around at the first.
   void selectPrevious() {
     final local = _editLocal;
     final l = local == null ? null : _local(local);
@@ -141,7 +154,8 @@ class StrokeSelectionNotifier extends Notifier<StrokeSelection> {
     select(target.id, strokes[i > 0 ? i - 1 : strokes.length - 1].id);
   }
 
-  /// 开、关「选择笔画」；选中的一笔不动。没有能选的笔画时开不了。开的时候关掉顶栏的取色器
+  /// Turns "Select stroke" on or off without changing the selection. Cannot be turned on without
+  /// selectable strokes. Turning it on closes the color picker.
   void togglePicking() {
     if (state.picking != null) return _stopPicking();
     final local = _editLocal;
@@ -155,12 +169,12 @@ class StrokeSelectionNotifier extends Notifier<StrokeSelection> {
     if (state.picking != null) state = StrokeSelection(stroke: state.stroke);
   }
 
-  /// 只取消选中
+  /// Clears only the selection.
   void deselect() {
     if (state.stroke != null) state = StrokeSelection(picking: state.picking);
   }
 
-  /// 两样都关
+  /// Turns both off.
   void close() {
     if (state.local != null) state = const StrokeSelection();
   }

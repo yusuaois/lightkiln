@@ -5,8 +5,9 @@ import '../debug/debug_log_service.dart';
 
 const _channel = MethodChannel('e4pix/exit_reasons');
 
-/// 应用前几次是怎么结束的（最多三次，早的在前），写成日志的样子。没有开调试日志的人闪退过，只有这里看得出来。
-/// 安卓 11 起才有，别的回空的
+/// How the last runs of the app ended (at most three, oldest first), in the form of log entries.
+///
+/// The only trace of a crash when debug logging was off. Needs Android 11; empty elsewhere.
 Future<List<LogEntry>> recentExits() async {
   if (defaultTargetPlatform != TargetPlatform.android) return const [];
   try {
@@ -30,11 +31,11 @@ String _describe(Map<Object?, Object?> exit) {
   ].join(': ');
 }
 
-/// `ApplicationExitInfo.REASON_…`，从 0 起
+/// `ApplicationExitInfo.REASON_…`, starting at 0.
 const _reasons = [
   'unknown',
   'exited by itself',
-  // 正常退出时应用自己结束进程，也是这一种
+  // A normal exit also kills the process.
   'killed by a signal, or closed normally',
   'low memory',
   'crash',

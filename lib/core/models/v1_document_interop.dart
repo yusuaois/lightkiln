@@ -3,14 +3,13 @@ import '../geometry/geometry_chain.dart';
 import 'adjustment_params.dart';
 import 'crop_params.dart';
 
-/// v1 参数类型与文档 v2 之间的互通（5c）。
+/// Converts between v1 parameters and the global part of [EditDocument].
 ///
-/// app 的状态是 [EditDocument]；还在产出 v1 形状全局参数的地方（.xmp 预设、XMP 导入、
-/// AI 调色建议、同步设置的分组合并）经这里读写文档的全局部分。只涉及全局参数：
-/// develop、几何（裁剪 / 方向 / 镜头 / 透视）、超分。局部调整、修饰层不经过这里
-/// （v1 局部调整换到 C 见 `persistence/migrations/v1_locals.dart`）
+/// Used where global parameters still have the v1 shape: .xmp presets, XMP import, AI suggestions
+/// and grouped sync. Covers develop, geometry and super-resolution, not local adjustments or
+/// retouch layers (v1 locals are converted in `persistence/migrations/v1_locals.dart`).
 extension AdjustmentParamsDevelop on AdjustmentParams {
-  /// v1 的全局调色字段（`lutIntensity` 即 v2 的 `lutIntensityA`）
+  /// Global develop fields of v1 (`lutIntensity` is `lutIntensityA` in v2).
   DevelopParams toDevelop({DevelopParams base = DevelopParams.neutral}) =>
       base.copyWith(
         exposure: exposure,
@@ -39,7 +38,7 @@ extension AdjustmentParamsDevelop on AdjustmentParams {
 }
 
 extension DocumentGeometryCrop on DocumentGeometry {
-  /// 方向 + 裁剪框（裁剪编辑 UI 沿用 v1 的 [CropParams]）
+  /// Orientation and crop box as v1 [CropParams], which the crop UI uses.
   CropParams get cropParams => CropParams(
     x: crop.x,
     y: crop.y,
@@ -63,7 +62,8 @@ extension DocumentGeometryCrop on DocumentGeometry {
 }
 
 extension EditDocumentV1Global on EditDocument {
-  /// 全局参数的 v1 视图：develop + 几何 + 超分。**没有**局部调整和画笔 marks
+  /// Global parameters as v1: develop, geometry and super-resolution. No local adjustments or brush
+  /// marks.
   AdjustmentParams get v1Global {
     final d = develop;
     return AdjustmentParams(
@@ -97,8 +97,10 @@ extension EditDocumentV1Global on EditDocument {
     );
   }
 
-  /// 把 v1 视图里的全局参数写回文档（局部调整、修饰层、快照不动；读不懂的键保留）。
-  /// [g] 里的 `locals` / `brushMarks` 被忽略
+  /// Writes the global parameters of a v1 view back.
+  ///
+  /// Local adjustments, retouch layers, snapshots and unknown keys stay. `locals` and `brushMarks`
+  /// in [g] are ignored.
   EditDocument withV1Global(AdjustmentParams g) {
     final next = copyWith(
       develop: g.toDevelop(base: develop),

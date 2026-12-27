@@ -1,9 +1,8 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-/// 对分屏对比模式
+/// How the original is compared.
 enum CompareViewMode { off, hold, split }
 
-/// 对比模式状态管理器
 class CompareModeNotifier extends Notifier<CompareViewMode> {
   CompareViewMode _preHoldMode = CompareViewMode.off;
 
@@ -16,7 +15,7 @@ class CompareModeNotifier extends Notifier<CompareViewMode> {
     state = CompareViewMode.off;
   }
 
-  /// 切换对比模式
+  /// Turns the split view on or off.
   void toggleSplit() {
     if (state == CompareViewMode.hold) return;
     state = state == CompareViewMode.split
@@ -24,14 +23,14 @@ class CompareModeNotifier extends Notifier<CompareViewMode> {
         : CompareViewMode.split;
   }
 
-  /// 长按开始：记录当前状态，进入 hold 模式。已经在里面时不重新记
+  /// Starts holding and remembers the mode before. Does nothing when already holding.
   void startHold() {
     if (state == CompareViewMode.hold) return;
     _preHoldMode = state;
     state = CompareViewMode.hold;
   }
 
-  /// 长按结束：恢复之前状态。已经不在 hold 模式时不动
+  /// Ends holding and restores the mode before. Does nothing when not holding.
   void endHold() {
     if (state == CompareViewMode.hold) state = _preHoldMode;
   }
@@ -42,7 +41,7 @@ final compareViewModeProvider =
       CompareModeNotifier.new,
     );
 
-/// 分屏分隔线位置（0.0=最左，1.0=最右）(从 interaction_state 移过来)
+/// Position of the split divider, 0 = left, 1 = right.
 class SplitDividerNotifier extends Notifier<double> {
   @override
   double build() => 0.5;

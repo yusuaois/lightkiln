@@ -70,7 +70,7 @@ class _FeedbackTile extends StatelessWidget {
   );
 }
 
-// ── Version 行（单击检查更新 / 长按变更日志）────────────────────────
+// ---- Version (tap to check for updates, long press for release notes) ----
 
 class _VersionTile extends ConsumerStatefulWidget {
   final String version;
@@ -91,7 +91,7 @@ class _VersionTileState extends ConsumerState<_VersionTile> {
     final message = switch (result) {
       UpdateCheck.failed => 'updateCheckFailed',
       UpdateCheck.upToDate => 'updateUpToDate',
-      UpdateCheck.found => null, // 下面那一块就是
+      UpdateCheck.found => null, // The block below shows it.
     };
     if (message != null) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(tr(message))));
   }
@@ -151,7 +151,7 @@ class _UpdateCheckTile extends ConsumerWidget {
   }
 }
 
-// ── LensFun 数据库行 ───────────────────────────────────────────────
+// ---- Lensfun database ----
 
 class LensfunDatabaseTile extends StatefulWidget {
   const LensfunDatabaseTile({super.key});
@@ -184,7 +184,7 @@ class _LensfunDatabaseTileState extends State<LensfunDatabaseTile> {
         _showSnack(tr("updateCheckFailed"));
         return;
       }
-      // 释放自带的数据库会清掉这个记录，等它做完再读
+      // Unpacking the bundled database clears this record: wait for it before reading.
       await LensfunDatabase.instance.ensureReleased();
       final local = await LensfunUpdateService.localSha();
       debugPrint(
@@ -214,7 +214,7 @@ class _LensfunDatabaseTileState extends State<LensfunDatabaseTile> {
     }
   }
 
-  /// 下载的时候离开了这一页，结果在别的页面上说
+  /// When this page was left during the download, the result is shown on the current one.
   late ScaffoldMessengerState _messenger;
 
   @override
@@ -277,7 +277,7 @@ class _LensfunAutoUpdateTile extends ConsumerWidget {
   }
 }
 
-// ── 开源许可 ───────────────────────────────────────────────────────
+// ---- Open-source licenses ----
 
 class _LicensesTile extends StatelessWidget {
   final String version;

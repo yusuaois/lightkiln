@@ -1,16 +1,14 @@
 import 'package:package_info_plus/package_info_plus.dart';
 
-/// 应用信息
 class AppInfo {
   AppInfo._();
 
   static const String repoOwner = 'yusuaois';
   static const String repoName = 'e4pix';
 
-  /// 主页
   static const String repoUrl = 'https://github.com/$repoOwner/$repoName';
 
-  /// 全部版本的那一页
+  /// The page that lists all releases.
   static const String releasesUrl = '$repoUrl/releases';
 
   /// github.com/owner/repo
@@ -18,19 +16,23 @@ class AppInfo {
 
   static const _testReleaseApi = String.fromEnvironment('E4PIX_UPDATE_API');
 
-  /// 试更新用的：`--dart-define=E4PIX_UPDATE_API=http://127.0.0.1:8000/latest`，照 GitHub 的格式回答。
-  /// 只有这时下载地址可以不是 https
+  /// Whether a test server is used for updates.
+  ///
+  /// Set with `--dart-define=E4PIX_UPDATE_API=http://127.0.0.1:8000/latest`; it must answer in the
+  /// format of GitHub. Only then may the download address be plain http.
   static const bool testRelease = _testReleaseApi != '';
 
-  /// GitHub API 发布地址
+  /// Address of the latest release in the GitHub API.
   static const String latestReleaseApi = testRelease
       ? _testReleaseApi
       : 'https://api.github.com/repos/$repoOwner/$repoName/releases/latest';
 
   static String? _version;
 
-  /// `version+buildNumber`（例如 `2.10.1+97`），写进 sidecar 的 `writer.app`（§3.1.12）。
-  /// 走平台通道：只能在主 isolate 调用。读不到时（测试里没有插件）为 `unknown`
+  /// Returns `version+buildNumber`, for example `2.10.1+97`, which sidecars store as `writer.app`.
+  ///
+  /// Uses a platform channel, so call it only on the main isolate. Returns `unknown` when the
+  /// plugin is missing, as in tests.
   static Future<String> version() async {
     final v = _version;
     if (v != null) return v;

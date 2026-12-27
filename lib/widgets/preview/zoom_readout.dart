@@ -10,19 +10,21 @@ import '../../core/theme/app_spacing.dart';
 import '../../core/theme/app_typography.dart';
 import 'preview_label.dart';
 
-/// 缩放读数：放大之后显示在预览区左下角，点它回到适应窗口。
+/// Zoom readout in the lower left corner of the preview, shown when zoomed in. A tap goes back to
+/// fit.
 ///
-/// 摆在预览的 `Stack` 里、画面的手势外面，自己听变换：缩放时只有它跟着数字重建。点一下马上生效——外面还有双击的识别器
-/// （全屏里双击退出），普通的点击要等它放弃。复位之后在原地再留 [kLinger]，这期间的点击吃掉：连点两下的第二下不会落到
-/// 下面的画面上
+/// It lies in the `Stack` of the preview, outside its gestures, and listens to the transform
+/// itself, so only the readout rebuilds while zooming. A tap works at once: a normal one would wait
+/// for the double-tap recognizer around it (which leaves fullscreen). After the reset it stays for
+/// [kLinger] and swallows taps, so that the second of two quick taps does not reach the picture.
 class ZoomReadout extends StatefulWidget {
   final TransformationController transform;
   final PreviewFrame frame;
 
-  /// 回到适应窗口；没有做（一笔正在画）时返回 false
+  /// Goes back to fit. Returns false when it did not, during a stroke.
   final bool Function() onFit;
 
-  /// 这种指针现在点它算不算（手掌压到的不算）
+  /// Whether a tap by this kind of pointer counts now. Not when it comes from the palm.
   final bool Function(PointerDeviceKind kind) accepts;
 
   const ZoomReadout({
@@ -40,11 +42,11 @@ class ZoomReadout extends StatefulWidget {
 }
 
 class _ZoomReadoutState extends State<ZoomReadout> {
-  /// 显示的百分比；null：不显示
+  /// Percentage shown, null when hidden.
   int? _percent;
   Timer? _linger;
 
-  /// 正按着的这一下算不算
+  /// Whether the current press counts.
   bool _counts = false;
 
   @override
@@ -134,7 +136,7 @@ class _ZoomReadoutState extends State<ZoomReadout> {
   }
 }
 
-/// 落下就赢的点击：不等外面双击的识别器
+/// Tap that wins the arena on press, without waiting for a double-tap recognizer around it.
 class _EagerTapRecognizer extends TapGestureRecognizer {
   @override
   void addAllowedPointer(PointerDownEvent event) {

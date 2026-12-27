@@ -67,25 +67,25 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
   static const _miniHistogramW = 140.0;
   static const _miniHistogramH = 70.0;
 
-  // 底部面板动态高度
   double _bottomPanelHeight = 400;
-  // 裁剪时面板的高：进裁剪时最矮，拉过才有数；退出裁剪就丢掉，上面那个不动
+  // Height of the panel while cropping: the lowest until the user drags it. Forgotten afterwards,
+  // and the height above does not change.
   double? _cropPanelHeight;
-  static const _bottomPanelMinHeight = 250.0; // 再矮就放不下缩略图条
+  static const _bottomPanelMinHeight = 250.0; // Below this the filmstrip does not fit
   static const _bottomPanelMaxHeight = 520.0;
-  static const _bottomPanelLowest = 160.0; // 手柄、信息栏和标签加起来
-  static const _handleBarHeight = 14.0; // 拖拽手柄高度
+  static const _bottomPanelLowest = 160.0; // Handle, info bar and tabs together
+  static const _handleBarHeight = 14.0;
 
-  // 底部面板折叠状态（仅隐藏图片滑块，不改变面板高度）
+  // Collapsing hides only the filmstrip; the panel keeps its height.
   bool _bottomPanelCollapsed = false;
 
-  // 拖拽去抖累加器（避免每帧 setState 重建子树）
+  // Accumulates drag distance, so that not every frame calls setState.
   double _panelDragAccum = 0;
   Offset _histDragAccum = Offset.zero;
   static const _panelDragThreshold = 4.0;
   static const _histDragThreshold = 3.0;
 
-  /// 快捷键所在的一层；进出全屏是同一个
+  /// Focus node of the shortcuts, shared by the page and fullscreen.
   final _keysNode = FocusNode(debugLabel: 'develop keys');
 
   late final CameraArrivals _cameraArrivals;
@@ -106,7 +106,7 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
     );
   }
 
-  /// 启动时设置文件是坏的：说换上了哪一份
+  /// Tells the user which copy replaced settings that were damaged at startup.
   void _settingsRepairNotice() {
     final repair = PreferencesFile.repaired;
     if (repair == null) return;
@@ -114,14 +114,17 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
     _snack(tr(repair.restored ? 'settingsRestored' : 'settingsReset', args: [repair.damagedPath]), seconds: 10);
   }
 
-  /// 文字框放掉焦点（点别处、按 Enter、被卸载）后焦点落在路由的作用域上，那在快捷键这一层的外面，按键到不了这里：
-  /// 接回来。只认这一个作用域：切走窗口时焦点暂时在根作用域上，回来时要还给原来的控件
+  /// Takes the focus back when a text field drops it into the scope of the route, which is outside
+  /// the shortcut node.
+  ///
+  /// Only for that scope: while the window is inactive the focus is at the root scope, and must
+  /// return to its control.
   void _keepKeysFocused() {
     final scope = _keysNode.enclosingScope;
     if (scope != null && FocusManager.instance.primaryFocus == scope) _keysNode.requestFocus();
   }
 
-  /// 切走窗口之后，正按着的键松开时这里收不到
+  /// After the window is switched away, key-up events no longer arrive.
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) return;
@@ -129,7 +132,7 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
     ref.read(altHeldProvider.notifier).appLeft();
   }
 
-  /// 打开对话框、别的页面时同样
+  /// The same when a dialog or another page opens.
   void _onKeysFocusChange(bool focused) {
     if (!focused && mounted) releaseHeldActions(ref);
   }
@@ -222,7 +225,8 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
     }
   }
 
-  /// 窗口看得见、上面没有盖着别的，并且没有在联机
+  /// Whether to show it: the window is visible, nothing covers the page, and no tethering session
+  /// is running.
   bool _wantsCameraPrompt() {
     if (!mounted || ModalRoute.of(context)?.isCurrent == false) return false;
     if (WidgetsBinding.instance.lifecycleState case AppLifecycleState.hidden || AppLifecycleState.paused) return false;
@@ -247,7 +251,7 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
 
   Future<void> _stopAllTether() => stopTethering(ProviderScope.containerOf(context, listen: false));
 
-  /// 全局调色面板的修改：写回文档的全局部分（滑块拖动中预览、松手提交）
+  /// Writes global develop changes to the document: preview while dragging, commit on release.
   void _onParamsChanged(AdjustmentParams p) {
     ref.read(documentProvider.notifier).edit((d) => d.withV1Global(p));
   }
@@ -291,7 +295,8 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
     final image = ref.read(imageNotifierProvider).value;
     if (shaders == null || image == null) return;
     final DocumentState(:path, :doc, :readOnly) = ref.read(documentProvider);
-    // 换照片时文档先换、图后到：不是同一张，就当还没有图。存不了编辑的照片不去问
+    // When the photo changes, the document changes before the image arrives. If they differ, act as
+    // if there were no image. Photos whose edits cannot be saved are not asked about.
     if (path == null || doc == null || readOnly || image.path != path) return;
 
     final result = await showDialog<AIColorSuggestion>(
@@ -311,7 +316,7 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
     );
 
     if (result == null || !mounted) return;
-    // 对话框开着的时候，联机来了新照片会换过去
+    // A new tethered photo may have become current while the dialog was open.
     final applied = ref.read(aiAutoNotifierProvider.notifier).applyTo(path, result);
     _snack(
       applied ? tr("aiColorSuggestionApplied", args: [result.mood]) : tr('photoChangedNotApplied'),
@@ -320,7 +325,7 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
     );
   }
 
-  // Export：弹配置对话框 → 选目录 → 组装 jobs → 入队
+  // Asks for the settings and the folder, then queues the jobs.
   Future<void> _showExportDialog() async {
     final shaders = ref.read(shaderRegistryProvider).value;
     if (shaders == null) return;
@@ -343,13 +348,13 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
     if (result == null) return;
     if (!mounted) return;
 
-    // 记住格式、模板、文件夹
+    // Remember format, template and folder.
     ref.read(exportFormatProvider.notifier).set(result.format);
     ref.read(exportTemplateProvider.notifier).set(result.filenameTemplate);
     final last = ref.read(exportFolderProvider);
     final folder = await FilePicker.getDirectoryPath(
       dialogTitle: tr('saveTo'),
-      // Windows 上从一个没有了的文件夹开始会出错
+      // A folder that no longer exists causes an error on Windows.
       initialDirectory: last != null && await Directory(last).exists() ? last : null,
     );
     if (folder == null || !mounted) return;
@@ -367,7 +372,7 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
     final baseId = DateTime.now().microsecondsSinceEpoch;
     ref.read(exportQueueProvider.notifier).enqueue(ExportTask.toJobs(tasks, config, batchId: baseId));
 
-    // 退出多选（若批量）
+    // Leave multi-selection after a batch.
     if (tasks.length > 1) {
       ref.read(exportSelectionNotifierProvider.notifier).toggleMode();
     }
@@ -379,7 +384,8 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
     );
   }
 
-  /// 首页下方的更新提示的顶离窗口底多远；没有它，或者它高过窗口下面三分之一（矮的窗口）时是 null
+  /// Returns how far the top of the update notice on the start page is above the bottom of the
+  /// window. Null without a notice, and in low windows where it reaches above the bottom third.
   double? _aboveStartNotice() {
     final box = startPageUpdateNotice.currentContext?.findRenderObject();
     if (box is! RenderBox || !box.hasSize || box.size.isEmpty) return null;
@@ -388,7 +394,7 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
     return above > 0 && above <= height / 3 ? above : null;
   }
 
-  /// [extraAction]：SnackBar 只能放一个 action，第二个按钮放在文字下方
+  /// Shows a snack bar. It has room for one action, so [extraAction] goes below the text.
   void _snack(
     String msg, {
     bool floating = false,
@@ -399,7 +405,7 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
     if (!mounted) return;
     final messenger = ScaffoldMessenger.of(context);
     final theme = Theme.of(context);
-    // 首页有更新提示：浮到它上面，不盖住它的按钮
+    // Floats above the update notice on the start page, so that its buttons stay free.
     final lift = _aboveStartNotice();
     messenger.showSnackBar(
       SnackBar(
@@ -430,7 +436,7 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
         behavior: floating || lift != null ? SnackBarBehavior.floating : SnackBarBehavior.fixed,
         margin: lift == null ? null : EdgeInsets.fromLTRB(15, 5, 15, lift),
         duration: Duration(seconds: seconds),
-        // 带按钮的默认一直留着，后面的提示就都排在它后面
+        // With an action it would stay until dismissed and hold back later messages.
         persist: false,
         action: action,
       ),
@@ -443,7 +449,8 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
     final width = MediaQuery.of(context).size.width;
     final landscape =
         MediaQuery.of(context).orientation == Orientation.landscape;
-    // 再窄，横向布局里照片就剩不到一百像素宽了；竖着的窗口（折叠屏）要更宽一些才比竖向布局划算
+    // Below 600 the horizontal layout leaves the photo less than 100 px. Tall windows (foldables)
+    // need more width before it beats the vertical layout.
     final isVertical = width < (landscape ? 600 : 720);
     _syncImmersiveMode(landscape);
     final isFullscreen = ref.watch(fullscreenPreviewProvider);
@@ -466,12 +473,12 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
   }
 
   void _setupListeners(WidgetRef ref) {
-    // 污点修复的源点（搜索、写回）：这个页面在的时候一直开着；它要告诉用户的事走提示条
+    // Keeps the spot-heal search alive while this page exists.
     ref.listen(spotHealResolverProvider, (_, _) {});
     ref.listen(editNoticesProvider, (prev, next) {
       final notice = next.value;
       if (notice == null || !mounted) return;
-      // 导出的两种：留久一点，带「查看」打开导出队列
+      // The two kinds about an export stay longer and have a View button that opens the queue.
       final export = notice.kind == EditNoticeKind.exportFailed || notice.kind == EditNoticeKind.exportSelectionMissing;
       _snack(
         switch (notice.kind) {
@@ -513,10 +520,11 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
           args: [name],
         ),
       };
-      // 读不出、对不上的图修改不会保存：提示里给「重新读取」
+      // Edits of photos whose file is unreadable or in conflict are not saved, so offer to read
+      // again.
       final reloadable =
           notice is SidecarReadFailedNotice || notice is SidecarConflictNotice;
-      // 批量导入时可能连续出现多条，只留最新的一条
+      // A batch import can cause several in a row: show only the latest.
       ScaffoldMessenger.of(context).hideCurrentSnackBar();
       _snack(
         msg,
@@ -530,7 +538,7 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
                     .reload(notice.rawPath),
               )
             : null,
-        // 只对内容读不懂（损坏）的文件：暂时读不出、对不上的原文件可能是好的
+        // Only for damaged content. Files that cannot be read now or are in conflict may be fine.
         extraAction: notice is SidecarReadFailedNotice && notice.canDiscard
             ? (
                 label: tr('sidecarDiscard'),
@@ -541,7 +549,7 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
       );
     });
     ref.listen(filteredShotsProvider, (prev, next) {
-      // 当前这张不合筛选了换到哪一张，在 [ShotsNotifier.leaveHidden]
+      // [ShotsNotifier.leaveHidden] decides which photo follows one that the filter hides.
       if (next.isNotEmpty && ref.read(activeShotPathProvider) == null) {
         final first = next.first;
         ref.read(activeShotPathProvider.notifier).set(first.path);
@@ -569,7 +577,10 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
     });
   }
 
-  /// 返回键收起盖在最上面的一样，一次一样；什么都没有开着时回 false。曲线浮层只有竖屏有
+  /// Closes the topmost open thing for the back button, one per press. Returns false when nothing
+  /// is open.
+  ///
+  /// Only the portrait layout has the curve overlay.
   bool _closeTopmost(bool isVertical) {
     if (ref.read(cropEditModeProvider)) {
       cancelCrop(ref);
@@ -603,7 +614,7 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
         if (didPop) return;
         if (!context.mounted) return;
         if (_closeTopmost(isVertical)) return;
-        // 确认 + 提交 + 把等着的保存写完（AppExitGuard.confirmExit），然后才退出
+        // Asks, commits and finishes pending saves before the app exits.
         final confirmed = await AppExitGuard.confirmExit(context, ref);
         if (context.mounted && confirmed) SystemNavigator.pop();
       },
@@ -642,7 +653,7 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
             children: [
               Positioned.fill(
                 child: Consumer(
-                  // 按着移动画面的键时，点两下也只是平移
+                  // While the pan key is held, a double click only pans.
                   builder: (context, ref, child) => GestureDetector(
                     onDoubleTap: ref.watch(previewPanHoldProvider)
                         ? null
@@ -664,7 +675,7 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
     );
   }
 
-  // 集中读取两个布局共用的 9 个 provider，消除重复
+  // Reads the providers used by both layouts.
   ({
     TetherSession? session,
     int shotCount,
@@ -679,7 +690,8 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
   _buildLayoutData() {
     return (
       session: ref.watch(tetherSessionNotifierProvider),
-      // 每次编辑都写回照片列表：整个页面只看有几张，内容由缩略图条自己看
+      // Every edit replaces a shot in the list. The page needs only the count; the filmstrip
+      // watches the rest.
       shotCount: ref.watch(shotsNotifierProvider.select((s) => s.length)),
       activeShot: ref.watch(activeShotProvider),
       selection: ref.watch(exportSelectionNotifierProvider),
@@ -691,7 +703,7 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
     );
   }
 
-  /// 统一卡片包裹器 — 圆角 + 悬浮间距
+  /// Wraps a child in a card with rounded corners and a margin.
   Widget _buildFloatingCard({
     required Widget child,
     double? width,
@@ -717,19 +729,21 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
     final d = _buildLayoutData();
     final hasImage = d.image != null && d.shaders != null;
     final overlay = ref.watch(activeOverlayProvider);
-    // 窗口矮（分屏）：面板让一截给预览区，也能拉得更矮
+    // In a low window (split screen) the panel gives way to the preview and can be dragged lower.
     final windowHeight = MediaQuery.of(context).size.height;
-    // 标签行跟着系统字号长高，最矮的两档跟着加
+    // The tab row grows with the system font size, and so do the two lowest panel heights.
     final tabGrowth = VerticalAdjustmentPanel.tabGrowth(context);
     final stripHeight = _bottomPanelMinHeight + tabGrowth;
     final lowest = (windowHeight * 0.4).clamp(_bottomPanelLowest + tabGrowth, stripHeight);
     final highest = math.max(lowest, math.min(_bottomPanelMaxHeight, windowHeight * 0.6));
-    // 裁剪时面板收到只剩手柄、信息栏和标签行，地方让给照片；还能往上拉
+    // While cropping, the panel shrinks to the handle, the info bar and the tabs to leave room for
+    // the photo. It can still be dragged up.
     final cropLowest = _bottomPanelLowest + tabGrowth;
     double panelHeight() => d.cropEditMode
         ? (_cropPanelHeight ?? cropLowest).clamp(cropLowest, highest)
         : _bottomPanelHeight.clamp(lowest, highest);
-    // 缩略图条：裁剪时不用；收起了、面板太矮、曲线浮层占着面板时没有地方放
+    // No filmstrip while cropping, when collapsed, when the panel is too low, or behind the curve
+    // overlay.
     final usesStrip = hasImage && d.shotCount > 0 && !d.cropEditMode;
     final showsStrip =
         usesStrip &&
@@ -764,7 +778,7 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
             const SizedBox(height: 12),
           ],
           const AIBanner(),
-          // ── 预览区域：悬浮卡片 ──
+          // ---- Preview ----
           Expanded(
             child: _buildFloatingCard(
               child: LayoutBuilder(
@@ -774,7 +788,7 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
                     constraints.maxHeight,
                   );
                   final overlayWidget = overlay.buildOverlay(context);
-                  // 预览区矮了，小直方图跟着往里让
+                  // When the preview gets lower, the small histogram moves inward.
                   Offset histogramAt() => _histogramInside(_histogramPosition, previewSize);
                   return Stack(
                     children: [
@@ -817,7 +831,8 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
           ),
           if (hasImage) ...[
             const SizedBox(height: 12),
-            // 底部调整面板：悬浮卡片 可拖拽高度 + 折叠；自己一层，预览区每帧重画时不连带重画面板
+            // Adjustment panel at the bottom, with a draggable height. It has its own layer, so
+            // repainting the preview does not repaint it.
             _buildFloatingCard(
               child: RepaintBoundary(
                 child: Builder(
@@ -828,7 +843,8 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
                     );
                     if (microBar != null) return microBar;
                     return AnimatedContainer(
-                      // 进裁剪时一步到位：裁剪面板摆在预览区里，预览区慢慢长高的那几帧它放不下
+                      // At once when cropping starts: the crop panel lies in the preview area and
+                      // does not fit while that is still growing.
                       duration: d.cropEditMode ? Duration.zero : const Duration(milliseconds: 120),
                       curve: Curves.easeOut,
                       height: panelHeight(),
@@ -838,7 +854,7 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
                           return Column(
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              // 拖拽手柄 — 点击折叠 / 恢复图片滑块
+                              // Handle: drag to resize, tap to collapse or show the filmstrip.
                               GestureDetector(
                                 behavior: HitTestBehavior.opaque,
                                 onTap: stripFits
@@ -870,7 +886,6 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
                                   ),
                                 ),
                               ),
-                              // 图片滑块 — 点击手柄折叠 / 恢复
                               if (showsStrip && stripFits)
                                 Container(
                                   height: 92,
@@ -883,9 +898,7 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
                                     ],
                                   ),
                                 ),
-                              // 信息栏
                               ImageInfoBar(onImport: () => importPhotos(context)),
-                              // 调整面板 — 填充剩余空间
                               Expanded(
                                 child: VerticalAdjustmentPanel(
                                   onChanged: _onParamsChanged,
@@ -907,7 +920,7 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
     );
   }
 
-  /// 要在缩略图条上挑照片：条先摆回来
+  /// Brings the filmstrip back for selecting photos.
   void _multiSelectOnStrip() {
     ref.read(activeOverlayProvider.notifier).close();
     setState(() => _bottomPanelCollapsed = false);
@@ -989,7 +1002,7 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
 
   Widget _buildThumbStrip(TetheredShot? active, bool multiSelect, {Axis axis = Axis.horizontal}) => Consumer(
     builder: (context, ref, _) => TetherThumbStrip(
-      // 换了筛选就当是刚出来的：露出当前这张
+      // A changed filter counts as a new strip, which scrolls to the current photo.
       key: ObjectKey(ref.watch(shotFilterProvider)),
       shots: ref.watch(filteredShotsProvider),
       activeShot: active,
@@ -1000,8 +1013,11 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
     ),
   );
 
-  /// 横向布局的右侧面板：全局参数只在这里读，改一次只重建这块面板（直方图那一块由外面建好传进来，不跟着重建）；
-  /// 自己一层，预览区每帧重画时不连带重画面板
+  /// Right panel of the horizontal layout.
+  ///
+  /// Global parameters are read only here, so an edit rebuilds only this panel; the histogram is
+  /// built outside and passed in. It has its own layer, so repainting the preview does not repaint
+  /// it.
   Widget _buildParamsPanel(Widget? histogramInfoCombo) => RepaintBoundary(
     child: Consumer(
       builder: (context, ref, _) {
@@ -1038,7 +1054,7 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
     );
   }
 
-  /// 文档只在这里面读：每次编辑只重建直方图，不重建整个页面
+  /// Reads the document here, so an edit rebuilds the histogram and not the page.
   Widget _buildHistogram(ShaderRegistry shaders, DecodedImageState image) => Consumer(
     builder: (context, ref, _) => LiveHistogramPanel(
       shaders: shaders,
@@ -1121,7 +1137,7 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
 
     if (!mounted || ok != true) return;
 
-    // 更新并保存被同步的图（局部调整按目标图的网格换算）
+    // Updates and saves the photos. Local adjustments are converted to the grid of each photo.
     final report = await ref
         .read(shotsNotifierProvider.notifier)
         .syncToPaths(selection.selectedPaths, src, items);
@@ -1136,12 +1152,14 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
     );
   }
 
-  /// 选的全是 RAW：先问存成什么，能再调的 DNG 走 [RawMergeJob]。其余的（普通图片、混着选、要存成 PNG 的）走
-  /// [HdrMergeJob]
+  /// Merges the selected photos.
+  ///
+  /// When all are RAW it asks for the output: an editable DNG uses [RawMergeJob]. Everything else,
+  /// that is standard images, mixed selections and PNG output, uses [HdrMergeJob].
   Future<void> _hdrMergeSelected() async {
     final paths = ref.read(exportSelectionNotifierProvider).selectedPaths.toList();
     if (paths.length < 2) return;
-    // 合到一半这一页没了，合好的照样加进去
+    // If this page goes away during the merge, the result is still added.
     final shots = ref.read(shotsNotifierProvider.notifier);
     final raws = paths.where(RawFormats.isRaw).length;
     RawMergeOptions? options;
@@ -1168,7 +1186,7 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
     }
   }
 
-  /// 跑 [job]。做不了时说明原因；取消了、没做成都回 null
+  /// Runs [job]. Explains why it is impossible. Returns null when it was cancelled or failed.
   Future<T?> _runMerge<T>(MergeJob<T> job) async {
     try {
       return await runHdrMerge(context, job);
@@ -1179,8 +1197,9 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
     }
   }
 
-  /// 合好的 [file] 加进列表、打开，说 [notes] 这几句，退出多选（画面换成了合出来的那一张，导出、同步不该还冲着
-  /// 原来选的几张）。[develop]：一开始就调好的
+  /// Adds the merged [file] to the list, opens it and shows [notes]. [develop] holds its initial
+  /// adjustments. Leaves multi-select, because export and sync must no longer apply to the photos
+  /// that were merged.
   void _addMerged(ShotsNotifier shots, File file, List<String> notes, {DevelopParams? develop}) {
     shots.addFiles([file.path], anyMode: true, develop: develop);
     if (!mounted) return;

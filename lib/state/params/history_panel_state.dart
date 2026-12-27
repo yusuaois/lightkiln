@@ -8,29 +8,35 @@ import '../../core/registry/snapshot_closure.dart';
 import '../../render/thumbnail_renderer.dart';
 import '../providers.dart';
 
-/// 旧管线的历史画笔快照图像：只有旧管线的 `history_brush_layer`（测试里）还读它。
-/// 5c 起 app 不再写它：历史画笔（H1）的源是文档里的快照（[HistoryPanelNotifier.brushSource]）
+/// Snapshot image for `history_brush_layer`, which only tests use. The app keeps the source of the
+/// history brush in the document ([HistoryPanelNotifier.brushSource]).
 final historyBrushSnapshot = ValueNotifier<ui.Image?>(null);
 
-/// 历史记录画笔和恢复历史画面共用的源：某条历史生成的快照（develop + 修饰层 + 局部调整，不含几何）。按对象认：内容
-/// 改写过（[HistoryPanelNotifier.followRewrite]，`snapshotId` 不变）就是另一个源，备好的实时会话要重新备
+/// Source of both history tools: a snapshot of a history entry with develop, retouching and local
+/// adjustments, without geometry.
+///
+/// Compared by identity: after a rewrite ([HistoryPanelNotifier.followRewrite], same `snapshotId`)
+/// it is another source, and the live session must be prepared again.
 @immutable
 class HistoryBrushSource {
-  /// 来自哪条历史（[DocHistoryEntry.id]）
+  /// The history entry it comes from ([DocHistoryEntry.id]).
   final int entryId;
 
-  /// 第一笔提交时以这个 id 写进 `doc.snapshots`
+  /// Id under which the first stroke writes it to `doc.snapshots`.
   final NodeId snapshotId;
   final HistorySnapshot snapshot;
 
-  /// [snapshot] 传递地引用的快照（从那条历史的文档里取，`snapshotClosure`）：与它一起写进文档——当前文档可能在
-  /// 另一条分支上，没有这些快照
+  /// All snapshots that [snapshot] refers to, directly or not (`snapshotClosure`). Written to the
+  /// document with it, since the current document may be on a branch without them.
   final Map<NodeId, Snapshot> referenced;
 
   const HistoryBrushSource(this.entryId, this.snapshotId, this.snapshot, {this.referenced = const {}});
 
-  /// 把快照和它引用的快照写进 [d]（用这个源的第一笔、换成它时，与那次修改是同一次编辑）。[d] 里已有的同 id 快照不换：
-  /// 那一份可能更新（污点修复的写回）。都有了时返回 [d] 自己
+  /// Adds the snapshot and those it refers to, in the same edit as the first stroke that uses them
+  /// or the change to this source.
+  ///
+  /// Keeps snapshots of [d] with the same id, which may be newer (with the source of a spot heal).
+  /// Returns [d] itself when it has them all.
   EditDocument writeInto(EditDocument d) {
     final add = <NodeId, Snapshot>{
       for (final e in {snapshotId: snapshot, ...referenced}.entries)
@@ -46,23 +52,26 @@ class HistoryPanelState {
   const HistoryPanelState({this.brushSource});
 }
 
-/// 历史面板的操作。条目本身就是 [DocumentState.history]（撤销栈和面板是同一个列表，§3.1.11）
+/// Actions of the history panel. The entries are those of [DocumentState.history].
 class HistoryPanelNotifier extends Notifier<HistoryPanelState> {
   @override
   HistoryPanelState build() {
-    // 换图：历史画笔的源属于那张图，清掉
+    // The source belongs to the previous photo.
     ref.listen(documentProvider.select((s) => s.path), (prev, next) {
       if (prev != next) state = const HistoryPanelState();
     });
     return const HistoryPanelState();
   }
 
-  /// 跳到第 [index] 条（后面的条目保留，直到下一次新的编辑）
+  /// Jumps to entry [index]. Later entries stay until the next edit.
   void revertTo(int index) =>
       ref.read(documentProvider.notifier).jumpTo(index);
 
-  /// 设为两种历史画笔的源：从这条历史的文档生成快照（不含几何，渲染时套用当前几何）。选中的恢复历史画面用的是别的
-  /// 快照时取消选中——下一笔用这个源新建；在局部调整页上不动选中的项
+  /// Makes entry [index] the source of both history tools: a snapshot without geometry, since
+  /// rendering applies the current one.
+  ///
+  /// Deselects a history layer that uses another snapshot, so that the next stroke starts a new
+  /// one. On the local adjustments page the selection stays.
   void selectBrushSource(int index) {
     final doc = ref.read(documentProvider);
     if (index < 0 || index >= doc.history.length) return;
@@ -81,7 +90,8 @@ class HistoryPanelNotifier extends Notifier<HistoryPanelState> {
       retouch: d.retouch,
       locals: d.locals,
     );
-    // 快照里只有比它早的引用才用得上：一定晚于它引用的那些（时钟往回调过、文档在时钟快的设备上改过时，它们可能比现在晚）
+    // Only references to earlier snapshots are valid, so make this one later than all it refers to.
+    // They can lie in the future when the clock was set back or another device has a fast clock.
     var at = DateTime.now().toUtc();
     final referenced = d.snapshotClosure(taken(at));
     for (final s in referenced.values.whereType<HistorySnapshot>()) {
@@ -93,8 +103,11 @@ class HistoryPanelNotifier extends Notifier<HistoryPanelState> {
     _deselectOther(source.snapshotId);
   }
 
-  /// 历史刚用 [f] 不进历史地改写过（`DocumentNotifier.rewriteHistory`，[moved] 是它给的）：源是其中一条的拷贝，内容
-  /// 照样改写，指着那一条现在的 id。`snapshotId` 不变；内容和 id 都没变时源还是原来的对象
+  /// Follows a rewrite of the history with [f] (`DocumentNotifier.rewriteHistory`, which also gives
+  /// [moved]).
+  ///
+  /// The source is a copy of an entry, so its content is rewritten too, and it points to the new id
+  /// of the entry. `snapshotId` stays. Without any change the source is the same object.
   void followRewrite(EditDocument Function(EditDocument d) f, Map<int, int> moved) {
     final s = state.brushSource, doc = ref.read(documentProvider).doc;
     if (s == null || doc == null) return;
@@ -122,7 +135,7 @@ class HistoryPanelNotifier extends Notifier<HistoryPanelState> {
 
   void clearBrushSource() => state = const HistoryPanelState();
 
-  /// 清空当前图的历史（只留当前版本）和它们的缩略图
+  /// Clears the history of the current photo, except for the current version, and the thumbnails.
   void clear() {
     ref.read(documentProvider.notifier).clearHistory();
     ref.read(thumbnailRendererProvider.notifier).removeNamespace('history');

@@ -16,11 +16,13 @@ typedef StartProcess =
       Map<String, String>? environment,
     });
 
-/// 桌面上联机：Linux、macOS 用装好的 `gphoto2`，Windows 用随应用带着的 `e4pix_camera.exe`（`native/camera`）。
-/// 两个的参数和输出一样；怎么停、怎么按快门不同，后一个断开了会等相机回来。
+/// Tethering on desktop: the installed `gphoto2` on Linux and macOS, the bundled `e4pix_camera.exe`
+/// (`native/camera`) on Windows.
 ///
-/// 一次联机从头到尾是 [_tether] 一个 Future：建收件夹、起进程、等它退出、把剩下的照片搬走。在哪一步失败、怎么停的，
-/// 最后都发 [CameraDisconnected]，界面才回到没连接的样子。
+/// Both have the same arguments and output. They differ in how they stop and release the shutter,
+/// and the bundled one waits for a lost camera to return. One session is one Future, [_tether]:
+/// make the inbox, start the process, wait for its exit, move the remaining photos. However it
+/// ends, it emits [CameraDisconnected], on which the UI goes back to the disconnected state.
 class Gphoto2CameraController implements CameraController {
   Gphoto2CameraController({
     bool? bundled,
@@ -41,16 +43,16 @@ class Gphoto2CameraController implements CameraController {
 
   static const _helper = 'e4pix_camera.exe';
 
-  /// 从访达打开的应用，PATH 里没有 Homebrew 的文件夹
+  /// An app opened from Finder does not have the Homebrew folders in its PATH.
   static const _homebrew = ['/opt/homebrew/bin/gphoto2', '/usr/local/bin/gphoto2'];
 
-  /// 用的是 [_helper]
+  /// Whether [_helper] is used.
   final bool _bundled;
   final StartProcess _start;
   final Duration _detectWait;
   final DateTime Function() _now;
 
-  /// 依次试；找到了就只剩那一个
+  /// Commands to try in turn. Once one works, only that one is left.
   late List<String> _commands;
 
   Process? _process;
@@ -84,11 +86,14 @@ class Gphoto2CameraController implements CameraController {
     _ => tr('cameraStartFailed', args: ['$e']),
   };
 
-  /// 正在看接着哪些相机的进程。每看一次用一个新的控制器，所以放在一处
+  /// Running processes that look for cameras. Static because every look uses a new controller.
   static final _detecting = <Process>{};
 
-  /// 结束还在看相机的进程，等它们退出。开始联机之前：两个进程同时碰相机，会说相机忙；
-  /// 退出、装新版本之前：留下的会占着安装文件夹里的文件
+  /// Ends the processes that are looking for cameras and waits until they exit.
+  ///
+  /// Needed before tethering, because the camera reports that it is busy when two processes use it,
+  /// and before quitting or installing an update, because they keep files in the installation
+  /// folder open.
   static Future<void> stopDetecting() async {
     final running = _detecting.toList();
     for (final process in running) {
@@ -99,7 +104,6 @@ class Gphoto2CameraController implements CameraController {
     ]).timeout(const Duration(seconds: 2), onTimeout: () => const []);
   }
 
-  // 探测相机
   @override
   Future<List<DetectedCamera>> detectCameras() async {
     final Process process;
@@ -118,7 +122,7 @@ class Gphoto2CameraController implements CameraController {
     try {
       exitCode = await process.exitCode.timeout(_detectWait);
     } on TimeoutException {
-      // 只是不等的话它还在：每看一次多一个
+      // Without this it would keep running, and every look would add another.
       process.kill(ProcessSignal.sigkill);
       read.ignore();
       throw CameraException(tr('cameraUsbTimeout'));
@@ -152,7 +156,6 @@ class Gphoto2CameraController implements CameraController {
     return cameras;
   }
 
-  // 启动 tether
   @override
   Stream<CameraEvent> startTether({
     required DetectedCamera camera,
@@ -162,7 +165,7 @@ class Gphoto2CameraController implements CameraController {
       throw CameraException(tr('cameraActiveSession'));
     }
     final events = StreamController<CameraEvent>.broadcast();
-    // 都结束了之后还可能读到一两行
+    // A line or two may still arrive after the end.
     void emit(CameraEvent event) {
       if (!events.isClosed) events.add(event);
     }
@@ -189,13 +192,13 @@ class Gphoto2CameraController implements CameraController {
       await box.recoverOthers(now: _now());
       await stopDetecting();
       final process = _process = await _launch(camera, box.path);
-      // 它退出之后再写的，出错不管
+      // Ignore errors of writes after its exit.
       process.stdin.done.ignore();
-      // 还在启动的时候就说停了
+      // Stopped while it was still starting.
       if (_stopping != null) unawaited(_end(process));
       if (!_bundled) emit(CameraConnected(camera.model));
 
-      // 连不上的原因等退出了一起说
+      // The reason of a failed connection is reported when the process exits.
       var isBusy = false;
       final output = [
         _lines(process.stdout).forEach((line) {
@@ -214,7 +217,8 @@ class Gphoto2CameraController implements CameraController {
       timer = Timer.periodic(const Duration(milliseconds: 500), (_) => box.sweep());
 
       final exitCode = await process.exitCode;
-      // 它退出时，最后几行（为什么退出）可能还没有读到。只等一会儿：有别的进程占着管子时等不到头
+      // The last lines, which tell why it exited, may not be read yet. Wait only briefly: when
+      // another process holds the pipe, the end never comes.
       await Future.wait(output).timeout(const Duration(seconds: 1), onTimeout: () => const []);
       if (exitCode != 0 && _stopping == null) {
         emit(
@@ -270,9 +274,11 @@ class Gphoto2CameraController implements CameraController {
         '--port',
         camera.port,
         '--capture-tethered',
-        // 不加的话，收一张就删掉相机里的一张。富士联机时照片只在相机的内存里，不删会占满
+        // Without it each photo is deleted from the camera after the transfer. Fuji cameras keep
+        // tethered photos only in memory, which would fill up.
         if (!_bundled && !camera.model.startsWith('Fuji')) '--keep',
-        // 当前目录就是收件夹，所以只写文件名：路径里要是有 `%`，在这里是格式符
+        // Only a file name, since the working folder is the inbox: a `%` in a path would be read as
+        // a format.
         '--filename',
         '%f.%C',
       ],
@@ -292,7 +298,6 @@ class Gphoto2CameraController implements CameraController {
     }
   }
 
-  // 停止
   @override
   Future<void> stopTether() async {
     final session = _session;
@@ -304,7 +309,8 @@ class Gphoto2CameraController implements CameraController {
     }());
   }
 
-  /// 先请它自己收尾（手上那张只在相机内存里的要收完，再合上和相机的会话），不听再强行结束
+  /// Asks the process to shut down, which finishes a photo that exists only in camera memory and
+  /// closes the session with the camera. Kills it when it does not exit in time.
   Future<void> _end(Process process) async {
     if (_bundled) {
       process.stdin.close().ignore();

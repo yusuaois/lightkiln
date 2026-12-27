@@ -9,7 +9,8 @@ sealed class MaskShape {
 
   Map<String, dynamic> toJson();
 
-  /// 严格解析：未知类型或字段不对时抛异常（AI 建议等调用方据此报错）
+  /// Strict parser: throws on unknown types and wrong fields, so callers such as AI suggestions can
+  /// report it.
   static MaskShape fromJson(Map<String, dynamic> j) {
     final type = j['type'] as String;
     switch (type) {
@@ -24,8 +25,9 @@ sealed class MaskShape {
     }
   }
 
-  /// sidecar 用的容错解析：读不懂（未知类型、缺字段、类型不对）时返回
-  /// [UnknownMask]，不抛异常。[j] 不是对象时也抛，由上层把整个局部调整变成占位项
+  /// Tolerant parser for sidecars: returns [UnknownMask] for unknown types and wrong fields.
+  ///
+  /// Still throws when [j] is not an object; the caller then makes the whole item a placeholder.
   static MaskShape fromJsonTolerant(Map<String, dynamic> j) {
     try {
       return fromJson(j);
@@ -35,10 +37,9 @@ sealed class MaskShape {
   }
 }
 
-/// 读不懂的蒙版（较新版本的蒙版类型、字段损坏）。
+/// Unreadable mask: a type of a newer version or damaged fields.
 ///
-/// 渲染时不生效（v1 的渲染器给它绑全黑的 dummy 蒙版，覆盖率为 0；迁移成 v2 的读不懂组件）。
-/// 写回时原样输出 [raw]。
+/// Has no effect when rendering, and [raw] is written back verbatim.
 @immutable
 class UnknownMask extends MaskShape {
   final UnknownJson raw;
@@ -57,7 +58,7 @@ class UnknownMask extends MaskShape {
 
 @immutable
 class LinearGradientMask extends MaskShape {
-  /// 起点 归一化 [0..1]
+  /// Start point, normalized to 0–1.
   final double startX;
   final double startY;
   final double endX;
@@ -123,11 +124,11 @@ class LinearGradientMask extends MaskShape {
 class RadialGradientMask extends MaskShape {
   final double centerX;
   final double centerY;
-  final double radiusX; // 在 x 轴方向的半径 [0..1]
+  final double radiusX; // Radius along x, 0–1
   final double radiusY;
-  final double rotation; // 弧度
-  final double feather; // [0..1]，软化程度，0=硬边，1=最软
-  final bool inverted; // true: mask 是椭圆外部
+  final double rotation; // Radians
+  final double feather; // 0–1: 0 is a hard edge, 1 the softest
+  final bool inverted; // Whether the mask is outside the ellipse
 
   const RadialGradientMask({
     required this.centerX,
@@ -213,14 +214,14 @@ class RadialGradientMask extends MaskShape {
 
 @immutable
 class BrushStroke {
-  final List<Offset> points; // 归一化 [0..1]，相对裁剪后输出
-  final double radius; // 归一化（相对宽度）
-  final double hardness; // 0..1，1=硬边
-  final double flow; // 流量 0..1，每笔沉积量
-  final bool erase; // true=擦除
-  final bool autoMask; // 自动蒙版（边缘吸附）
-  final double tolerance; // 颜色容差 0..1，越大吸附范围越宽
-  final double edgeStrength; // 边缘强度 0..1（导向滤波贴边强度）
+  final List<Offset> points; // Normalized to 0–1 in the cropped output
+  final double radius; // Relative to the width
+  final double hardness; // 0–1, 1 is a hard edge
+  final double flow; // Amount deposited per stroke, 0–1
+  final bool erase;
+  final bool autoMask; // Auto Mask, snaps to edges
+  final double tolerance; // Color tolerance 0–1. Higher values accept a wider range.
+  final double edgeStrength; // Edge strength of the guided filter, 0–1
 
   const BrushStroke({
     required this.points,
@@ -284,12 +285,12 @@ class BrushStroke {
   );
 }
 
-/// baseRaster 生成时用的 guide 在哪个空间（01-audit S13），供阶段 5a 迁移
+/// Space of the guide image a baseRaster was made from. Used by the v1 migration.
 enum RasterGuideSpace {
-  /// 未做镜头校正的源图（只跑 develop 的 guide）
+  /// Source image without lens correction (guide with only develop applied).
   source,
 
-  /// 做过镜头校正的源图（有像素画笔 marks 时用的 compose guide）
+  /// Lens-corrected source image (guide with pixel brush marks composited).
   lensCorrected,
 }
 
@@ -300,15 +301,17 @@ class BrushMask extends MaskShape {
   final int baseW;
   final int baseH;
 
-  /// baseRaster 覆盖的区域：guide 参考图（全尺寸解码的源图，或镜头校正后的源图）
-  /// 上的像素矩形 `[left, top, right, bottom]`
+  /// Area covered by the baseRaster: a pixel rectangle `[left, top, right, bottom]` in the guide
+  /// image, the full-size source or its lens-corrected version.
   final List<int>? baseExtent;
 
-  /// 生成 baseRaster 时用的 guide 所在的空间
+  /// Space of the guide the baseRaster was made from.
   final RasterGuideSpace? baseGuideSpace;
 
-  /// sidecar 里有 base 引用、但资产读不出来（文件缺失、哈希不符）或引用本身
-  /// 读不懂：保留原始 JSON，写回时原样输出。此时 [baseRaster] 为 null
+  /// Original JSON of a base reference that cannot be resolved (file missing, hash mismatch,
+  /// unreadable).
+  ///
+  /// It is written back verbatim, and [baseRaster] is null.
   final UnknownJson? unresolvedBase;
 
   const BrushMask({
@@ -342,8 +345,8 @@ class BrushMask extends MaskShape {
 
   bool get isEmpty => strokes.isEmpty && baseRaster == null;
 
-  /// `base` 只写元数据；像素作为资产存，资产 id（`asset`）由 sidecar 编码时填入
-  /// （`SidecarService`，见 `lib/persistence/asset_store.dart`）
+  /// Writes only metadata for `base`. The pixels are stored as an asset, whose id (`asset`)
+  /// `SidecarService` fills in (see `lib/persistence/asset_store.dart`).
   @override
   Map<String, dynamic> toJson() => {
     'type': 'brush',
@@ -359,7 +362,7 @@ class BrushMask extends MaskShape {
       'base': unresolvedBase!.value,
   };
 
-  /// `base` 先原样存进 [unresolvedBase]，由 [resolveBase] 换成像素
+  /// Keeps `base` in [unresolvedBase] until [resolveBase] replaces it by pixels.
   factory BrushMask.fromJson(Map<String, dynamic> j) => BrushMask(
     strokes:
         (j['strokes'] as List?)
@@ -371,9 +374,11 @@ class BrushMask extends MaskShape {
     unresolvedBase: j.containsKey('base') ? UnknownJson(j['base']) : null,
   );
 
-  /// 用资产表解出 base 引用。资产缺失、尺寸不符、字段读不懂（包括较新版本的
-  /// guideSpace）时原样返回：引用保留在 [unresolvedBase]，写回时原样输出。
-  /// extent / guideSpace 缺失时照常解出，对应字段为 null
+  /// Resolves the base reference with the asset table.
+  ///
+  /// Returned unchanged when the asset is missing, its size differs or a field is unreadable; the
+  /// reference then stays in [unresolvedBase] and is written back verbatim. A missing extent or
+  /// guideSpace is allowed and gives null.
   BrushMask resolveBase(Uint8List? Function(String assetId) pixelsOf) {
     final b = unresolvedBase?.value;
     if (b is! Map) return this;

@@ -6,11 +6,12 @@ import 'package:flutter/material.dart';
 import 'app_colors.dart';
 import 'app_spacing.dart';
 
-/// 滑块的轨道：中性灰；只从中性点填到拇指，中性点在两端之间时画一道刻度。
+/// Neutral gray slider track, filled only from the neutral point to the thumb.
 ///
-/// [neutral] 是中性点在轨道上的位置（0..1）；0 = 最小值那一端，即普通的「从起点填」。轨道两端离控件边缘 [inset]，
-/// 与面板内容的左右边距对齐，和触控区的大小无关。[centerFromBottom] 给定时轨道（和拇指）的中心离控件底边这么远，
-/// 触控区往上加高时轨道不跟着动；不给时在正中。
+/// [neutral] is the position of the neutral point, 0–1; one between the ends gets a tick, 0 fills
+/// from the start. The track is inset by [inset] to line up with the panel margins. With
+/// [centerFromBottom] the track and the thumb stay at that distance from the bottom when the touch
+/// area grows upward; otherwise they are centered.
 class NeutralTrackShape extends SliderTrackShape with BaseSliderTrackShape {
   const NeutralTrackShape({this.neutral = 0, this.inset = AppSpacing.inset, this.centerFromBottom});
 
@@ -87,8 +88,10 @@ class NeutralTrackShape extends SliderTrackShape with BaseSliderTrackShape {
   }
 }
 
-/// 两个把手的滑块的轨道：和 [NeutralTrackShape] 同一个矩形、同一条底线，两个把手之间填满；两边再画出羽化：
-/// 从把手往外 [feather]（占整条轨道的比例）那么长，填充淡到没有，超出轨道的截掉
+/// Track of a range slider, on the same rectangle as [NeutralTrackShape].
+///
+/// Filled between the thumbs, then fading out over [feather] (a fraction of the track) on both
+/// sides, cut off at the ends of the track.
 class FeatheredRangeTrackShape extends RangeSliderTrackShape {
   const FeatheredRangeTrackShape({this.feather = 0, this.inset = AppSpacing.inset});
 
@@ -146,7 +149,7 @@ class FeatheredRangeTrackShape extends RangeSliderTrackShape {
 
     final f = feather.clamp(0.0, 1.0) * rect.width;
     if (f <= 0.5) return;
-    // 蒙版在羽化里是 smoothstep：照它淡出
+    // The mask uses a smoothstep feather, so fade the same way.
     const stops = [0.0, 0.25, 0.5, 0.75, 1.0];
     final colors = [for (final t in stops) fillColor.withValues(alpha: fillColor.a * t * t * (3 - 2 * t))];
     void fade(double from, double to) {
@@ -165,7 +168,8 @@ class FeatheredRangeTrackShape extends RangeSliderTrackShape {
   }
 }
 
-/// 滑块的触控区：控件的高由它决定；按下时画的光圈仍是半径 [paintRadius]
+/// Touch area of a slider: sets the height of the control. The halo still has the radius
+/// [paintRadius].
 class HitOverlayShape extends RoundSliderOverlayShape {
   const HitOverlayShape({required this.hit, this.paintRadius = 14}) : super(overlayRadius: paintRadius);
 
@@ -176,10 +180,11 @@ class HitOverlayShape extends RoundSliderOverlayShape {
   Size getPreferredSize(bool isEnabled, bool isDiscrete) => Size(hit, hit);
 }
 
-/// 两个把手的滑块用的光圈：宽是 0，高照旧。
+/// Overlay of a range slider, with zero width and unchanged height.
 ///
-/// RangeSlider 拿光圈的宽当「指针在不在把手上」的范围；控件拆掉之后再来的指针事件还会按它去动已经释放的动画。
-/// 宽是 0 就没有这个范围；按住把手时的光圈照画。
+/// RangeSlider uses the overlay width to test whether the pointer is on a thumb, and pointer events
+/// that arrive after the control is gone would drive disposed animations. With zero width there is
+/// no such area; the halo is still painted while a thumb is held.
 class RangeHitOverlayShape extends HitOverlayShape {
   const RangeHitOverlayShape({required super.hit, super.paintRadius});
 

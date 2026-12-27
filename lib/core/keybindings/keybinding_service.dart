@@ -39,7 +39,8 @@ class KeybindingNotifier extends Notifier<KeybindingState> {
           if (map.containsKey(a.name) && map[a.name] is int?)
             a: map[a.name] == null ? null : LogicalKeyboardKey(map[a.name] as int),
       };
-      // 保存之后才有的动作、读不出的那一项用默认键；默认键已经绑给别的动作时留空，不让两个动作占同一个键
+      // Actions added since the last save and unreadable entries get their default key, unless
+      // another action uses it.
       final used = saved.values.toSet();
       final loaded = <AppAction, LogicalKeyboardKey?>{
         for (final a in AppAction.values)
@@ -61,14 +62,13 @@ class KeybindingNotifier extends Notifier<KeybindingState> {
     }
   }
 
-  // 转发
   AppAction? actionFor(LogicalKeyboardKey key) => state.actionFor(key);
   LogicalKeyboardKey? keyFor(AppAction a) => state.keyFor(a);
 
-  /// 设置绑定
+  /// Binds [key] to [action].
   Future<void> setBinding(AppAction action, LogicalKeyboardKey key) async {
     final next = {...state.bindings};
-    // 清除占用同一键的其他动作
+    // Take the key away from any other action.
     for (final e in next.entries.toList()) {
       if (e.key != action && e.value == key) {
         next[e.key] = null;
@@ -79,7 +79,7 @@ class KeybindingNotifier extends Notifier<KeybindingState> {
     await _persist(next);
   }
 
-  /// 清除某动作的绑定
+  /// Removes the key of [action].
   Future<void> clearBinding(AppAction action) async {
     final next = {...state.bindings};
     next[action] = null;
@@ -87,7 +87,7 @@ class KeybindingNotifier extends Notifier<KeybindingState> {
     await _persist(next);
   }
 
-  /// 全部重置默认
+  /// Restores all default keys.
   Future<void> resetDefaults() async {
     final next = {...kDefaultBindings};
     state = KeybindingState(
@@ -96,7 +96,7 @@ class KeybindingNotifier extends Notifier<KeybindingState> {
     await _persist(state.bindings);
   }
 
-  /// 找出占用某键的动作
+  /// The action other than [exclude] that uses [key].
   AppAction? conflictFor(LogicalKeyboardKey key, AppAction exclude) {
     for (final e in state.bindings.entries) {
       if (e.key != exclude && e.value == key) return e.key;

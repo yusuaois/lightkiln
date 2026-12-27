@@ -4,7 +4,7 @@ import 'package:flutter/foundation.dart';
 
 import '../permission/notification_permission_service.dart';
 
-/// 导出完成/失败通知服务
+/// Notifications about finished and failed exports.
 class ExportNotificationService {
   ExportNotificationService._();
   static final instance = ExportNotificationService._();
@@ -13,16 +13,14 @@ class ExportNotificationService {
   final _plugin = FlutterLocalNotificationsPlugin();
   bool _initialized = false;
 
-  /// 测试里不发系统通知，交给它
+  /// Test hook: receives the text instead of a system notification.
   @visibleForTesting
   static void Function(String title, String body)? debugShow;
   int _idCounter = 0;
 
-  /// 初始化通知服务
   Future<void> init() async {
     if (_initialized) return;
 
-    // 各平台初始化
     const androidSettings = AndroidInitializationSettings(
       '@drawable/ic_launcher_foreground',
     );
@@ -45,18 +43,20 @@ class ExportNotificationService {
 
     await _plugin.initialize(settings: settings);
 
-    // Android 13+ 运行时申请通知权限
+    // Android 13+ needs the permission at runtime.
     await NotificationPermissionService.requestNotificationPermission(_plugin);
 
     _initialized = true;
   }
 
-  /// 导出了、选区数据缺失的照片：一张时带文件名（[name]），几张时说张数
+  /// Text about exported photos whose selection data is missing: the file [name] for a single
+  /// photo, otherwise the number.
   static String selectionMissingText(int count, String? name) => count == 1 && name != null
       ? tr('exportSelectionMissingOne', args: [name])
       : tr('exportSelectionMissingMany', args: ['$count']);
 
-  /// 一批导完（文件名）：成功的一条，没导出的另一条，导出了但选区数据缺失的（[selectionMissing]，在 [done] 里）再一条
+  /// After a batch: one notification for the exported files, another for the failed ones, and a
+  /// third for those exported without their selection data ([selectionMissing], also in [done]).
   Future<void> notifyBatch({
     required List<String> done,
     required List<String> failed,
@@ -83,7 +83,7 @@ class ExportNotificationService {
     }
   }
 
-  // —— 内部工具 ——
+  // ---- Helpers ----
 
   Future<void> _show(String title, String body) async {
     if (debugShow case final show?) return show(title, body);
@@ -91,7 +91,6 @@ class ExportNotificationService {
     await _plugin.show(id: ++_idCounter, title: title, body: body, notificationDetails: _buildNotificationDetails());
   }
 
-  /// 构建跨平台 NotificationDetails
   NotificationDetails _buildNotificationDetails() => const NotificationDetails(
     android: AndroidNotificationDetails(
       'e4pix_export',

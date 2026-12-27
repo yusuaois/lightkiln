@@ -15,47 +15,59 @@ import 'clone_tool.dart';
 import 'heal_tool.dart';
 import 'history_tool.dart';
 
-/// 修饰工具插件的渲染侧（§3.1.5 ④、§3.1.8）。数据侧（工具 id、版本、ToolData 编解码）在
-/// `lib/core/registry/retouch_tools.dart`，两边按 [toolId] 对应；文档模型保持纯数据，
-/// shader 和绘制都在这里。
+/// Rendering side of a retouch tool. The data side (tool id, version, codec) is in
+/// `lib/core/registry/retouch_tools.dart` and matches by [toolId], so that the document model stays
+/// plain data.
 ///
-/// 插件不接触坐标换算、tile、缓存和图层合成：覆盖率由统一光栅化器给（[RetouchPaintContext.coverage]），
-/// 画布和输入由执行器准备，合成规则由修饰层统一定义。插件只负责「这一笔从哪里取、怎么混」
+/// A tool only decides where a stroke takes its content and how it is mixed in. It does not deal
+/// with coordinates, tiles, caching or layers: the rasterizer provides the coverage
+/// ([RetouchPaintContext.coverage]) and the executor prepares the canvas and inputs.
 abstract class RetouchToolRuntime {
   const RetouchToolRuntime();
 
   String get toolId;
 
-  /// 这个工具用到的 shader（加进渲染图的 shader 检查；缺一个整次渲染失败）
+  /// Shaders of this tool, checked with those of the render graph. A missing one makes the whole
+  /// render fail.
   Set<ShaderId> get shaders;
 
-  /// 这一笔从「段输入」读取的区域（C 像素，含 halo 和双线性的一圈）；null = 不读本层
-  /// （例如历史画笔读快照）。依赖分段用它：读取区域与同一段里更早笔画的目标相交就开新段
+  /// Returns the range that a stroke reads from the segment input, in C pixels, including halo and
+  /// bilinear neighbors. Null when it does not read its own layer (history brush). A stroke whose
+  /// range touches the target of an earlier one in the segment starts a new segment.
   ui.Rect? readFootprint(RetouchStroke s);
 
-  /// 这一笔能不能渲染（快照缺失的历史画笔、还没选源点的污点修复……不能时跳过，数据保留）
+  /// Whether a stroke can be rendered. If not (history brush without its snapshot, spot heal
+  /// without a source), it is skipped and its data stays.
   bool canRender(RetouchStroke s, EditDocument doc) => true;
 
-  /// 在段画布上画这一笔（一笔一次 draw，srcOver）
+  /// Draws a stroke onto the segment canvas, with one srcOver draw per stroke.
   Future<void> paint(RetouchPaintContext ctx, RetouchStroke s);
 
-  /// 覆盖率矩形在笔画外包之外再扩的宽度（C 像素）：修复类工具要读目标外一圈（[retouchCoverageRect]）
+  /// Returns how far the coverage rectangle extends beyond the stroke bounds, in C pixels. Heal
+  /// tools read a ring around the target ([retouchCoverageRect]).
   double coverageHalo(Stroke s) => 0;
 
-  /// 画 [rect]（这一笔的覆盖率矩形，或其中一块）时从段输入读的像素矩形（[frame] 的像素网格，含双线性的
-  /// 一圈，钳到层内：取样位置在层外时 shader 钳到边上的纹素，所以矩形也收到边上）；null = 不读段输入
-  /// （例如历史画笔读快照）。按区域渲染时段输入只拼这一块（[RetouchPlan]）
+  /// Returns the pixel rectangle on the grid of [frame] that is read from the segment input to draw
+  /// [rect], the coverage rectangle of a stroke or part of it. Null when it reads none (history
+  /// brush).
+  ///
+  /// Includes bilinear neighbors and is clamped to the layer, because the shader clamps positions
+  /// outside to the texel at the edge. Region renders composite only this part of the segment input
+  /// ([RetouchPlan]).
   TileRect? readPixels(RetouchStroke s, TileRect rect, RasterFrame frame) => null;
 
-  /// 一笔的覆盖率矩形太大时能不能按网格切成几块分别画（每块一个补丁）。修复的膜是整笔求的，不能切
+  /// Whether a stroke with a large coverage rectangle may be split into pieces with a patch each.
+  /// Heal cannot, because its membrane is solved for the whole stroke.
   bool get splittable => true;
 
-  /// 画这一笔要先求膜（修复类）：膜只取决于段输入，执行器按键缓存（[RetouchPaintContext.membranes]）
+  /// Whether the strokes need membranes (heal tools). These depend only on the segment input and
+  /// the executor caches them ([RetouchPaintContext.membranes]).
   bool get hasMembranes => false;
 }
 
-/// [rect] 平移 [o]（像素，可以是小数）后向外取整、再扩 1 个像素（双线性多读一圈），收到层（[frame] 的像素
-/// 范围）里：整个落在层外时收成边上的一行 / 一列（shader 把取样位置钳到边上的纹素）
+/// Returns [rect] shifted by [o], which can be fractional pixels, rounded outward and expanded by 1
+/// pixel for bilinear neighbors, clamped to the layer of [frame]. A rectangle completely outside
+/// becomes a row or column at the edge, where the shader clamps its samples.
 TileRect shiftedReadRect(TileRect rect, Vec2 o, RasterFrame frame) {
   final w = frame.width, h = frame.height;
   final l = (rect.left + o.x).floor() - 1, t = (rect.top + o.y).floor() - 1;
@@ -68,21 +80,25 @@ TileRect shiftedReadRect(TileRect rect, Vec2 o, RasterFrame frame) {
   );
 }
 
-/// 这一笔写到的区域（C 像素）：笔画外包 + 抗锯齿边。依赖分段的「目标」
+/// Returns the range that a stroke writes, in C pixels: its bounds and the antialiased edge. This
+/// is the target for splitting into segments.
 ///
-/// 抗锯齿边在 LOD m 下是 2^(m−1) 个 C 像素；这里按 4 个 C 像素算（到 LOD 3 都精确，更粗的 LOD
-/// 下相邻两笔的抗锯齿边可能有亚像素的重叠，影响可以忽略）。层上比 r* 细的笔画（`dab_coverage.frag`）
-/// 离中线 2^m 个 C 像素才为 0，到 LOD 2 精确。只管分段的语义；像素上的依赖用 [retouchCoverageRect]
+/// At LOD m the antialiased edge is 2^(m−1) C pixels. 4 C pixels are exact up to LOD 3; beyond
+/// that, edges of adjacent strokes may overlap by less than a pixel, which is negligible. Strokes
+/// thinner than r* on the layer (`dab_coverage.frag`) reach 0 only 2^m C pixels from their center
+/// line, for which this is exact up to LOD 2. Pixel dependencies use [retouchCoverageRect] instead.
 ui.Rect retouchTargetBounds(RetouchStroke s) =>
     (s.stroke.bounds ?? ui.Rect.zero).inflate(4);
 
-/// 修复类工具在目标外读取的邻域宽度（C 像素）：边界差值从这一圈取
+/// Returns the width of the ring in C pixels that heal tools read around the target, which provides
+/// the boundary colors.
 double healHalo(Stroke s) => healHaloForRadius(s.radius);
 
-/// 同上，按笔的半径（C 像素）算：落笔之前估检查点要备多大时用（那时还没有笔画）
+/// Returns [healHalo] for a brush radius in C pixels. For estimating the range of checkpoints
+/// before a stroke exists.
 double healHaloForRadius(double radius) => 0.5 * radius + 4;
 
-/// 内置插件，按 [RetouchTool.toolId] 对应
+/// Built-in tools, matched by [RetouchTool.toolId].
 const retouchRuntimes = <RetouchToolRuntime>[
   CloneToolRuntime(),
   HealToolRuntime(toolId: 'heal'),
@@ -97,12 +113,16 @@ RetouchToolRuntime? retouchRuntimeFor(String toolId) {
   return null;
 }
 
-/// 快照在规范层里一块的 retouched 图（[RetouchPaintContext.snapshot]）
+/// Part of the retouched image of a snapshot on the canonical layer
+/// ([RetouchPaintContext.snapshot]).
 typedef RetouchSnapshotImage = ({ui.Image image, TileRect rect});
 
-/// [s] 的覆盖率矩形：[frame]（规范层）的像素网格上「笔画外包 ⊕ [halo] ⊕ 抗锯齿边」向外取整再各加 2 个像素，
-/// 裁到层内；与层不相交时为 null。修饰工具画一笔、依赖分析都用这个矩形（像素矩形，不是 C 的矩形：粗 LOD 上
-/// 抗锯齿边和取整比 C 里的余量大）
+/// Returns the coverage rectangle of [s] on the pixel grid of [frame], the canonical layer: its
+/// bounds expanded by [halo] and the antialiased edge, rounded outward, plus 2 pixels on each side,
+/// clipped to the layer. Null when it does not touch the layer.
+///
+/// Painting and dependencies both use this pixel rectangle and not one in C, because on coarse LODs
+/// antialiasing and rounding exceed the margin in C.
 TileRect? retouchCoverageRect(Stroke s, RasterFrame frame, {double halo = 0}) {
   final b = s.bounds;
   if (b == null) return null;
@@ -115,51 +135,59 @@ TileRect? retouchCoverageRect(Stroke s, RasterFrame frame, {double halo = 0}) {
   return TileRect(x0, y0, x1, y1);
 }
 
-/// 修饰工具画一笔时能用的东西
+/// What a retouch tool can use to draw a stroke.
 final class RetouchPaintContext {
   final ShaderRegistry shaders;
   final StrokeRasterizer rasterizer;
 
-  /// 画布：坐标是规范层的像素（[frame] 的像素网格）。整层画时画布就是整层；只画一块时画布已经平移到那一块
-  /// 的左上角，照样按层的坐标画。已经画了这一笔之前的内容
+  /// Canvas in canonical pixels (the grid of [frame]), already showing the content before this
+  /// stroke. When only a part is drawn, the canvas is translated to it and layer coordinates still
+  /// apply.
   final ui.Canvas canvas;
 
-  /// 段输入（同一段里的笔画都读它，§3.1.8 依赖分段）在层里 [inputRect] 那一块。要包住这一笔读的区域
+  /// The part [inputRect] of the segment input, which all strokes of a segment read. Must contain
+  /// what this stroke reads.
   final ui.Image input;
   final TileRect inputRect;
   final RasterFrame frame;
 
-  /// 源图 [0, W]×[0, H] 在画布上的像素范围（仿制 / 修复的源落在外面时不取）
+  /// Pixel range of the source [0, W]×[0, H] on the canvas. Clone and heal take nothing from
+  /// outside.
   final ui.Rect sourcePixels;
 
-  /// 只画这一块（层的像素矩形）；null = 这一笔的整个覆盖率矩形
+  /// Draws only this part, in layer pixels. Null means the whole coverage rectangle of the stroke.
   final TileRect? clip;
 
-  /// H1：快照 [id] 在同一个 frame 上的 retouched 图，至少包住层里的 [rect]（执行器渲染、持有）；不能渲染时
-  /// 为 null
+  /// Returns the retouched image of snapshot [id] on the same frame, covering at least [rect] of
+  /// the layer. The executor renders and owns it. Null when it cannot be rendered.
   final Future<RetouchSnapshotImage?> Function(NodeId id, TileRect rect) snapshot;
 
-  /// 修复类工具（[RetouchToolRuntime.hasMembranes]）的膜：执行器按键缓存（膜只取决于段输入，与画在哪张画布上
-  /// 无关）。给出时工具调用它，缺的时候它调用 `compute` 求；返回的图归调用方（放进 [keepAlive]）。null = 直接求
+  /// Returns the membranes of heal tools ([RetouchToolRuntime.hasMembranes]). The executor caches
+  /// them, because they depend only on the segment input and not on the canvas, and calls `compute`
+  /// when missing. The caller owns the images (put them into [keepAlive]). Null means to compute
+  /// them directly.
   final Future<List<ui.Image>> Function(
     RetouchStroke s,
     Future<List<ui.Image>> Function() compute,
   )? membranes;
 
-  /// 这一笔的覆盖率不等提交（`StrokeRasterizer.rasterize` 的 `deferred`）：实时会话每帧画这一笔时给——那一帧的 pass
-  /// 一个都不等（`LiveSession`）。画布自己的 pass 由调用方按同样的办法栅格化
+  /// Whether the coverage of the stroke is `deferred` (`StrokeRasterizer.rasterize`). Live sessions
+  /// set it for frames, where no pass waits. The caller rasterizes the canvas in the same way.
   final bool deferred;
 
-  /// 涂抹中的一笔已经定下来的那些块折好的结果（`StrokeRasterizer.rasterize` 的 `fold`；不归这里）：只有实时会话画这一笔时给
+  /// Folded result of the final chunks of a stroke being painted (`fold` of
+  /// `StrokeRasterizer.rasterize`), not owned by this object. Only live sessions set it.
   final StrokeFold? fold;
 
-  /// 宽照片：这一笔之前的内容在层里 [rect] 上的那一块。宽图不能靠画布的 srcOver 混（`core/wide_mix.frag`）。普通照片为
-  /// null
+  /// For wide-range photos: returns the content before this stroke on [rect] of the layer, because
+  /// wide images cannot be mixed with srcOver on the canvas (`core/wide_mix.frag`). Null for
+  /// standard photos.
   final Future<ui.Image> Function(TileRect rect)? under;
 
   bool get wide => under != null;
 
-  /// 录制进画布的 draw 引用的图：段栅格化之后由执行器释放
+  /// Images that recorded draws refer to. The executor disposes them after the segment is
+  /// rasterized.
   final List<ui.Image> keepAlive;
 
   RetouchPaintContext({
@@ -179,14 +207,16 @@ final class RetouchPaintContext {
     List<ui.Image>? keepAlive,
   }) : keepAlive = keepAlive ?? [];
 
-  /// 把这一笔画进画布：[u] 的 shader 画满 [coverage] 的矩形 [rect]，画完释放它
+  /// Draws the stroke onto the canvas: fills [rect], the rectangle of [coverage], with the shader
+  /// of [u] and disposes the shader.
   Future<void> draw(NamedUniforms u, ui.Image coverage, ui.Rect rect) async {
     if (wide) return blendWide(await passToRect(u, TileRect.enclosing(rect), deferred: deferred), coverage, rect);
     canvas.drawRect(rect, ui.Paint()..shader = u.shader);
     u.dispose();
   }
 
-  /// 宽照片：[over]（[rect] 那么大，归这里释放）按 [coverage] 混在这一笔之前的内容上，画进画布
+  /// Mixes [over], of the size of [rect], by [coverage] into the content before the stroke and
+  /// draws the result onto the canvas, for wide-range photos. Takes ownership of [over].
   Future<void> blendWide(ui.Image over, ui.Image coverage, ui.Rect rect) async {
     keepAlive.add(over);
     final at = TileRect.enclosing(rect);
@@ -197,18 +227,19 @@ final class RetouchPaintContext {
     drawPixels(canvas, out, at);
   }
 
-  /// C 像素 → 画布像素的比例（frame 各向同性时两者相等）
+  /// Scale from C pixels to canvas pixels. Both axes are equal for an isotropic frame.
   double get scaleX => frame.width / frame.extent.width;
   double get scaleY => frame.height / frame.extent.height;
 
-  /// 层的像素范围
+  /// Pixel range of the layer.
   TileRect get layerRect => TileRect(0, 0, frame.width, frame.height);
 
-  /// C 里的偏移 → 画布像素
+  /// Converts an offset in C to canvas pixels.
   Vec2 offsetToPixels(Vec2 o) => Vec2(o.x * scaleX, o.y * scaleY);
 
-  /// 把段输入绑到 [u] 的 `uInput`，连同它在层里的矩形（`uInRect`）和层的范围（`uValidRect`）：shader 按层的
-  /// 像素下标取样，与输入是层里的哪一块无关
+  /// Binds the segment input to `uInput` of [u] with its rectangle in the layer (`uInRect`) and the
+  /// range of the layer (`uValidRect`). The shader samples by pixel index of the layer, whichever
+  /// part the input covers.
   void bindInput(NamedUniforms u) {
     final r = inputRect;
     u.vec4('uInRect', r.left.toDouble(), r.top.toDouble(), r.width.toDouble(), r.height.toDouble());
@@ -216,9 +247,10 @@ final class RetouchPaintContext {
     u.sampler('uInput', input);
   }
 
-  /// 这一笔的覆盖率：在层的像素网格上光栅化覆盖率矩形（[retouchCoverageRect]，再与 [clip] 相交）那一块
-  /// （画布平移、点坐标不变，所以同一个像素与在别的矩形里光栅化逐位相同）。返回 (覆盖率图, 在层里的像素
-  /// 矩形)；矩形为空时返回 null。图由调用方释放
+  /// Rasterizes the coverage of the stroke on its coverage rectangle ([retouchCoverageRect])
+  /// intersected with [clip]. The canvas is translated and the points stay the same, so a pixel is
+  /// bit-identical in every rectangle. Returns the image, which the caller disposes, and its pixel
+  /// rectangle in the layer, or null when that is empty.
   Future<(ui.Image, ui.Rect)?> coverage(Stroke s, {double halo = 0}) async {
     var r = retouchCoverageRect(s, frame, halo: halo);
     if (r != null && clip != null) r = r.intersect(clip!);

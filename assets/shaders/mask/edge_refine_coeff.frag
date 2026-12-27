@@ -1,28 +1,31 @@
-// edge_refine_coeff.frag —— 边缘感知的第一步：导向滤波的系数 (a, b)，在粗网格上算（EdgeRefineNode；规范空间 C）
+// First step of edge refinement, in canonical space: the guided filter coefficients (a, b) on a
+// coarse grid.
 //
-// 画笔组件的覆盖率 p 按规范层的亮度 I 收边：q = a·I + b。粗网格锚在规范层的原点，格 J 盖住层的像素
-// [f·J, f·J + f)。格 J 的窗口是它周围 (2r + 1)² 个格盖住的像素 [f·(J − r), f·(J + r + 1))，落在层外的不算
-// （按实际的像素数平均）。窗口里一次求和（float），矩量不落进 8 位的中间图：
-//   a = cov(I, p) / (var(I) + ε)，b = mean(p) − a·mean(I)
+// The coverage p of a brush component is fitted to the luma I of the canonical layer: q = a·I + b.
+// The grid is anchored at the origin of the canonical layer; cell J covers pixels [f·J, f·J + f).
+// Its window is the (2r + 1)² cells around it. Only pixels inside the layer count. The sums stay in
+// float, so no moments go through 8-bit intermediates:
+//   a = cov(I, p) / (var(I) + ε), b = mean(p) − a·mean(I)
 //
-// 输入（按名字绑定）
-//   uGuide      导向图：规范层的一块，8 位 sRGB 编码值，不透明。FilterQuality.none
-//   uCov        覆盖率：覆盖率层（与规范层同一个像素网格，可以比它大）的一块，预乘白色 (c, c, c, c)，读 alpha。
-//               FilterQuality.none
-//   uGuideRect  uGuide 在层里的像素矩形：x, y = 左上角的下标，z, w = 尺寸
-//   uCovRect    uCov 在层的像素网格上的矩形：同上（左上角可以是负的）
-//   uLayer      x, y = 规范层的像素尺寸 W, H（窗口只数 [0, W) × [0, H) 里的像素）；z = f（格的边长，像素，整数）；
-//               w = r（窗口半径，格）
-//   uParam      x = ε；y = a 的码的比例 2047 / AMAX；z = b 的码的比例 S；w = b 的零点 B0（S、B0 是整数）。
-//               AMAX = 1 / (4√ε) 是 |a| 的上界；都由 Dart 算好
-// 输出      (a, b) 各一个 12 位的码，打包进 RGB（R、G = 高 8 位，B = 两个低 4 位），A = 1：
-//             a 的码 = 2048 + round(a · 2047 / AMAX)，b 的码 = B0 + round(b · S)。a = 0、b = 0、b = 1 都恰好是码
+// Inputs, all FilterQuality.none
+//   uGuide      Guide image: part of the canonical layer, 8-bit sRGB-encoded, opaque.
+//   uCov        Coverage: part of the coverage layer, premultiplied white, .a is read. Same pixel
+//               grid as the canonical layer, may be larger.
+//   uGuideRect  Pixel rectangle of uGuide in the layer: x, y, width, height.
+//   uCovRect    Rectangle of uCov on the pixel grid of the layer. The origin may be negative.
+//   uLayer      x, y = size of the canonical layer in pixels; z = f, cell size in pixels; w = r,
+//               window radius in cells.
+//   uParam      Computed in Dart. x = ε; y = code scale of a, 2047 / AMAX; z = code scale S of b; w
+//               = zero point B0 of b. S and B0 are integers. AMAX = 1 / (4√ε) bounds |a|.
 //
-// 坐标约定：画布是粗网格（一个像素一格），平移到这一块的左上角（整数）；FlutterFragCoord 是格的下标 + 0.5，先取 floor。
-//           层的像素 (i, j) 覆盖 [i, i+1)。
-// 颜色空间：亮度是 **sRGB 编码值**上的 Rec.709 加权（与明亮度范围组件相同）。
-// 保护：窗口里没有像素时 a = b = 0；var + ε ≥ 1e-6；f ≥ 1、r ≥ 0；纹素下标钳到纹理内、取纹素中心；码钳到 12 位之内；
-//       循环上限是常量 40（(2r + 1)·f ≤ 40）。
+// Output: a and b as 12-bit codes packed into RGB (R, G = high 8 bits, B = both low 4 bits), alpha
+// = 1.
+//   code(a) = 2048 + round(a · 2047 / AMAX), code(b) = B0 + round(b · S)
+// a = 0, b = 0 and b = 1 are exact codes.
+//
+// The canvas is the coarse grid, one pixel per cell, translated by whole cells. The luma is a Rec.
+// 709 weighted sum of sRGB-encoded values. a = b = 0 when the window has no pixels. The loop bound
+// limits (2r + 1)·f to 40.
 
 #include <flutter/runtime_effect.glsl>
 precision highp float;

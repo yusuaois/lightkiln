@@ -4,7 +4,7 @@ import '../document/document.dart';
 import 'adjustment_params.dart';
 import 'v1_document_interop.dart';
 
-/// 可选择性同步的调整项分组
+/// Groups of adjustments that can be synced.
 enum SyncItem {
   whiteBalance, // temperature, tint
   tone, // exposure, contrast, highlights, shadows, whites, blacks
@@ -33,20 +33,23 @@ extension SyncItemLabel on SyncItem {
   };
 }
 
-/// 批量同步的结果
+/// Result of a batch sync.
 class SyncReport {
-  /// 换上了的张数
+  /// Number of photos that were changed.
   final int synced;
 
-  /// 存不了编辑（读取失败、对不上、源图尺寸不符）或者读不出尺寸的照片：没有换。路径
+  /// Paths of photos that were not changed, because their edits cannot be saved or their size
+  /// cannot be read.
   final List<String> skipped;
 
-  /// 换上了、而纵横比和来源不同的张数：局部调整只能近似保持
+  /// Number of changed photos with another aspect ratio, whose local adjustments are only
+  /// approximate.
   final int aspectDiffers;
 
   const SyncReport({this.synced = 0, this.skipped = const [], this.aspectDiffers = 0});
 
-  /// 给用户看的说明。跳过的三张以内写文件名，用 [separator] 连起来，再多写张数。[tr] 是调用方的翻译函数
+  /// Text for the user. Names up to three skipped files, joined with [separator], or gives their
+  /// number. [tr] is the caller's translation function.
   String describe(String Function(String key, List<String> args) tr, {required String separator}) => [
     if (skipped.isNotEmpty)
       tr('syncDoneSkipped', [
@@ -59,10 +62,10 @@ class SyncReport {
   ].join('\n');
 }
 
-/// 默认勾选：调色风格类（保留各自曝光/白平衡/构图）
+/// Items selected by default: the look, without exposure, white balance and framing.
 const kDefaultSyncItems = {SyncItem.presence, SyncItem.hsl, SyncItem.curves};
 
-/// 把 src 的选中项合并进 target，未选中项保留 target 原值
+/// Merges the selected items of `src` into [target] and keeps the rest.
 AdjustmentParams mergeParams(
   AdjustmentParams target,
   AdjustmentParams src,
@@ -90,10 +93,12 @@ AdjustmentParams mergeParams(
   );
 }
 
-/// 文档版的 [mergeParams]：全局参数按分组合并（经 v1 全局视图，分组规则不变）；
-/// 选了局部调整时，用 [src] 的局部调整替换 [target] 的，坐标按 [target] 的网格 retarget
-/// （§3.1.4；纵横比不同时只能近似，由调用方提示）。修饰层不同步（v1 的画笔 marks 也不同步）。
-/// 恢复历史画面的快照是 [src] 那张照片的，不跟着过去：[target] 里它的快照能用（同步到同一张照片）才带这一项
+/// Like [mergeParams], for documents.
+///
+/// Global parameters are merged by group. When locals are selected, those of [src] replace those of
+/// [target], with coordinates moved to its grid; with another aspect ratio this is approximate and
+/// the caller tells the user. Retouch layers are never synced. A history restore is copied only
+/// when its snapshot is usable in [target], that is, when both are the same photo.
 EditDocument mergeDocument(
   EditDocument target,
   EditDocument src,

@@ -6,11 +6,11 @@ import '../models/lens_correction_params.dart';
 import '../models/perspective_params.dart';
 import 'raw_json.dart';
 
-/// 文档里的几何参数（§3.1.4 的 `geometry`）：镜头 / 透视 / 方向 / 裁剪框
+/// Geometry of a document: lens, perspective, orientation and crop.
 ///
-/// 持久化的是完整的设置（关掉畸变时系数仍保留、镜头的色差和暗角也在这里），
-/// 交给 [GeometryChain] 的是 [params]（只含改变坐标的部分）。
-/// 镜头、透视沿用 v1 的值类型（迁移原样复制），编码由 codec_v2 负责
+/// These are the full settings: coefficients stay when distortion is off, and the lens also holds
+/// TCA and vignetting. [GeometryChain] gets only [params], the part that changes coordinates. Lens
+/// and perspective reuse the v1 value types and are encoded by codec_v2.
 @immutable
 final class DocumentGeometry {
   final LensCorrectionParams lens;
@@ -18,7 +18,7 @@ final class DocumentGeometry {
   final OrientGeometry orient;
   final CropBox crop;
 
-  /// 读不懂的键（含 lens / perspective / orient / crop 子对象里的）
+  /// Unknown keys, including those in lens / perspective / orient / crop.
   JsonExtras get extras => _extras ?? JsonExtras.empty;
   final JsonExtras? _extras;
 
@@ -32,8 +32,10 @@ final class DocumentGeometry {
 
   static const identity = DocumentGeometry();
 
-  /// 交给 [GeometryChain] 的几何参数。畸变关闭时系数为 0、不缩放；
-  /// 色差 / 暗角不改变坐标
+  /// Geometry parameters for [GeometryChain].
+  ///
+  /// With distortion off the coefficients are 0 and nothing is scaled. TCA and vignetting do not
+  /// change coordinates.
   GeometryParams get params => GeometryParams(
     lens: lens.distortionEnabled
         ? LensGeometry(
@@ -56,7 +58,7 @@ final class DocumentGeometry {
     crop: crop,
   );
 
-  /// 在 [source] 的网格上构建几何链
+  /// Builds the geometry chain on the grid of [source].
   GeometryChain chainFor(SourceInfo source) => GeometryChain.of(source, params);
 
   DocumentGeometry copyWith({

@@ -19,7 +19,7 @@ import 'local_section.dart';
 import 'pressure_controls.dart';
 import 'stroke_edit_controls.dart';
 
-/// 组件类型的名字（翻译键）
+/// Translation key for the name of a component type.
 String componentTitleKey(MaskComponent c) => switch (c) {
   BrushComponent() => 'brush',
   LinearGradientComponent() => 'linear',
@@ -45,8 +45,8 @@ IconData componentIcon(MaskComponent c) => switch (c) {
   UnknownComponent() => Icons.help_outline,
 };
 
-/// 选中局部调整的蒙版：数量、反相、组件列表（加 / 减 / 交、开关、删除）、添加组件，
-/// 以及选中组件自己的设置（§3.2.6 5b 改动表「局部调整面板显示组件列表」）
+/// Mask of the selected local adjustment: amount, invert, list of components (add, subtract,
+/// intersect, on/off, delete), adding components, and the settings of the selected one.
 class LocalMaskControls extends ConsumerWidget {
   final LocalAdjustment local;
   final bool readOnly;
@@ -62,7 +62,7 @@ class LocalMaskControls extends ConsumerWidget {
         .read(documentProvider.notifier)
         .apply((d) => d.updateLocal(local.id, f), labelKeys: const ['local']);
 
-    // 选中的组件；没有选中时：有画笔组件就是最后一个画笔组件（画笔落到那里）
+    // The selected component, or by default the last brush, which gets the next stroke.
     MaskComponent? current = selectedComp == null
         ? null
         : local.componentById(selectedComp);
@@ -143,7 +143,7 @@ class _AddComponentMenu extends ConsumerWidget {
         chain.toCanonical(Vec2(x * out.width, y * out.height)) ??
         Vec2(x * doc.source.width, y * doc.source.height);
     final id = NodeId.generate(NodeId.component);
-    // 新组件默认「减去」以外的组合方式：第一个是加，之后渐变和范围默认交（在已有蒙版里收窄）
+    // The first component adds; later gradients and ranges intersect, to narrow the mask.
     final first = doc.localById(local.id)?.components.isEmpty ?? true;
     final MaskComponent c = switch (type) {
       'linear' => LinearGradientComponent(
@@ -177,7 +177,7 @@ class _AddComponentMenu extends ConsumerWidget {
       labelKeys: const ['local'],
     );
     ref.read(selectedComponentIdProvider.notifier).set(id);
-    // 还没有颜色的颜色范围什么都不选：加上就开着取样
+    // A color range without colors selects nothing: start sampling at once.
     if (c is ColorRangeComponent && ref.read(documentProvider).doc?.localById(local.id)?.componentById(id) != null) {
       ref.read(componentSampleProvider.notifier).toggle(local.id, id);
     }
@@ -235,7 +235,7 @@ class _ComponentRow extends ConsumerWidget {
                 value: c.op,
                 isDense: true,
                 underline: const SizedBox.shrink(),
-                // 下拉框不接着用外面的字体，要自己带上
+                // A dropdown does not inherit the font around it.
                 style: DefaultTextStyle.of(context).style.merge(AppTypography.caption),
                 onChanged: readOnly
                     ? null
@@ -286,8 +286,9 @@ class _ComponentRow extends ConsumerWidget {
   };
 }
 
-/// 选中组件的设置：画笔（模式 / 大小 / 硬度 / 流量 / 自动蒙版、智能选区、主体）、径向（羽化 / 反相）、
-/// 明亮度范围（预设曲线）、颜色范围（取的颜色、范围）、栅格（清除）
+/// Settings of the selected component: brush (mode, size, hardness, flow, Auto Mask, smart select,
+/// subject), radial (feather, invert), luminance range (preset curves), color range (colors,
+/// range), raster (clear).
 class _ComponentControls extends ConsumerWidget {
   final LocalAdjustment local;
   final MaskComponent component;
@@ -333,7 +334,8 @@ class _ComponentControls extends ConsumerWidget {
           LumCustomCurve() => null,
         };
         final shown = shownLumRange(c.curve);
-        // 拖哪一个数就换哪一个，曲线变成自己定的；别的两个照当下文档里的
+        // Changes only the dragged value and makes the curve a custom one. The others come from the
+        // document as it is now.
         void setCurve({double? lo, double? hi, double? feather}) => edit((x) {
           final now = shownLumRange((x as LuminanceRangeComponent).curve);
           return x.copyWith(
@@ -406,7 +408,7 @@ class _ComponentControls extends ConsumerWidget {
             if (c.samples.isNotEmpty) ...[
               _ColorSwatches(
                 samples: c.samples,
-                // 去掉的是点的那一个，别的次序不变
+                // Removes the clicked one. The others keep their order.
                 onRemove: (i) => ref
                     .read(documentProvider.notifier)
                     .apply(
@@ -442,12 +444,13 @@ class _ComponentControls extends ConsumerWidget {
   }
 }
 
-/// 组件的说明和右边的「取样」按钮：开着时按钮亮着，说明换成 [samplingHint]。这一行自己听取样的开关
+/// Hint of a component with the "Sample" button. While sampling, the button is lit and the hint
+/// becomes [samplingHint].
 class _SampleRow extends ConsumerWidget {
   final NodeId local, component;
   final String hint, samplingHint;
 
-  /// 现在还能不能取：不能时没有按钮，只有说明
+  /// Whether it can still be sampled. If not, only the hint is shown.
   final bool canSample;
   const _SampleRow({
     required this.local,
@@ -479,7 +482,7 @@ class _SampleRow extends ConsumerWidget {
   }
 }
 
-/// 颜色范围取的颜色：一格一个色块，右边的 ✕ 去掉它
+/// Colors of a color range as swatches, with ✕ to remove each.
 class _ColorSwatches extends StatelessWidget {
   final List<List<double>> samples;
   final void Function(int index) onRemove;
@@ -519,7 +522,8 @@ class _ColorSwatches extends StatelessWidget {
   );
 }
 
-/// 画笔组件的设置；模式里的「智能选区」「主体」点画面生成栅格组件（替换同一来源的那个）
+/// Settings of a brush component. In the modes "Smart select" and "Subject" a click on the photo
+/// creates a raster component, replacing the one from the same producer.
 class BrushControls extends ConsumerWidget {
   final LocalAdjustment local;
   final BrushComponent component;
@@ -641,11 +645,12 @@ class BrushControls extends ConsumerWidget {
   );
 }
 
-/// 画笔组件有几笔、清除智能选区 / 笔画的按钮。面板里跟着每一笔变的只有它
+/// Number of strokes of a brush, with buttons to clear a raster selection or the strokes. The only
+/// part of the panel that rebuilds with every stroke.
 class _StrokeCount extends ConsumerWidget {
   final NodeId local, component;
 
-  /// 有智能选区、主体的结果可以清除
+  /// Whether there is a smart select or subject result to clear.
   final bool hasRaster;
   const _StrokeCount({required this.local, required this.component, required this.hasRaster});
 
@@ -688,8 +693,8 @@ class _StrokeCount extends ConsumerWidget {
   }
 }
 
-/// 画笔的笔刷设置（局部画笔、减淡 / 加深 / 海绵预设共用）：涂抹 / 擦除、大小、硬度、流量，
-/// 可选的自动蒙版
+/// Brush settings shared by the local brush and the dodge, burn and sponge presets: paint or erase,
+/// size, hardness, flow, and optionally Auto Mask.
 class BrushStrokeSettings extends ConsumerWidget {
   final bool showAutoMask;
   final bool showErase;
@@ -726,7 +731,8 @@ class BrushStrokeSettings extends ConsumerWidget {
               ],
             ),
           ),
-        // 大小：滑块走的是位置 0..1，对数映射到半径（小的一端分得细）；显示的是半径本身，不是位置换回来的数
+        // Size: the slider has a position in 0–1 mapped logarithmically to the radius. The label
+        // shows the radius itself.
         MiniSlider(
           label: tr('localBrushSize'),
           value: brushRadiusToSlider(brush.radius),
@@ -772,8 +778,11 @@ class BrushStrokeSettings extends ConsumerWidget {
   }
 }
 
-/// 自动蒙版的开关和容差：现在要画进去的画笔组件里有笔画时改的是它（[LocalAdjustmentActions.autoMaskTarget]），画面跟着变；
-/// 没有时改画笔自己的，落笔时写进组件。画笔自己的跟着记最后用的值
+/// Switch and tolerance of Auto Mask.
+///
+/// Changes the brush component that gets the next stroke when it has strokes
+/// ([LocalAdjustmentActions.autoMaskTarget]), otherwise the settings of the brush, which are stored
+/// in the component by the first stroke. The brush always remembers the last values.
 class _AutoMaskControls extends ConsumerWidget {
   const _AutoMaskControls();
 
@@ -807,7 +816,8 @@ class _AutoMaskControls extends ConsumerWidget {
         ),
         if (on)
           MiniSlider(
-            // 换了组件就换一条滑块：拖到一半的那一条照常提交，不接着改新的
+            // Another component gets another slider: a running drag commits to the old one and does
+            // not go on with the new one.
             key: ValueKey(target?.id),
             label: tr('localBrushAutoMaskTolerance'),
             value: tolerance,
@@ -821,7 +831,7 @@ class _AutoMaskControls extends ConsumerWidget {
   }
 }
 
-/// 局部参数（§3.1.5 ①，`localParamDefs`）。只对参数效果
+/// Parameters of a local adjustment (`localParamDefs`). Only for the parameter effect.
 class LocalParamsControls extends ConsumerWidget {
   final LocalAdjustment local;
   final bool readOnly;
@@ -862,7 +872,7 @@ class LocalParamsControls extends ConsumerWidget {
   }
 }
 
-/// 蒙版提示（红色）的显隐开关，带快捷键提示（默认 O，可在快捷键设置里改）
+/// Switch for the mask hint, with its shortcut (O by default, configurable).
 class MaskOverlayToggle extends ConsumerWidget {
   const MaskOverlayToggle({super.key});
 
@@ -881,7 +891,8 @@ class MaskOverlayToggle extends ConsumerWidget {
   }
 }
 
-/// 面板上显示的两端和羽化：收进 0–1，两端不颠倒。只是显示，不拖就不写回文档
+/// Ends and feather as shown in the panel, within 0–1 and in order. Display only: written back only
+/// by dragging.
 ({double lo, double hi, double feather}) shownLumRange(LumCurve curve) {
   double unit(double v) => v.isNaN ? 0.0 : v.clamp(0.0, 1.0);
   final r = curve.range;
@@ -889,10 +900,10 @@ class MaskOverlayToggle extends ConsumerWidget {
   return (lo: lo, hi: math.max(lo, unit(r.hi)), feather: unit(r.feather));
 }
 
-/// 写进文档的数取整到 0.01：显示的就是存的
+/// Store values rounded to 0.01, as shown.
 double _hundredth(double v) => (v * 100).round() / 100;
 
-/// 明亮度范围组件的三档预设
+/// The three presets of a luminance range.
 Widget _lumPresetButtons(
   WidgetRef ref,
   LocalAdjustment local,

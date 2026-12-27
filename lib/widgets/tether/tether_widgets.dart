@@ -14,17 +14,18 @@ import '../../state/providers.dart';
 import '../app/format_label.dart';
 import 'camera_shutter_button.dart';
 
-// 顶部状态条
+// ---- Status bar at the top ----
 class TetherStatusBar extends ConsumerWidget {
   final String watchPath;
   final int shotCount;
   final DateTime? lastShotAt;
   final VoidCallback onStop;
 
-  /// 断开了、在等它回来的相机
+  /// Disconnected camera that is expected back.
   final String? waitingFor;
 
-  /// 连着的相机。竖的布局给：那里别处没有它，型号和快门写在这一行
+  /// Connected camera, set by the portrait layout, which shows model and shutter button only in
+  /// this row.
   final CameraState? camera;
 
   final bool preserveParams;
@@ -57,21 +58,21 @@ class TetherStatusBar extends ConsumerWidget {
 
   Color get _dotColor => waitingFor == null ? AppColors.success : AppColors.warning;
 
-  /// 相机按下快门时闪一下
+  /// Flashes when the camera shutter is pressed.
   Color get _titleColor => camera?.shutterFlash ?? false ? AppColors.success : AppColors.text;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     ref.watch(tickerProvider);
     final size = MediaQuery.sizeOf(context);
-    // 带文件夹路径的那种要够宽，系统字号放大时按比例更宽
+    // The variant with the folder path needs width, in proportion to the system font size.
     final compact = size.shortestSide < 600 || size.width < MediaQuery.textScalerOf(context).scale(560);
     return compact ? _buildPhone(context) : _buildDesktop(context);
   }
 
   Widget _buildPhone(BuildContext context) {
     final camera = this.camera;
-    // 等相机回来的那一句里有型号，前面不再写
+    // The text about waiting for the camera already contains the model.
     final title = camera == null ? tr('settingsTether') : (_waiting == null ? camera.modelName : null);
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
@@ -274,7 +275,7 @@ class _PulsingDotState extends State<_PulsingDot>
   }
 }
 
-// 底部缩略图条
+// ---- Thumbnail strip at the bottom ----
 class TetherThumbStrip extends StatefulWidget {
   final List<TetheredShot> shots;
   final TetheredShot? activeShot;
@@ -300,10 +301,10 @@ class TetherThumbStrip extends StatefulWidget {
 class _TetherThumbStripState extends State<TetherThumbStrip> {
   final ScrollController _scrollController = ScrollController();
 
-  /// 按在条上的手指、鼠标
+  /// Fingers and mouse buttons down on the strip.
   int _pointers = 0;
 
-  /// 滚轮刚滚过
+  /// Runs for a moment after a wheel event.
   Timer? _wheel;
 
   @override
@@ -325,15 +326,17 @@ class _TetherThumbStripState extends State<TetherThumbStrip> {
     super.dispose();
   }
 
-  // 缩略图尺寸 + 两边的空
+  // Size of a thumbnail with its margins.
   double get _extent => widget.axis == Axis.vertical ? 62 : 118;
 
   EdgeInsets get _padding => const EdgeInsets.symmetric(horizontal: 12, vertical: 8);
 
-  /// 条上的第几格是哪一张：横的那条倒着排
+  /// Maps between position in the strip and index of the photo. The horizontal strip is in reverse
+  /// order.
   int _slot(int i) => widget.axis == Axis.vertical ? i : widget.shots.length - 1 - i;
 
-  /// 当前这张没有整个露出来，就滚到中间。手正按着、正在滑、滚轮刚滚过时不动
+  /// Scrolls the current photo to the middle when it is not completely visible. Does nothing while
+  /// the strip is pressed or gliding, or just after a wheel event.
   void _reveal({bool animate = true}) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !_scrollController.hasClients || _pointers > 0 || (_wheel?.isActive ?? false)) return;
@@ -413,7 +416,7 @@ class _TetherThumbStripState extends State<TetherThumbStrip> {
     final shot = widget.shots[_slot(i)];
     return Tooltip(
       message: shot.filename,
-      // 鼠标从缩略图条上扫过去时不弹
+      // Not while the mouse only passes over the strip.
       waitDuration: const Duration(milliseconds: 500),
       child: _buildThumb(shot, vertical),
     );
@@ -523,7 +526,7 @@ class _TetherThumbStripState extends State<TetherThumbStrip> {
                             ),
                             child: Text(
                               tr('thumbCurrent'),
-                              // 缩略图的大小不跟着系统字号变
+                              // Thumbnails do not grow with the system font size.
                               textScaler: TextScaler.noScaling,
                               style: AppTypography.caption.copyWith(
                                 color: AppColors.text,

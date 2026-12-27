@@ -15,13 +15,14 @@ import '../../state/providers.dart';
 import 'develop_sections.dart';
 import 'tool_icons.dart';
 
-/// 手机布局下的底部工具面板。现在是哪个工具只看 [developToolProvider]（与横向布局同一个）：点 tab、左右滑停下之后写它，
-/// 别处改了它，tab 跟着走
+/// Tool panel at the bottom of the phone layout. The current tool is only in [developToolProvider],
+/// shared with the landscape layout: tabs and swipes write it when they settle, and the tabs follow
+/// changes from elsewhere.
 class VerticalAdjustmentPanel extends ConsumerStatefulWidget {
   final ValueChanged<AdjustmentParams> onChanged;
   const VerticalAdjustmentPanel({super.key, required this.onChanged});
 
-  /// 系统字号放大时，标签行比 1 倍时高出来的那一截
+  /// How much higher the tab row is at the current system font size than at scale 1.
   static double tabGrowth(BuildContext context) {
     final fontSize = AppTypography.caption.fontSize!;
     return math.max(0.0, MediaQuery.textScalerOf(context).scale(fontSize) - fontSize);
@@ -48,7 +49,7 @@ class _VerticalAdjustmentPanelState
     _tabController.addListener(_onTabChanged);
   }
 
-  /// [tool] 的 tab；这里没有的（曲线页只有横向布局有）按第一个
+  /// Tab of [tool]. Tools without a tab here (curves, only in landscape) use the first.
   static int _indexOf(DevelopTool tool) => math.max(0, kDevelopToolOrder.indexOf(tool));
 
   void _onTabChanged() {
@@ -71,7 +72,8 @@ class _VerticalAdjustmentPanelState
       final index = _indexOf(next);
       if (index != _tabController.index) _tabController.animateTo(index);
     });
-    // 全局参数只在 TabBarView 那一块里读：改一次参数只重建当前页，tab 行不跟着重建
+    // Read the global parameters only inside the TabBarView: a change then rebuilds the current
+    // page and not the tabs.
     final overlay = ref.watch(activeOverlayProvider);
     final microBar = overlay.buildMicroBar(
       context,
@@ -94,7 +96,7 @@ class _VerticalAdjustmentPanelState
 
   Widget _buildTabBar() {
     final primary = Theme.of(context).colorScheme.primary;
-    // 图标和横向布局的工具栏是同一套；tab 48 高，系统字号放大时跟着字长高
+    // Same icons as the toolbar in landscape. Tabs are 48 high and grow with the system font size.
     final height = AppSpacing.hitTouch + VerticalAdjustmentPanel.tabGrowth(context);
     Tab tab(DevelopTool t, String text) => Tab(
       height: height,

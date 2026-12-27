@@ -4,11 +4,11 @@ import '../../core/models/watermark_config.dart';
 import '../../utils/image_loader_util.dart';
 import '../../render/watermark_geometry.dart';
 
-/// 水印 Logo 加载入口
+/// Loads the logo of a watermark.
 class WatermarkLogoLoader {
   WatermarkLogoLoader._();
 
-  /// 按配置加载 Logo 图片，无 Logo 时返回 null
+  /// Loads the logo chosen in [config], null without one.
   static Future<ui.Image?> load(WatermarkConfig config) async {
     if (config.logoSource == LogoSource.custom &&
         config.customLogoPath != null) {

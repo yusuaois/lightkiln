@@ -4,25 +4,26 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../core/geometry/vec.dart';
 import '../state/providers.dart';
 
-/// 修饰工具（§3.1.5 ④，`lib/retouch`）：仿制、修复、污点修复、历史画笔（H1）
+/// Retouch tools: clone stamp, healing brush, spot heal and history brush.
 enum RetouchToolKind {
   clone('clone', DevelopTool.spotRemove, 'spotRemoveTitle'),
   heal('heal', DevelopTool.healing, 'healingTitle'),
   spotHeal('spotHeal', DevelopTool.spotHeal, 'spotHealTitle'),
   history('history', DevelopTool.historyBrush, 'historyBrushTitle');
 
-  /// 修饰笔画的 `toolId`（`retouch_tools.dart`）
+  /// `toolId` of the retouch strokes (`retouch_tools.dart`).
   final String toolId;
 
-  /// 右侧工具栏上的入口
+  /// Entry in the toolbar on the right.
   final DevelopTool tool;
   final String titleKey;
   const RetouchToolKind(this.toolId, this.tool, this.titleKey);
 
-  /// 需要取样源点（仿制、修复）
+  /// Whether the tool needs a source point (clone stamp, healing brush).
   bool get needsSource => this == clone || this == heal;
 
-  /// 用不用压力控制流量：流量 < 1 对修复、污点修复是「修一半」，这两种只用压力控制大小
+  /// Whether pressure can control the flow. For heal and spot heal, flow < 1 would mean healing
+  /// halfway, so pressure controls only their size.
   bool get pressureFlow => this == clone || this == history;
 
   static RetouchToolKind? ofTool(DevelopTool t) {
@@ -33,13 +34,15 @@ enum RetouchToolKind {
   }
 }
 
-/// 修饰工具笔刷大小的范围（半径 ÷ 输出宽度；界面上的写法和局部画笔一样）
+/// Range of the brush size of the retouch tools, as radius ÷ output width. The UI shows it as for
+/// local brushes.
 const double kRetouchRadiusMin = 0.002, kRetouchRadiusMax = 0.1;
 
-/// 一支修饰工具的笔刷设置
+/// Brush settings of a retouch tool.
 @immutable
 class RetouchBrush {
-  /// 半径，相对输出宽度（屏幕上随缩放不变：÷ 缩放），提交时换算到 C 像素
+  /// Radius relative to the output width. Constant on screen, so it is divided by the zoom, and
+  /// converted to C pixels on commit.
   final double radius;
   final double hardness;
   const RetouchBrush({this.radius = 0.02, this.hardness = 1.0});
@@ -51,17 +54,18 @@ class RetouchBrush {
 
 @immutable
 class RetouchToolState {
-  /// 各工具的笔刷设置（切换工具时各自保留）
+  /// Brush settings of each tool, kept when switching tools.
   final Map<RetouchToolKind, RetouchBrush> brushes;
 
-  /// 仿制 / 修复的取样源点（C 坐标）。换图时清掉。对齐之后是上一笔终点对应的源点
+  /// Source point of clone and heal in C coordinates. Cleared when the photo changes. Once aligned,
+  /// it is the source that matches the end of the last stroke.
   final Vec2? source;
 
-  /// 「对齐」取样（PS 的默认方式）：取样后的第一笔定下的偏移（源 − 目标，C 像素），之后每一笔都用
-  /// 它，取样点跟着光标走。重新取样时清掉
+  /// Offset of aligned sampling (source − target in C pixels). The first stroke after sampling sets
+  /// it, later strokes use it, and the sample point follows the cursor. Cleared by sampling again.
   final Vec2? alignedOffset;
 
-  /// 下一次点击是取样（手机上的「取样」按钮；桌面上按住 Alt 点击也是取样）
+  /// Whether the next click takes a sample, set by the sample button. Alt + click does the same.
   final bool sampling;
 
   const RetouchToolState({
@@ -78,7 +82,8 @@ class RetouchToolState {
 
   RetouchBrush brushOf(RetouchToolKind k) => brushes[k] ?? const RetouchBrush();
 
-  /// 光标在 [cursor]（C 坐标）时取样点的位置：对齐之后跟着光标，否则是 [source]
+  /// Returns the sample point for a cursor at [cursor] in C coordinates: following the cursor once
+  /// aligned, otherwise [source].
   Vec2? sourceFor(Vec2? cursor) {
     final o = alignedOffset;
     if (o != null && cursor != null) return Vec2(cursor.x + o.x, cursor.y + o.y);
@@ -103,7 +108,7 @@ class RetouchToolState {
 class RetouchToolNotifier extends Notifier<RetouchToolState> {
   @override
   RetouchToolState build() {
-    // 换图：取样点属于那张图
+    // The sample point belongs to the previous photo.
     ref.listen(documentProvider.select((s) => s.path), (prev, next) {
       if (prev != next) state = state.copyWith(clearSource: true, sampling: false);
     });
@@ -113,12 +118,14 @@ class RetouchToolNotifier extends Notifier<RetouchToolState> {
   void setBrush(RetouchToolKind k, RetouchBrush b) =>
       state = state.copyWith(brushes: {...state.brushes, k: b});
 
-  /// 设好源点后自动关掉取样按钮（与按住 Alt 松开的行为一致）。重新取样：下一笔重新定对齐偏移
+  /// Sets the source point and turns off the sample button, like releasing Alt. The next stroke
+  /// sets the aligned offset again.
   void setSource(Vec2 c) =>
       state = state.copyWith(source: c, clearAligned: true, sampling: false);
 
-  /// 从 [first]（C 坐标）开始的一笔用的取样偏移（源 − 目标）。取样后的第一笔定下对齐偏移，之后
-  /// 每一笔都用它（PS 的「对齐」，v1 的行为）；还没取样时为 null
+  /// Returns the sample offset (source − target) for a stroke that begins at [first] in C
+  /// coordinates. The first stroke after sampling sets the aligned offset, later ones use it. Null
+  /// without a sample.
   Vec2? offsetForStroke(Vec2 first) {
     final aligned = state.alignedOffset;
     if (aligned != null) return aligned;
@@ -129,7 +136,8 @@ class RetouchToolNotifier extends Notifier<RetouchToolState> {
     return o;
   }
 
-  /// 一笔在 [last]（C 坐标）结束：取样点停在终点对应的位置（光标离开画面时显示在这里）
+  /// Ends a stroke at [last] in C coordinates: the sample point stays at the matching position and
+  /// is shown there while the cursor is outside the photo.
   void strokeEnded(Vec2 last) {
     final o = state.alignedOffset;
     if (o == null) return;
@@ -144,7 +152,7 @@ final retouchToolProvider =
       RetouchToolNotifier.new,
     );
 
-/// 当前激活的修饰工具（右侧工具栏选中的那一支）；不是修饰工具时为 null
+/// The active retouch tool, as selected in the toolbar on the right, or null for other tools.
 final activeRetouchToolProvider = Provider<RetouchToolKind?>(
   (ref) => RetouchToolKind.ofTool(ref.watch(developToolProvider)),
 );

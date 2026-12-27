@@ -7,16 +7,18 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-/// 换了版本以后第一次打开：趁新版本还没有动，把设置和预设抄一份到应用数据文件夹的 `backups/<时间>_<原来的版本>/`，
-/// 留最近三份。
+/// Copies settings and presets at the first start of another version, before that version changes
+/// them.
 ///
-/// 设置写成 Windows、Linux 上 `shared_preferences.json` 的格式，应用关着时拿它盖掉原来的就是恢复；预设把 `presets/`
-/// 里的拷回去
+/// The copy goes to `backups/<time>_<old version>/` in the data folder of the app; the last three
+/// are kept. Settings use the format of `shared_preferences.json` on Windows and Linux. To restore
+/// them, replace that file while the app is closed; for presets, copy `presets/` back.
 class UpgradeBackup {
   static const _versionKey = 'upgrade_backup_version';
   static const _kept = 3;
 
-  /// 在读设置、释放自带的预设之前调用。没有做成不拦着启动，下次再来
+  /// Call before settings are read and bundled presets are placed. A failure does not stop the
+  /// start and is tried again next time.
   static Future<void> run() async {
     try {
       final prefs = await SharedPreferences.getInstance();
@@ -25,7 +27,7 @@ class UpgradeBackup {
       if (previous == current) return;
       final settings = {for (final key in prefs.getKeys()) 'flutter.$key': prefs.get(key)};
       final presets = await _presets();
-      // 都没有：刚装上的
+      // Neither exists: a new installation.
       if (settings.isNotEmpty || presets != null) await _write(settings, presets, previous ?? 'old');
       await prefs.setString(_versionKey, current);
     } catch (e) {
@@ -46,7 +48,7 @@ class UpgradeBackup {
         }
       }
     } catch (_) {
-      // 只抄了一半的不留
+      // Do not keep half a copy.
       if (await target.exists()) await target.delete(recursive: true);
       rethrow;
     }
@@ -65,7 +67,7 @@ class UpgradeBackup {
       final presets = Directory(p.join((await getApplicationDocumentsDirectory()).path, 'presets'));
       return await presets.exists() ? presets : null;
     } on MissingPlatformDirectoryException {
-      return null; // 有的 Linux 上没有「文档」文件夹
+      return null; // Some Linux systems have no documents folder
     }
   }
 }

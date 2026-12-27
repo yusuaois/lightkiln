@@ -15,7 +15,8 @@ import '../app/file_name_text.dart';
 import '../export/export_queue_panel.dart';
 import '../tether/camera_shutter_button.dart';
 
-/// 横的布局里最上面的一栏，右端空着的地方写当前照片的文件名。竖的布局用 [PortraitTopBar]
+/// Top bar of the landscape layout, with the file name in the free space on the right. Portrait
+/// uses [PortraitTopBar].
 class DevelopTopBar extends ConsumerWidget {
   final VoidCallback onExport;
   final VoidCallback onSync;
@@ -52,7 +53,7 @@ class DevelopTopBar extends ConsumerWidget {
 
     final actions = _buildToolActions(context, ref, hasImage, primary);
 
-    // 自己一层：预览区每帧重画（加载时转圈、渲染结果到了）不连带重画顶栏
+    // A layer of its own, so that repaints of the preview do not repaint the bar.
     return RepaintBoundary(
       child: Container(
         padding: EdgeInsets.symmetric(
@@ -197,7 +198,7 @@ class DevelopTopBar extends ConsumerWidget {
           context,
         ).push(MaterialPageRoute(builder: (_) => const SettingsScreen())),
         priority: 20,
-        // 没开照片时首页上有那一块，不用再标
+        // Without a photo the home page shows the notice itself.
         dot: hasImage && ref.watch(updateDotProvider),
       ),
     ];
@@ -351,7 +352,6 @@ class DevelopTopBar extends ConsumerWidget {
       color: color,
     );
 
-    // 角标
     if (badgeCount > 0) {
       iconWidget = Badge(
         label: Text('$badgeCount', style: AppTypography.caption),
@@ -424,7 +424,8 @@ class DevelopTopBar extends ConsumerWidget {
     final shown = [...always, ...shownRest]
       ..sort((a, b) => b.priority.compareTo(a.priority));
 
-    // 文件名只用按钮剩下的地方：有按钮收进了菜单，或者剩得太少，就不写
+    // The file name only gets what the buttons leave. None when buttons moved to the menu or too
+    // little is left.
     const nameMargin = EdgeInsets.only(left: AppSpacing.lg, right: AppSpacing.sm);
     final free = maxWidth - shown.length * _barBtnSize(isVertical) - nameMargin.horizontal;
 
@@ -488,13 +489,13 @@ class DevelopTopBar extends ConsumerWidget {
     );
   }
 
-  /// 右上角一个小点：里面有要看的
+  /// Adds a dot in the top right corner: something inside needs attention.
   Widget _dotted(Widget icon) => Badge(smallSize: 6, backgroundColor: AppColors.text, child: icon);
 
   double _barBtnSize(bool isVertical) => isVertical ? 30 : 40;
   double _barIconSize(bool isVertical) => isVertical ? 17 : 20;
 
-  /// 多选模式左侧区
+  /// Left part in multi-select mode.
   Widget _buildSelectionChip(
     BuildContext context,
     ExportSelection selection,
@@ -537,14 +538,14 @@ class DevelopTopBar extends ConsumerWidget {
     );
   }
 
-  /// "全选 / 全不选"
+  /// "Select all" / "Deselect all".
   Widget _buildSelectAllButton(WidgetRef ref, bool isVertical) {
     final (:icon, :label, :onPressed) = selectAllAction(ref);
     return _iconBtn(icon, label, onPressed, isVertical);
   }
 }
 
-/// 筛选菜单里的各项，值是选中它时要做的
+/// Items of the filter menu. The value of each is its action.
 List<PopupMenuEntry<VoidCallback>> shotFilterItems(WidgetRef ref) {
   final filter = ref.read(shotFilterProvider);
   final notifier = ref.read(shotFilterProvider.notifier);
@@ -569,7 +570,7 @@ List<PopupMenuEntry<VoidCallback>> shotFilterItems(WidgetRef ref) {
   ];
 }
 
-/// 多选时的「全选」；筛选显示的都选上了就是「取消全选」
+/// "Select all" in multi-select mode, or "Deselect all" when everything shown is selected.
 ({IconData icon, String label, VoidCallback onPressed}) selectAllAction(WidgetRef ref) {
   final selected = ref.watch(exportSelectionNotifierProvider).selectedPaths;
   final visible = ref.watch(filteredShotsProvider);
@@ -583,7 +584,7 @@ class _BarAction {
   final IconData icon;
   final String tooltip;
 
-  /// 收进菜单时的字；不给就用 [tooltip]
+  /// Label in the menu, defaults to [tooltip].
   final String? menuLabel;
   final VoidCallback? onPressed;
   final VoidCallback? onLongPress;
@@ -609,7 +610,8 @@ class _BarAction {
   });
 }
 
-/// 撤销、重做的提示：有键盘的平台带上快捷键（macOS 写 ⌘），手机、平板只有名字
+/// Tooltip of undo and redo: with the shortcut on platforms with a keyboard (⌘ on macOS), only the
+/// name on phones and tablets.
 String undoTooltip({bool redo = false}) {
   final name = tr(redo ? 'redo' : 'undo');
   return switch (defaultTargetPlatform) {
@@ -619,7 +621,8 @@ String undoTooltip({bool redo = false}) {
   };
 }
 
-/// 长按看原图，松手、手势被取消都回到按之前。按着的时候按钮没有了（进全屏、换成多选那一排），松手不会再来，也收回
+/// Shows the original while pressed. A release or cancelled gesture goes back to before, and so
+/// does unmounting (entering fullscreen, multi-select), after which no release comes.
 class CompareHold extends ConsumerStatefulWidget {
   const CompareHold({super.key, required this.builder});
   final Widget Function(VoidCallback start, VoidCallback end) builder;
@@ -637,7 +640,7 @@ class _CompareHoldState extends ConsumerState<CompareHold> {
     _mode.startHold();
   }
 
-  /// 只点一下也会来取消
+  /// A tap ends with a cancel too.
   void _end() {
     if (!_held) return;
     _held = false;
@@ -646,7 +649,7 @@ class _CompareHoldState extends ConsumerState<CompareHold> {
 
   @override
   void dispose() {
-    // 控件树锁着，不能改 provider：延后一拍
+    // The widget tree is locked and providers cannot change: use a microtask.
     if (_held) scheduleMicrotask(_mode.endHold);
     super.dispose();
   }

@@ -35,7 +35,7 @@ class AIProviderPreset {
     this.extraRequestBody,
   });
 
-  // ── 预设 ──
+  // ---- Presets ----
 
   static const _anthropic = AIProviderPreset(
     id: 'anthropic',

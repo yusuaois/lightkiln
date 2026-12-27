@@ -4,7 +4,7 @@ import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:easy_localization/easy_localization.dart';
 
-/// 联机拍摄与文件夹监听常驻通知服务
+/// Ongoing notifications for tethering and folder watching.
 class TetherNotificationService {
   TetherNotificationService._();
   static final instance = TetherNotificationService._();
@@ -13,18 +13,18 @@ class TetherNotificationService {
   final _plugin = FlutterLocalNotificationsPlugin();
   bool _initialized = false;
 
-  /// 测试用：不发、不消（主机测试里没有通知的插件，没有人等的那几句会抛出来）
+  /// Test hook: neither shows nor cancels. Host tests have no notification plugin, and calls nobody
+  /// awaits would throw.
   @visibleForTesting
   static bool debugDisabled = false;
 
-  // 固定 ID，确保原地刷新
+  // Fixed ids, so that a notification is updated in place.
   static const int _cameraNotificationId = 2001;
   static const int _watcherNotificationId = 2002;
 
   Future<void> init() async {
     if (_initialized) return;
 
-    // 各平台初始化
     const androidSettings = AndroidInitializationSettings(
       '@drawable/ic_launcher_foreground',
     );
@@ -46,7 +46,8 @@ class TetherNotificationService {
     );
 
     await _plugin.initialize(settings: settings);
-    // 联机时进程被系统结束，常驻通知会留着，用户划不掉
+    // When the system ends the process while tethered, the ongoing notification stays and cannot be
+    // swiped away.
     if (Platform.isAndroid) {
       await _plugin.cancel(id: _cameraNotificationId);
       await _plugin.cancel(id: _watcherNotificationId);
@@ -59,9 +60,9 @@ class TetherNotificationService {
     if (!_initialized) await init();
   }
 
-  // ==================== 相机联机通知 ====================
+  // ---- Camera ----
 
-  /// 显示/更新 相机联机常驻通知
+  /// Shows or updates the ongoing notification for a tethered camera.
   Future<void> showCameraOngoing({
     required String model,
     required String saveFolder,
@@ -80,15 +81,14 @@ class TetherNotificationService {
     );
   }
 
-  /// 消除 相机联机通知
   Future<void> dismissCameraOngoing() async {
     if (debugDisabled) return;
     await _plugin.cancel(id: _cameraNotificationId);
   }
 
-  // ==================== 文件夹监听通知 ====================
+  // ---- Folder watching ----
 
-  /// 显示/更新 文件夹监听常驻通知
+  /// Shows or updates the ongoing notification for folder watching.
   Future<void> showWatcherOngoing({required String watchPath}) async {
     if (debugDisabled) return;
     await _ensureInit();
@@ -104,14 +104,12 @@ class TetherNotificationService {
     );
   }
 
-  /// 消除 文件夹监听通知
   Future<void> dismissWatcherOngoing() async {
     if (debugDisabled) return;
     await _plugin.cancel(id: _watcherNotificationId);
   }
 
-  // —— 内部工具 ——
-  /// 构建跨平台 NotificationDetails
+  // ---- Helpers ----
   NotificationDetails _buildNotificationDetails(
     String channelId,
     String channelName,
@@ -123,7 +121,7 @@ class TetherNotificationService {
         channelDescription: 'e4pix active tethering session status',
         importance: Importance.low,
         priority: Priority.low,
-        ongoing: true, // 常驻通知
+        ongoing: true,
         autoCancel: false,
         icon: '@drawable/ic_launcher_foreground',
       ),

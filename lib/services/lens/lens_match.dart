@@ -1,52 +1,54 @@
-// 在 Lensfun 的数据库里找照片用的机身和镜头。
-// 找镜头的规则移植自 Lensfun（LGPL-3.0，https://lensfun.github.io）
+// Finds the camera and lens of a photo in the Lensfun database. Lens matching ported from Lensfun
+// (LGPL-3.0, https://lensfun.github.io).
 //
-// 宁可说没有，也不配一支别的：照片里镜头名的每一个词都要在库的名字里，写着的焦距、光圈也要对得上。
+// Prefers no match over a wrong one: every word of the lens name in the photo must occur in the
+// name in the database, and the focal lengths and aperture in it must agree.
 
 import 'package:flutter/foundation.dart';
 
 import 'lens_fit.dart';
 
-/// 名字里写着的最短、最长焦距和最大光圈，没有写的是 0
+/// Shortest and longest focal length and maximum aperture in a name, 0 when missing.
 typedef LensNumbers = ({double minFocal, double maxFocal, double aperture});
 
 const LensNumbers _noNumbers = (minFocal: 0, maxFocal: 0, aperture: 0);
 
-/// 库里的一台机身
+/// A camera in the database.
 @immutable
 final class LensfunCamera {
-  /// 厂名、型号的几种写法
+  /// Spellings of the maker and the model.
   final List<String> makers, models;
   final String mount;
 
-  /// 裁切系数
+  /// Crop factor.
   final double crop;
 
   const LensfunCamera({required this.makers, required this.models, required this.mount, required this.crop});
 
-  /// 镜头固定在机身上：库里这种卡口的名字用小写字母开头
+  /// Whether the lens is fixed: the database starts such mount names with a lowercase letter.
   bool get hasFixedLens => mount.isNotEmpty && mount[0] != mount[0].toUpperCase();
 }
 
-/// 库里的一支镜头。同一支镜头在几种传感器上标定过的，库里有几条
+/// A lens in the database. One calibrated on several sensor sizes has several entries.
 @immutable
 final class LensfunLens {
-  /// 厂名、镜头名的几种写法，第一个是正名
+  /// Spellings of the maker and the lens name, the official one first.
   final List<String> makers, models;
 
-  /// 能装的卡口，小写
+  /// Mounts it fits, in lowercase.
   final List<String> mounts;
 
-  /// 标定用的机身的裁切系数、长边 ÷ 短边
+  /// Crop factor and long side ÷ short side of the camera used for calibration.
   final double crop, aspect;
 
-  /// 焦距、光圈：库里写着的，没有写就从名字里读
+  /// Focal lengths and aperture from the database, or read from the name when it has none.
   final LensNumbers numbers;
 
-  /// 这一条管得到的焦距。没有写，或者标定过的焦距不在里面（带增距镜的）时用标定过的
+  /// Focal lengths this entry covers. Taken from the calibrations when none are given or the
+  /// calibrated ones lie outside, as with teleconverters.
   final double minFocal, maxFocal;
 
-  /// [models] 分成的词
+  /// [models] split into words.
   final List<List<String>> words;
 
   final List<FocalCalibration> distortion, tca;
@@ -67,7 +69,7 @@ final class LensfunLens {
     required this.vignetting,
   });
 
-  /// [written]：库里另外写着的焦距、光圈（没有写的是 0）
+  /// [written]: focal lengths and aperture given separately in the database, 0 when missing.
   factory LensfunLens({
     required List<String> makers,
     required List<String> models,
@@ -111,7 +113,9 @@ final class LensfunLens {
     );
   }
 
-  /// 就叫 [pattern] 这个名字：一字不差，或者只多出厂名。[pattern] 只有数字时厂名也不能多
+  /// Whether the lens is called exactly [pattern]: the same words, or only the maker's name more.
+  ///
+  /// When [pattern] has only numbers, the maker's name may not be extra either.
   bool isNamed(List<String> pattern) {
     final extra = _numbersOnly(pattern) ? const <String>{} : {for (final m in makers) ...lensWords(m)};
     return words.any((w) {
@@ -120,7 +124,7 @@ final class LensfunLens {
     });
   }
 
-  /// 拍摄焦距在这支镜头的范围里（±3 %）。焦距不知道时只有定焦算
+  /// Whether [focal] is in the range of this lens (±3 %). When unknown, only for a prime lens.
   bool covers(double focal) {
     if (minFocal <= 0) return false;
     if (focal <= 0) return minFocal == maxFocal;
@@ -128,16 +132,16 @@ final class LensfunLens {
   }
 }
 
-/// 读进来的数据库
+/// The loaded database.
 @immutable
 final class LensfunData {
   final List<LensfunCamera> cameras;
   final List<LensfunLens> lenses;
 
-  /// 卡口（小写）→ 转接之后还能用哪些卡口的镜头（小写）
+  /// Mount → other mounts whose lenses fit with an adapter, in lowercase.
   final Map<String, List<String>> compatibleMounts;
 
-  /// 读不了、跳过的文件
+  /// Files skipped as unreadable.
   final List<String> skipped;
 
   const LensfunData({
@@ -150,25 +154,25 @@ final class LensfunData {
   List<String> _compatible(LensfunCamera c) => compatibleMounts[c.mount.toLowerCase()] ?? const [];
 }
 
-// ── 名字 ──
+// ---- Names ----
 
 const _number = r'(\d+(?:\.\d+)?)';
 const _range = '$_number(?:\\s*-\\s*$_number)?';
 
-/// 光圈在前：1:2.8/24-70、1:4-5.6 50-200mm
+/// Aperture first: 1:2.8/24-70, 1:4-5.6 50-200mm.
 final _ratioFirst = RegExp('1:$_range(?:\\s+|/)$_range');
 
-/// 24-70mm f/2.8、35mmF1.4、70-210mm 1:3.5
+/// 24-70mm f/2.8, 35mmF1.4, 70-210mm 1:3.5.
 final _withMm = RegExp('$_range\\s*mm\\s*[,/]?\\s*(?:f\\s*/?\\s*|1:|/f)?\\s*$_number?', caseSensitive: false);
 
-/// 20-60/F3.5-5.6。没有 f、后一个更大的是光圈在前：2/35
+/// 20-60/F3.5-5.6. Without an f and with a larger second number the aperture comes first: 2/35.
 final _slash = RegExp('$_range\\s*/\\s*(f?)$_range', caseSensitive: false);
 
 /// 24-70 f2.8
 final _plain = RegExp('$_range\\s*f/?$_number', caseSensitive: false);
 final _aperture = RegExp('(?:f\\s*/?\\s*|1:)$_number', caseSensitive: false);
 
-/// 名字里写着的焦距和最大光圈
+/// Focal lengths and maximum aperture written in a name.
 LensNumbers lensNumbers(String name) {
   final n = name.replaceAll('\u2013', '-');
   LensNumbers of(String min, String? max, String? aperture) => (
@@ -191,8 +195,10 @@ LensNumbers lensNumbers(String name) {
 final _word = RegExp(r'\d[\d.]*|\p{L}+|[*+]', unicode: true);
 final _wholeNumber = RegExp(r'^\d+\.0$');
 
-/// 名字分成词，照 Lensfun 的 Split：数字（带小数点）、字母各成一段，标点只留 + 和 *；去掉末尾的 .0、单独的 f。排好序。
-/// 比它多一条：mmf 当 mm（XF18-55mmF2.8-4 里两个词连着写）
+/// Splits a name into sorted words, as Split in Lensfun: numbers (with decimals) and letters form
+/// separate words, of punctuation only + and * stay, a trailing .0 and a lone f are dropped.
+///
+/// In addition mmf counts as mm, because XF18-55mmF2.8-4 joins the two.
 List<String> lensWords(String name) {
   final out = <String>[];
   for (final m in _word.allMatches(name.toLowerCase())) {
@@ -212,10 +218,10 @@ List<String> lensWords(String name) {
 
 bool _startsWithDigit(String w) => w.codeUnitAt(0) >= 0x30 && w.codeUnitAt(0) <= 0x39;
 
-/// 只有数字：尼康单反只记「24.0-70.0 mm f/2.8」
+/// Only numbers: Nikon DSLRs record no more than "24.0-70.0 mm f/2.8".
 bool _numbersOnly(List<String> pattern) => pattern.every((w) => w == 'mm' || _startsWithDigit(w));
 
-/// [pattern] 的每个词都要在 [words] 里（次数也够），否则是 0；一字不差是 100
+/// 0 unless every word of [pattern] occurs in [words] at least as often, 100 for the same words.
 int _similarity(List<String> pattern, List<String> words) {
   if (pattern.isEmpty) return 0;
   final left = [...words];
@@ -226,8 +232,11 @@ int _similarity(List<String> pattern, List<String> words) {
 final _series = RegExp(r'\s*\|\s*(Art|Contemporary|Sports)\b.*$', caseSensitive: false);
 final _modelCode = RegExp(r'\s+[A-Z]\d{3}[A-Z]?$');
 
-/// 同一个名字依次试的写法。适马的系列要留着：同样的焦距、光圈，Contemporary 和 Sports 是两支，库里写成「| Art 017」
-/// 「Art」「| A」三种。腾龙末尾的型号（A007）库里没有
+/// Spellings of a name to try in order.
+///
+/// The series of a Sigma lens must stay, because Contemporary and Sports are two lenses with the
+/// same focal lengths and aperture; the database writes "| Art 017", "Art" or "| A". The model
+/// number at the end of a Tamron name (A007) is missing in the database.
 List<String> lensSpellings(String name) {
   final m = _series.firstMatch(name);
   if (m != null) {
@@ -238,13 +247,16 @@ List<String> lensSpellings(String name) {
   return [name, if (bare != name) bare];
 }
 
-// ── 找 ──
+// ---- Lookup ----
 
 String _firstWord(String s) => s.trim().toLowerCase().split(_space).first;
 String _squeeze(String s) => s.toLowerCase().replaceAll(_space, '');
 final _space = RegExp(r'\s+');
 
-/// 照片的机身在库里是哪一台：厂名只比第一个词；型号去掉空格、不分大小写，带不带厂名都认
+/// The camera of the photo in the database.
+///
+/// Compares only the first word of the maker, and the model without spaces and case, with or
+/// without the maker's name.
 LensfunCamera? findLensfunCamera(LensfunData data, String make, String model) {
   final mk = _firstWord(make), n = _squeeze(model);
   final forms = {n, '$mk$n', if (mk.isNotEmpty && n.startsWith(mk)) n.substring(mk.length)};
@@ -255,7 +267,8 @@ LensfunCamera? findLensfunCamera(LensfunData data, String make, String model) {
   return null;
 }
 
-/// 照片的镜头在库里是哪一支。[names]：依次试的名字；[focal]：拍摄的焦距，不知道是 0
+/// The lens of the photo in the database. [names] are tried in order, [focal] is the focal length
+/// used, 0 when unknown.
 LensfunLens? findLensfunLens(LensfunData data, LensfunCamera camera, List<String> names, double focal) {
   if (camera.hasFixedLens) return _fixedLens(data, camera, focal);
   final mounts = {camera.mount.toLowerCase(), ...data._compatible(camera)};
@@ -266,7 +279,8 @@ LensfunLens? findLensfunLens(LensfunData data, LensfunCamera camera, List<String
   for (final name in names) {
     for (final n in lensSpellings(name)) {
       final pattern = lensWords(n);
-      // 库里有就叫这个名字的，只能是它：没有管得到这台机身的标定时，也不拿名字更长的另一支顶
+      // When a lens with exactly this name exists, it can only be that one. Even without a
+      // calibration for this camera, do not replace it by one with a longer name.
       final named = [...lenses.where((l) => l.isNamed(pattern))];
       if (named.isNotEmpty) return _best(data, camera, n, named, exact: true);
       final lens = _best(data, camera, n, lenses, exact: false);
@@ -276,7 +290,8 @@ LensfunLens? findLensfunLens(LensfunData data, LensfunCamera camera, List<String
   return null;
 }
 
-/// 镜头固定的机身不看名字：取名字最短的那一条，长的是加了转接镜的
+/// Ignores the name for cameras with a fixed lens: takes the entry with the shortest name, since
+/// longer ones have a converter.
 LensfunLens? _fixedLens(LensfunData data, LensfunCamera camera, double focal) {
   final mount = camera.mount.toLowerCase();
   LensfunLens? best;
@@ -288,7 +303,7 @@ LensfunLens? _fixedLens(LensfunData data, LensfunCamera camera, double focal) {
   return best != null && best.covers(focal) ? best : null;
 }
 
-/// [lenses] 里最像 [name] 的一支。[exact]：它们就叫这个名字
+/// The one of [lenses] most similar to [name]. [exact]: they have exactly this name.
 LensfunLens? _best(
   LensfunData data,
   LensfunCamera camera,
@@ -298,7 +313,7 @@ LensfunLens? _best(
 }) {
   final pattern = lensWords(name);
   final numbers = lensNumbers(name);
-  // 没有同时写着焦距和光圈的名字（「24-70mm」）说不清是哪一支
+  // A name without both focal length and aperture ("24-70mm") does not identify a lens.
   if (!exact && (numbers.minFocal == 0 || numbers.aperture == 0)) return null;
   final compatible = data._compatible(camera);
   final found = <({LensfunLens lens, int score, int order})>[];
@@ -312,16 +327,21 @@ LensfunLens? _best(
     final byName = a.lens.models.first.compareTo(b.lens.models.first);
     return byName != 0 ? byName : a.order - b.order;
   });
-  // 只有数字的名字，同厂常有两三代一样数字的：只剩一支才用
+  // For a name of only numbers a maker often has two or three generations: use it only when one
+  // remains.
   if (!exact && _numbersOnly(pattern) && {for (final f in found) f.lens.models.first}.length > 1) return null;
   return found.first.lens;
 }
 
-/// 标定用的传感器不比机身的小：机身大出 4 % 以上时，画面的角上没有标定过
+/// Whether the calibration sensor is not smaller than that of the camera. With a camera sensor more
+/// than 4 % larger the corners were never calibrated.
 bool _fitsSensor(LensfunCamera camera, LensfunLens lens) => camera.crop >= lens.crop * 0.96;
 
-/// 照 Lensfun 的 MatchScore：裁切系数、写着的焦距两头和最大光圈、卡口、名字有多像，厂名不算。0 是不是这一支。
-/// 就叫这个名字的（[exact]）不比写着的数：库里有几条的光圈写错了
+/// Similarity as MatchScore in Lensfun: crop factor, written focal lengths and maximum aperture,
+/// mount and name, but not the maker. 0 means a different lens.
+///
+/// With an [exact] name the written numbers are not compared, because a few in the database have a
+/// wrong aperture.
 int _score(
   LensfunLens lens,
   LensfunCamera camera,
@@ -370,7 +390,8 @@ int _score(
   return score + (byName > 1 ? byName : 1);
 }
 
-/// 同一支镜头的几条里，有这一种标定（[has]）、传感器和机身最接近的那条：小传感器的那条往往缺色差或者暗角
+/// Of the entries of one lens, the one that has this calibration ([has]) on the sensor closest to
+/// the camera. Entries for small sensors often lack lateral CA or vignetting.
 LensfunLens? closestCalibrated(
   LensfunData data,
   LensfunCamera camera,

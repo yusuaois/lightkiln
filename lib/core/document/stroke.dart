@@ -10,24 +10,29 @@ import 'raw_json.dart';
 
 enum StrokeMode { paint, erase }
 
-/// `gamma:<γ>` 曲线的 γ 的范围
+/// Range of γ in a `gamma:<γ>` curve.
 const double kPressureGammaMin = 0.1, kPressureGammaMax = 10.0;
 
-/// 压力怎样影响这一笔（D10）：`radius_i = radius · mix(minSize, 1, curve(p))`，
-/// `flow_i = flow · mix(minFlow, 1, curve(p))`。逐点的半径不超过 `radius`
+/// How pressure changes a stroke.
+///
+/// `radius_i = radius · mix(minSize, 1, curve(p))`, `flow_i = flow · mix(minFlow, 1, curve(p))`.
+/// The radius of a point never exceeds `radius`.
 @immutable
 final class PressureMapping {
   final bool size;
   final bool flow;
 
-  /// 映射曲线：`linear`（c = p）| `gamma:<γ>`（c = p^γ，γ 在 [kPressureGammaMin, kPressureGammaMax] 里）| 以后的
-  /// 曲线名（读到不认识的名字原样保留，按 linear 处理）
+  /// Pressure curve: `linear` (c = p) or `gamma:<γ>` (c = p^γ).
+  ///
+  /// γ is within [kPressureGammaMin, kPressureGammaMax]. Unknown names are kept and treated as
+  /// linear.
   final String curve;
 
-  /// 压力为 0 处大小剩下的比例，0..1
+  /// Remaining fraction of the size at zero pressure, 0–1.
   final double minSize;
 
-  /// 压力为 0 处流量剩下的比例，0..1（0：流量直接乘曲线的值）
+  /// Remaining fraction of the flow at zero pressure, 0–1. With 0 the flow is multiplied by the
+  /// curve value.
   final double minFlow;
 
   const PressureMapping({
@@ -38,58 +43,59 @@ final class PressureMapping {
     this.minFlow = 0.0,
   });
 
-  /// 压力不影响任何东西（手指、鼠标、v1 迁移来的笔画）
+  /// Pressure has no effect: fingers, mice and strokes migrated from v1.
   static const none = PressureMapping();
 
   static const _gammaPrefix = 'gamma:';
 
-  /// [curve] 这个名字是 `gamma:<γ>` 时的 γ（没有钳过）；别的名字、γ 不是正的有限数时为 null
+  /// The γ of a `gamma:<γ>` name, not clamped. Null for other names or when γ is not positive and
+  /// finite.
   static double? gammaOf(String curve) {
     if (!curve.startsWith(_gammaPrefix)) return null;
     final g = double.tryParse(curve.substring(_gammaPrefix.length));
     return g != null && g.isFinite && g > 0 ? g : null;
   }
 
-  /// γ 的曲线名：γ 钳到范围内、留四位小数；等于 1 时就是 `linear`
+  /// Name of the curve with [gamma], clamped and rounded to four decimals. A γ of 1 gives `linear`.
   static String gammaCurve(double gamma) {
     final g = (gamma.clamp(kPressureGammaMin, kPressureGammaMax) * 10000).round() / 10000;
     return g == 1.0 ? 'linear' : '$_gammaPrefix$g';
   }
 
-  /// 读进来的曲线名：γ 超出范围的 `gamma:<γ>` 钳到范围内，别的原样
+  /// Curve name as read from a file: a γ out of range is clamped, other names are kept.
   static String normalizedCurve(String curve) {
     final g = gammaOf(curve);
     if (g == null || (g >= kPressureGammaMin && g <= kPressureGammaMax)) return curve;
     return gammaCurve(g);
   }
 
-  /// 这条曲线的 γ（`linear`、不认识的名字为 1）
+  /// The γ of this curve, 1 for `linear` and unknown names.
   double get gamma => (gammaOf(curve) ?? 1.0).clamp(kPressureGammaMin, kPressureGammaMax).toDouble();
 
-  /// 曲线在压力 [p] 处的值：curve(0) = 0，curve(1) = 1，单调不减
+  /// Curve value at pressure [p]. Rises from curve(0) = 0 to curve(1) = 1 without decreasing.
   static double curveValue(double p, double gamma) {
     final c = p.clamp(0.0, 1.0).toDouble();
     return gamma == 1.0 ? c : math.pow(c, gamma).toDouble();
   }
 
-  /// 曲线的值 [c] 处的大小倍率 `mix(minSize, 1, c)`（[size] 关着时为 1）
+  /// Size factor `mix(minSize, 1, c)` at curve value [c], 1 when [size] is off.
   double sizeScaleOf(double c) {
     if (!size) return 1.0;
     final m = minSize.clamp(0.0, 1.0).toDouble();
     return m + (1 - m) * c;
   }
 
-  /// 曲线的值 [c] 处的流量倍率 `mix(minFlow, 1, c)`（[flow] 关着时为 1）
+  /// Flow factor `mix(minFlow, 1, c)` at curve value [c], 1 when [flow] is off.
   double flowScaleOf(double c) {
     if (!flow) return 1.0;
     final m = minFlow.clamp(0.0, 1.0).toDouble();
     return m == 0 ? c : m + (1 - m) * c;
   }
 
-  /// 压力 [p]（0..1）处的大小倍率
+  /// Size factor at pressure [p], 0–1.
   double sizeScale(double p) => size ? sizeScaleOf(curveValue(p, gamma)) : 1.0;
 
-  /// 压力 [p]（0..1）处的流量倍率
+  /// Flow factor at pressure [p], 0–1.
   double flowScale(double p) => flow ? flowScaleOf(curveValue(p, gamma)) : 1.0;
 
   @override
@@ -105,10 +111,11 @@ final class PressureMapping {
   int get hashCode => Object.hash(size, flow, curve, minSize, minFlow);
 }
 
-/// 笔画的逐点属性，打包存放：x、y（C 像素，float32）、压力 p（0..255）、
-/// 与上一点的时间差 dt（毫秒，0..65535；第一个点为 0）
+/// Packed attributes of the points of a stroke.
 ///
-/// 持久化格式 `f32x2u8u16/1` 正好就是这几个数组，所以编码 → 解码逐位不变
+/// x, y in canonical pixels (float32), pressure p (0–255), and dt, the milliseconds since the
+/// previous point (0–65535, 0 for the first). The file format `f32x2u8u16/1` holds exactly these
+/// arrays, so encoding and decoding is bit-identical.
 @immutable
 final class StrokePoints {
   final Float32List xy;
@@ -132,8 +139,10 @@ final class StrokePoints {
     return StrokePoints._(xy, pressure, dt);
   }
 
-  /// 直接用这三个数组，不逐点检查、不拷贝：给 `StrokeInputSampler`（涂抹中每个事件交一次「到目前为止的点」，
-  /// O(1)）。调用方保证点数一致、坐标都是有限数（采样器追加时逐点查过），并且交出去之后这些数组的内容不再改
+  /// Uses the arrays as they are, without checks or copies.
+  ///
+  /// For `StrokeInputSampler`, which hands over the points so far on every event. The caller
+  /// guarantees equal counts and finite coordinates, and must not change the arrays afterwards.
   factory StrokePoints.trusted({
     required Float32List xy,
     required Uint8List pressure,
@@ -143,7 +152,7 @@ final class StrokePoints {
     return StrokePoints._(xy, pressure, dt);
   }
 
-  /// 由点列构造：压力 [pressure01]（0..1，缺省为 1），相邻点的时间差 [dtMs]（缺省每点 1 ms）
+  /// Creates points with one pressure [pressure01] (0–1) and one interval [dtMs] in milliseconds.
   factory StrokePoints.fromVecs(
     List<Vec2> points, {
     List<double>? pressure01,
@@ -170,10 +179,10 @@ final class StrokePoints {
   double x(int i) => xy[2 * i];
   double y(int i) => xy[2 * i + 1];
 
-  /// 压力 0..1
+  /// Pressure of point [i], 0–1.
   double pressureAt(int i) => pressure[i] / 255;
 
-  /// 从第一个点起的毫秒数
+  /// Milliseconds since the first point.
   int timeMs(int i) {
     var t = 0;
     for (var k = 1; k <= i; k++) {
@@ -190,8 +199,9 @@ final class StrokePoints {
 
   static final _boundsMemo = Expando<Rect>('strokePointBounds');
 
-  /// 点的外包（不含半径）；没有点时为 null。算一次记在对象上（点列不可变）：每次渲染都要按外包给每个画笔
-  /// 组件建空间索引，2000 笔的文档每次把二三十万个点重新走一遍要好几毫秒的界面线程
+  /// Bounding box of the points without the radius, null without points.
+  ///
+  /// Memoized because every render builds a spatial index of all strokes from it on the UI thread.
   Rect? get pointBounds {
     if (isEmpty) return null;
     return _boundsMemo[this] ??= _computePointBounds();
@@ -209,7 +219,7 @@ final class StrokePoints {
     return Rect.fromLTRB(minX, minY, maxX, maxY);
   }
 
-  /// 每个坐标乘以 (sx, sy)（[StrokePoints] 的 retarget）
+  /// Multiplies every coordinate by (sx, sy).
   StrokePoints scaled(double sx, double sy) {
     final out = Float32List(xy.length);
     for (var i = 0; i < length; i++) {
@@ -238,22 +248,23 @@ final class StrokePoints {
   int get hashCode => _hash;
 }
 
-/// 一笔（§3.1.4）：路径 + 逐点属性 + 笔刷动态。局部调整的画笔组件和修饰层共用
+/// A stroke: path, point attributes and brush dynamics. Used by brush components and retouch
+/// layers.
 @immutable
 final class Stroke {
   final NodeId id;
   final StrokeMode mode;
 
-  /// C 像素
+  /// Canonical pixels.
   final double radius;
 
-  /// 0..1，全系统只有一条衰减曲线（§3.1.7）
+  /// Hardness 0–1. All brushes share one falloff curve.
   final double hardness;
 
-  /// 每参考长度（0.25 × 直径）的沉积量；与光栅化间距无关
+  /// Amount deposited per reference length (0.25 × diameter), independent of the dab spacing.
   final double flow;
 
-  /// 本笔上限（PS 的不透明度）
+  /// Upper limit of the stroke, like opacity in Photoshop.
   final double opacity;
   final PressureMapping pressure;
   final StrokePoints points;
@@ -273,7 +284,7 @@ final class Stroke {
     JsonExtras? extras,
   }) : _extras = extras;
 
-  /// 覆盖范围（C 像素，含半径）；没有点时为 null
+  /// Covered area in canonical pixels, including the radius. Null without points.
   Rect? get bounds => points.pointBounds?.inflate(radius);
 
   Stroke copyWith({

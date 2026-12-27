@@ -1,76 +1,77 @@
 import 'package:flutter/material.dart';
 
-/// 语义化颜色常量 — 中性深色主题
+/// Colors by role, for a neutral dark theme.
 ///
-/// 新代码用「角色」那一组；角色之后的旧名字只留给还在用它们的预览区、主编辑页和测试。对比度依次是在 surround / surface / inset / raised 上的值。
+/// New code uses the roles. The older names after them remain for the preview area, the develop
+/// page and tests. Contrast ratios are given on surround / surface / inset / raised.
 class AppColors {
   AppColors._();
 
-  // ── 角色：面（R = G = B，预览区周围不带色偏）──
-  static const surround = Color(0xFF121212); // 卡片后面的底
-  static const surface = Color(0xFF1E1E1E); // 卡片、面板、预览区那张卡
-  static const inset = Color(0xFF242424); // 面板里的工具栏、tab 行、输入框
-  static const raised = Color(0xFF2A2A2A); // 对话框、菜单、底部弹层
+  // ---- Surfaces (R = G = B: no color cast around the preview) ----
+  static const surround = Color(0xFF121212); // Behind the cards
+  static const surface = Color(0xFF1E1E1E); // Cards, panels, the preview card
+  static const inset = Color(0xFF242424); // Toolbars, tab rows and input fields inside panels
+  static const raised = Color(0xFF2A2A2A); // Dialogs, menus, bottom sheets
 
-  // ── 角色：内容（文字和图标）──
-  static const text = Color(0xFFEBEBEB); // 标题、标签、改过的数值 15.7 / 14.0 / 13.0 / 12.0
-  static const text2 = Color(0xFFA8A8A8); // 滑块标签、说明、没选中的 tab 7.9 / 7.0 / 6.5 / 6.0
-  static const text3 = Color(0xFF949494); // 中性的数值、提示、空状态 6.2 / 5.5 / 5.1 / 4.7
-  static const textOff = Color(0x61FFFFFF); // 白 38%：只给禁用的控件
+  // ---- Text and icons ----
+  static const text = Color(0xFFEBEBEB); // Titles, labels, changed values; 15.7 / 14.0 / 13.0 / 12.0
+  static const text2 = Color(0xFFA8A8A8); // Slider labels, descriptions, inactive tabs; 7.9 / 7.0 / 6.5 / 6.0
+  static const text3 = Color(0xFF949494); // Neutral values, hints, empty states; 6.2 / 5.5 / 5.1 / 4.7
+  static const textOff = Color(0x61FFFFFF); // White 38%: disabled controls only
 
-  // ── 角色：线 ──
-  static const hairline = Color(0x14FFFFFF); // 白 8%：分隔线，不承载信息
-  static const outline = Color(0xFF737373); // 控件的边界、滑块的轨道 4.0 / 3.5 / 3.3 / 3.0
+  // ---- Lines ----
+  static const hairline = Color(0x14FFFFFF); // White 8%: dividers that carry no information
+  static const outline = Color(0xFF737373); // Control borders, slider tracks; 4.0 / 3.5 / 3.3 / 3.0
 
-  // ── 角色：仪表（滑块）：中性，不用强调色 ──
-  static const instrumentFill = Color(0xFFD6D6D6); // 从中性点到拇指那一段
+  // ---- Sliders: neutral, without the accent color ----
+  static const instrumentFill = Color(0xFFD6D6D6); // From the neutral point to the thumb
   static const instrumentThumb = Color(0xFFEBEBEB);
 
-  // ── 角色：信号（只表示结果）──
+  // ---- Signals: results only ----
   static const error = Color(0xFFF47067); // 6.6 / 5.8 / 5.4 / 5.0
   static const warning = Color(0xFFFFCA28);
   static const success = Color(0xFF66BB6A);
 
-  // ── 背景（中性黑/灰梯度）──
-  static const pureBlack = Color(0xFF000000); // 纯黑（预览区/全屏）
-  static const scaffoldBg = Color(0xFF121212); // 主屏背景：极深炭黑
-  static const panelBg = Color(0xFF1E1E1E); // 卡片/面板背景：中性深灰
-  static const elevatedBg = Color(0xFF2A2A2A); // 高层级背景（对话框等）
+  // ---- Backgrounds ----
+  static const pureBlack = Color(0xFF000000); // Preview area and fullscreen
+  static const scaffoldBg = Color(0xFF121212); // Main screen
+  static const panelBg = Color(0xFF1E1E1E); // Cards and panels
+  static const elevatedBg = Color(0xFF2A2A2A); // Raised layers such as dialogs
   static const fallbackBg = Color(0xFF1A1A1A);
 
-  // ── 文字（三梯度亮度）──
-  static const textPrimary = Color(0xFFFFFFFF); // 主标题 / 激活态
-  // 旧 API 兼容（基于白色的透明度）
+  // ---- Text ----
+  static const textPrimary = Color(0xFFFFFFFF); // Titles and active items
+  // Older names, as opacities of white.
   static Color get disabledText => Colors.white.withValues(alpha: 0.38);
   static Color get faintText => Colors.white.withValues(alpha: 0.50);
   static Color get mediumText => Colors.white.withValues(alpha: 0.60);
   static Color get prominentText => Colors.white.withValues(alpha: 0.87);
 
-  // ── 激活/高亮（中性白灰，无彩色）──
+  // ---- Active and highlighted ----
   static Color get activeValue => Colors.white.withValues(alpha: 0.95);
 
-  // ── 边框/分割线 ──
+  // ---- Borders and dividers ----
   static Color get subtleBorder => Colors.white.withValues(alpha: 0.05);
   static Color get faintBorder => Colors.white.withValues(alpha: 0.12);
   static Color get lightBorder => Colors.white.withValues(alpha: 0.15);
   static Color get dividerLine => Colors.white.withValues(alpha: 0.08);
 
-  // ── 语义色（降饱和 — 仅不可替代的语义场景使用）──
+  // ---- Semantic colors, only where nothing else works ----
   static const semanticSuccess = success;
   static const semanticWarning = warning;
   static const semanticError = error;
 
-  // ── 可视化通道色（直方图 / 曲线 / HSL 色相带）──
-  // 直方图 RGB
+  // ---- Channel colors ----
+  // Histogram.
   static const histRed = Color(0xFFFF6464);
   static const histGreen = Color(0xFF60E060);
   static const histBlue = Color(0xFF6088FF);
-  // 曲线 RGB + Luminance
+  // Curves: RGB and luminance.
   static const curveRed = Color(0xFFE5534B);
   static const curveGreen = Color(0xFF4CAF50);
   static const curveBlue = Color(0xFF5B8DEF);
   static const curveLum = Color(0xFFCCCCCC);
-  // HSL 8 色相带
+  // The eight HSL bands.
   static const hslBand0 = Color(0xFFE53935);
   static const hslBand1 = Color(0xFFFB8C00);
   static const hslBand2 = Color(0xFFFDD835);
@@ -80,15 +81,15 @@ class AppColors {
   static const hslBand6 = Color(0xFF8E24AA);
   static const hslBand7 = Color(0xFFD81B60);
 
-  // ── Debug Log 专用 ──
-  // Tag 分类色（降饱和，匹配深色背景）
+  // ---- Debug log ----
+  // Tags by category.
   static const debugInfra = Color(0xFF7986CB); // indigo-300: Core/Infra
   static const debugAi = Color(0xFFCE93D8); // purple-200: AI/ML
   static const debugImageIO = Color(0xFF80CBC4); // teal-200: Image I/O
   static const debugProcessing = Color(0xFF90CAF9); // blue-200: Processing
   static const debugExportIO = Color(0xFFFFCC80); // orange-200: Export/IO
   static const debugSystem = Color(0xFFB0BEC5); // blue-gray-200: System
-  // 时间戳 + 行样式
+  // Timestamps and rows.
   static const debugTimestamp = Color(0xFF666666);
   static const debugRowAlt = Color(0x05FFFFFF); // white 2%
   static const debugErrorBg = Color(0x10EF5350); // error 6%

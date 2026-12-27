@@ -5,22 +5,29 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../state/providers.dart';
 
-/// 有没有「按住 Alt 用鼠标右键拖」：安卓上没有，那里的右键常被系统当成返回
+/// Whether Alt + right-button drag is available. Not on Android, where the system often treats the
+/// right button as back.
 bool get brushDragSupported => defaultTargetPlatform != TargetPlatform.android;
 
-/// 按住 Alt 用鼠标右键拖：左右改手里这支画笔的大小，上下改硬度（上软下硬）。包在画笔 overlay 的输入区域外面。
+/// Alt + right-button drag: left and right change the size of the active brush, up and down its
+/// hardness (softer upwards). Wraps the input region of the brush overlay.
 ///
-/// 大小跟着鼠标走：移动 1 个逻辑像素，圈在屏幕上的半径变 1 个，与缩放无关。先走满 [kSlop] 的方向定这一次改哪一样，
-/// 从走满的那一点开始算。Alt 只在按下时看，之后松开也接着。不是一次编辑：不进历史，也不算拖滑块。
-/// 松开、右键那一位没了、指针被取消（拖出窗口）、应用离开、换了工具，都结束，留住拖到的值
+/// The size follows the mouse: one logical pixel changes the radius on screen by one, whatever the
+/// zoom. The direction in which the drag first covers [kSlop] decides what changes, counted from
+/// there. Alt matters only on press.
+///
+/// This is no edit: it does not enter the history or count as a slider drag. It ends on release,
+/// when the right button is no longer reported, when the pointer is cancelled (dragged out of the
+/// window), when the app loses focus or the tool changes, and keeps the value reached.
 class BrushResizeRegion extends ConsumerStatefulWidget {
-  /// 适应窗口时照片的显示宽（半径是相对它的）
+  /// Display width of the photo at fit, which the radius is relative to.
   final double displayWidth;
 
-  /// 按下：光标钉在这里（本地坐标），直到 [onEnd]
+  /// Pressed: the cursor stays here (local coordinates) until [onEnd].
   final ValueChanged<Offset> onStart;
 
-  /// 结束：指针现在的位置（本地坐标），不在这上面时为 null。控件在拖动中被卸载时不回调
+  /// Ended: the current position of the pointer in local coordinates, null when it is not over this
+  /// widget. Not called when unmounted during a drag.
   final ValueChanged<Offset?> onEnd;
 
   final Widget child;
@@ -35,7 +42,7 @@ class BrushResizeRegion extends ConsumerStatefulWidget {
 
   static const double kSlop = 8;
 
-  /// 上下移动这么多逻辑像素，硬度变 1 %
+  /// Vertical distance in logical pixels that changes the hardness by 1%.
   static const double kHardnessStep = 2;
 
   @override
@@ -45,14 +52,14 @@ class BrushResizeRegion extends ConsumerStatefulWidget {
 class _BrushResizeRegionState extends ConsumerState<BrushResizeRegion> with WidgetsBindingObserver {
   _BrushDragRecognizer? _recognizer;
 
-  /// 按下的地方（屏幕坐标）和那时的大小、硬度
+  /// Point of the press (screen coordinates), and size and hardness at that time.
   Offset _from = Offset.zero;
   double _radius = 0, _hardness = 0;
 
-  /// 改的是大小；还没走满 [BrushResizeRegion.kSlop] 时为 null
+  /// Whether the drag changes the size. Null until it has covered [BrushResizeRegion.kSlop].
   bool? _resizes;
 
-  /// 走满的那一刻在哪一边
+  /// On which side the threshold was reached.
   double _slop = 0;
 
   @override
@@ -109,7 +116,8 @@ class _BrushResizeRegionState extends ConsumerState<BrushResizeRegion> with Widg
 
   void _end(PointerEvent? last) => widget.onEnd(last != null && _isOver(last) ? last.localPosition : null);
 
-  /// 指针现在在这上面：在外面松开的不算，被别的控件盖住的也不算
+  /// Whether the pointer is over this widget now: not outside it, and not covered by another
+  /// widget.
   bool _isOver(PointerEvent e) {
     final box = context.findRenderObject();
     final result = HitTestResult();
@@ -137,7 +145,8 @@ class _BrushResizeRegionState extends ConsumerState<BrushResizeRegion> with Widg
   }
 }
 
-/// 鼠标右键的拖动，落下就赢：外面平移、缩放画面的识别器不筛鼠标键，不先赢下来画面会跟着走
+/// Recognizes a drag with the right mouse button and wins the arena on press: the recognizers that
+/// pan and zoom the picture accept any button, so it would move too.
 class _BrushDragRecognizer extends OneSequenceGestureRecognizer {
   _BrushDragRecognizer({super.debugOwner})
     : super(
@@ -149,7 +158,7 @@ class _BrushDragRecognizer extends OneSequenceGestureRecognizer {
   late void Function(PointerDownEvent) onStart;
   late void Function(PointerMoveEvent) onMove;
 
-  /// 最后的事件；不是由事件结束的（[stop]）为 null
+  /// Called with the last event, or null when not ended by an event ([stop]).
   late void Function(PointerEvent?) onEnd;
 
   int? _pointer;
@@ -177,7 +186,7 @@ class _BrushDragRecognizer extends OneSequenceGestureRecognizer {
     }
   }
 
-  /// 不等抬起就结束，之后这个指针的事件都不算
+  /// Ends before the release. Later events of this pointer are ignored.
   void stop() => _finish(null);
 
   void _finish(PointerEvent? last) {

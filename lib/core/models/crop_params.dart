@@ -7,19 +7,18 @@ import 'geometry_adapter.dart';
 
 @immutable
 class CropParams {
-  /// 裁剪框 归一化坐标 [0..1]
+  /// Crop box, normalized to 0–1.
   final double x;
   final double y;
   final double width;
   final double height;
 
-  /// 90° 增量旋转 0/1/2/3 -> 0°/90° CW/180°/270° CW
+  /// Quarter turns: 0–3 for 0°, 90°, 180° and 270° clockwise.
   final int orientation;
 
-  /// 拉直微调 [-45..+45]
+  /// Straighten angle in degrees, −45 to 45.
   final double straighten;
 
-  /// 翻转
   final bool flipH;
   final bool flipV;
 
@@ -46,14 +45,13 @@ class CropParams {
       !flipH &&
       !flipV;
 
-  /// "源图像被 orientation 转过之后" 的纵横比相对于原始的关系
-  /// 0/2 = 横竖比不变；1/3 = 倒置
+  /// Whether [orientation] swaps width and height.
   bool get orientationSwapsAxes => orientation % 2 == 1;
 
   GeometryChain _chain(int srcW, int srcH) =>
       GeometryChain.of(SourceInfo(srcW, srcH), geometry);
 
-  /// 在裁剪下，输出画面的布局纵横比（取自 GeometryChain 的输出尺寸）
+  /// Aspect ratio of the cropped output, from the output size of [GeometryChain].
   double outAspectFor(double srcW, double srcH) {
     final out = _chain(srcW.round(), srcH.round()).outputSize;
     return out.width / out.height;
@@ -79,16 +77,17 @@ class CropParams {
     flipV: flipV ?? this.flipV,
   );
 
-  /// 裁剪以前的画面（转过 90° 之后）的宽 ÷ 高
+  /// Width / height of the picture before the crop, after the quarter turns.
   double photoAspectFor(int srcW, int srcH) => orientationSwapsAxes ? srcH / srcW : srcW / srcH;
 
-  /// 框换成正中间最大的一个，宽 ÷ 高是 [aspect]；[photo] 见 [photoAspectFor]
+  /// Replaces the box by the largest centered one with width / height [aspect]. For [photo] see
+  /// [photoAspectFor].
   CropParams withLargestFrame(double aspect, double photo) {
     final w = math.min(1.0, aspect / photo), h = math.min(1.0, photo / aspect);
     return copyWith(x: 0.5 - w / 2, y: 0.5 - h / 2, width: w, height: h);
   }
 
-  /// 画面转 90°（[clockwise] 或反过来），框跟着转：框住的内容不变
+  /// Turns the picture by 90°. The box turns with it and frames the same content.
   CropParams turned({required bool clockwise}) => copyWith(
     x: math.max(0, clockwise ? 1 - (y + height) : y),
     y: math.max(0, clockwise ? x : 1 - (x + width)),

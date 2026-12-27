@@ -4,45 +4,42 @@ import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/foundation.dart';
 import '../theme/app_colors.dart';
 
-/// 背景类型
 enum BackgroundType {
-  /// 纯色背景
   solidColor,
 
-  /// 自定义图片（从 e4pix/custom_watermarks/ 加载）
+  /// Custom image from e4pix/custom_watermarks/.
   image,
 
-  /// 使用当前调色原图 + 高斯模糊
+  /// The developed photo with a Gaussian blur.
   blurredOriginal,
 }
 
-/// Light/Dark 模式（控制文字黑白 + 联动对应 Logo 目录）
+/// Light or dark: decides the text color and the logo folder.
 enum WatermarkColorMode { light, dark }
 
-/// 信息层位置
+/// Position of the info layer (logo and EXIF).
 enum InfoPlacement {
-  /// Logo + EXIF 在原图层上方
+  /// Above the photo.
   above,
 
-  /// Logo + EXIF 在原图层下方
+  /// Below the photo.
   below,
 
-  /// 叠加在原图左上角
+  /// Over the photo, top left.
   overlayTopLeft,
 
-  /// 叠加在原图右上角
+  /// Over the photo, top right.
   overlayTopRight,
 
-  /// 叠加在原图左下角
+  /// Over the photo, bottom left.
   overlayBottomLeft,
 
-  /// 叠加在原图右下角
+  /// Over the photo, bottom right.
   overlayBottomRight,
 }
 
-/// [InfoPlacement] 辅助扩展
 extension InfoPlacementExt on InfoPlacement {
-  /// 是否为叠加模式（信息层覆盖在原图之上）
+  /// Whether the info layer lies over the photo.
   bool get isOverlay => switch (this) {
     InfoPlacement.overlayTopLeft ||
     InfoPlacement.overlayTopRight ||
@@ -52,37 +49,31 @@ extension InfoPlacementExt on InfoPlacement {
   };
 }
 
-/// EXIF 来源模式
+/// Source of the EXIF text.
 enum ExifMode {
-  /// 自动从 RawMetadata 提取
+  /// Taken from RawMetadata.
   auto,
 
-  /// 用户自定义文本
+  /// Text entered by the user.
   custom,
 }
 
-/// 可选 EXIF 字段（勾选决定哪些字段出现在水印文字中）
+/// EXIF fields that can be shown in the watermark.
 enum ExifField {
-  /// 相机型号
   cameraModel,
 
-  /// 镜头型号
   lensModel,
 
   /// ISO
   iso,
 
-  /// 光圈
   aperture,
 
-  /// 快门速度
   shutter,
 
-  /// 焦距
   focalLength,
 }
 
-/// [ExifField] 显示标签
 extension ExifFieldExt on ExifField {
   String get displayLabelKey => switch (this) {
     ExifField.cameraModel => 'watermarkExifCamera',
@@ -94,21 +85,19 @@ extension ExifFieldExt on ExifField {
   };
 }
 
-/// Logo 来源
 enum LogoSource {
-  /// 内置品牌 Logo（assets/borders/logos/）
+  /// Built-in brand logo (assets/borders/logos/).
   builtin,
 
-  /// 用户导入的自定义 Logo
+  /// Logo imported by the user.
   custom,
 }
 
-/// 画布宽高比
+/// Aspect ratio of the canvas.
 enum CanvasAspectRatio {
-  /// 自动（跟随原图比例）
+  /// Follows the photo.
   auto,
 
-  /// 1:1 正方形
   square,
 
   /// 4:3
@@ -120,17 +109,14 @@ enum CanvasAspectRatio {
   /// 16:9
   ratio16_9,
 
-  /// 3:4（竖版）
   ratio3_4,
 
-  /// 2:3（竖版）
   ratio2_3,
 
-  /// 9:16（竖版）
   ratio9_16,
 }
 
-/// [CanvasAspectRatio] 对应的数值 w/h，auto 返回 null
+/// Width / height, null for auto.
 extension CanvasAspectRatioExt on CanvasAspectRatio {
   double? get value => switch (this) {
     CanvasAspectRatio.auto => null,
@@ -143,7 +129,7 @@ extension CanvasAspectRatioExt on CanvasAspectRatio {
     CanvasAspectRatio.ratio9_16 => 9.0 / 16.0,
   };
 
-  /// 显示标签
+  /// Label shown in the UI.
   String get displayLabel => switch (this) {
     CanvasAspectRatio.auto => tr("auto"),
     CanvasAspectRatio.square => '1:1',
@@ -156,7 +142,7 @@ extension CanvasAspectRatioExt on CanvasAspectRatio {
   };
 }
 
-/// 已支持的品牌 Logo 列表
+/// Brands with a built-in logo.
 const kAvailableLogoBrands = [
   'canon',
   'caye',
@@ -173,60 +159,60 @@ const kAvailableLogoBrands = [
   'zeiss',
 ];
 
-/// 水印边框完整配置
+/// All settings of the watermark border.
 @immutable
 class WatermarkConfig {
-  // ── 总开关 ──
   final bool enabled;
 
-  // ── 布局 ──
+  // ---- Layout ----
   final double blurRadius; // 0–100 px
   final double borderWidth; // 20–200 px
   final double imageScale; // 0.0–1.0
 
-  // ── 质感 ──
+  // ---- Look ----
   final double cornerRadius; // 0–100 px
   final double shadowIntensity; // 0.0–1.0
 
-  // ── 背景 ──
+  // ---- Background ----
   final BackgroundType backgroundType;
   final Color backgroundColor;
 
-  /// 自定义背景图文件名（位于 e4pix/custom_watermarks/ 下）
+  /// File name of the custom background in e4pix/custom_watermarks/.
   final String? customBackgroundPath;
 
-  /// 画布宽高比（null / auto = 跟随原图）
+  /// Aspect ratio of the canvas. Null or auto follows the photo.
   final CanvasAspectRatio canvasAspectRatio;
 
   // ── Logo ──
   final LogoSource logoSource;
 
-  /// 内置品牌名（logoSource == builtin 时生效）
+  /// Built-in brand, when logoSource == builtin.
   final String? logoBrand;
 
-  /// 自定义 Logo 文件名（logoSource == custom 时生效，位于 custom_watermarks/ 下）
+  /// File name of the custom logo in custom_watermarks/, when logoSource == custom.
   final String? customLogoPath;
-  final double logoSize; // 0.0–1.0 相对大小
+  final double logoSize; // Relative size, 0.0–1.0
   final double logoOpacity; // 0.0–1.0
 
-  // ── 文本与 EXIF ──
+  // ---- Text and EXIF ----
   final bool showExif;
   final ExifMode exifMode;
 
-  /// 选中的 EXIF 字段（空集 = 显示全部）
+  /// Selected EXIF fields. Empty shows all.
   final Set<ExifField> enabledExifFields;
 
-  /// 自定义 EXIF 文本（exifMode == custom 时生效）
+  /// Custom EXIF text, when exifMode == custom.
   final String? customExifText;
   final String? fontFamily;
   final double fontSize; // pt
   final int fontWeightIndex; // 0=w400 … 4=w800
   final double textOpacity; // 0.0–1.0
-  final double textPadding; // 内容边距 px
+  final double textPadding; // Content margin in px
   final WatermarkColorMode colorMode;
   final InfoPlacement infoPlacement;
 
-  /// 界面的语言：同一个汉字，各国的字形不同。导出时才带上，不存盘；预览里跟着界面
+  /// Language of the UI: Chinese characters have different glyphs per region. Set only for exports
+  /// and not saved; the preview follows the UI.
   final Locale? locale;
 
   const WatermarkConfig({
@@ -398,9 +384,7 @@ class WatermarkConfig {
     locale,
   ]);
 
-  // ──────────────────────────────────────────────────────────
-  // JSON 序列化
-  // ──────────────────────────────────────────────────────────
+  // ---- JSON ----
 
   Map<String, dynamic> toJson() => {
     'version': 1,
@@ -431,7 +415,10 @@ class WatermarkConfig {
     'infoPlacement': infoPlacement.name,
   };
 
-  /// 读不出的一项用默认值，别的照读；数收进界面上滑块的范围。总开关每次启动都是关的
+  /// Parses the settings. Unreadable items get their default, and numbers are clamped to the slider
+  /// ranges.
+  ///
+  /// The main switch is always off after a start.
   factory WatermarkConfig.fromJson(Map<String, dynamic> json) {
     T read<T>(String key, T fallback) => switch (json[key]) {
       final T v => v,

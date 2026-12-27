@@ -14,7 +14,7 @@ import 'exit_reasons.dart';
 import 'feedback_report.dart';
 import 'log_redactor.dart';
 
-/// 反馈里附上的日志：最近的几行，和应用前几次是怎么结束的；去掉个人信息
+/// Log for a problem report: the latest lines and how earlier runs ended, without personal data.
 Future<String> collectFeedbackLog() async {
   final entries = [...await DebugLogService.instance.recent()];
   for (final exit in await recentExits()) {
@@ -25,8 +25,10 @@ Future<String> collectFeedbackLog() async {
   return Isolate.run(() => FeedbackReport.redactLog(entries, redactor));
 }
 
-/// 把 [text] 存成一个 txt，回存到了哪里。电脑上存进「下载」，再用 [reveal] 指给用户看；手机上用系统的保存框，
-/// 用户取消时回 null
+/// Saves [text] as a txt file and returns where.
+///
+/// On a computer it goes to the downloads folder and [reveal] shows it. On a phone the system asks
+/// where to save, and cancelling returns null.
 Future<String?> saveFeedbackLog(String text, {Future<void> Function(String path) reveal = _reveal}) async {
   final now = DateTime.now();
   String two(int v) => '$v'.padLeft(2, '0');
@@ -60,7 +62,8 @@ Future<String> _saveToDownloads(String name, String text) async {
   return into(await getApplicationDocumentsDirectory());
 }
 
-/// 在系统的文件夹窗口里指给用户看。打不开也没有关系：页面上写着存到了哪里
+/// Shows the file in the system's file manager. A failure does not matter: the page tells where it
+/// is.
 Future<void> _reveal(String path) async {
   try {
     switch (defaultTargetPlatform) {

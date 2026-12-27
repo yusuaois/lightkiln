@@ -8,65 +8,73 @@ import '../../core/geometry/raster_frame.dart';
 import 'live_stroke_tracker.dart';
 import 'stroke_rasterizer.dart';
 
-/// 涂抹中的一笔里已经定下来的块（[LiveStrokeTracker.finalChunks]）折好的结果，逐帧留着：`StrokeRasterizer.rasterize`
-/// 的 `fold`。每一帧从它接着折新的几块，不用从第一块重来；丢掉它结果不变，只是慢。
+/// Folded result of the final chunks ([LiveStrokeTracker.finalChunks]) of a stroke being painted,
+/// kept between frames (`fold` of `StrokeRasterizer.rasterize`). Each frame continues from it
+/// instead of folding from the first chunk. Dropping it changes only the speed.
 ///
-/// 按 [kCellEdge] 的格子（从 [frame] 的像素网格的原点排起）各留一张，只留碰到过的那一块。一格里，已经折进去的块在图的
-/// 矩形之内的贡献都在图里、在它之外恰好是 0。一笔的覆盖率每块之后都量化到 8 位，定下来的块的点、半径、标志都不再变，
-/// 所以在哪里断开都逐位相同。
+/// Keeps one image per cell of [kCellEdge], counted from the origin of the grid of [frame], only
+/// for touched cells. Folded chunks contribute exactly 0 to a cell outside the rectangle of its
+/// image. Coverage is quantized to 8 bits after each chunk and final chunks no longer change, so
+/// the result is bit-identical wherever the fold is split.
 ///
-/// 一份管一笔、一个 [frame]，带颜色门的一笔还有一个门（`StrokeRasterizer.rasterizeGated`）。笔的参数变了、折过的点变了
-/// 时 [begin] 全部丢掉
+/// Serves one stroke, one [frame] and at most one color gate (`StrokeRasterizer.rasterizeGated`).
+/// [begin] drops everything when the parameters or folded points change.
 final class StrokeFold {
   StrokeFold(this.frame, this.clip, {this.tracker})
     : assert(clip.left == clip.left.roundToDouble() && clip.top == clip.top.roundToDouble()),
       assert(clip.right == clip.right.roundToDouble() && clip.bottom == clip.bottom.roundToDouble());
 
-  /// 格子的边长（画布像素）：一张图最大 1024² = 4 MB，也不超过一个区域能接力的边长（[kStrokeMaxChainRegion]）
+  /// Cell size in canvas pixels. An image has at most 1024² pixels (4 MB), within the size limit
+  /// for chained regions ([kStrokeMaxChainRegion]).
   static const double kCellEdge = 1024;
 
-  /// 留着的图一共最多多少字节（标称，8 位 RGBA）。超了丢最久没碰的一格（[trim]）
+  /// Limit for all kept images in bytes (nominal, 8-bit RGBA). Above it, [trim] drops the cells not
+  /// touched for the longest time.
   static const int kBudgetBytes = 32 << 20;
 
-  /// 测试用：代替 [kBudgetBytes]。结果不随它变化
+  /// For tests: replaces [kBudgetBytes]. Does not affect the result.
   @visibleForTesting
   static int? debugBudgetBytes;
 
-  /// 测试用：代替 [kCellEdge]。结果不随它变化
+  /// For tests: replaces [kCellEdge]. Does not affect the result.
   @visibleForTesting
   static double? debugCellEdge;
 
-  /// 测试用：进程里一共折过几次格子（开始折就算）
+  /// For tests: number of cell folds started in this process.
   static int debugFolds = 0;
 
-  /// 一次 draw 最多 [perDraw] 块。有折好的图可以接着画时，余下的块到了这么多：这一帧没有折过就折一格，给下一帧用
+  /// Returns the number of remaining chunks, with at most [perDraw] per draw, at which a cell that
+  /// has a folded image is folded again for the next frame. At most one cell is folded per frame.
   static int ahead(int perDraw) => math.max(1, perDraw - 2);
 
-  /// 一格里攒了这么多定下来的块、都没有折：也折（不然慢慢画的一笔拐回来时，一帧要补好几个 pass）
+  /// Returns the number of final chunks at which a cell without a folded image is folded. Otherwise
+  /// a slow stroke that comes back would need several passes in one frame.
   static int first(int perDraw) => 2 * perDraw;
 
-  /// 覆盖率画布的 frame
+  /// Frame of the coverage canvas.
   final RasterFrame frame;
 
-  /// 只在这里面留（[frame] 的像素网格，整数）；伸到外面的区域不用这一份
+  /// Range that is kept, in whole pixels of the grid of [frame]. Regions that extend outside do not
+  /// use the fold.
   final ui.Rect clip;
 
-  /// 同一笔、同一个 [frame] 的脏矩形由它给时，折线用它算好的那一份
+  /// Provides the dirty rectangles of the same stroke and [frame], if given, so that its polyline
+  /// is reused.
   final LiveStrokeTracker? tracker;
 
   final _cells = <(int, int), StrokeFoldCell>{};
   Stroke? _stroke;
   StrokePolyline? _line;
 
-  /// 前几块已经分给它们碰到的格子
+  /// Number of leading chunks already assigned to the cells they touch.
   int _final = 0;
   int _clock = 0;
 
-  /// 留着的图一共多少字节、有几张
+  /// Total size in bytes and number of the kept images.
   int get bytes => _cells.values.fold(0, (sum, c) => sum + c.bytes);
   int get debugImages => _cells.values.where((c) => c.image != null).length;
 
-  /// [begin] 过的那一笔里定下来的块数
+  /// Number of final chunks in the stroke passed to [begin].
   int get finalChunks => _final;
 
   StrokePolyline _lineOf(Stroke s) {
@@ -76,8 +84,8 @@ final class StrokeFold {
     return tracker?.lineOf(s) ?? StrokePolyline.of(s, frame);
   }
 
-  /// 这一笔现在是 [s]：返回它的折线，把新定下来的块分给它们碰到的格子。和上一次不是同一笔接着往后加了点时，留着的
-  /// 全部丢掉
+  /// Moves on to [s] and returns its polyline. Assigns newly final chunks to the cells they touch.
+  /// Drops everything when [s] does not extend the previous stroke.
   StrokePolyline begin(Stroke s) {
     final prev = _stroke, prevLine = _line;
     final line = _lineOf(s);
@@ -97,8 +105,9 @@ final class StrokeFold {
     return line;
   }
 
-  /// 已经分给格子的那些块在 [b] 里也定下来了，点逐位相同。[b] 正好在它们的末点结束时不算：那个点成了整笔的终点，
-  /// 最后一块的标志就变了
+  /// Whether the chunks already assigned to cells are also final in [b], with bit-identical points.
+  /// False when [b] ends exactly at their last point: it would become the end of the stroke and
+  /// change the flags of the last chunk.
   bool _sameHead(StrokePolyline a, StrokePolyline b) {
     if (_final == 0) return true;
     final n = _final * (kStrokeChunkPoints - 1) + 1;
@@ -109,7 +118,7 @@ final class StrokeFold {
     return true;
   }
 
-  /// [region]（在 [clip] 之内）碰到的格子
+  /// Returns the cells that [region], inside [clip], touches.
   List<StrokeFoldCell> cellsIn(ui.Rect region) {
     _clock++;
     return [for (final c in _cellsOver(region)) c.._usedAt = _clock];
@@ -125,7 +134,7 @@ final class StrokeFold {
     }
   }
 
-  /// 留着的图超过上限时丢最久没碰的几格
+  /// Drops the cells not touched for the longest time while the images exceed the limit.
   void trim() {
     final budget = debugBudgetBytes ?? kBudgetBytes;
     var total = bytes;
@@ -139,7 +148,7 @@ final class StrokeFold {
     }
   }
 
-  /// 全部丢掉（下一次 [begin] 从头分）
+  /// Drops everything. The next [begin] assigns chunks from the start.
   void clear() {
     for (final c in _cells.values) {
       c._drop();
@@ -155,14 +164,15 @@ final class StrokeFold {
   }
 }
 
-/// [StrokeFold] 的一格
+/// A cell of [StrokeFold].
 final class StrokeFoldCell {
   StrokeFoldCell._(this.bounds);
 
-  /// 这一格的范围（裁到 [StrokeFold.clip]，整像素）
+  /// Range of the cell, clipped to [StrokeFold.clip], in whole pixels.
   final ui.Rect bounds;
 
-  /// 碰到这一格的、定下来的块（在笔画里的序号，递增），前 [_folded] 块已经折进 [image]
+  /// Final chunks that touch the cell, by increasing index in the stroke. The first [_folded] are
+  /// already in [image].
   final _chunks = <int>[];
   int _folded = 0;
   int _usedAt = 0;
@@ -170,17 +180,19 @@ final class StrokeFoldCell {
   ui.Image? _image;
   ui.Rect _rect = ui.Rect.zero;
 
-  /// 折好的图（`dab_coverage.frag` 的模式 0 的输出：R = fMax，G = 累积）和它的矩形（[StrokeFold.frame] 的像素网格）
+  /// The folded image, as output by mode 0 of `dab_coverage.frag` (R = fMax, G = accumulated), and
+  /// its rectangle on the pixel grid of [StrokeFold.frame].
   ui.Image? get image => _image;
   ui.Rect get rect => _rect;
 
   int get bytes => _image == null ? 0 : _image!.width * _image!.height * 4;
 
-  /// 定下来了、还没有折进去的块
+  /// Final chunks that are not folded yet.
   int get unfoldedCount => _chunks.length - _folded;
   Iterable<int> get unfolded => _chunks.skip(_folded);
 
-  /// [unfolded] 都折好了：换成 [image]（归这里），它的矩形是 [rect]
+  /// Replaces the image after all [unfolded] chunks are folded. Takes ownership of [image], which
+  /// covers [rect].
   void put(ui.Image image, ui.Rect rect) {
     _image?.dispose();
     _image = image;

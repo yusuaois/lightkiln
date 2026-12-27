@@ -1,6 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-/// 横屏柱状图是不是收着
+/// Whether the histogram is collapsed in landscape.
 class HistogramCollapseNotifier extends Notifier<bool> {
   @override
   bool build() => false;

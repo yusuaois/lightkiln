@@ -8,7 +8,7 @@ class LocalParams {
   final double shadows;
   final double whites;
   final double blacks;
-  final int temperatureShift; // K 偏移 [-3000, +3000]
+  final int temperatureShift; // Offset in K, −3000 to +3000
   final double tint; // [-100, +100]
   final double saturation; // [-100, +100]
   final double vibrance; // [-100, +100]

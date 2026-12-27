@@ -1,6 +1,6 @@
 import 'package:flutter/foundation.dart';
 
-/// 8 个色相通道：红 橙 黄 绿 青 蓝 紫 品红
+/// The eight hue bands.
 enum HslBand {
   red,
   orange,

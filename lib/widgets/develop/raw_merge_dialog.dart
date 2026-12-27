@@ -9,11 +9,13 @@ import '../../native/raw_merge.dart';
 import '../../services/hdr/raw_merge_job.dart';
 import '../../state/providers.dart';
 
-/// 合成 HDR 的选择。[dng] 为 false 是存成 PNG，另外两样用不上
+/// Options for an HDR merge. When `dng` is false it saves a PNG and ignores the others.
 typedef RawMergeOptions = ({bool dng, RawMergeDeghost deghost, bool auto});
 
-/// 选了 [count] 张 RAW：问存成什么、怎么合。窄的窗口上是底部面板，宽的是对话框；取消了回 null。
-/// 打开时是上次的选择，点「合成」才记下新的
+/// Asks how to merge [count] RAW photos, in a bottom sheet on narrow windows and a dialog on wide
+/// ones. Null when cancelled.
+///
+/// Starts with the last choice, and stores the new one only when "Merge" is pressed.
 Future<RawMergeOptions?> showRawMergeDialog(BuildContext context, {required int count}) =>
     MediaQuery.sizeOf(context).width < 600
     ? showModalBottomSheet(
@@ -41,7 +43,7 @@ class _RawMergeFormState extends ConsumerState<_RawMergeForm> {
   late var _auto = ref.read(rawMergeAutoProvider);
 
   void _start() {
-    // 张数太多、只能存成 PNG 的，不算是选的
+    // With too many photos for a DNG, PNG is not a choice of the user.
     if (_fitsDng) ref.read(rawMergeDngProvider.notifier).set(_dng);
     if (_dng) {
       ref.read(rawMergeDeghostProvider.notifier).set(_deghost);
@@ -129,7 +131,8 @@ class _RawMergeFormState extends ConsumerState<_RawMergeForm> {
     child: Text(tr(key), style: AppTypography.label.copyWith(color: AppColors.text2)),
   );
 
-  /// 几选一；[labels] 是翻译键。字号大得一行放不下的，缩到放得下：折行会超出按钮的高度
+  /// A choice of one; [labels] has translation keys. Shrinks text that is too large for one line,
+  /// because a second line would not fit into the button.
   Widget _choice<T>(Map<T, String> labels, T value, void Function(T v) set, {Set<T> disabled = const {}}) =>
       SegmentedButton<T>(
         segments: [

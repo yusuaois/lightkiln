@@ -6,20 +6,24 @@ import 'app_action.dart';
 import '../models/tethered_shot.dart';
 import '../../state/providers.dart';
 
-/// 焦点在能打字的文字框里（只读的不算）
+/// Whether the focus is in a text field that accepts input. Read-only fields do not count.
 bool isTypingText() {
   final field = FocusManager.instance.primaryFocus?.context?.findAncestorWidgetOfExactType<EditableText>();
   return field != null && !field.readOnly;
 }
 
-/// 按住型动作全部放开：松开的事件可能再也收不到的时候（应用离开、焦点去了别的页面）
+/// Ends all held actions. Call it when the key-up event may never arrive: the app loses focus, or
+/// the focus moves to another page.
 void releaseHeldActions(WidgetRef ref) {
   if (ref.read(compareBypassProvider)) ref.read(compareBypassProvider.notifier).set(false);
   if (ref.read(previewPanHoldProvider)) ref.read(previewPanHoldProvider.notifier).set(false);
   ref.read(compareViewModeProvider.notifier).endHold();
 }
 
-/// [key] 是某个正按着的按住型动作的键：放开它。松开在哪里都要处理（文字框里、全屏里、裁剪编辑里），不看别的条件
+/// Ends the held action bound to [key], if there is one.
+///
+/// Runs before any other condition: a release counts in text fields, fullscreen and crop editing
+/// too.
 bool _releaseHeld(WidgetRef ref, LogicalKeyboardKey key, KeybindingState keys) {
   switch (keys.actionFor(key)) {
     case AppAction.compareHold when ref.read(compareBypassProvider):
@@ -33,7 +37,7 @@ bool _releaseHeld(WidgetRef ref, LogicalKeyboardKey key, KeybindingState keys) {
   }
 }
 
-/// 全屏里也认的动作
+/// Actions that also work in fullscreen.
 const _fullscreenActions = {
   AppAction.toggleFullscreen,
   AppAction.zoomToggle,
@@ -42,7 +46,9 @@ const _fullscreenActions = {
   AppAction.brushLarger,
 };
 
-/// 全屏预览里的键盘事件：Esc 和全屏键退出，撤销、重做、看图的键照常，按住型动作的松开；别的键不认
+/// Handles a key event in the fullscreen preview.
+///
+/// Accepts Esc, undo, redo, the zoom keys, [_fullscreenActions] and the release of held keys.
 KeyEventResult handleFullscreenKeyEvent(WidgetRef ref, KeyEvent event, KeybindingState keys) {
   if (event is KeyUpEvent && _releaseHeld(ref, event.logicalKey, keys)) return KeyEventResult.handled;
   if (event is KeyDownEvent && event.logicalKey == LogicalKeyboardKey.escape) {
@@ -61,18 +67,23 @@ bool get _ctrlPressed => HardwareKeyboard.instance.isControlPressed || HardwareK
 
 const _brushActions = {AppAction.brushSmaller, AppAction.brushLarger};
 
-/// 这一下是哪个动作：键绑着的那个，或者按着 AltGr 打出了那个键的字符。没有、被修饰键挡掉时为 null
+/// The action of a key event: the one bound to the key, or to the character typed with AltGr.
+///
+/// Null when there is none or a modifier rules it out.
 AppAction? _actionOf(KeyEvent event, KeybindingState keys) {
   final typed = _typedWithAltGr(event, keys);
   final action = typed ?? keys.actionFor(event.logicalKey);
-  // hold 型动作允许修饰键，其他动作在有修饰键时不响应；画笔的两个加 Shift 是改硬度
+  // Held actions allow modifiers, others do not. Shift on the two brush actions changes the
+  // hardness.
   if (action == null || action.isHold) return action;
   if (typed == null && (_ctrlPressed || HardwareKeyboard.instance.isAltPressed)) return null;
   return HardwareKeyboard.instance.isShiftPressed && !_brushActions.contains(action) ? null : action;
 }
 
-/// 有的键盘上方括号这类字符要按着 AltGr（Ctrl + Alt，或者右 Alt）打，逻辑键是数字：打出来的字符是哪个动作绑的键的，
-/// 就算按了那个键。字符就是这个键自己的不算（Ctrl + Alt + 0 不是评分）
+/// The action whose key has the character typed with AltGr (Ctrl + Alt, or the right Alt).
+///
+/// Some keyboards type brackets that way, with a digit as the logical key. A character that is the
+/// key's own does not count: Ctrl + Alt + 0 is not a rating.
 AppAction? _typedWithAltGr(KeyEvent event, KeybindingState keys) {
   final keyboard = HardwareKeyboard.instance, typed = event.character;
   if (typed == null || typed.isEmpty || !keyboard.isAltPressed) return null;
@@ -85,12 +96,12 @@ AppAction? _typedWithAltGr(KeyEvent event, KeybindingState keys) {
   return null;
 }
 
-/// 画笔变小、变大，加按 Shift 改硬度；按住不放连着变
+/// Changes the brush size, or with Shift the hardness. Key repeats continue the change.
 KeyEventResult _changeBrush(WidgetRef ref, KeyEvent event, {required bool more}) {
   if (event is KeyUpEvent) return KeyEventResult.ignored;
   final brush = ref.read(activeBrushProvider).current;
   if (brush == null) return KeyEventResult.ignored;
-  // 一笔正在画、正在拖滑块：不变，也不漏给别的控件
+  // During a stroke or a slider drag, change nothing but do not pass the key on either.
   if (ref.read(renderSchedulerProvider).interacting) return KeyEventResult.handled;
   final hud = ref.read(brushHudProvider.notifier);
   if (HardwareKeyboard.instance.isShiftPressed) {
@@ -103,7 +114,7 @@ KeyEventResult _changeBrush(WidgetRef ref, KeyEvent event, {required bool more})
   return KeyEventResult.handled;
 }
 
-/// Ctrl / ⌘ 加这些键。加号在有的键盘上是单独一个键、有的要按 Shift，都认
+/// Keys that zoom with Ctrl or ⌘. Plus is its own key on some keyboards and needs Shift on others.
 final _zoomKeys = {
   LogicalKeyboardKey.digit0: PreviewZoomCommand.fit,
   LogicalKeyboardKey.numpad0: PreviewZoomCommand.fit,
@@ -116,16 +127,17 @@ final _zoomKeys = {
   LogicalKeyboardKey.numpadSubtract: PreviewZoomCommand.zoomOut,
 };
 
-/// 缩放的组合键；不是时返回 null
+/// Handles the zoom shortcuts. Returns null for other keys.
 KeyEventResult? _handleZoomKey(WidgetRef ref, KeyEvent event) {
   final command = _zoomKeys[event.logicalKey];
-  // 同时按着 Alt 的不认：有的键盘上 AltGr 就是 Ctrl + Alt，那是在打别的字符
+  // Not with Alt: AltGr is Ctrl + Alt on some keyboards and types other characters.
   if (command == null || !_ctrlPressed || HardwareKeyboard.instance.isAltPressed || event is KeyUpEvent) return null;
   return _zoom(ref, event, command);
 }
 
-/// Ctrl + Z 撤销、Ctrl + Shift + Z 重做；不是时返回 false。一笔正在画、正在拖滑块、裁剪开着（顶栏的按钮也是灰的）：
-/// 算处理了、不做
+/// Handles Ctrl + Z and Ctrl + Shift + Z. Returns false for other keys.
+///
+/// During a stroke, a slider drag or a crop the key is handled but does nothing.
 bool _handleUndoKey(WidgetRef ref, KeyEvent event) {
   if (event is! KeyDownEvent || !_ctrlPressed || event.logicalKey != LogicalKeyboardKey.keyZ) return false;
   if (ref.read(renderSchedulerProvider).interacting || ref.read(cropEditModeProvider)) return true;
@@ -136,11 +148,14 @@ bool _handleUndoKey(WidgetRef ref, KeyEvent event) {
 
 final _deleteKeys = {LogicalKeyboardKey.delete, LogicalKeyboardKey.backspace};
 
-/// 最近一次按下时用来删笔画的键：它接着来的重复和松开也算处理了
+/// The key whose last press deleted a stroke. Its repeats and release count as handled.
 LogicalKeyboardKey? _deleteHeld;
 
-/// Delete、Backspace 删掉选中的一笔，先于绑着它们的动作；不是时返回 false。一笔正在画、正在拖滑块：算处理了、不做。
-/// 删完就没有选中的了，按住不放来的重复和松开也算处理了
+/// Handles Delete and Backspace, which delete the selected stroke, before actions bound to them.
+///
+/// Returns false for other keys. During a stroke or a slider drag the key is handled but does
+/// nothing. After the deletion nothing is selected, so repeats and the release also count as
+/// handled.
 bool _handleDeleteKey(WidgetRef ref, KeyEvent event) {
   if (event is! KeyDownEvent) return event.logicalKey == _deleteHeld;
   if (!_deleteKeys.contains(event.logicalKey)) return false;
@@ -153,14 +168,14 @@ bool _handleDeleteKey(WidgetRef ref, KeyEvent event) {
   return true;
 }
 
-/// 只在按下时做；按住不放来的重复算处理了、不做事
+/// Zooms on key down. Repeats are handled but do nothing.
 KeyEventResult _zoom(WidgetRef ref, KeyEvent event, PreviewZoomCommand command) {
   final target = ref.read(previewZoomTargetProvider);
   final done = event is KeyDownEvent ? target.run(command) : event is KeyRepeatEvent && target.isAvailable;
   return done ? KeyEventResult.handled : KeyEventResult.ignored;
 }
 
-/// 处理 develop 界面的键盘事件，从 [DevelopScreen] 的 build 中调用：
+/// Handles a key event of the develop page:
 /// ```dart
 /// Focus(onKeyEvent: (_, e) => handleDevelopKeyEvent(ref, e, keys))
 /// ```
@@ -171,7 +186,7 @@ KeyEventResult handleDevelopKeyEvent(
 ) {
   if (event is KeyUpEvent && _releaseHeld(ref, event.logicalKey, keys)) return KeyEventResult.handled;
 
-  // 在文字框里打字：键都是文字框的（Ctrl + Z 撤销的是打的字）
+  // Every key belongs to the text field while typing; Ctrl + Z there undoes the typing.
   if (isTypingText()) return KeyEventResult.ignored;
 
   if (_handleUndoKey(ref, event)) return KeyEventResult.handled;
@@ -193,7 +208,7 @@ KeyEventResult handleDevelopKeyEvent(
     }
   }
 
-  // Esc：收起在照片上取样；没有取样时收起改画过的笔画
+  // Esc ends sampling on the photo, or else deselects the stroke being changed.
   if (event is KeyDownEvent && event.logicalKey == LogicalKeyboardKey.escape) {
     if (ref.read(componentSampleProvider) != null) {
       ref.read(componentSampleProvider.notifier).close();
@@ -207,7 +222,6 @@ KeyEventResult handleDevelopKeyEvent(
 
   if (_handleDeleteKey(ref, event)) return KeyEventResult.handled;
 
-  // 自定义动作
   final action = _actionOf(event, keys);
   if (action == null) return KeyEventResult.ignored;
 
@@ -220,7 +234,7 @@ KeyEventResult _handleAction(
   KeyEvent event,
   bool inCrop,
 ) {
-  // hold：按下时开始，松开见 [_releaseHeld]
+  // Starts on key down. [_releaseHeld] handles the release.
   if (action == AppAction.compareHold) {
     if (event is! KeyDownEvent) return KeyEventResult.ignored;
     ref.read(compareBypassProvider.notifier).set(true);
@@ -228,12 +242,13 @@ KeyEventResult _handleAction(
   }
 
   if (action == AppAction.panHold) {
-    // 按着 Ctrl、⌘、Alt 的是别的组合键（Alt + 空格是 Windows 的窗口菜单，它开着时空格的松开收不到）
+    // With Ctrl, ⌘ or Alt it is another shortcut. Alt + Space opens the window menu on Windows, and
+    // the release of Space does not arrive while it is open.
     final modified = _ctrlPressed || HardwareKeyboard.instance.isAltPressed;
     if (event is KeyDownEvent && !modified && ref.read(previewZoomTargetProvider).isAvailable) {
       ref.read(previewPanHoldProvider.notifier).set(true);
     }
-    // 按着时来的重复也算处理了：空格漏出去会按下有焦点的按钮
+    // Repeats while held are handled too: a stray Space would press the focused button.
     return ref.read(previewPanHoldProvider) ? KeyEventResult.handled : KeyEventResult.ignored;
   }
 
@@ -286,7 +301,7 @@ KeyEventResult _handleAction(
       return _switchImage(ref, -1);
 
     case AppAction.toggleMaskOverlay:
-      // 只在局部调整、减淡 / 加深、海绵页面上（那里才有蒙版提示）
+      // Only on the local adjustment, dodge / burn and sponge pages, which have a mask hint.
       if (inCrop || !kMaskOverlayTools.contains(ref.read(developToolProvider))) {
         return KeyEventResult.ignored;
       }
@@ -303,14 +318,14 @@ KeyEventResult _handleAction(
 }
 
 KeyEventResult _switchImage(WidgetRef ref, int delta) {
-  // 一笔正在画、正在拖：不换，也不漏给别的控件
+  // During a stroke or a drag, stay on this photo but do not pass the key on either.
   if (ref.read(renderSchedulerProvider).interacting) return KeyEventResult.handled;
   final shots = ref.read(shotsNotifierProvider);
   if (shots.isEmpty) return KeyEventResult.ignored;
   final visible = ref.read(filteredShotsProvider);
   if (visible.isEmpty) return KeyEventResult.ignored;
   final active = ref.read(activeShotPathProvider);
-  // 无选中图时选第一张
+  // Start with the first photo when none is selected.
   final next = active == null ? visible.first.path : stepVisible(shots, visible, active, delta);
   if (next == null) return KeyEventResult.ignored;
   if (next != active) ref.read(selectShotProvider)(visible.firstWhere((s) => s.path == next));

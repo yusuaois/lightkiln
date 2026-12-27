@@ -11,8 +11,10 @@ import '../../state/providers.dart';
 import 'develop_sections.dart';
 import 'tool_icons.dart';
 
-/// 桌面布局的右侧工具面板。全局调色的各节沿用 v1 形状的全局参数（[params] 是文档的
-/// `v1Global` 视图，[onChanged] 写回文档的全局部分，见 develop_screen）
+/// Tool panel on the right of the landscape layout.
+///
+/// Global sections still use parameters in the v1 shape: [params] is the `v1Global` view of the
+/// document, and [onChanged] writes the global part back.
 class HorizontalAdjustmentPanel extends ConsumerWidget {
   final AdjustmentParams params;
   final ValueChanged<AdjustmentParams> onChanged;
@@ -73,7 +75,7 @@ class HorizontalAdjustmentPanel extends ConsumerWidget {
     }
   }
 
-  /// 面板矮过它就不摆直方图那一块
+  /// Height of the panel below which the histogram block is hidden.
   static const _histogramMinHeight = 240.0;
 
   @override
@@ -95,8 +97,9 @@ class HorizontalAdjustmentPanel extends ConsumerWidget {
               child: LayoutBuilder(
                 builder: (context, c) => Column(
                   children: [
-                    // 这一列太矮（手机横屏开着键盘）就不摆直方图那一块，地方让给正在填的那一页。它还在：
-                    // 直方图停在哪一页不丢，键盘收起就回来
+                    // Too low, as on a landscape phone with the keyboard up: hides the histogram
+                    // block to leave room for the page being filled in. It keeps its state and
+                    // comes back when the keyboard closes.
                     Offstage(offstage: c.maxHeight < _histogramMinHeight, child: _buildHistogramToggle(ref)),
                     Expanded(
                       child: Padding(
@@ -190,7 +193,8 @@ class _ToolRail extends ConsumerWidget {
               color: AppColors.hairline,
             ),
           ];
-          // 矮到上面这几个都放不下（手机横屏开着键盘）：整条一起滚
+          // Too low even for these, as on a landscape phone with the keyboard up: the whole rail
+          // scrolls.
           if (c.maxHeight < 8 + 2 * AppSpacing.hitTouch + 14) {
             return SingleChildScrollView(child: Column(children: [...top, _buildToolItems()]));
           }
@@ -206,7 +210,7 @@ class _ToolRail extends ConsumerWidget {
   }
 
   Column _buildToolItems() {
-    // 和竖向布局的 tab 行同一个顺序、同一套图标
+    // Same order and icons as the tabs in portrait.
     return Column(
       children: [
         for (final t in kDevelopToolOrder)

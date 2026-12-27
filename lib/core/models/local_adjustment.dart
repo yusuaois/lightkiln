@@ -12,9 +12,10 @@ class LocalAdjustment {
   final LocalParams params;
   final bool enabled;
 
-  /// 整项读不懂（缺 id / name、params 类型不对、本身不是对象……）时的原始 JSON。
-  /// 非 null 时这一项是占位：params 为中性、蒙版为 [UnknownMask]，渲染时不生效；
-  /// 写回时原样输出这段 JSON（对它的改名、开关不会保存）
+  /// Original JSON of an unreadable item (no id or name, wrong params type, not an object).
+  ///
+  /// When set, the item is a placeholder with neutral params and an [UnknownMask]. It has no effect
+  /// and is written back verbatim; renaming or switching it is not saved.
   final UnknownJson? unparsed;
 
   const LocalAdjustment({
@@ -26,7 +27,7 @@ class LocalAdjustment {
     this.unparsed,
   });
 
-  /// 读不懂的第 [index] 项局部调整的占位
+  /// Placeholder for the unreadable local adjustment at [index].
   factory LocalAdjustment.unparsedItem(UnknownJson raw, int index) {
     final m = raw.value is Map ? raw.value as Map : const {};
     final mask = m['mask'];
@@ -56,7 +57,7 @@ class LocalAdjustment {
         unparsed: unparsed,
       );
 
-  /// 写回 sidecar 的 JSON。占位项原样输出原始 JSON（可能不是对象，所以返回 Object?）
+  /// JSON for the sidecar. A placeholder returns its original JSON, which may not be an object.
   Object? toJsonValue() => unparsed != null ? unparsed!.value : toJson();
 
   Map<String, dynamic> toJson() => {
@@ -67,8 +68,10 @@ class LocalAdjustment {
         'enabled': enabled,
       };
 
-  /// 蒙版读不懂时变成 [UnknownMask]，这一项的其他内容照常读出；
-  /// 其他字段读不懂时抛异常，由 sidecar 读取换成 [LocalAdjustment.unparsedItem]
+  /// Parses an item. An unreadable mask becomes [UnknownMask].
+  ///
+  /// Other unreadable fields throw, and the sidecar reader uses [LocalAdjustment.unparsedItem]
+  /// instead.
   factory LocalAdjustment.fromJson(Map<String, dynamic> j) => LocalAdjustment(
         id: j['id'] as String,
         name: j['name'] as String,

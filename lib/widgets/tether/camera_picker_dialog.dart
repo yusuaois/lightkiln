@@ -29,7 +29,8 @@ class _CameraPickerDialogState extends ConsumerState<CameraPickerDialog> {
   List<DetectedCamera> _cameras = [];
   DetectedCamera? _selected;
   String? _folder;
-  /// 点了「重新检测」在等结果；[_looking]：有一次检测还没回来（自己隔一会儿看一次的也算）
+  /// [_detecting]: the user tapped Refresh and waits for the result. [_looking]: a detection is
+  /// running, including the ones that repeat on their own.
   bool _detecting = false, _looking = false;
   String? _error;
   bool _rememberAsDefault = false;
@@ -65,7 +66,7 @@ class _CameraPickerDialogState extends ConsumerState<CameraPickerDialog> {
         _error = null;
       });
     }
-    // 还没回来的那一次就算这一次，不同时起两个
+    // The running one counts as this one, so there are never two at once.
     if (_looking) return;
     _looking = true;
     List<DetectedCamera>? found;
@@ -77,7 +78,7 @@ class _CameraPickerDialogState extends ConsumerState<CameraPickerDialog> {
     }
     _looking = false;
     if (!mounted) return;
-    // 自己看的那一次出错：已经列出来的不动
+    // An error in a detection that repeats on its own leaves the list as it is.
     if (found != null || _detecting) {
       final list = found ?? const <DetectedCamera>[];
       setState(() {
@@ -87,7 +88,8 @@ class _CameraPickerDialogState extends ConsumerState<CameraPickerDialog> {
         _detecting = false;
       });
     }
-    // 插上就自己出现。安卓上每看一次都可能问 USB 权限，不看
+    // A connected camera shows up by itself. Not on Android, where every check may ask for USB
+    // permission.
     if (Platform.isAndroid) return;
     _next?.cancel();
     _next = Timer(const Duration(seconds: 2), () => _detect(quiet: true));
@@ -182,7 +184,7 @@ class _CameraPickerDialogState extends ConsumerState<CameraPickerDialog> {
                     final isSel = c == _selected;
                     return InkWell(
                       onTap: () => setState(() => _selected = c),
-                      // 一行至少 44 高，手指点得准
+                      // At least 44 high, for fingers.
                       child: ConstrainedBox(
                         constraints: const BoxConstraints(minHeight: 44),
                         child: Row(

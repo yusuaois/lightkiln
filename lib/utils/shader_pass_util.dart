@@ -2,7 +2,7 @@ import 'dart:ui' as ui;
 
 import '../render/graph/intermediate_format.dart';
 
-/// 纹理已被 dispose 时抛出，调用方可跳过本帧渲染
+/// The texture was disposed; the caller can skip this frame.
 class DisposedImageException implements Exception {
   final String message;
   const DisposedImageException([this.message = 'Image has been disposed']);
@@ -10,9 +10,7 @@ class DisposedImageException implements Exception {
   String toString() => 'DisposedImageException: $message';
 }
 
-/// 通用 GPU 着色器单 pass 执行工具
-///
-/// fragmentShader → set uniforms → PictureRecorder → drawRect → [rasterizePass]
+/// Runs a fragment shader as a single pass and returns its image.
 Future<ui.Image> runSingleShaderPass({
   required ui.FragmentShader shader,
   required int outputWidth,

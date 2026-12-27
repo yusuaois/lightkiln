@@ -1,30 +1,26 @@
 import 'dart:async';
 
-/// 通用防抖器 — 连续调用 [run] 时仅最后一次在 [delay] 后生效
-///
-/// 典型场景：XMP sidecar 自动保存（500ms 防抖）、历史快照记录（300ms 防抖）
+/// Runs only the last of several quick calls of [run], after its delay.
 class Debouncer {
   Timer? _timer;
 
-  /// 取消待执行的旧任务，在 [delay] 后执行 [action]
+  /// Runs [action] after [delay] and cancels a pending one.
   void run(Duration delay, void Function() action) {
     _timer?.cancel();
     _timer = Timer(delay, action);
   }
 
-  /// 取消当前挂起的任务
+  /// Cancels the pending action.
   void cancel() {
     _timer?.cancel();
     _timer = null;
   }
 
-  /// 清理定时器，通常在 [Ref.onDispose] 中调用
+  /// Cancels the timer, usually from [Ref.onDispose].
   void dispose() => cancel();
 }
 
-/// 按键分组的防抖器 — 每个 key 独立防抖，适合按文件路径等批量防抖场景
-///
-/// 典型场景：XMP sidecar 写入（按 rawPath 独立防抖）
+/// A debouncer with separate timers per key, for example per file.
 class KeyedDebouncer<T> {
   final Duration _delay;
   final Map<T, Timer> _timers = {};
@@ -32,42 +28,43 @@ class KeyedDebouncer<T> {
 
   KeyedDebouncer(this._delay);
 
-  /// 对 [key] 调度防抖执行 [action]，等 [delay]（不给就是默认的时长）；若同一 key 已有挂起任务则顶掉它、重新计时
+  /// Runs [action] for [key] after [delay], or the default delay. Replaces a pending one and starts
+  /// over.
   void schedule(T key, void Function() action, {Duration? delay}) {
     _timers[key]?.cancel();
     _actions[key] = action;
     _timers[key] = Timer(delay ?? _delay, () => runPending(key));
   }
 
-  /// [key] 有没有挂起的任务
+  /// Whether [key] has a pending action.
   bool contains(T key) => _actions.containsKey(key);
 
-  /// 立即执行 [action] 并取消 [key] 的挂起防抖
+  /// Runs [action] now and cancels a pending one for [key].
   void runNow(T key, void Function() action) {
     cancel(key);
     action();
   }
 
-  /// 立即执行 [key] 挂起的任务（没有就什么都不做）
+  /// Runs the pending action of [key] now, if any.
   void runPending(T key) {
     _timers.remove(key)?.cancel();
     _actions.remove(key)?.call();
   }
 
-  /// 立即执行所有挂起的任务
+  /// Runs all pending actions now.
   void runAllPending() {
     for (final key in _actions.keys.toList()) {
       runPending(key);
     }
   }
 
-  /// 取消指定 key 的挂起任务
+  /// Cancels the pending action of [key].
   void cancel(T key) {
     _timers.remove(key)?.cancel();
     _actions.remove(key);
   }
 
-  /// 清理所有挂起任务
+  /// Cancels all pending actions.
   void dispose() {
     for (final t in _timers.values) {
       t.cancel();

@@ -9,24 +9,26 @@ import 'package:path_provider/path_provider.dart';
 import 'update_download.dart';
 import 'update_service.dart';
 
-/// 把下载好的装上。装不上时抛出 [UpdateException]，旧版照样能用
+/// Installs a downloaded update. Throws [UpdateException] on failure, and the old version keeps
+/// working.
 abstract interface class UpdateInstaller {
   InstallKind get kind;
 
-  /// 设备自己的架构；只有安卓分
+  /// Architecture of the device, only on Android.
   Future<String?> abi();
 
-  /// 这里能不能在应用里装；不能的由用户自己下载
+  /// Whether updates can be installed from the app. Otherwise the user downloads them.
   Future<bool> canInstall();
 
-  /// 不点「重启并更新」，正常退出时也能装
+  /// Whether an update can also be installed at a normal exit, without "Restart and update".
   bool get installsOnExit;
 
-  /// [reopen]：装完重新打开。返回 true：应用退出以后才接着装，现在就要退
+  /// Installs [package] and with [reopen] opens the app again. Returns true when the install
+  /// continues after the app exits, so it must exit now.
   Future<bool> install(File package, UpdateAsset asset, {required bool reopen, required String language});
 }
 
-/// 这一份应用用哪一种；不能在应用里装的返回 null
+/// Installer for this copy of the app, null when it cannot update itself.
 UpdateInstaller? platformInstaller() => switch (currentInstallKind()) {
   InstallKind.windows => WindowsInstaller(p.dirname(Platform.resolvedExecutable)),
   InstallKind.appImage => AppImageInstaller(Platform.environment['APPIMAGE']!),
@@ -51,11 +53,12 @@ Future<bool> _isWritable(String folder) async {
   }
 }
 
-/// 交给安装程序（windows/installer/e4pix.iss）：它等应用退出，换好文件，没换成就换回来
+/// Starts the setup program (windows/installer/e4pix.iss). It waits for the app to exit, replaces
+/// the files, and restores them on failure.
 class WindowsInstaller implements UpdateInstaller {
   const WindowsInstaller(this.folder, {this.start = Process.start});
 
-  /// 应用所在的文件夹
+  /// Folder of the app.
   final String folder;
 
   @visibleForTesting
@@ -70,7 +73,8 @@ class WindowsInstaller implements UpdateInstaller {
   @override
   bool get installsOnExit => true;
 
-  /// 打包时放进去的清单：安装程序靠它知道哪些是旧版的文件。自己编译的没有
+  /// Needs the file list made when packaging, from which the setup program knows the old files.
+  /// Local builds have none.
   @override
   Future<bool> canInstall() async =>
       await File(p.join(folder, 'e4pix-files.txt')).exists() && await _isWritable(folder);
@@ -93,7 +97,8 @@ class WindowsInstaller implements UpdateInstaller {
   }
 }
 
-/// 换掉 AppImage 这一个文件：新的先放在旁边，核对过再改名盖上去。正在跑的还连着旧的那一份，不受影响
+/// Replaces the AppImage file: the new one is placed next to it, checked, then renamed over it. The
+/// running app keeps the old file open and is not affected.
 class AppImageInstaller implements UpdateInstaller {
   const AppImageInstaller(this.path);
   final String path;
@@ -112,12 +117,12 @@ class AppImageInstaller implements UpdateInstaller {
 
   @override
   Future<bool> install(File package, UpdateAsset asset, {required bool reopen, required String language}) async {
-    // 指向别处的链接留着，换它指的那个文件
+    // Keep a link and replace the file it points to.
     final target = await File(path).resolveSymbolicLinks();
     final fresh = File('$target.new');
     try {
       await package.copy(fresh.path);
-      // 真的写到盘上再改名：断电以后不会留下一个空的
+      // Flush to disk before renaming, or a power failure could leave an empty file.
       final written = await fresh.open(mode: FileMode.append);
       await written.flush();
       await written.close();
@@ -142,7 +147,8 @@ class AppImageInstaller implements UpdateInstaller {
   }
 }
 
-/// 交给系统的安装服务（UpdateInstaller.kt）。装的时候系统会结束应用，装好以后发一条通知
+/// Uses the system's package installer (UpdateInstaller.kt). It ends the app and shows a
+/// notification when done.
 class AndroidInstaller implements UpdateInstaller {
   const AndroidInstaller();
 
@@ -160,7 +166,7 @@ class AndroidInstaller implements UpdateInstaller {
   @override
   Future<bool> canInstall() async => true;
 
-  /// 用户没有允许「安装未知应用」、在系统的确认框里点了取消时返回 false，什么都没有变
+  /// Returns false, with nothing changed, when the user does not allow unknown apps or cancels.
   @override
   Future<bool> install(File package, UpdateAsset asset, {required bool reopen, required String language}) async {
     try {
@@ -172,5 +178,5 @@ class AndroidInstaller implements UpdateInstaller {
   }
 }
 
-/// 下载的放在这里
+/// Folder for downloads.
 Future<Directory> updateFolder() async => Directory(p.join((await getApplicationCacheDirectory()).path, 'update'));

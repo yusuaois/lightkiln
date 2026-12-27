@@ -16,7 +16,7 @@ import '../../services/tether/tether_watcher.dart';
 import '../providers.dart';
 import '../stored_setting.dart';
 
-// 联机会话
+// Tether session.
 @immutable
 class TetherSession {
   final TetherWatcher watcher;
@@ -42,10 +42,11 @@ class TetherSession {
 class TetherSessionNotifier extends Notifier<TetherSession?> {
   StreamSubscription<File>? _sub;
 
-  /// 与 state 里的相同；onDispose 里不能读 state，所以另存一份
+  /// Copy of the one in the state, which cannot be read in onDispose.
   TetherWatcher? _watcher;
 
-  /// 正在开始，[state] 还是 null。文件夹大时要等几秒，这时再来的一次不算：两个监听只有后一个停得掉
+  /// Starting, while [state] is still null. This takes seconds for a large folder; further starts
+  /// are ignored, because only the last of two watchers could be stopped.
   bool _starting = false;
 
   @override
@@ -76,7 +77,6 @@ class TetherSessionNotifier extends Notifier<TetherSession?> {
 
     _sub = watcher.onShot.listen((file) {
       ref.read(shotsNotifierProvider.notifier).onNewShot(file);
-      // 同步 lastShotAt
       final cur = state;
       if (cur != null) state = cur.copyWith(lastShotAt: DateTime.now());
     });
@@ -88,7 +88,6 @@ class TetherSessionNotifier extends Notifier<TetherSession?> {
       suppressNotification: suppressNotification,
     );
 
-    // 通知
     if (!suppressNotification) {
       TetherNotificationService.instance.showWatcherOngoing(
         watchPath: watchPath,
@@ -105,13 +104,12 @@ class TetherSessionNotifier extends Notifier<TetherSession?> {
     state = null;
     session?.watcher.dispose();
 
-    // 销毁通知
     if (session != null && !session.suppressNotification) {
       TetherNotificationService.instance.dismissWatcherOngoing();
     }
   }
 
-  // Riverpod 通过 ref.onDispose 异步清理；此方法供同步场景调用
+  // For synchronous callers; Riverpod cleans up through ref.onDispose.
   void dispose() {
     _sub?.cancel();
     _sub = null;
@@ -123,54 +121,60 @@ final tetherSessionNotifierProvider =
       TetherSessionNotifier.new,
     );
 
-/// 文档是怎么变的：同步模式里带不带给别的照片要看它（[ShotsNotifier.commitDocument]）
+/// How a document changed, which decides whether sync mode passes it on
+/// ([ShotsNotifier.commitDocument]).
 enum DocumentChange {
-  /// 新做的修改
+  /// A new edit.
   edit,
 
-  /// 不进历史的改写（污点修复写回源点）
+  /// A rewrite outside the history: the source of a spot heal is written back.
   amend,
 
-  /// 撤销、重做、点历史
+  /// Undo, redo or a click in the history.
   history,
 }
 
-// 照片列表
+// The photos.
 class ShotsNotifier extends Notifier<List<TetheredShot>> {
   bool _isDisposed = false;
 
-  // O(1) path→shot 查找缓存，随每次 state 变更同步维护
+  // Path → shot, updated with every change of the state.
   final Map<String, TetheredShot> _byPath = {};
 
-  /// 正在读、还没进列表的路径（[addFiles] 和 [onNewShot] 共用）：同一个路径只读一次、只有一条
+  /// Paths being read and not in the list yet, shared by [addFiles] and [onNewShot]: each path is
+  /// read and listed once.
   final _reading = <String>{};
 
-  /// 现在的文档是同步来的照片（同步模式）：没有单独调过，之后的修改继续跟着变。只在内存里
+  /// Photos whose document came from sync mode and was not edited since, so they follow further
+  /// changes. In memory only.
   final _following = <String>{};
 
-  /// 同步模式最近一次修改里，还不知道尺寸、没有换上的照片，和要换上的文档：这一组现在的调整
+  /// Photos of unknown size that did not get the last change in sync mode yet, and the document for
+  /// them: the current edits of the group.
   final _awaitingSource = <String>{};
   EditDocument? _syncing;
 
-  /// [_syncing] 是哪张照片带来的。它可以是单独调过的
+  /// The photo that [_syncing] came from. It may have edits of its own.
   String? _leader;
 
-  /// 同步模式里自己改成没有编辑的照片（撤销、重置、批量同步）：不跟着变，也不换上这一组的
+  /// Photos set back to no edits in sync mode (undo, reset, batch sync): they neither follow nor
+  /// take on the edits of the group.
   final _undone = <String>{};
 
-  /// 手还按着时来的照片，等手离开再选中：现在等着的那一次
+  /// The pending selection of a photo that arrived while the hand was on the screen.
   Object? _waitingSelect;
 
-  /// 上一次说「新照片不合筛选」时的筛选条件
+  /// The filter for which "new photo does not match" was last reported.
   (int, FlagFilter)? _toldHidden;
 
-  /// 跟着变的照片的保存等这么久，从最后一次修改算：连着调的时候不会每松一次手就写几百个文件
+  /// Save delay for following photos, counted from the last change, so that continuous editing does
+  /// not write hundreds of files on each release.
   static const followerSaveDelay = Duration(seconds: 3);
 
-  /// O(1) 按路径查找 shot，不存在返回 null
+  /// The shot at [path], null when missing.
   TetheredShot? shotByPath(String path) => _byPath[path];
 
-  /// 路径 → shot 映射
+  /// Path → shot.
   Map<String, TetheredShot> get pathMap => Map.unmodifiable(_byPath);
 
   void _rebuildCache(List<TetheredShot> list) {
@@ -214,14 +218,17 @@ class ShotsNotifier extends Notifier<List<TetheredShot>> {
     return result;
   }
 
-  /// 选中列表里的照片。还没进列表的不能选：它存过的编辑还没读到，显示不出来，再一改就盖掉了
+  /// Selects a photo of the list. Others cannot be selected: their saved edits are not read yet and
+  /// would be overwritten by the next edit.
   void _select(String path) {
     ref.read(activeShotPathProvider.notifier).set(path);
     ref.read(activeFilePathProvider.notifier).set(path);
   }
 
-  /// 联机来的 [path]（已经在列表里）切不切过去。裁剪开着、不合现在的筛选时留在这一张，之后也不补切；
-  /// 手还按着时等到手离开。返回切过去了没有
+  /// Switches to a new tethered photo that is in the list, and returns whether it did.
+  ///
+  /// Stays, without switching later, while the crop editor is open or when the photo does not pass
+  /// the filter. Waits while the hand is on the screen.
   Future<bool> _showNewShot(String path) async {
     final active = ref.read(activeShotPathProvider);
     if (active == null || active == path) {
@@ -231,7 +238,8 @@ class ShotsNotifier extends Notifier<List<TetheredShot>> {
     return _canShow(path) && await _selectWhenHandsOff(path, _canShow);
   }
 
-  /// 裁剪没有开着、[path] 还在列表里、合现在的筛选。不合筛选时提示一句，同一个筛选条件只说一次
+  /// Whether the crop editor is closed and [path] is still in the list and passes the filter.
+  /// Reports a photo hidden by the filter once per filter.
   bool _canShow(String path) {
     final shot = _byPath[path];
     if (shot == null || ref.read(cropEditModeProvider)) return false;
@@ -245,8 +253,9 @@ class ShotsNotifier extends Notifier<List<TetheredShot>> {
     return false;
   }
 
-  /// 用户自己导入了 [paths]：选中里面第一张看得见的，一张都看不见就把筛选清掉、选第一张；都还没有进列表时什么都不选。
-  /// 手还按着时也等到手离开
+  /// After an import by the user: selects the first visible one of [paths], or clears the filter
+  /// and selects the first when none is visible. Does nothing when none is in the list yet. Waits
+  /// while the hand is on the screen.
   void _selectImported(List<String> paths) {
     final listed = paths.where(_byPath.containsKey);
     if (listed.isEmpty) return;
@@ -261,8 +270,11 @@ class ShotsNotifier extends Notifier<List<TetheredShot>> {
     }
   }
 
-  /// 手没有按着、松开也有一会儿了：马上选中 [path]。不然等到那时，[allowed] 还成立才选。等着的只有一张，后来的
-  /// 顶掉前面的；等的时候当前照片换过，就不选了。返回选中了没有
+  /// Selects [path] now, or when the hand has been away for a while if [allowed] still holds then.
+  /// Returns whether it did.
+  ///
+  /// Only one selection waits, and a later one replaces it. Dropped when the current photo changes
+  /// meanwhile.
   Future<bool> _selectWhenHandsOff(String path, bool Function(String path) allowed) async {
     final active = ref.read(activeShotPathProvider.notifier);
     final mine = _waitingSelect = Object();
@@ -276,8 +288,11 @@ class ShotsNotifier extends Notifier<List<TetheredShot>> {
     return true;
   }
 
-  /// 解码缩略图，补到列表里现在的那一条上：解码期间做的调整、打的星都在那一条里。
-  /// 照片已经不在列表里（或者清出去又导入、有了缩略图）时，释放掉。返回照片还在不在列表里
+  /// Decodes the thumbnail and adds it to the current entry in the list, which has the edits and
+  /// rating made meanwhile.
+  ///
+  /// Releases it when the photo is gone or already has one. Returns whether the photo is still in
+  /// the list.
   Future<bool> _loadThumbnail(String path) async {
     final loaded = await TetheredShot.loadThumbnail(path);
     final entry = _isDisposed ? null : _byPath[path];
@@ -289,16 +304,17 @@ class ShotsNotifier extends Notifier<List<TetheredShot>> {
     return true;
   }
 
-  /// 联机来的新照片：加进列表，切到它（[_showNewShot]）。已经在列表里的不再加一条
+  /// Adds a new tethered photo to the list, unless it is there already, and switches to it
+  /// ([_showNewShot]).
   Future<void> onNewShot(File file) async {
     final mode = ref.read(importModeProvider);
     final path = file.path;
 
-    // 模式过滤 / 去重
+    // Import mode and duplicates.
     if (mode == ImportMode.rawOnly && !RawFormats.isRaw(path)) {
-      return; // 仅 RAW，标准图直接忽略
+      return; // RAW only: ignore standard images
     }
-    if (!RawFormats.isSupported(path)) return; // 非图片忽略
+    if (!RawFormats.isSupported(path)) return; // not a photo
     if (_byPath.containsKey(path)) {
       await _showNewShot(path);
       return;
@@ -307,17 +323,19 @@ class ShotsNotifier extends Notifier<List<TetheredShot>> {
     final rawFirst = mode == ImportMode.rawPriority;
     if (rawFirst && _hasRawTwin(path)) return;
 
-    if (!_reading.add(path)) return; // 正在读：由前一次加进列表
+    if (!_reading.add(path)) return; // being read, the earlier call adds it
     final Future<bool> shown;
     try {
       var shot = await _read(path);
       if (_isDisposed) return;
-      // 同步模式：没有自己的编辑的新照片沿用这一组现在的调整，按它的网格换过去；还没有照片跟着变时沿用
-      // 当前照片的。到加进列表时才取：等的时候可能又改过
+      // Sync mode: a new photo without edits takes on those of the group, converted to its grid, or
+      // those of the current photo when none follows yet. Fetched only when it is added to the
+      // list, since they may change during the wait.
       final src = ref.read(preserveParamsProvider) && _follows(shot) ? await SourceProbe.of(path) : null;
       if (_isDisposed || rawFirst && _hasRawTwin(path)) return;
       final activePath = ref.read(activeShotPathProvider);
-      // 被 RAW 顶掉的到这一刻才移出：先移出的话，当前照片有一阵不在列表里
+      // Remove standard images replaced by a RAW only now, or the current photo would be missing in
+      // the list for a while.
       final replaced = rawFirst ? _standardTwins(path) : const <String>{};
       final replacesActive = replaced.contains(activePath);
       if (replacesActive) ref.read(documentProvider.notifier).commit();
@@ -325,7 +343,9 @@ class ShotsNotifier extends Notifier<List<TetheredShot>> {
       final source = group ?? (activePath == null ? null : _byPath[activePath]?.document);
       final inherits = src != null && !SidecarV2.isDefaultDocument(source);
       if (inherits) shot = shot.copyWith(document: _retargetTo(source!, src));
-      // 被顶掉的那张的调整已经到了 RAW 上，不给列表外的照片再写一份。它单独调过、RAW 沿用的是别的照片带来的，就让它存完
+      // The RAW has the edits of the photo it replaces, so do not save them for a photo outside the
+      // list. If that one was edited on its own and the RAW took on those of another, let it be
+      // saved.
       if (inherits &&
           replacesActive &&
           (group == null || activePath == _leader || _following.contains(activePath))) {
@@ -348,7 +368,7 @@ class ShotsNotifier extends Notifier<List<TetheredShot>> {
         _markSynced([path]);
       }
       if (replacesActive) {
-        // 当前这张刚被它顶掉，不在列表里了：马上切
+        // It replaced the current photo, which is no longer in the list: switch at once.
         _select(path);
         shown = Future.value(true);
       } else {
@@ -364,21 +384,22 @@ class ShotsNotifier extends Notifier<List<TetheredShot>> {
     }
   }
 
-  /// 「RAW 优先」里 [path] 是标准图，而同名的 RAW 已经在列表里，或者正在读
+  /// Whether [path] is a standard image and, with "Prefer RAW", a RAW of the same name is in the
+  /// list or being read.
   bool _hasRawTwin(String path) =>
       RawFormats.isStandard(path) &&
       _byPath.keys
           .followedBy(_reading)
           .any((other) => RawFormats.isRaw(other) && RawFormats.baseKey(other) == RawFormats.baseKey(path));
 
-  /// 「RAW 优先」里列表中由 [path]（RAW）顶掉的同名标准图
+  /// With "Prefer RAW": standard images in the list that the RAW [path] replaces.
   Set<String> _standardTwins(String path) => {
     if (RawFormats.isRaw(path))
       for (final other in _byPath.keys)
         if (RawFormats.isStandard(other) && RawFormats.baseKey(other) == RawFormats.baseKey(path)) other,
   };
 
-  /// 新照片的那一条，带上它存过的编辑
+  /// The entry of a new photo with its saved edits.
   Future<TetheredShot> _read(String path) async {
     final shot = TetheredShot(
       path: path,
@@ -390,9 +411,11 @@ class ShotsNotifier extends Notifier<List<TetheredShot>> {
     return shot.copyWith(document: data.document, rating: data.rating, flag: data.flag);
   }
 
-  /// 导入。已经在列表里的、正在读的不重复加。没有新的要读时，选中给的里面第一张在列表里的；
-  /// 一张都没有就什么都不选，前一次读完会自己选中它的第一张。[anyMode]：不按导入模式筛（自己合成出来的）。
-  /// [develop]：新加的、旁边没有编辑文件的，从这一套调色开始，并马上存下
+  /// Imports photos. Skips those in the list or being read.
+  ///
+  /// With nothing new, selects the first of the given ones that is in the list, or none: the
+  /// earlier call selects its own. [anyMode] ignores the import mode, for merged photos. [develop]
+  /// is the start for new photos without a sidecar, saved at once.
   Future<void> addFiles(List<String> paths, {bool anyMode = false, DevelopParams? develop}) async {
     if (!anyMode) paths = filterByImportMode(paths, ref.read(importModeProvider));
     if (paths.isEmpty) return;
@@ -439,10 +462,15 @@ class ShotsNotifier extends Notifier<List<TetheredShot>> {
     }
   }
 
-  /// 同步设置到选中的图，并立即保存它们。全局参数按分组合并；局部调整按目标图的网格
-  /// retarget（§3.1.4）。目标图还没有文档时先探测它的网格，探测不出的、存不了编辑的
-  /// （[SidecarSyncNotifier.acceptsEdits]）不换，返回值里点名。换上的都能撤销（[DocumentNotifier.recordSynced]）。
-  /// 合出来和原来一样的不动它，张数照算：来源常常也在选中的里面，算成单独改过的话，同步模式里跟着它的就都停下了
+  /// Syncs settings to the selected photos and saves them at once.
+  ///
+  /// Global settings merge by group, and local adjustments are converted to the grid of each photo.
+  /// A photo without document is probed first. Those that cannot be probed or saved
+  /// ([SidecarSyncNotifier.acceptsEdits]) are skipped and named in the result. All can be undone
+  /// ([DocumentNotifier.recordSynced]).
+  ///
+  /// A photo that would not change is left alone but counted. The source is often among them, and
+  /// counting it as edited would stop its followers in sync mode.
   Future<SyncReport> syncToPaths(
     Set<String> paths,
     EditDocument src,
@@ -455,7 +483,8 @@ class ShotsNotifier extends Notifier<List<TetheredShot>> {
     }
     if (_isDisposed) return const SyncReport();
 
-    // 尺寸都知道了才取各张现在的文档，后面不再等：等的时候可能改过
+    // Read the documents only when all sizes are known, and do not wait after that, since they may
+    // change.
     final docs = ref.read(documentProvider.notifier);
     final active = ref.read(activeShotPathProvider);
     if (paths.contains(active)) docs.commit();
@@ -467,7 +496,8 @@ class ShotsNotifier extends Notifier<List<TetheredShot>> {
       final shot = _byPath[path];
       if (shot == null) continue;
       final info = probed[path];
-      // 当前这张取画面上的：重新读取之后，它和列表里的 revision 不同
+      // For the current photo use the document on screen: after a reload its revision differs from
+      // the one in the list.
       final target =
           (path == active ? ref.read(documentProvider).doc : null) ??
           shot.document ??
@@ -495,7 +525,8 @@ class ShotsNotifier extends Notifier<List<TetheredShot>> {
     _setState(updated);
     for (final MapEntry(key: path, value: doc) in merged.entries) {
       _unfollow(path);
-      // 不记的话，再打开它就换上这一组的，撤销回不到同步之前
+      // Otherwise it would take on the edits of the group when opened again, and undo could not get
+      // back to before the sync.
       if (_syncModeOn && SidecarV2.isDefaultDocument(doc)) _undone.add(path);
     }
     for (final MapEntry(key: path, value: doc) in merged.entries) {
@@ -512,8 +543,8 @@ class ShotsNotifier extends Notifier<List<TetheredShot>> {
   static EditDocument _retargetTo(EditDocument doc, SourceInfo src) =>
       doc.source == src ? doc : doc.retarget(src);
 
-  /// 用 sidecar 里读到的内容替换（重新读取时），不再写回。[document] 为 null：磁盘上没有
-  /// sidecar
+  /// Replaces the content by that of the sidecar on reload, without writing back. [document] is
+  /// null when there is no file.
   void applySidecar(
     String shotPath,
     EditDocument? document,
@@ -538,17 +569,21 @@ class ShotsNotifier extends Notifier<List<TetheredShot>> {
     _deselectHidden();
   }
 
-  /// 文档提交（由 [DocumentNotifier] 调用；[shotPath] 自己的保存由它安排）。联机会话中开着同步模式时，
-  /// 跟着变的照片（[_follows]）也换上，并安排保存：空间数据按各自的网格 retarget，网格还不知道的先探测。
+  /// Called by [DocumentNotifier] after a commit; it also saves [shotPath] itself.
   ///
-  /// 带给别的、成为带头的（[_leader]）：
-  /// - 跟着变的，新做的修改和改写都带。
-  /// - 单独调过的，新做的修改从它重新开始：原来跟着变的留着现在的调整，以后算单独调过的，不然它们的调整整份
-  ///   换成这一张的，又撤销不回去；没有编辑的跟它。它自己以后仍然不跟着别的变。
-  /// - 已经是带头的，怎么变都带：带过去的收得回来。
+  /// In sync mode of a tether session the photos that follow ([_follows]) get the document too,
+  /// converted to their grids, and are saved. Photos of unknown size are probed first. A commit is
+  /// passed on, and makes [shotPath] the leader ([_leader]), in these cases:
+  /// - A photo that follows passes on edits and rewrites.
+  /// - A new edit of a photo with its own edits starts over from there: previous followers keep
+  ///   what they have and count as edited on their own, because replacing all their edits could not
+  ///   be undone. Photos without edits follow it. It never follows others itself.
+  /// - The leader passes on every change, so that undo reaches the others.
   ///
-  /// 别的只改它自己：单独调过的重置、改写，不是带头的撤销、重做。存不了的照片（[SidecarSyncNotifier.acceptsEdits]）
-  /// 也是：编辑读不出的显示成没有编辑，带给别的就把它们的换掉了
+  /// Everything else changes only the photo itself: a reset or rewrite of a photo with its own
+  /// edits, and undo and redo when it is not the leader. The same for photos that cannot be saved
+  /// ([SidecarSyncNotifier.acceptsEdits]): unreadable edits look like none, and passing them on
+  /// would erase those of the others.
   void commitDocument(String shotPath, EditDocument doc, {DocumentChange change = DocumentChange.edit}) {
     final entry = _byPath[shotPath];
     if (entry == null) return;
@@ -573,7 +608,7 @@ class ShotsNotifier extends Notifier<List<TetheredShot>> {
     _leader = shotPath;
     _undone.remove(shotPath);
     if (follows) _following.add(shotPath);
-    // 前一次还没换上的，由这一次重来
+    // This change replaces one that some photos were still waiting for.
     _awaitingSource.clear();
     _syncing = doc;
     final synced = <String>[];
@@ -586,15 +621,18 @@ class ShotsNotifier extends Notifier<List<TetheredShot>> {
     if (_awaitingSource.isNotEmpty) _syncWhenProbed(doc);
   }
 
-  /// 联机会话中开着同步模式
+  /// Whether sync mode is on in a tether session.
   bool get _syncModeOn => ref.read(tetherSessionNotifierProvider) != null && ref.read(preserveParamsProvider);
 
-  /// 同步模式里这一组现在的调整。没有带头的、也没有照片跟着变（[_syncing] 可能是旧的），或者调整是空的时候为 null
+  /// Current edits of the group in sync mode. Null when it has neither leader nor followers, where
+  /// [_syncing] may be outdated, or no edits.
   EditDocument? get _groupDocument =>
       _leader == null && _following.isEmpty || SidecarV2.isDefaultDocument(_syncing) ? null : _syncing;
 
-  /// 同步模式里，没有编辑的照片看到的就是这一组现在的调整。[path] 是不是该换上、还没有换：
-  /// 不换的话，在它上面一改，「没有编辑加这一下」就带给整组。尺寸还不知道、存不了的不换
+  /// Whether [path] should take on the edits of the group and has not yet.
+  ///
+  /// A photo without edits shows them in sync mode. Otherwise the next edit would pass "no edits
+  /// plus this one" to the group. Not for photos of unknown size or that cannot be saved.
   bool canJoinGroup(String path) {
     final entry = _byPath[path];
     return entry != null &&
@@ -605,8 +643,8 @@ class ShotsNotifier extends Notifier<List<TetheredShot>> {
         (entry.document?.source ?? SourceProbe.peek(path)) != null;
   }
 
-  /// [path] 该换上这一组现在的调整（[canJoinGroup]）时换上，以后跟着变。返回换没换。只换列表里的，
-  /// 画面上的由 [DocumentNotifier] 换
+  /// Takes on the edits of the group when [canJoinGroup], and follows from then on. Returns whether
+  /// it did. Changes only the list; [DocumentNotifier] updates the screen.
   bool joinGroup(String path) {
     if (!canJoinGroup(path)) return false;
     final synced = <String>[];
@@ -616,14 +654,15 @@ class ShotsNotifier extends Notifier<List<TetheredShot>> {
     return true;
   }
 
-  /// 同步模式里跟不跟着变：没有编辑的（[_undone] 除外），和现在的文档就是同步来的。存不了的（读取失败、对不上、
-  /// 源图尺寸不符）不跟
+  /// Whether a photo follows in sync mode: it has no edits (except [_undone]), or its document came
+  /// from a sync. Not when it cannot be saved (read failure, mismatch).
   bool _follows(TetheredShot shot) =>
       (_following.contains(shot.path) ||
           SidecarV2.isDefaultDocument(shot.document) && !_undone.contains(shot.path)) &&
       ref.read(sidecarSyncProvider.notifier).acceptsEdits(shot.path);
 
-  /// [path] 有了自己的文档（单独改了、批量同步了、重新读取了），或者移出了列表：等着换上的也不换了，也不再带头
+  /// [path] has its own document now (edited, batch synced, reloaded) or left the list: it no
+  /// longer waits for a sync and no longer leads.
   void _unfollow(String path) {
     if (path == _leader) _leader = null;
     _following.remove(path);
@@ -637,7 +676,8 @@ class ShotsNotifier extends Notifier<List<TetheredShot>> {
     _undone.clear();
   }
 
-  /// 跟着变的换上 [doc]，记进 [synced]；尺寸还不知道的记进 [_awaitingSource]
+  /// Gives a following photo [doc] and adds it to [synced], or to [_awaitingSource] while its size
+  /// is unknown.
   TetheredShot _synced(TetheredShot shot, EditDocument doc, List<String> synced) {
     if (!_follows(shot)) return shot;
     final src = shot.document?.source ?? SourceProbe.peek(shot.path);
@@ -649,7 +689,7 @@ class ShotsNotifier extends Notifier<List<TetheredShot>> {
     return shot.copyWith(document: _retargetTo(doc, src));
   }
 
-  /// [paths] 换上了同步来的文档：以后继续跟着变，并安排保存
+  /// [paths] got a document from a sync: they keep following and are saved.
   void _markSynced(Iterable<String> paths) {
     _following.addAll(paths);
     final sidecar = ref.read(sidecarSyncProvider.notifier);
@@ -658,27 +698,33 @@ class ShotsNotifier extends Notifier<List<TetheredShot>> {
     }
   }
 
-  /// 一张一张探测还不知道的尺寸，知道了就换上 [doc]。同步模式里又来了一次修改就停：新的那一次会重来。
-  /// 探测不出的留着，打开它、解码完时换上（[syncOnSourceKnown]）
+  /// Probes photos of unknown size one by one and gives them [doc]. Stops when another change
+  /// comes, which starts over.
+  ///
+  /// Those that cannot be probed get it when they are opened and decoded ([syncOnSourceKnown]).
   Future<void> _syncWhenProbed(EditDocument doc) async {
     for (final path in _awaitingSource.toList()) {
       await SourceProbe.of(path);
       if (_isDisposed || !identical(_syncing, doc)) return;
-      // 已经切到这一张、还没解码完：画面上还没有文档，现在有了
+      // Switched to this photo before it was decoded: there was no document on screen, now there
+      // is.
       if (_syncAwaited(path) && ref.read(activeShotPathProvider) == path) {
         ref.read(documentProvider.notifier).applyLoaded(_byPath[path]!.document);
       }
     }
   }
 
-  /// [path] 解码完、知道尺寸了：等着它的那次同步、这一组现在的调整（[joinGroup]）现在换上。返回它现在的文档，
-  /// 没有时为 null。不换的话它显示成没有编辑的，再一改，前面的修改就跟着没了
+  /// [path] is decoded and its size known: applies a sync it waited for or the edits of the group
+  /// ([joinGroup]). Returns its document, null without one.
+  ///
+  /// Otherwise it would look unedited, and the next edit would lose the earlier ones.
   EditDocument? syncOnSourceKnown(String path) {
     if (!_syncAwaited(path)) joinGroup(path);
     return _byPath[path]?.document;
   }
 
-  /// 等着尺寸的 [path] 现在换上同步来的文档。返回换没换：不再跟着变的、尺寸还是不知道的不换
+  /// Gives [path] the synced document it waited for. Returns whether it did: not when it no longer
+  /// follows or its size is still unknown.
   bool _syncAwaited(String path) {
     final entry = _byPath[path];
     final doc = _syncing;
@@ -692,14 +738,14 @@ class ShotsNotifier extends Notifier<List<TetheredShot>> {
     return true;
   }
 
-  /// 用户改星级：更新并立即保存
+  /// Changes the rating and saves at once.
   void updateRating(String shotPath, int rating) {
     final entry = _byPath[shotPath];
     if (entry == null) return;
     _mark(entry, entry.copyWith(rating: rating.clamp(0, 5)));
   }
 
-  /// 用户改旗标：更新并立即保存
+  /// Changes the flag and saves at once.
   void updateFlag(String shotPath, ShotFlag flag) {
     final entry = _byPath[shotPath];
     if (entry == null) return;
@@ -714,8 +760,11 @@ class ShotsNotifier extends Notifier<List<TetheredShot>> {
     if (shown && now.path == ref.read(activeShotPathProvider)) leaveHidden();
   }
 
-  /// 换了筛选条件，或者当前这张刚改得不合条件：多选里看不见的拿掉；当前这张看不见，就换到近处看得见的一张，一张都看不见
-  /// 时不换。在改的那一刻做，不放在 [filteredShotsProvider] 的监听里：监听到的时候，别的 provider 正重算到一半
+  /// Leaves hidden photos after the filter changed or the current one stopped matching it: drops
+  /// them from the selection and moves from a hidden current photo to a visible one nearby, if any.
+  ///
+  /// Called at the change and not from a listener of [filteredShotsProvider], which runs while
+  /// other providers are still being recomputed.
   void leaveHidden() {
     _deselectHidden();
     final filter = ref.read(shotFilterProvider);
@@ -725,7 +774,7 @@ class ShotsNotifier extends Notifier<List<TetheredShot>> {
     if (next != null) _select(next);
   }
 
-  /// 多选里只留列表里有的、看得见的
+  /// Keeps only listed and visible photos in the selection.
   void _deselectHidden() {
     final filter = ref.read(shotFilterProvider);
     ref.read(exportSelectionNotifierProvider.notifier).retain((path) {
@@ -753,7 +802,7 @@ class ActiveShotPathNotifier extends Notifier<String?> {
 
   int _switches = 0;
 
-  /// 换过几次：要等一会儿再换照片的，拿它看这期间换过没有
+  /// Number of switches, to tell whether the photo changed during a wait.
   int get switches => _switches;
 
   void set(String? path) {
@@ -767,9 +816,11 @@ final activeShotPathProvider =
       ActiveShotPathNotifier.new,
     );
 
-/// 当前图。注意 [TetheredShot] 的 `==` 只比较路径，而 Riverpod 在新值 `==` 旧值时
-/// 不通知：改星级 / 旗标 / 参数时 watch 它的界面不会重建。要显示星级 / 旗标，
-/// watch [activeShotMarksProvider]
+/// The current photo.
+///
+/// `==` of [TetheredShot] compares only the path, and Riverpod does not notify for equal values, so
+/// widgets that watch this are not rebuilt when rating, flag or edits change. Watch
+/// [activeShotMarksProvider] for rating and flag.
 final activeShotProvider = Provider<TetheredShot?>((ref) {
   final path = ref.watch(activeShotPathProvider);
   if (path == null) return null;
@@ -777,8 +828,8 @@ final activeShotProvider = Provider<TetheredShot?>((ref) {
   return ref.read(shotsNotifierProvider.notifier).shotByPath(path);
 });
 
-/// 当前图的星级和旗标，与缩略图条读同一份 shots。record 按值比较，星级或旗标
-/// 变了才通知（拖滑块改参数时不通知）
+/// Rating and flag of the current photo, from the same list as the filmstrip. Records compare by
+/// value, so this notifies only when one of them changes.
 final activeShotMarksProvider =
     Provider<({String path, int rating, ShotFlag flag})?>((ref) {
       final path = ref.watch(activeShotPathProvider);
@@ -794,7 +845,7 @@ final shotByPathProvider = Provider.family<TetheredShot?, String>((ref, path) {
   return ref.read(shotsNotifierProvider.notifier).shotByPath(path);
 });
 
-// 更新 activeShotPath 和 activeFilePath
+// Updates activeShotPath and activeFilePath.
 final selectShotProvider = Provider<void Function(TetheredShot)>((ref) {
   return (shot) {
     ref.read(activeShotPathProvider.notifier).set(shot.path);
@@ -802,10 +853,11 @@ final selectShotProvider = Provider<void Function(TetheredShot)>((ref) {
   };
 });
 
-/// 同步模式（联机拍摄中有用）：改一张，没单独调过的照片都跟着变，见 [ShotsNotifier.commitDocument]
+/// Sync mode for tethering: an edit changes all photos without edits of their own too, see
+/// [ShotsNotifier.commitDocument].
 class PreserveParamsNotifier extends Notifier<bool> {
   @override
-  bool build() => false; // 默认隔离模式，用户手动开启同步
+  bool build() => false; // off by default
 
   void set(bool v) => state = v;
   void toggle() => state = !state;
@@ -815,7 +867,7 @@ final preserveParamsProvider = NotifierProvider<PreserveParamsNotifier, bool>(
   PreserveParamsNotifier.new,
 );
 
-// ── 导入模式 ──
+// ---- Import mode ----
 
 enum ImportMode { rawPriority, rawOnly, all }
 
@@ -823,7 +875,7 @@ final importModeProvider = NotifierProvider<StoredSetting<ImportMode>, ImportMod
   () => StoredSetting.ofEnum('import_mode', ImportMode.values, ImportMode.rawPriority),
 );
 
-/// 按导入模式过滤 + 去重文件列表
+/// Files left after applying the import mode and removing duplicates.
 List<String> filterByImportMode(List<String> paths, ImportMode mode) {
   switch (mode) {
     case ImportMode.rawOnly:
@@ -843,11 +895,12 @@ List<String> filterByImportMode(List<String> paths, ImportMode mode) {
   }
 }
 
-/// 选了却没有导入的原因：和一起选的 RAW 同名、导入模式不收、打不开的格式
+/// Why a picked file was not imported: a RAW of the same name was picked too, the import mode
+/// excludes it, or the format is unsupported.
 enum ImportSkip { rawTwin, notRaw, unsupported }
 
-/// [paths] 里被 [filterByImportMode] 筛掉的，每种原因几个。已经在列表里的（[listed]）不算；放在照片旁边的编辑文件也不算，
-/// 整个文件夹全选时它们会一起选进来
+/// Number of [paths] dropped by [filterByImportMode] for each reason. Ignores files already in the
+/// list ([listed]) and sidecars, which are picked along when selecting a whole folder.
 Map<ImportSkip, int> importSkips(List<String> paths, ImportMode mode, {Set<String> listed = const {}}) {
   final kept = filterByImportMode(paths, mode).toSet();
   final editFile = RegExp(r'\.e4pix\.json|\.xmp$', caseSensitive: false);

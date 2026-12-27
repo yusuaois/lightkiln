@@ -9,14 +9,14 @@ class LutLibraryNotifier extends AsyncNotifier<List<LutEntry>> {
   @override
   Future<List<LutEntry>> build() => LutLibrary.listAll();
 
-  /// 弹文件选择对话框，支持多选 .cube 文件导入
-  /// 返回导入了的条目，和没有导入成的个数
+  /// Lets the user pick .cube files and imports them. Returns the imported entries and the number
+  /// of failures.
   Future<({List<LutEntry> imported, int failed})> importFromFiles() async {
     final result = await FilePicker.pickFiles(type: FileType.any);
     return importAll([for (final file in result?.files ?? const <PlatformFile>[]) ?file.path]);
   }
 
-  /// 把 [paths] 里的 LUT 文件导入库。读不出的不留在库里，算没有导入成
+  /// Imports LUT files. Unreadable ones do not stay in the library and count as failures.
   Future<({List<LutEntry> imported, int failed})> importAll(List<String> paths) async {
     final imported = <LutEntry>[];
     var failed = 0;

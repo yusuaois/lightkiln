@@ -2,33 +2,37 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui';
 
-/// 变换的种类
+/// Kinds of transforms.
 enum TransformType {
-  /// 相似变换：平移、旋转、均匀缩放，两对点定一个
+  /// Similarity: translation, rotation and uniform scale, fixed by two pairs of points.
   similarity(2),
 
-  /// 单应性：四对点定一个。相机转动时画面就是这样变的；广角上用相似变换代替，边上会差出几十个像素
+  /// Homography, fixed by four pairs. This is how the picture changes when the camera turns; with a
+  /// wide-angle lens a similarity is off by many pixels at the edges.
   homography(4);
 
   const TransformType(this.points);
 
-  /// 定下来要几对点
+  /// Pairs of points needed.
   final int points;
 }
 
-/// 估计出来的变换：3×3 行优先的矩阵（源 → 参考），和支持它的点（在传进来的点里的下标）
+/// An estimated transform: a 3×3 row-major matrix (source → reference) and the indices of its
+/// inliers.
 typedef RobustFit = ({List<double> matrix, List<int> inliers});
 
-/// 从配好的点估计变换：RANSAC 去掉配错的，剩下的最小二乘
+/// Estimates transforms from matched points: RANSAC removes wrong matches, least squares fits the
+/// rest.
 class TransformEstimator {
   TransformEstimator._();
 
   static const int _ransacSeed = 42;
 
-  /// 解方程时主元不到最大对角元的这么多：当作奇异
+  /// A pivot below this fraction of the largest diagonal element counts as singular.
   static const double _singular = 1e-10;
 
-  /// 随机抽 [iterations] 次，取在 [distance] 以内的点最多的那次，再用这些点一起拟合一遍。点不够、算不出来回 null
+  /// Tries [iterations] random samples, keeps the one with most points within [distance], and fits
+  /// those again. Null with too few points or no solution.
   static RobustFit? ransac(
     List<Offset> src,
     List<Offset> dst,
@@ -38,7 +42,7 @@ class TransformEstimator {
   }) {
     final n = src.length, k = type.points;
     if (n < k) return null;
-    // 种子固定：同一组图每次对齐出来都一样
+    // A fixed seed gives the same alignment every time.
     final random = math.Random(_ransacSeed);
     var best = const <int>[];
     final sample = <int>{};
@@ -60,9 +64,11 @@ class TransformEstimator {
     return matrix == null ? null : (matrix: matrix, inliers: best);
   }
 
-  /// 最小二乘。点不够、或者定不出一个变换（相似变换的点都重合，单应性的点共线）回 null。
+  /// Least squares. Null with too few points or when they do not fix a transform (coincident or
+  /// collinear).
   ///
-  /// 两边的点先各自移到重心、除以最大的坐标差：直接拿两千四百像素宽的坐标列单应性的法方程，条件数约 1e14，算出来的不能用
+  /// Points are first centered and scaled to unit size: with raw coordinates the normal equations
+  /// of a homography have a condition number of about 1e14.
   static List<double>? fit(List<Offset> src, List<Offset> dst, TransformType type) {
     if (src.length < type.points) return null;
     final from = _normalizer(src), to = _normalizer(dst);
@@ -88,13 +94,14 @@ class TransformEstimator {
     return m[8].abs() < 1e-12 ? null : [for (final v in m) v / m[8]];
   }
 
-  /// [p] 变换之后在哪里。落在无穷远的回一个不是有限数的位置，和谁比都不近
+  /// Transforms [p]. A point at infinity gives a position that is not finite and thus close to
+  /// nothing.
   static Offset apply(List<double> m, Offset p) {
     final w = m[6] * p.dx + m[7] * p.dy + m[8];
     return Offset((m[0] * p.dx + m[1] * p.dy + m[2]) / w, (m[3] * p.dx + m[4] * p.dy + m[5]) / w);
   }
 
-  /// 先做 [b] 再做 [a]
+  /// Applies [b], then [a].
   static List<double> multiply(List<double> a, List<double> b) => [
     for (var r = 0; r < 9; r += 3)
       for (var c = 0; c < 3; c++) a[r] * b[c] + a[r + 1] * b[c + 3] + a[r + 2] * b[c + 6],
@@ -109,7 +116,7 @@ class TransformEstimator {
   }
 }
 
-/// 移到 [center]、乘 [scale]
+/// Moves to [center] and scales by [scale].
 class _Normalizer {
   const _Normalizer(this.center, this.scale);
   final Offset center;
@@ -120,7 +127,7 @@ class _Normalizer {
   List<double> get inverse => [1 / scale, 0, center.dx, 0, 1 / scale, center.dy, 0, 0, 1];
 }
 
-/// 最小二乘的法方程 AᵀA x = Aᵀb，一行一行地加
+/// Normal equations AᵀA x = Aᵀb of a least squares problem, added row by row.
 class _NormalEquations {
   _NormalEquations(this.n) : a = Float64List(n * n), b = Float64List(n);
   final int n;
@@ -136,7 +143,8 @@ class _NormalEquations {
     }
   }
 
-  /// 高斯消元，选主元。主元不到最大对角元的 [singular] 倍回 null。算完 [a]、[b] 就不能再用了
+  /// Gaussian elimination with pivoting. Null when a pivot is below [singular] times the largest
+  /// diagonal element. Destroys [a] and [b].
   List<double>? solve(double singular) {
     var top = 0.0;
     for (var i = 0; i < n; i++) {
@@ -147,7 +155,7 @@ class _NormalEquations {
       for (var r = c + 1; r < n; r++) {
         if (a[r * n + c].abs() > a[pivot * n + c].abs()) pivot = r;
       }
-      // 写成「不大于」：不是数（NaN）的也算奇异
+      // Written as "not greater", so that NaN counts as singular too.
       if (!(a[pivot * n + c].abs() > singular * top)) return null;
       if (pivot != c) {
         for (var j = c; j < n; j++) {

@@ -3,16 +3,19 @@ import 'dart:math' as math;
 import '../../core/document/document.dart';
 import '../../render/tone_curve.dart';
 
-/// 「自动设置」：照合成结果的亮度直方图（`RawMergeResult.histogram`）定曝光、高光、阴影，别的都是默认。
+/// Auto settings for a merged photo: exposure, highlights and shadows from its luminance histogram
+/// (`RawMergeResult.histogram`). Everything else stays at its default.
 ///
-/// 三样依次定，后面的按前面的已经调过算：
-/// - 曝光：中位数落到中灰（线性 0.18），最多 ±[kAutoMaxExposure] EV；往暗调时，[kAutoHighlightShare] 分位不低于
-///   [kAutoHighlight]（雪地这样本来就亮的，不压成灰的）；
-/// - 高光：[kAutoHighlightShare] 分位的亮度压到 [kAutoHighlight]，本来就不到的不动；
-/// - 阴影：[kAutoShadowShare] 分位的亮度提到 [kAutoShadow]，最多 +[kAutoMaxShadows]，本来就够亮的不动。
+/// Each step takes the previous ones into account:
+/// - Exposure moves the median to middle gray (0.18 linear), by at most ±[kAutoMaxExposure] EV.
+///   When darkening, the [kAutoHighlightShare] percentile stays at or above [kAutoHighlight], so
+///   snow does not turn gray.
+/// - Highlights lower the [kAutoHighlightShare] percentile to [kAutoHighlight] when it is above.
+/// - Shadows raise the [kAutoShadowShare] percentile to [kAutoShadow] when it is below, by at most
+///   [kAutoMaxShadows].
 ///
-/// [baselineExposure]：`RawMergeResult.baselineExposure`。它的小数部分是第一眼比直方图亮的那一截（整数部分是存之前
-/// 除掉的 2ⁿ）
+/// The fractional part of [baselineExposure] (`RawMergeResult.baselineExposure`) is how much
+/// brighter the photo looks than the histogram; the whole part is the 2ⁿ divided out before saving.
 DevelopParams rawMergeAuto(List<int> histogram, {double baselineExposure = 0}) {
   final total = histogram.fold(0, (sum, n) => sum + n);
   if (total == 0) return DevelopParams.neutral;
@@ -43,17 +46,19 @@ DevelopParams rawMergeAuto(List<int> histogram, {double baselineExposure = 0}) {
   );
 }
 
-/// 曝光最多动多少（EV）；阴影最多提多少
+/// Largest change of the exposure in EV, and largest shadow lift.
 const double kAutoMaxExposure = 1.5, kAutoMaxShadows = 60;
 
-/// 看哪两个分位，和它们要落到的感知亮度（1 是白）
+/// The two percentiles and their target perceived brightness, 1 = white.
 const double kAutoHighlightShare = 0.99, kAutoHighlight = 0.95;
 const double kAutoShadowShare = 0.01, kAutoShadow = 0.1;
 
-/// 直方图的分格：第 0 格是比 2^[_minLog2] 暗的，之后每档 [_perStop] 格
+/// Bins of the histogram: bin 0 is below 2^[_minLog2], then [_perStop] bins per stop.
 const double _minLog2 = -16, _perStop = 8;
 
-/// 从暗往亮数到第 [rank] 个的 log2 亮度，一格里按直线分；最暗、最亮的两格没有另一头，按它们挨着的那一头算
+/// log2 luminance of item [rank], counted from the dark end and interpolated within a bin.
+///
+/// The first and the last bin have no outer end and count as their inner one.
 double _percentile(List<int> histogram, double rank) {
   var i = 0;
   while (i < histogram.length - 1 && histogram[i] < rank) {

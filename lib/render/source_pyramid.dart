@@ -13,35 +13,42 @@ import 'source_pixels.dart';
 import 'tiles/region_assembler.dart';
 import 'tiles/tile_id.dart';
 
-/// 源图金字塔（阶段 6 子步骤 g）。
+/// The source pyramid.
 ///
-/// 全尺寸（第 0 层）的像素在内存里（[SourcePixels]），不是一整张纹理；第 m 层是 ceil(W / 2^m) × ceil(H / 2^m)，
-/// 由上一层 2×2 平均得到（[pyramidDown]）。同一层不管是整张算还是分块算、从全尺寸算还是从更细的一层接着算，
-/// 像素逐位相同——所以界面上拿着的缩小图可以直接当渲染的源图，需要更细的层时再从全尺寸取。
+/// Full-size pixels (level 0) stay in memory ([SourcePixels]) and are not a texture. Level m has
+/// ceil(W / 2^m) × ceil(H / 2^m) pixels and is the 2×2 average of the level before ([pyramidDown]).
+/// Its pixels are bit-identical whether computed whole or in blocks, from full size or from a finer
+/// level. A reduced image held by the UI can therefore serve as render source, and finer levels
+/// come from the full size.
 
-/// 从全尺寸的像素算更粗的层级时每次上传的块的边长。2 的幂：逐级减半时 2×2 的格子不跨块
+/// Edge of the blocks uploaded when computing coarser levels from full size. A power of 2, so that
+/// 2×2 groups never cross blocks.
 const int kSourceBlock = 2048;
 
-/// 金字塔的层级怎么缩小：false = 直接平均 sRGB 编码值，true = 在线性光里平均（shader 审计 Q11）。
+/// Whether pyramid levels are averaged in linear light (true) or as sRGB encoded values (false).
 ///
-/// 取 false：界面把画面缩放到屏幕（Flutter 的图像缩放）和多数看图软件都在编码值上做，层级在线性光里缩小的话，
-/// 放大倍率跨过一层时高反差的细节亮度会跳一下（树冠与天空的交界处 4.5–11.6% 的值差 2 级以上），而线性光的
-/// 好处平时基本看不出来。**等显示的缩放也改成线性光时再打开**（03-architecture §3.5.27）。
+/// False, because the display scales images as encoded values. With linear light, high-contrast
+/// detail would jump in brightness when zooming across a level. Change it only together with the
+/// display scaling.
 const bool kPyramidLinearLight = false;
 
-/// 测试用：覆盖 [kPyramidLinearLight]（null = 不覆盖）。它进渲染缓存的键（`CanonicalSource.identity`）
+/// For tests: overrides [kPyramidLinearLight] when not null. Part of the cache keys
+/// (`CanonicalSource.identity`).
 bool? debugPyramidLinear;
 
-/// 这一刻层级是不是在线性光里缩小
+/// Whether levels are currently reduced in linear light.
 bool get pyramidLinearNow => debugPyramidLinear ?? kPyramidLinearLight;
 
-/// 把一层 2×2 缩小成下一层（`core/pyramid_down.frag`）。
+/// Reduces a level 2×2 to the next one (`core/pyramid_down.frag`).
 ///
-/// [input] 是上一层 [layer]（默认就是 [input] 那么大）里 [inRect] 那一块；画下一层里 [outRect] 那一块（默认整层）。
-/// 下一层是 ceil(W / 2) × ceil(H / 2)，像素 (i, j) ↔ 上一层的 [2i, 2i + 2) × [2j, 2j + 2)（边上只平均层内的纹素）。
-/// [inRect] 要包住 [outRect] 对应的那些纹素。整层画和分块画的同一个像素逐位相同（shader 按层的像素下标取纹素，
-/// 量化时的抖动也只由层的像素下标决定，见 `dither.dart`）。
-/// [linear]：在线性光里平均还是直接平均编码值，默认 [pyramidLinearNow]
+/// [input] is the part [inRect] of the level [layer], by default all of it. Draws [outRect] of the
+/// next level, by default all of it, for which [inRect] must contain all texels read. The next
+/// level has ceil(W / 2) × ceil(H / 2) pixels, and pixel (i, j) averages [2i, 2i + 2) × [2j, 2j +
+/// 2) inside the layer.
+///
+/// Whole and block-wise results are bit-identical: texels and dither depend only on the pixel index
+/// in the layer (`dither.dart`). [linear] selects linear light or encoded values, by default
+/// [pyramidLinearNow].
 Future<ui.Image> pyramidDown(
   ShaderRegistry shaders,
   ui.Image input, {
@@ -71,7 +78,8 @@ Future<ui.Image> pyramidDown(
   return passToRect(u, out);
 }
 
-/// 源图 [width]×[height] 要缩放成 [toWidth]×[toHeight] 时先逐级减半到第几层：两条边都还不小于要的最粗一层
+/// Returns the level to reach by halving before scaling [width]×[height] to [toWidth]×[toHeight]:
+/// the coarsest whose edges are both not smaller than the target.
 int pyramidLevelAbove(int width, int height, int toWidth, int toHeight) {
   var m = 0;
   var w = width, h = height;
@@ -83,7 +91,8 @@ int pyramidLevelAbove(int width, int height, int toWidth, int toHeight) {
   return m;
 }
 
-/// 把 [layer] 双线性缩放到 [size] 那么大时，画 [out] 那一块要读 [layer] 里的哪一块（四个邻居，多留 1 个像素）
+/// Returns the part of [layer] needed to draw [out] when scaling it bilinearly to [size]: the four
+/// neighbors and 1 extra pixel.
 TileRect scaleLevelReads(TileRect out, {required TileRect layer, required TileRect size}) {
   int at(int i, int from, int to) => (pixelCenter(i) * from / to - pixelCenter(0)).floor();
   return TileRect(
@@ -94,9 +103,9 @@ TileRect scaleLevelReads(TileRect out, {required TileRect layer, required TileRe
   ).intersect(layer);
 }
 
-/// 把一层 [layer] 双线性缩放到 [size] 那么大（`core/scale_level.frag`，两个矩形的原点都是 (0, 0)），画其中 [out]
-/// 那一块（默认整层）。[input] 是 [layer] 里 [inRect] 那一块（默认整层），要包住 [scaleLevelReads]。
-/// 整层画和分块画的同一个像素逐位相同
+/// Scales [layer] bilinearly to [size] (`core/scale_level.frag`, both with origin (0, 0)) and draws
+/// its part [out], by default all of it. [input] is the part [inRect] of [layer], by default all of
+/// it, and must contain [scaleLevelReads]. Whole and block-wise results are bit-identical.
 Future<ui.Image> scaleLevel(
   ShaderRegistry shaders,
   ui.Image input, {
@@ -117,7 +126,7 @@ Future<ui.Image> scaleLevel(
   return passToRect(u, rect);
 }
 
-/// 第 [m] 层的尺寸
+/// Returns the size of level [m].
 ({int width, int height}) pyramidLevelSize(int width, int height, int m) {
   var w = width, h = height;
   for (var i = 0; i < m; i++) {
@@ -127,7 +136,7 @@ Future<ui.Image> scaleLevel(
   return (width: math.max(1, w), height: math.max(1, h));
 }
 
-/// 长边不超过 [maxEdge] 的最细一层的层号（[maxEdge] ≤ 0 时为 0）
+/// Returns the finest level whose long edge is at most [maxEdge], or 0 for [maxEdge] ≤ 0.
 int pyramidLevelFor(int width, int height, int maxEdge) {
   if (maxEdge <= 0) return 0;
   var m = 0;
@@ -139,20 +148,25 @@ int pyramidLevelFor(int width, int height, int maxEdge) {
   return m;
 }
 
-/// 测试用：给了 `blockLevel0` 的调用 m = 0 时是不是分块上传再拼（null = 按后端：[detachIsFree] 时分块）
+/// For tests: whether calls with `blockLevel0` upload level 0 in blocks and assemble them. Null
+/// follows the backend: in blocks when [detachIsFree].
 @visibleForTesting
 bool? debugBlockLevel0;
 
-/// 全尺寸的像素 [px] 的第 [m] 层（调用方释放）：逐块（[block]）上传、逐级减半、拼起来。[region]：只要这一层里
-/// 的这一块（层的像素矩形；默认整层）——只上传它对应的那部分像素，结果与整层在那里的像素逐位相同。
+/// Returns level [m] of the full-size pixels [px]: uploads block by block, halves and assembles.
+/// The caller disposes it.
 ///
-/// 结果另存成独立的图（不带着各块的纹理：否则上传过的全尺寸纹理跟着这张图一直留在显存里）。[m] = 0 时直接上传
-/// （超过最大纹理边长时抛 `TextureTooLarge`）；[blockLevel0] 时（污点修复搜索用的源图那一层）超过一块的也分块上传
-/// 再拼（拼是逐字节的拷贝，结果相同），只在另存不花钱的后端（Impeller，[detachIsFree]）上——整张 2400 万像素一次
-/// 上传时，像素的那几份拷贝把界面线程连着占住 60–80 ms（手机上量到两次），分块之后每次不到一块的量，块之间还能
-/// 让路。
+/// [region] limits it to a pixel rectangle of the level. Only the matching source pixels are
+/// uploaded, with a result bit-identical to that part of the whole level.
 ///
-/// 块之间：[checkCancelled]（抛异常来取消）、[checkpoint]（渲染的检查点：更高的一档在算时在这里等）
+/// The result is detached, because it would otherwise keep all uploaded full-size textures in GPU
+/// memory. Level 0 is uploaded directly and throws `TextureTooLarge` above the texture size limit.
+/// With [blockLevel0], for the spot heal search, it is uploaded in blocks and assembled where
+/// detaching is free ([detachIsFree]): a single large upload would block the UI thread, while
+/// blocks allow yielding in between.
+///
+/// Between blocks it calls [checkCancelled], which throws to cancel, and [checkpoint], which waits
+/// while a higher lane is active.
 Future<ui.Image> pyramidLevelFromPixels(
   ShaderRegistry shaders,
   SourcePixels px,
@@ -172,7 +186,8 @@ Future<ui.Image> pyramidLevelFromPixels(
     return px.upload(out);
   }
   assert(block % (1 << math.max(0, m)) == 0, '块的边长要是 2^$m 的倍数（2×2 的格子不跨块）');
-  // 全尺寸上对应的矩形：边是 2^m 的倍数（或者图的边），每一块逐级减半后正好是 [out] 里的一块整像素矩形
+  // Matching full-size rectangle. Its edges are multiples of 2^m or image edges, so each halved
+  // block is a whole-pixel rectangle of [out].
   final r0 = TileRect(
     out.left << m,
     out.top << m,

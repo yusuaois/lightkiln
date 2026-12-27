@@ -19,16 +19,16 @@ import '../codec_v2/fingerprint.dart';
 import '../codec_v2/sidecar_v2.dart';
 import '../sidecar_envelope.dart';
 
-/// v1 → v2 迁移（§3.1.12「v1 迁移规则」、§3.5.2、§3.5.4 Q3）。
+/// Migration from v1 to v2.
 ///
-/// 原则：**保留 v1 管线实际渲染出的位置**，而不是保留当时存的数字。v1 的数据经过 v1 管线（按
-/// v1 的几何参数构建的 [GeometryChain]，阶段 3 起与真实渲染器的契约测试对齐）渲染到哪里，
-/// 迁移后的 C 坐标经新的链渲染就落在哪里。
+/// Keeps the positions the v1 renderer actually produced, not the stored numbers: v1 data goes
+/// through a [GeometryChain] built from the v1 parameters, and its canonical coordinates render to
+/// the same place.
 ///
-/// v1 格式是冻结的，这里自带 v1 的读取规则（与 v1 的 `SidecarService` 逐项相同的容错：
-/// 读不懂的局部调整、蒙版、marks 不丢，变成占位或放进 extras），不依赖 5c 要删除的 v1 画笔
-/// 模型。纯函数：需要的栅格像素由调用方预先读好放进 [MigrationContext.assetPixels]。
-/// id 由输入内容确定性地派生：同一份 v1 文件每次迁移得到同一份文档
+/// The v1 format is frozen, so this file has its own reading rules, as tolerant as those of
+/// `SidecarService`: unreadable locals, masks and marks become placeholders or go to the extras.
+/// Pure functions; the caller reads the needed rasters into [MigrationContext.assetPixels] first.
+/// Ids derive from the content, so a file always migrates to the same document.
 final class V1ToV2 extends SidecarMigration {
   const V1ToV2();
 
@@ -45,7 +45,7 @@ final class V1ToV2 extends SidecarMigration {
     return SidecarV2Codec.encodeEmbedded(file);
   }
 
-  /// v1 JSON → v2 文件模型（[migrate] 的前半段，测试用来直接检查模型）
+  /// Converts v1 JSON to the v2 file model: the first half of [migrate], used directly by tests.
   static SidecarV2 toModel(
     Map<String, dynamic> json,
     SourceInfo source,
@@ -53,10 +53,10 @@ final class V1ToV2 extends SidecarMigration {
   ) => _Migrator(json, source, assetPixels).run();
 }
 
-/// v1 sidecar 的顶层键（其余的原样放进 v2 的顶层 extras）
+/// Top-level keys of a v1 sidecar. All others go verbatim to the top-level extras of v2.
 const _v1TopKeys = {'version', 'params', 'rating', 'flag', 'savedAt', 'assets'};
 
-/// v1 `params` 的已知键（其余的放进 `document.extras.v1UnknownParams`）
+/// Known keys of the v1 `params`. All others go to `document.extras.v1UnknownParams`.
 const _v1ParamKeys = {
   'exposure', 'temperature', 'tint', 'contrast', 'highlights', 'shadows', //
   'whites', 'blacks', 'saturation', 'vibrance', 'sharpenAmount',
@@ -66,7 +66,7 @@ const _v1ParamKeys = {
   'srScale', 'brushMarks',
 };
 
-/// v1 画笔 id（brush_manifest 的注册顺序：多支画笔 createdAt 相同时按这个顺序）
+/// Ids of the v1 brushes, in the order of brush_manifest, which breaks ties of createdAt.
 const _v1Brushes = [
   'spot_removal',
   'healing',
@@ -76,19 +76,20 @@ const _v1Brushes = [
   'history_brush',
 ];
 
-/// 缺 createdAt 的 mark：v1 排在所有 mark 之前合成
+/// Marks without createdAt: v1 composited them before all others.
 final _missingCreatedAt = DateTime.fromMillisecondsSinceEpoch(0, isUtc: true);
 
-/// v1 的一个 mark（各画笔的共同部分 + 效果参数）
+/// A v1 mark: the fields common to all brushes and its effect parameters.
 final class _V1Mark {
-  final Vec2 target; // S6 归一化
-  final Vec2 source; // S6 归一化（效果类与 target 相同）
-  final double radius; // 相对 S6 宽度
+  final Vec2 target; // Normalized in lens-corrected space
+  final Vec2 source; // Normalized in lens-corrected space; equals target for effect brushes
+  final double radius; // Relative to the width of lens-corrected space
   final double hardness;
   final DateTime createdAt;
 
-  /// 效果类画笔落笔时冻结的参数（减淡加深：mode / range / exposure；海绵：mode / flow），
-  /// 用来分组成局部调整
+  /// Parameters stored by effect brushes (dodge / burn: mode, range, exposure; sponge: mode, flow).
+  ///
+  /// Used to group strokes into local adjustments.
   final String effectKey;
   final Map<String, Object?> effect;
 
@@ -103,12 +104,12 @@ final class _V1Mark {
   ]);
 }
 
-/// v1 的一笔：同一支画笔里 createdAt 相同的连续 marks（v1 `PixelBrushNode._buildStrokes`）
+/// A v1 stroke: consecutive marks of one brush with equal createdAt.
 final class _V1Stroke {
   final String brush;
-  final int order; // 画笔注册顺序 × 1e6 + 在列表里的位置：createdAt 相同时的次序
+  final int order; // Brush order × 1e6 + position in the list; breaks ties of createdAt
   final List<_V1Mark> marks;
-  final List<Object?> raw; // 原始 JSON（换算失败时放进 extras）
+  final List<Object?> raw; // Original JSON, kept in the extras when the conversion fails
   _V1Stroke(this.brush, this.order, this.marks, this.raw);
   DateTime get createdAt => marks.first.createdAt;
   String get effectKey => marks.first.effectKey;
@@ -121,7 +122,7 @@ final class _Migrator {
   late final _Ids _ids;
   late final GeometryChain _chain;
 
-  /// 迁移时没法转换、原样保留的 v1 数据
+  /// v1 data that cannot be converted and is kept verbatim.
   final _unknownBrushMarks = <String, List<Object?>>{};
   final _unknownParams = <String, Object?>{};
 
@@ -162,7 +163,8 @@ final class _Migrator {
       extras: JsonExtras(docExtras),
     );
 
-    // 资产表：活着的栅格在编码时重新嵌入；只被占位引用、旧表里有的条目原样带着
+    // Rasters in use are embedded again when encoding. Entries used only by placeholders are
+    // carried over.
     final table = json['assets'];
     final carried = <String, Object?>{};
     if (table is Map) {
@@ -198,9 +200,9 @@ final class _Migrator {
     );
   }
 
-  // ── 全局参数：与 v1 `AdjustmentParams.fromJson` 相同的默认值和类型要求 ──
+  // ---- Global parameters: defaults and types as in the v1 `AdjustmentParams.fromJson` ----
 
-  /// 取反（0 仍写 0，不写成 −0.0）
+  /// Negates a value but keeps 0, avoiding −0.0.
   static double _negate(double v) => v == 0 ? 0 : -v;
 
   DevelopParams _develop(Map<String, dynamic> j) {
@@ -213,8 +215,9 @@ final class _Migrator {
       highlights: d('highlights', 0),
       shadows: d('shadows', 0),
       whites: d('whites', 0),
-      // v1 的全局黑色是「正 = 压暗」（黑点上移），v2 起与 Lightroom 一致「正 = 提亮」（shader 审计 Q3）：
-      // 取反后意图不变。局部调整的黑色在 v1 里本来就是「正 = 提亮」，不取反
+      // In v1 a positive global blacks value darkened (raised the black point). Since v2 positive
+      // brightens, as in Lightroom, so the sign flips to keep the look. Local blacks already
+      // brightened when positive in v1.
       blacks: _negate(d('blacks', 0)),
       saturation: d('saturation', 0),
       vibrance: d('vibrance', 0),
@@ -248,7 +251,7 @@ final class _Migrator {
       perspective: j['perspective'] != null
           ? PerspectiveParams.fromJson(j['perspective'] as Map<String, dynamic>)
           : PerspectiveParams.identity,
-      // v1 的 orientation 按 % 4 渲染
+      // v1 rendered orientation modulo 4.
       orient: OrientGeometry(
         quarterTurns: ((c['orientation'] as num?)?.toInt() ?? 0) % 4,
         straighten: (c['straighten'] as num?)?.toDouble() ?? 0,
@@ -264,9 +267,9 @@ final class _Migrator {
     );
   }
 
-  // ── 局部调整 ──
+  // ---- Local adjustments ----
 
-  /// 输出 L0 尺寸（v1 的局部调整坐标相对它归一化）
+  /// Full output size. v1 local adjustments are normalized to it.
   double get _outW => _chain.outputSize.width.toDouble();
   double get _outH => _chain.outputSize.height.toDouble();
 
@@ -282,7 +285,7 @@ final class _Migrator {
       try {
         out.add(_local(item as Map<String, dynamic>, id));
       } catch (e) {
-        // v1 读不懂的整项（v1 里是 LocalAdjustment.unparsedItem）：原样保留
+        // Items unreadable in v1 are kept verbatim.
         out.add(
           LocalAdjustment.unparsedItem(
             RawJson({'id': id.value, 'v1Local': item}, reason: '$e'),
@@ -297,7 +300,8 @@ final class _Migrator {
   static const _v1LocalKeys = {'id', 'name', 'mask', 'params', 'enabled'};
 
   LocalAdjustment _local(Map<String, dynamic> j, NodeId id) {
-    // 与 v1 LocalAdjustment.fromJson 相同：这些字段读不懂时整项变成占位
+    // As in the v1 LocalAdjustment.fromJson: when these are unreadable, the whole item becomes a
+    // placeholder.
     j['id'] as String;
     final name = j['name'] as String;
     final mask = j['mask'] as Map<String, dynamic>;
@@ -329,7 +333,8 @@ final class _Migrator {
     'temperatureShift', 'temperature', 'tint', 'saturation', 'vibrance',
   };
 
-  /// v1 `LocalParams.fromJson`：`temperatureShift` 缺失时读旧名 `temperature`
+  /// Like the v1 `LocalParams.fromJson`: a missing `temperatureShift` is read from the old
+  /// `temperature`.
   LocalParamValues _localParams(Map<String, dynamic> j) {
     double d(String k) => (j[k] as num?)?.toDouble() ?? 0;
     final temp = ((j['temperatureShift'] ?? j['temperature']) as num?)?.toInt() ?? 0;
@@ -357,8 +362,10 @@ final class _Migrator {
     );
   }
 
-  /// v1 蒙版 → 组件。读不懂、或落在几何定义域外换算不了时，整个 v1 蒙版原样放进
-  /// `v1Mask` 占位（渲染时不生效，与 v1 读不懂时一样）
+  /// Converts a v1 mask to components.
+  ///
+  /// A mask that is unreadable or has points without a preimage goes verbatim into a `v1Mask`
+  /// placeholder, which has no effect when rendering, like an unreadable mask in v1.
   List<MaskComponent> _maskComponents(Map<String, dynamic> mask) {
     try {
       return switch (mask['type']) {
@@ -392,9 +399,11 @@ final class _Migrator {
       _chain.toCanonical(outPx) ??
       (throw FormatException('输出点 $outPx 落在几何定义域外'));
 
-  /// v1 线性渐变：在输出 uv 空间里 `t = dot(uv − s, d) / ‖d‖²`，等值线是 uv 空间的直线。
-  /// 换到像素空间梯度是 `G = S⁻¹·g`（S = diag(outW, outH)，g = d / ‖d‖²），取
-  /// `e_px = s_px + G / ‖G‖²`，两个锚点再经 toCanonical
+  /// Converts a v1 linear gradient.
+  ///
+  /// v1 evaluated `t = dot(uv − s, d) / ‖d‖²` in output uv. In pixels the gradient is `G = S⁻¹·g`
+  /// with S = diag(outW, outH) and g = d / ‖d‖², so `e_px = s_px + G / ‖G‖²`. Both anchors then go
+  /// through toCanonical.
   MaskComponent _linear(Map<String, dynamic> m) {
     final sx = (m['startX'] as num?)?.toDouble() ?? 0.5;
     final sy = (m['startY'] as num?)?.toDouble() ?? 0.0;
@@ -405,7 +414,8 @@ final class _Migrator {
     final sPx = _outPx(sx, sy);
     final Vec2 ePx;
     if (lenSq < 1e-6) {
-      // v1 在这里整幅蒙版为 0；锚点照原样换算（5b 的求值同样把退化的渐变当 0）
+      // v1 renders a zero mask here. Convert the anchors as they are: a degenerate gradient is 0 in
+      // v2 too.
       ePx = _outPx(ex, ey);
     } else {
       final g = Vec2(dx / lenSq / _outW, dy / lenSq / _outH);
@@ -423,9 +433,12 @@ final class _Migrator {
     );
   }
 
-  /// v1 径向渐变：uv 空间的二次型 `d = uᵀ·R(θ)·D·R(θ)ᵀ·u`（D = diag(1/rx², 1/ry²)）→
-  /// 像素空间 `Q = S⁻¹·M·S⁻¹`，特征分解得到输出像素里的 rx'、ry'、θ'；中心经 toCanonical，
-  /// 半径和角度经 similarityAt(c) 的逆换到 C。羽化、反选的语义不变
+  /// Converts a v1 radial gradient.
+  ///
+  /// The quadratic form in uv, `d = uᵀ·R(θ)·D·R(θ)ᵀ·u` with D = diag(1/rx², 1/ry²), becomes `Q =
+  /// S⁻¹·M·S⁻¹` in pixels, whose eigenvectors give rx', ry' and θ' in the output. The center goes
+  /// through toCanonical, radii and angle through the inverse of similarityAt(c). Feather and
+  /// inversion mean the same.
   MaskComponent _radial(Map<String, dynamic> m) {
     final cx = (m['centerX'] as num).toDouble();
     final cy = (m['centerY'] as num).toDouble();
@@ -445,7 +458,7 @@ final class _Migrator {
     final q00 = m00 / (_outW * _outW);
     final q01 = m01 / (_outW * _outH);
     final q11 = m11 / (_outH * _outH);
-    // 特征分解：θ' 方向的特征值 λ1 → rx' = 1/√λ1
+    // Eigendecomposition: the eigenvalue λ1 along θ' gives rx' = 1/√λ1.
     final tp = 0.5 * math.atan2(2 * q01, q00 - q11);
     final cp = math.cos(tp), sp = math.sin(tp);
     final l1 = q00 * cp * cp + 2 * q01 * sp * cp + q11 * sp * sp;
@@ -455,7 +468,7 @@ final class _Migrator {
     final center = _toC(_outPx(cx, cy));
     final sim = _chain.similarityAt(center) ??
         (throw FormatException('径向渐变中心 $center 处没有雅可比'));
-    // C 里的方向：Qᵀ·u_θ'（Q 正交，Qᵀ = Q⁻¹；含镜像时同样成立）
+    // Direction in canonical space: Qᵀ·u_θ'. Q is orthogonal, so Qᵀ = Q⁻¹, also with a reflection.
     final qt = Mat2(sim.q.a, sim.q.c, sim.q.b, sim.q.d);
     final dirC = qt.transform(Vec2(cp, sp));
     return RadialGradientComponent(
@@ -473,13 +486,17 @@ final class _Migrator {
     );
   }
 
-  /// v1 画笔蒙版（v1 先铺 baseRaster，再按顺序在同一张覆盖率上 paint / erase 每一笔）→ 组件：
-  /// - 栅格基底是第一个组件；
-  /// - 连续的、边缘感知参数相同的 paint 笔画合成一个 Brush(add)；
-  /// - erase 只能擦它之前的全部覆盖率：只有第一个组件里可以直接放 erase 笔画，
-  ///   其余情况放进 Brush(subtract)（笔画按 paint 存，c·(1−x) 与逐笔 dstOut 相同）；
-  /// - v1 的 flow 是每笔的不透明度上限（saveLayer(alpha: flow)），迁移成 opacity，flow = 1；
-  /// - 没有笔画也没有栅格：阶段 2 之前的 SAM 局部调整，栅格从未保存，占位 `v1RasterNotSaved`
+  /// Converts a v1 brush mask, which painted and erased strokes in order over an optional
+  /// baseRaster.
+  ///
+  /// - The raster becomes the first component.
+  /// - Consecutive paint strokes with equal edge refinement become one Brush(add).
+  /// - An erase stroke removes from all coverage before it. Only the first component can hold it
+  ///   directly; elsewhere it goes into a Brush(subtract), stored as paint: c·(1 − x) equals dstOut
+  ///   per stroke.
+  /// - The v1 flow limited the opacity of a stroke, so it becomes opacity, with flow = 1.
+  /// - Without strokes and raster this is an old SAM adjustment whose raster was never saved:
+  ///   placeholder `v1RasterNotSaved`.
   List<MaskComponent> _brush(Map<String, dynamic> m) {
     final strokes = [
       for (final s in (m['strokes'] as List?) ?? const [])
@@ -489,8 +506,8 @@ final class _Migrator {
     final out = <Object>[]; // MaskComponent | _BrushDraft
     final base = hasBase ? _base(m['base']) : null;
     if (base != null) out.add(base);
-    // v1 有 autoMask 笔画或解出了栅格基底时走 CPU 路径（笔尖衰减与 v2 相同），否则走 GPU 路径
-    // （高斯模糊的圆，见 [_blurredTip]）
+    // v1 rendered masks with autoMask strokes or a raster on the CPU, with the falloff of v2, and
+    // all others on the GPU as blurred circles (see [_blurredTip]).
     final blurred = !strokes.any((s) => s.autoMask) && base is! RasterComponent;
     if (strokes.isEmpty && !hasBase) {
       return [
@@ -545,9 +562,11 @@ final class _Migrator {
     ];
   }
 
-  /// v1 局部画笔的一笔：点是输出归一化坐标，半径相对输出宽度。
-  /// 点 `(nx·outW, ny·outH)` → toCanonical；半径 `r·outW / s`，s 取笔画中点的 similarityAt。
-  /// [blurred]：v1 走 GPU 路径，笔尖按 [_blurredTip] 换算
+  /// Converts a v1 local brush stroke with points in normalized output coordinates.
+  ///
+  /// Points `(nx·outW, ny·outH)` go through toCanonical. The radius is `r·outW / s`, with s from
+  /// similarityAt at the middle point. [blurred] means that v1 used the GPU, so the tip goes
+  /// through [_blurredTip].
   Stroke _stroke(_V1BrushStroke s, StrokeMode mode, bool blurred) {
     final pts = [for (final p in s.points) _toC(_outPx(p.x, p.y))];
     final mid = pts[pts.length ~/ 2];
@@ -567,7 +586,7 @@ final class _Migrator {
     );
   }
 
-  /// v1 的 baseRaster（阶段 2 起写入的栅格资产）→ 栅格组件
+  /// Converts a v1 baseRaster to a raster component.
   MaskComponent _base(Object? b) {
     UnknownComponent v1Base(String reason) => UnknownComponent(
       RawJson({
@@ -578,7 +597,8 @@ final class _Migrator {
         'base': b,
       }, reason: reason),
     );
-    // v1 BrushMask.resolveBase 的规则：这些字段读不懂时引用原样保留、不生效
+    // As in the v1 BrushMask.resolveBase: a reference with unreadable fields is kept verbatim
+    // without effect.
     if (b is! Map) return v1Base('base 不是对象');
     final id = b['asset'], w = b['w'], h = b['h'];
     if (id is! String || w is! int || h is! int || w <= 0 || h <= 0) {
@@ -592,7 +612,8 @@ final class _Migrator {
     if (ext != null && (ext is! List || ext.length != 4 || ext.any((v) => v is! int))) {
       return v1Base('extent 不对');
     }
-    // extent 是 guide 参考图（全尺寸解码的源图，或镜头校正后的源图）的像素矩形，与 C 同单位
+    // The extent is a pixel rectangle of the guide image (full-size source, lens-corrected or not),
+    // in the same unit as canonical space.
     final extent = ext == null
         ? Rect.fromLTWH(0, 0, source.width.toDouble(), source.height.toDouble())
         : Rect.fromLTRB(
@@ -612,7 +633,8 @@ final class _Migrator {
     );
     if (pixels == null || pixels.length != w * h) {
       if (lensSpace) return v1Base(UnknownComponent.missingAssetReason);
-      // 资产缺失：写成 v2 的栅格组件占位，资产文件找回来后重新读取就能解出
+      // Missing asset: write a placeholder of a v2 raster component, which resolves once the file
+      // is back.
       return UnknownComponent(
         RawJson({
           'id': cid.value,
@@ -646,8 +668,10 @@ final class _Migrator {
     );
   }
 
-  /// `guideSpace = lensCorrected` 的栅格在镜头校正后的空间（S6）：对 C 里同一个 frame 的每个像素
-  /// 中心经 L 前向映射到 S6，在旧栅格上双线性采样（插值误差 ≤ 0.5 栅格像素）。落在旧栅格外为 0
+  /// Resamples a raster with `guideSpace = lensCorrected`, which is in lens-corrected space.
+  ///
+  /// Each pixel center of the same frame in canonical space goes through the forward lens map and
+  /// samples the old raster bilinearly, 0 outside it.
   Uint8List _resampleLensCorrected(Uint8List src, RasterFrame frame) {
     final w = frame.width, h = frame.height;
     final out = Uint8List(w * h);
@@ -656,7 +680,7 @@ final class _Migrator {
       for (var i = 0; i < w; i++) {
         final s6 = lens.fwd(Vec2(frame.centerX(i), frame.centerY(j)));
         if (s6 == null || !s6.isFinite) continue;
-        // 连续像素坐标（像素 i 覆盖 [i, i+1)）：落在旧栅格外为 0
+        // Continuous pixel coordinates (pixel i covers [i, i + 1)): 0 outside the old raster.
         final u = frame.toPixel(s6);
         if (u.x < 0 || u.y < 0 || u.x > w || u.y > h) continue;
         final idx = frame.toSampleIndex(s6);
@@ -666,7 +690,8 @@ final class _Migrator {
     return out;
   }
 
-  /// 双线性采样，(x, y) 以「像素中心 = 整数索引」为坐标，边缘钳到最近的像素
+  /// Bilinear sample at (x, y), where pixel centers are integers. Clamps to the nearest pixel at
+  /// the edges.
   static int _bilinear(Uint8List src, int w, int h, double x, double y) {
     final x0 = x.floor(), y0 = y.floor();
     final fx = x - x0, fy = y - y0;
@@ -676,9 +701,10 @@ final class _Migrator {
     return (top * (1 - fy) + bot * fy).round().clamp(0, 255);
   }
 
-  // ── 像素画笔 marks ──
+  // ---- Pixel brush marks ----
 
-  /// v1 的 brushMarks → (修饰层, 减淡加深 / 海绵生成的局部调整)
+  /// Converts v1 brushMarks to retouch layers and to the local adjustments made from dodge, burn
+  /// and sponge.
   (RetouchStack, List<LocalAdjustment>) _brushMarks(Object? raw) {
     if (raw == null) return (RetouchStack.empty, const []);
     if (raw is! Map) throw FormatException('brushMarks 应为对象：$raw');
@@ -690,11 +716,11 @@ final class _Migrator {
       if (list.isEmpty) continue;
       final rank = _v1Brushes.indexOf(id);
       if (rank < 0) {
-        // 未知画笔 id（较新版本加的画笔）：整个列表原样保留
+        // A brush of a newer version: keep the whole list verbatim.
         _unknownBrushMarks[id] = [...list];
         continue;
       }
-      // 逐个 mark 容错：读不懂的 mark 原样保留（与 v1 的 unknownBrushMarks 相同）
+      // Unreadable marks are kept verbatim, one by one.
       final marks = <(_V1Mark, Object?)>[];
       for (final item in list) {
         try {
@@ -703,7 +729,7 @@ final class _Migrator {
           (_unknownBrushMarks[id] ??= []).add(item);
         }
       }
-      // v1 PixelBrushNode._buildStrokes：createdAt 相同的连续 marks 是一笔
+      // Consecutive marks with equal createdAt form a stroke, as in v1.
       var start = 0;
       for (var i = 1; i <= marks.length; i++) {
         if (i == marks.length || marks[i].$1.createdAt != marks[start].$1.createdAt) {
@@ -718,7 +744,8 @@ final class _Migrator {
         }
       }
     }
-    // 多支画笔按 createdAt 排序合成（v1 的排序不稳定，这里同时刻按画笔注册顺序、列表位置）
+    // v1 composited all brushes sorted by createdAt, with an unstable sort. Ties go by brush order,
+    // then by position.
     strokes.sort((a, b) {
       final t = a.createdAt.compareTo(b.createdAt);
       return t != 0 ? t : a.order.compareTo(b.order);
@@ -752,7 +779,8 @@ final class _Migrator {
             ),
           );
         case 'history_brush':
-          // v1 不保存快照：重开后 marks 不生效；迁移后同样不生效，UI 提示「快照缺失」
+          // v1 did not save snapshots, so these strokes had no effect after reopening. They still
+          // have none, and the UI reports the missing snapshot.
           retouch.add(
             RetouchStroke(
               stroke: converted,
@@ -828,7 +856,8 @@ final class _Migrator {
     throw StateError('不是 v1 画笔：$brush');
   }
 
-  /// v1 `StampMark.parseCreatedAt`：缺失时排在最前；有值但读不懂时这个 mark 读不懂
+  /// Like the v1 `StampMark.parseCreatedAt`: missing sorts first, an unreadable value makes the
+  /// mark unreadable.
   static DateTime _createdAt(Map<String, dynamic> j) {
     final raw = j['createdAt'];
     if (raw == null) return _missingCreatedAt;
@@ -836,19 +865,22 @@ final class _Migrator {
     return DateTime.parse(raw).toUtc();
   }
 
-  /// S6（镜头校正后）的归一化坐标 → C：`(x·W, y·H)` → L⁻¹
+  /// Converts normalized lens-corrected coordinates to canonical ones: `(x·W, y·H)`, then the
+  /// inverse lens map.
   Vec2? _s6ToC(Vec2 n) => _chain.map(
     Vec2(n.x * source.width, n.y * source.height),
     from: GeoSpace.lensCorrected,
     to: GeoSpace.canonical,
   );
 
-  /// v1 像素画笔的一笔 → [Stroke]。点：S6 → L⁻¹ → C；半径 `r·W / s_L`（s_L 取笔画中点处镜头段的
-  /// similarityAt，没有镜头时为 1）；flow = 1、opacity = 1（v1 每个 dab 都是 α = 1）。
-  /// 笔尖都按 v1 一笔里逐 mark 累积后的横截面换算：仿制 / 修复 / 历史画笔的 mark 是
-  /// `1 − smoothstep(h·r, r, d)`（[v1StampStrokeTip]），减淡加深、海绵的是 GPU 路径的模糊圆
-  /// （[v1EffectStrokeTip]）。污点修复的 v1 蒙版是另一种画法（单点笔画的并集再取阈值），笔尖原样迁移。
-  /// 有点落在镜头折叠区外、没有原像时返回 null（整笔原样放进 extras）
+  /// Converts a v1 pixel brush stroke to a [Stroke]. Null when a point has no preimage beyond the
+  /// lens fold; the stroke then goes verbatim to the extras.
+  ///
+  /// Points go from lens-corrected to canonical space. The radius is `r·W / s_L`, with s_L the
+  /// local scale of the lens stage at the middle point. Flow and opacity are 1, since v1 dabs had α
+  /// = 1. The tip is fitted to the cross section that v1 marks accumulate to ([v1StampStrokeTip],
+  /// [v1EffectStrokeTip]). Spot heal built its mask differently (thresholded union of the marks)
+  /// and keeps its tip.
   Stroke? _pixelStroke(_V1Stroke s) {
     final pts = <Vec2>[];
     for (final m in s.marks) {
@@ -884,7 +916,8 @@ final class _Migrator {
     );
   }
 
-  /// 折线两端各缩进 [d]（沿折线量）；总长不到 2d 时缩成中点（按弧长）
+  /// Shortens a polyline by [d] at both ends. One shorter than 2d shrinks to its midpoint by arc
+  /// length.
   static List<Vec2> _trimEnds(List<Vec2> pts, double d) {
     if (pts.length < 2) return pts;
     final cum = [0.0];
@@ -911,7 +944,7 @@ final class _Migrator {
     ];
   }
 
-  /// 一笔里相邻 mark 的间距（S6 像素）的中位数；只有一个 mark 时为 null
+  /// Median distance between neighboring marks in lens-corrected pixels. Null for a single mark.
   double? _medianSpacing(List<_V1Mark> marks) {
     if (marks.length < 2) return null;
     final d = [
@@ -924,11 +957,12 @@ final class _Migrator {
     return d[d.length ~/ 2];
   }
 
-  /// 仿制 / 修复的取样偏移：`L⁻¹(source) − L⁻¹(target)`，取这一笔的第一个 mark
+  /// Clone or heal offset, `L⁻¹(source) − L⁻¹(target)` of the first mark of the stroke.
   Vec2 _offset(_V1Mark m) {
     final t = _s6ToC(m.target), s = _s6ToC(m.source);
     if (t == null || s == null) {
-      // 取样源落在镜头折叠区外：按 S6 的偏移保留（只在极端畸变下出现）
+      // The source is beyond the lens fold (extreme distortion only): keep the lens-corrected
+      // offset.
       return Vec2(
         (m.source.x - m.target.x) * source.width,
         (m.source.y - m.target.y) * source.height,
@@ -937,12 +971,13 @@ final class _Migrator {
     return s - t;
   }
 
-  /// 减淡 / 加深 / 海绵：同一组 (模式, 范围, 强度) 的笔画合成一个局部调整（D4、Q3 (a)）。
-  /// 减淡 / 加深：`[Brush(add), LuminanceRange(intersect, 原范围曲线)]`，强度按「中灰等效」
-  /// 换成局部曝光 EV：v1 在 sRGB 0.5 上的结果 `(1 + s) / 2`（减淡）/ `(1 − s) / 2`（加深），
-  /// `s = min(exposure·0.7, 0.95)`，EV = log₂(lin(结果) / lin(0.5))。
-  /// 海绵：`[Brush(add)]`，HSL 饱和度 ±flow 按中等饱和度（0.5）等效成局部饱和度 ±200·flow
-  /// （封顶 ±100）。多笔叠加从逐笔累积变成封顶，视觉会变（迁移后不提示，Q3）
+  /// Makes a local adjustment from the dodge, burn or sponge strokes with the same parameters.
+  ///
+  /// Dodge / burn: `[Brush(add), LuminanceRange(intersect, v1 range)]`, with the strength converted
+  /// to an exposure that gives the same middle gray. At sRGB 0.5 v1 gave `(1 + s) / 2` (dodge) or
+  /// `(1 − s) / 2` (burn) with `s = min(exposure·0.7, 0.95)`, so EV = log₂(lin(result) / lin(0.5)).
+  /// Sponge: `[Brush(add)]` with a saturation of ±200·flow, limited to ±100, which matches ±flow in
+  /// HSL at saturation 0.5. Overlapping strokes no longer accumulate, so they look different.
   LocalAdjustment _effectLocal(List<(_V1Stroke, Stroke)> group) {
     final first = group.first.$1;
     final e = first.marks.first.effect;
@@ -982,15 +1017,17 @@ final class _Migrator {
     );
   }
 
-  /// v1 GPU 路径的笔尖（`brush_rasterizer.dart` 的 `_rasterizeGeometric`）：半径 r 的圆经高斯模糊，
-  /// σ = 0.5·r·(1 − h)（σ ≤ 0.5 px 时不模糊，是抗锯齿的硬边圆）。v2 只有一条衰减曲线
-  /// `1 − smoothstep(h'·R', R', d)`：取 0.5 等值线仍在 r、中点斜率与高斯边缘相同
-  /// （smoothstep 中点斜率 1.5 / 宽度 = φ(0) / σ），得 R' = r + 1.88σ，h' = (r − 1.88σ) / R'。
-  /// [rPx] 是 v1 渲染时的像素半径（局部画笔：r·outW；减淡加深 / 海绵：r·W）
+  /// Tip of the v1 GPU path: a circle of radius r with a Gaussian blur of σ = 0.5·r·(1 − h), or an
+  /// antialiased hard circle for σ ≤ 0.5 px.
+  ///
+  /// The v2 falloff `1 − smoothstep(h'·R', R', d)` is fitted with the 0.5 contour at r and the
+  /// slope of the Gaussian edge there (1.5 / width = φ(0) / σ): R' = r + 1.88σ, h' = (r − 1.88σ) /
+  /// R'. [rPx] is the radius in pixels of the v1 render: r·outW for local brushes, r·W for dodge,
+  /// burn and sponge.
   static (double, double) _blurredTip(double rPx, double h) {
     final sigma = 0.5 * rPx * (1 - h.clamp(0.0, 1.0));
     if (sigma <= 0.5) return (rPx, 1.0);
-    const k = 1.5 / 0.3989422804014327 / 2; // 半宽 / σ ≈ 1.88
+    const k = 1.5 / 0.3989422804014327 / 2; // Half width / σ ≈ 1.88
     final big = rPx + k * sigma;
     return (big, ((rPx - k * sigma) / big).clamp(0.0, 1.0));
   }
@@ -1000,7 +1037,8 @@ final class _Migrator {
       : math.pow((c + 0.055) / 1.055, 2.4).toDouble();
 }
 
-/// v1 局部画笔的一笔（与 v1 `BrushStroke.fromJson` 相同的必需字段和默认值）
+/// A stroke of a v1 local brush, with the required fields and defaults of the v1
+/// `BrushStroke.fromJson`.
 final class _V1BrushStroke {
   final List<Vec2> points;
   final double radius;
@@ -1048,7 +1086,7 @@ final class _BrushDraft {
   _BrushDraft(this.op, this.key, this.strokes);
 }
 
-/// 迁移时的确定性 id：由输入内容的哈希和序号派生，同一份 v1 文件每次得到同样的 id
+/// Deterministic ids for the migration, from a hash of the content and a counter.
 final class _Ids {
   final int _seed;
   var _n = 0;
@@ -1070,11 +1108,13 @@ final class _Ids {
   }
 }
 
-// ── v1 减淡加深 / 海绵一笔的笔尖（§3.5.11 决定 1 之后的校准）──
+// ---- Tips of v1 dodge, burn and sponge strokes ----
 
-/// v1 GPU 路径单个 mark 的覆盖率：半径 [r] 的圆经 [sigma] 的高斯模糊（`MaskFilter.blur`），在离圆心
-/// [rho] 处的值。径向积分 ∫₀ʳ x/σ² · exp(−(x − ρ)²/2σ²) · I0e(xρ/σ²) dx（I0e(z) = e⁻ᶻ·I₀(z)，
-/// 数值稳定），Simpson 64 段，只积 ρ ± 7σ 的范围
+/// Coverage of one mark on the v1 GPU path: a circle of radius [r] with a Gaussian blur of [sigma],
+/// at distance [rho] from its center.
+///
+/// Radial integral ∫₀ʳ x/σ² · exp(−(x − ρ)²/2σ²) · I0e(xρ/σ²) dx with I0e(z) = e⁻ᶻ·I₀(z) for
+/// numerical stability, by Simpson's rule with 64 segments over ρ ± 7σ.
 double v1BlurredDisc(double rho, double r, double sigma) {
   final a = math.max(0.0, rho - 7 * sigma), b = math.min(r, rho + 7 * sigma);
   if (b <= a) return 0;
@@ -1090,7 +1130,7 @@ double v1BlurredDisc(double rho, double r, double sigma) {
   return (sum * step / 3).clamp(0.0, 1.0);
 }
 
-/// e⁻ᶻ·I₀(z)，z ≥ 0（Abramowitz–Stegun 9.8.1 / 9.8.2，相对误差 < 2e-7）
+/// e⁻ᶻ·I₀(z) for z ≥ 0 (Abramowitz–Stegun 9.8.1 / 9.8.2).
 double _i0e(double z) {
   double poly(double t, List<double> c) => c.reversed.fold(0.0, (acc, k) => acc * t + k);
   if (z <= 3.75) {
@@ -1105,19 +1145,19 @@ double _i0e(double z) {
   return poly(3.75 / z, c) / math.sqrt(z);
 }
 
-/// 硬边圆（σ ≤ 0.5 px）的抗锯齿斜坡半宽：覆盖率 = clamp(r − ρ + 半宽, 0, 1)
+/// Half width of the antialiased edge of a hard circle (σ ≤ 0.5 px): coverage = clamp(r − ρ + half
+/// width, 0, 1).
 const double _kAaHalfWidth = 0.5;
 
-/// v1 减淡加深 / 海绵的一笔 → v2 笔尖 (R', h') 和两端的缩进量 trim（都是像素）。
+/// Converts a v1 dodge, burn or sponge stroke to a v2 tip (R', h') and the length to trim at both
+/// ends, in pixels.
 ///
-/// v1 把一笔存成很密的单点 mark，每个 mark 是一个模糊圆（σ = 0.5·r·(1 − h)，σ ≤ 0.5 px 时是抗锯齿
-/// 的硬边圆），各自一个 layer 用 srcOver 合成：同一笔的覆盖率是 1 − ∏(1 − gᵢ)，间距越密 0.5 等值线
-/// 越往外。v2 在 flow = 1 时一笔的横截面就是笔尖曲线（与间距无关，§3.5.11 决定 1），所以按「间距
-/// [spacingPx] 的一串 mark 排成直线、累积后的横截面 A(d)」拟合：0.5 等值线 d₅₀ 与那里的斜率都与 A
-/// 相同（`1 − smoothstep(h'R', R', d)` 的中点在 R'(1 + h')/2、斜率 1.5 / (R'(1 − h'))）。
-/// 端点处只有一侧有 mark，v1 的 0.5 等值线在最后一个 mark 外 e₅₀ < d₅₀ 处；v2 的圆头半径是 d₅₀，
-/// 所以折线两端各缩进 trim = d₅₀ − e₅₀。
-/// 只有一个 mark（[spacingPx] 为 null）或 mark 之间不重叠时就是单个模糊圆（`_blurredTip`），不缩进
+/// v1 stored a stroke as dense marks, each a blurred circle (σ = 0.5·r·(1 − h)) composited with
+/// srcOver. The coverage of a stroke is therefore 1 − ∏(1 − gᵢ), and denser marks move the 0.5
+/// contour outward. In v2 the cross section of a stroke with flow = 1 is the tip curve itself, so
+/// the tip is fitted to the accumulated cross section of a line of marks [spacingPx] apart (see
+/// [_fitLineOfMarks]). For a single mark (null [spacingPx]) or marks that do not overlap it is one
+/// blurred circle ([_blurredTip]) without trimming.
 (double, double, double) v1EffectStrokeTip(double rPx, double h, double? spacingPx) {
   final sigma = 0.5 * rPx * (1 - h.clamp(0.0, 1.0));
   final hard = sigma <= 0.5;
@@ -1135,13 +1175,13 @@ const double _kAaHalfWidth = 0.5;
   return (r, hh, 0.0);
 }
 
-/// v1 仿制 / 修复 / 历史画笔的一笔 → v2 笔尖 (R', h') 和两端的缩进量 trim（都是像素）。
+/// Converts a v1 clone, heal or history brush stroke to a v2 tip (R', h') and the length to trim at
+/// both ends, in pixels.
 ///
-/// 这三支画笔的 shader（`spot_remove.frag`、`healing.frag`、`history_brush.frag`）逐个 mark 做
-/// `mix(color, 源, gᵢ)`，gᵢ = `1 − smoothstep(h·r, r, d)`（h ≥ 0.999 时是不抗锯齿的 `step`）。同一笔的
-/// 偏移相同，所以原图的权重是 ∏(1 − gᵢ)，覆盖率 1 − ∏(1 − gᵢ)：与减淡 / 海绵一样是逐 mark 累积，
-/// 间距越密 0.5 等值线越往外（v1 按 0.15·r 的间距取 mark）。拟合方法同 [v1EffectStrokeTip]。
-/// 只有一个 mark 或 mark 之间不重叠时，单个 mark 的笔尖就是 v2 的笔尖，原样保留、不缩进
+/// Those shaders applied `mix(color, source, gᵢ)` per mark with gᵢ = `1 − smoothstep(h·r, r, d)`,
+/// or a hard `step` for h ≥ 0.999. The offset is constant within a stroke, so the coverage
+/// accumulates to 1 − ∏(1 − gᵢ) and is fitted as in [v1EffectStrokeTip]. For a single mark or marks
+/// that do not overlap the tip is unchanged, without trimming.
 (double, double, double) v1StampStrokeTip(double rPx, double h, double? spacingPx) {
   final hh = h.clamp(0.0, 1.0);
   final hard = hh >= 0.999;
@@ -1164,11 +1204,15 @@ const double _kAaHalfWidth = 0.5;
       (rPx, h, 0.0);
 }
 
-/// 一串 mark 排成直线、逐个 srcOver 累积（覆盖率 1 − ∏(1 − gᵢ)）后的横截面 → v2 笔尖 (R', h', trim)。
-/// [g] 是单个 mark 在离中心 ρ 处的覆盖率，[reach] 之外为 0。0.5 等值线 d₅₀ 与那里的斜率都与累积后的
-/// 横截面相同（`1 − smoothstep(h'R', R', d)` 的中点在 R'(1 + h')/2、斜率 1.5 / (R'(1 − h'))）；
-/// [hard] 时 h' = 1。端点只有一侧有 mark，0.5 等值线在最后一个 mark 外 e₅₀ 处，折线两端各缩进
-/// d₅₀ − e₅₀。没有 mark 间距、mark 之间不重叠或拟合不出时返回 null（由调用方按单个 mark 换算）
+/// Fits a v2 tip (R', h', trim) to the cross section of a line of marks composited with srcOver,
+/// that is, to 1 − ∏(1 − gᵢ).
+///
+/// [g] is the coverage of one mark at distance ρ, 0 beyond [reach]. The fit matches the 0.5 contour
+/// d₅₀ and the slope there: `1 − smoothstep(h'R', R', d)` has its midpoint at R'(1 + h')/2 with
+/// slope 1.5 / (R'(1 − h')). [hard] fixes h' = 1. At an end there are marks on one side only, so
+/// the 0.5 contour lies e₅₀ beyond the last mark, and the polyline is trimmed by d₅₀ − e₅₀. Null
+/// without a spacing, without overlap or when no fit is found; the caller then converts a single
+/// mark.
 (double, double, double)? _fitLineOfMarks(
   double Function(double rho) g, {
   required double reach,
@@ -1179,12 +1223,12 @@ const double _kAaHalfWidth = 0.5;
   if (spacingPx == null || spacingPx >= 2 * reach) return null;
   final s = math.max(spacingPx, 0.25);
   final n = (reach / s).ceil() + 1;
-  // 直线上间距 s 的一串 mark 在离线 d 处的累积覆盖率（对 mark 的相位取 8 个点平均）
+  // Accumulated coverage at distance d from a line of marks with spacing s, averaged over 8 phases.
   double acc(double d) {
     const phases = 8;
     var sum = 0.0;
     for (var k = 0; k < phases; k++) {
-      final phi = (2 * k + 1) / (2 * phases) * s; // 每段的中点
+      final phi = (2 * k + 1) / (2 * phases) * s; // Midpoint of each interval
       var keep = 1.0;
       for (var i = -n; i <= n; i++) {
         final t = phi + i * s;
@@ -1195,7 +1239,8 @@ const double _kAaHalfWidth = 0.5;
     return sum / phases;
   }
 
-  // 端点：最后一个 mark 在 0，其余在 −s, −2s…；沿笔画方向在端点外 x 处的覆盖率
+  // At an end: the last mark is at 0, the others at −s, −2s…; coverage at x beyond the end along
+  // the stroke.
   double end(double x) {
     var keep = 1.0;
     for (var i = 0; i <= n; i++) {

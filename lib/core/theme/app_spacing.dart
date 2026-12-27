@@ -1,13 +1,13 @@
 import 'package:flutter/foundation.dart';
 
-/// 统一间距
+/// Spacing.
 class AppSpacing {
   AppSpacing._();
 
-  /// 面板内容的左右边距：分区标题、标签、滑块轨道的起点都在这条线上
+  /// Horizontal margin of panel content: section titles, labels and slider tracks start here.
   static const inset = 16.0;
 
-  /// 可点的一行（滑块、开关、tab）最小的高：触屏 48，鼠标指针 32
+  /// Minimum height of a tappable row (slider, switch, tab): 48 for touch, 32 for a mouse.
   static const hitTouch = 48.0;
   static const hitPointer = 32.0;
   static double hitFor(TargetPlatform p) =>
@@ -20,7 +20,7 @@ class AppSpacing {
   static const xl = 20.0;
   static const xxl = 24.0;
 
-  // ── Section 标准间距 ──
+  // ---- Sections ----
   static const sectionTop = 14.0;
   static const sectionBottom = 6.0;
   static const sectionHorizontal = lg; // 16
@@ -30,12 +30,12 @@ class AppSpacing {
   static const sliderVertical = xs; // 4
 }
 
-/// 圆角刻度
+/// Corner radii.
 class AppRadii {
   AppRadii._();
 
-  static const small = 4.0; // 指示条、小标记
-  static const control = 8.0; // 按钮、输入框、菜单、行
-  static const card = 10.0; // 卡片（围着预览区的那一圈）
-  static const sheet = 14.0; // 对话框、底部弹层
+  static const small = 4.0; // Indicators, small marks
+  static const control = 8.0; // Buttons, input fields, menus, rows
+  static const card = 10.0; // Cards, such as the one around the preview
+  static const sheet = 14.0; // Dialogs, bottom sheets
 }

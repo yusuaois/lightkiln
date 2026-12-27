@@ -63,7 +63,8 @@ class PreviewArea extends ConsumerWidget {
         icon: Icons.warning_amber_rounded,
         color: AppColors.warning,
         title: tr("decodeFailed"),
-        // 认识的错误（不支持的压缩格式）给出「文件名 + 原因」，其余的原样显示
+        // Known errors (unsupported compression) show the file name and the reason, others are
+        // shown as they are.
         body: userErrorText(e, path: ref.watch(activeFilePathProvider)),
       ),
       data: (state) {
@@ -123,7 +124,7 @@ class PreviewArea extends ConsumerWidget {
   }
 }
 
-// _PreviewContent — 图片内容渲染控件
+// ---- Picture ----
 class _PreviewContent extends ConsumerStatefulWidget {
   final DecodedImageState state;
   const _PreviewContent({super.key, required this.state});
@@ -148,7 +149,8 @@ class _PreviewContentState extends ConsumerState<_PreviewContent> {
     if (compareMode == CompareViewMode.split) {
       return _buildSplitCompare(widget.state, params, ref);
     }
-    // 带水印的样子只在水印页上看：它盖着画面时画不了、取不了色、放不大
+    // Show the watermark only on its own page: while it covers the picture, painting, sampling and
+    // zooming are not possible.
     if (ref.watch(developToolProvider) == DevelopTool.watermark &&
         ref.watch(watermarkConfigProvider.select((c) => c.enabled))) {
       return _buildWatermarkPreview(widget.state, params, ref);
@@ -165,7 +167,8 @@ class _PreviewContentState extends ConsumerState<_PreviewContent> {
     if (shaders == null) {
       return const Center(child: CircularProgressIndicator(strokeWidth: 2));
     }
-    // 左右对比：两边都不做方向 / 拉直 / 翻转 / 裁剪（镜头、透视保留），与原图同一画幅
+    // Split comparison: neither side has orientation, straighten, flip or crop (lens and
+    // perspective stay), so both have the same framing.
     final g = effective.geometry;
     final splitParams = g.orient.isIdentity && g.crop.isFull
         ? effective
@@ -202,7 +205,8 @@ class _PreviewContentState extends ConsumerState<_PreviewContent> {
                   );
                 }
 
-                // 裁剪编辑：显示整幅 oriented 图（不含裁剪框），矩阵由几何链的 O 段生成
+                // Cropping shows the whole oriented image without the crop. The orientation part of
+                // the geometry chain gives the matrix.
                 final chain = GeometryChain.of(params.source, draft.geometry);
                 final displaySize = applyBoxFit(
                   BoxFit.contain,
@@ -213,7 +217,8 @@ class _PreviewContentState extends ConsumerState<_PreviewContent> {
                   outputSize: chain.sizeOf(GeoSpace.oriented),
                   displaySize: displaySize,
                 );
-                // 子树按显示比例摆放未旋转的图：子坐标 ÷ scale → 链的像素 → oriented → 显示
+                // The child is the unrotated image at display scale: child coordinates ÷ scale →
+                // pixels of the chain → oriented → display.
                 final scale = view.outputLengthToDisplay(1);
                 final childSize = chain.sizeOf(GeoSpace.perspectiveCorrected) * scale;
                 final matrix = view.outputToDisplayMatrix()
@@ -238,8 +243,9 @@ class _PreviewContentState extends ConsumerState<_PreviewContent> {
                         child: SizedBox(
                           width: childSize.width,
                           height: childSize.height,
-                          // 裁剪编辑：渲染去掉整个 crop 的文档（镜头、透视照常），
-                          // 方向 / 拉直 / 翻转由上面的显示矩阵完成，裁剪框由 CropOverlay 画
+                          // Cropping renders the document without the crop group but with lens and
+                          // perspective. The matrix above applies orientation, straighten and flip,
+                          // and CropOverlay draws the frame.
                           child: MultiPassPreview(
                             shaders: shaders,
                             sourceImage: state.uiImage,
@@ -259,9 +265,10 @@ class _PreviewContentState extends ConsumerState<_PreviewContent> {
                   displaySize,
                   state,
                   params,
-                  // 裁剪编辑显示的是另一幅画面（没有裁剪的整幅）：缩放和平移不与主预览共用
+                  // Cropping shows another picture (the whole image), so it does not share zoom and
+                  // pan with the main preview.
                   viewKey: ('crop', state.path),
-                  // 裁剪框画在外面、不跟着缩放：裁剪编辑时画面固定在适应窗口
+                  // The crop frame is drawn outside and does not zoom: the picture stays at fit.
                   zoomEnabled: false,
                 );
                 return Stack(
@@ -305,14 +312,14 @@ class _PreviewContentState extends ConsumerState<_PreviewContent> {
           params.chain.sizeOf(GeoSpace.output),
           constraints.biggest,
         ).destination;
-        // 主预览由 ViewportRenderNotifier 渲染：它按 displaySize 选层级、按视口选 tile（build 期间改 provider 会
-        // 重入，故 microtask 延迟）
+        // ViewportRenderNotifier renders the main preview: displaySize selects the level, the
+        // viewport the tiles. Use a microtask, because providers must not change during build.
         final viewport = constraints.biggest;
         final edges = (idle: idle, dragging: dragging, matchScreen: previewQ != PreviewQuality.low);
         Future.microtask(() {
           ref.read(previewEdgesProvider.notifier).set(edges);
           ref.read(hiResDisplaySizeProvider.notifier).set(box);
-          // 只渲染视口里看得见的 tile
+          // Render only the tiles visible in the viewport.
           ref.read(hiResViewportSizeProvider.notifier).set(viewport);
         });
         final out = params.chain.sizeOf(GeoSpace.output);
@@ -322,7 +329,8 @@ class _PreviewContentState extends ConsumerState<_PreviewContent> {
           box,
           state,
           params,
-          // 同一张照片、同样的输出尺寸：同一个画面（缩放和平移跟着它，见 PreviewZoomView）
+          // Same photo and output size mean the same picture, which keeps zoom and pan (see
+          // PreviewZoomView).
           viewKey: ('view', state.path, out.width, out.height),
           enableHiResTiles: true,
           viewportSize: constraints.biggest,
@@ -455,7 +463,7 @@ class _PreviewContentState extends ConsumerState<_PreviewContent> {
     Size? viewportSize,
     Size? outputSize,
   }) {
-    // 高清瓦片层：底图之上、画笔 overlay 之下
+    // Tiles, above the base and below the brush overlay.
     if (enableHiResTiles && viewportSize != null) {
       content = SizedBox.fromSize(
         size: displaySize,
@@ -463,9 +471,9 @@ class _PreviewContentState extends ConsumerState<_PreviewContent> {
           children: [
             content,
             HiResTileGridLayer(displaySize: displaySize),
-            // 蒙版提示（7d：由视口渲染）
+            // Mask hint, rendered by the viewport.
             MaskHintLayer(displaySize: displaySize),
-            // 涂抹中真实结果出不来时的笔迹（7b 第四段）
+            // Traces for frames of a stroke without a rendered result.
             const LiveTraceLayer(),
           ],
         ),
@@ -476,7 +484,8 @@ class _PreviewContentState extends ConsumerState<_PreviewContent> {
     final presetBrush = ref.watch(activePresetBrushProvider);
     final overlay = ref.watch(_toolOverlayProvider);
 
-    // 局部调整的 overlay：手柄、画笔、主体 / 智能选区、蒙版。切走时蒙版提示随之消失
+    // Overlay of the local adjustments: handles, brush, subject and smart select. The mask hint
+    // goes away with it.
     Widget result = content;
     if (overlay == _ToolOverlay.retouch && retouchTool != null) {
       result = Stack(
@@ -489,7 +498,8 @@ class _PreviewContentState extends ConsumerState<_PreviewContent> {
         ],
       );
     } else if (overlay == _ToolOverlay.presetBrush && presetBrush != null) {
-      // 减淡 / 加深 / 海绵：局部调整的预设画笔，一笔落在 presetStrokePlacement 给的地方
+      // Dodge, burn and sponge: preset brushes of local adjustments. presetStrokePlacement decides
+      // where a stroke goes.
       result = Stack(
         fit: StackFit.expand,
         children: [
@@ -498,7 +508,7 @@ class _PreviewContentState extends ConsumerState<_PreviewContent> {
             child: LocalMaskOverlay(
               imageDisplaySize: displaySize,
               presetPlacement: (read) => presetStrokePlacement(read, presetBrush),
-              // 只显示这支预设画笔自己的项的蒙版（切到另一支时不带着上一支的）
+              // Show only masks of items made by this brush, not those of the previous one.
               isPresetItem: (l) => isPresetLocal(l, presetBrush),
             ),
           ),
@@ -516,7 +526,7 @@ class _PreviewContentState extends ConsumerState<_PreviewContent> {
       );
     }
 
-    // 检查是否有颜色拾取器模式
+    // Color sampling mode.
     final picker = _wrapColorPicker(
       ref,
       result,
@@ -524,7 +534,7 @@ class _PreviewContentState extends ConsumerState<_PreviewContent> {
       state,
       params,
     );
-    // 渲染范围延伸至黑底
+    // Extends over the black area around the photo.
     final contentChild = picker ?? result;
     final zoomableView = PreviewZoomView(
       onTapNoZoom: () => ref.read(fullscreenPreviewProvider.notifier).set(true),
@@ -542,7 +552,7 @@ class _PreviewContentState extends ConsumerState<_PreviewContent> {
         child: _withViewportReadout(ref, zoomableView, displaySize),
       ),
     );
-    // 几何不匹配时只读，顶部提示并提供「按比例重映射」
+    // Read-only on a geometry mismatch, with a banner that offers "Remap proportionally".
     final withBanner = Stack(
       children: [
         inner,
@@ -557,7 +567,7 @@ class _PreviewContentState extends ConsumerState<_PreviewContent> {
     return _withSrOverlay(ref, withBanner, params, displaySize, state.uiImage);
   }
 
-  /// 超分辨率预览小窗
+  /// Small window with a preview of super-resolution.
   Widget _withSrOverlay(
     WidgetRef ref,
     Widget child,
@@ -652,7 +662,7 @@ class _FormatMarqueeState extends State<_FormatMarquee>
           final textW = _measure(widget.text, scaler);
           final overflow = textW > avail;
 
-          // 放得下时不滚：滚着的话，开始页会一直重画
+          // Do not scroll when it fits, or the start page would repaint all the time.
           if (overflow != _ticker.isActive) {
             _last = null;
             if (overflow) {
@@ -746,11 +756,14 @@ class _CenterMessage extends StatelessWidget {
   }
 }
 
-/// 主预览上会画东西的 overlay
+/// Overlays that draw on the main preview.
 enum _ToolOverlay { retouch, presetBrush, local }
 
-/// 画面上现在放着哪一个：修饰工具优先；预设画笔的页（减淡 / 加深、海绵……）；局部调整页上选中一个局部调整时。别的页、
-/// 裁剪编辑时没有——选中的局部调整切到别的页时留着，那时画面上没有画笔。放哪个 overlay 和「画笔在手」都只看它
+/// The overlay now on the picture: retouch tools first, then the pages of preset brushes, then the
+/// local adjustments page while one is selected.
+///
+/// Null on other pages and while cropping: a local adjustment stays selected when the page changes,
+/// but there is no brush then. Both the overlay and whether a brush is active depend only on this.
 final _toolOverlayProvider = Provider<_ToolOverlay?>((ref) {
   if (ref.watch(cropEditModeProvider)) return null;
   if (ref.watch(activeRetouchToolProvider) != null) return _ToolOverlay.retouch;
@@ -759,33 +772,39 @@ final _toolOverlayProvider = Provider<_ToolOverlay?>((ref) {
   return onLocalPage && ref.watch(selectedLocalIdProvider) != null ? _ToolOverlay.local : null;
 });
 
-/// 预览区的缩放和平移（InteractiveViewer）。
+/// Zoom and pan of the preview (InteractiveViewer).
 ///
-/// 缩放和平移在这个控件的控制器里，`zoomScaleProvider` / `viewportTransformProvider` 是它发布出去的值：
-/// tile 按它们选层、选可见的 tile，画笔的光标和提交的半径除以它们，所以**屏幕上的变换和 provider 里的必须是
-/// 同一个**。这个控件会被重建（外面以 `ObjectKey(uiImage)` 为键；开取色器、进全屏时换到树上的另一个位置），
-/// 新的控制器不能自顾自从适应窗口开始而把上一个控件发布的值留在 provider 里（阶段 6 审查的收尾，第 2 项：
-/// 放大后换图，屏幕是适应窗口、provider 还是 3×）。规则：
-/// - **同一个画面**（[viewKey]：同一张照片、同样的输出尺寸）之内的重建——PPG → AHD 换图、开关取色器 / 全屏、
-///   进出对比 / 水印预览——保留缩放和平移：从 provider 里接着用；
-/// - **换了画面**（换照片、提交裁剪之后输出尺寸变了、进出裁剪编辑）：复位成适应窗口，并把新值发布出去；
-/// - **预览区变了**（大小、屏幕的缩放比例）：画面在屏幕上的大小不变，正中仍是同一点（[PreviewFrame.refit]）。
+/// The transform lives in the controller of this widget, which publishes it as `zoomScaleProvider`
+/// and `viewportTransformProvider`. Tiles use those to select level and visible area, and the brush
+/// divides its cursor and radius by them, so **the transform on screen and the one in the providers
+/// must be the same**.
 ///
-/// 停在 1:1 的整数倍时平移取整，画面的原点落在整的物理像素上（[PreviewFrame.align]）：拖动、预览区的变化停下之后做
+/// This widget gets rebuilt: its parent uses `ObjectKey(uiImage)` as key, and color sampling and
+/// fullscreen move it in the tree. A new controller then follows these rules:
+/// - **Same picture** ([viewKey]: photo and output size): keep zoom and pan from the providers.
+///   Examples are the change from PPG to AHD, color sampling, fullscreen, and comparison or
+///   watermark preview.
+/// - **Another picture** (another photo, a committed crop with another output size, entering or
+///   leaving cropping): reset to fit and publish that.
+/// - **Another preview area** (size or device pixel ratio): the picture keeps its size on screen
+///   and the point in the center ([PreviewFrame.refit]).
+///
+/// At integer multiples of 1:1 the translation is rounded so that the origin of the picture lies on
+/// a physical pixel ([PreviewFrame.align]), once a drag or a change of the area has settled.
 class PreviewZoomView extends ConsumerStatefulWidget {
   final Widget child;
-  final VoidCallback onTapNoZoom; // 未缩放时单击 → 全屏
+  final VoidCallback onTapNoZoom; // Single tap at fit, enters fullscreen.
 
-  /// 显示的是哪一个画面（照片 + 输出尺寸）：按 `==` 比较
+  /// Identifies the picture (photo and output size), compared with `==`.
   final Object viewKey;
 
-  /// 画面按 BoxFit.contain 摆在视口里的显示尺寸（[child] 把它居中）
+  /// Display size of the picture fitted into the viewport with BoxFit.contain. [child] centers it.
   final Size displaySize;
 
-  /// 输出的像素尺寸：1:1、上限按它算；null 时没有百分比
+  /// Output size in pixels, for 1:1 and the zoom limit. Without it there is no percentage.
   final Size? outputSize;
 
-  /// 能不能缩放、平移（裁剪编辑不能）
+  /// Whether zoom and pan are available. Not while cropping.
   final bool zoomEnabled;
 
   const PreviewZoomView({
@@ -806,44 +825,51 @@ class _PreviewZoomViewState extends ConsumerState<PreviewZoomView>
     with WidgetsBindingObserver, SingleTickerProviderStateMixin {
   final _tc = TransformationController();
 
-  /// 上一次布局时的预览区
+  /// Preview area at the last layout.
   PreviewFrame? _frame;
 
-  /// 控制器已经按 [PreviewZoomView.viewKey] 定过初值（接着用，或者复位）。[viewKey] 变了就重新定
+  /// The controller has its initial value for [PreviewZoomView.viewKey], kept or reset. Decided
+  /// again when [viewKey] changes.
   bool _adopted = false;
 
-  /// 见 [PreviewViewAnchor.base]
+  /// See [PreviewViewAnchor.base].
   Matrix4 _base = Matrix4.identity();
   PreviewFrame? _baseFrame;
 
-  /// 正在 build 里改控制器：不同步发布（build 期间不能改 provider），由 [_adopt] 延后一拍发布
+  /// The controller is being changed during build, where providers must not change: [_adopt]
+  /// publishes later.
   bool _quiet = false;
 
   double get _scale => _tc.value.getMaxScaleOnAxis();
 
-  // ── 锁住、停下 ──
+  // ---- Lock and settle ----
   //
-  // 松开拖动之后 InteractiveViewer 还会滑一小段：每帧把平移设成旧的绝对值，从外面停不掉。这时由别处定了变换（换了
-  // 预览区、取整）就锁在那里，把惯性写进来的改回去，到画面停下、或者下一次手势、滚轮开始为止
+  // After a drag InteractiveViewer keeps gliding: every frame it sets the translation to an
+  // absolute value from before, and it cannot be stopped from outside. When something else sets the
+  // transform meanwhile (another preview area, rounding), lock it there and undo what the glide
+  // writes, until the picture settles or another gesture or wheel event starts.
 
   Matrix4? _lock;
 
-  /// InteractiveViewer 自己可能还在改变换：从手指、鼠标的手势开始，到抬起之后惯性也停了
+  /// InteractiveViewer may still change the transform: from the start of a finger or mouse gesture
+  /// until its glide ends.
   bool _viewerMoving = false;
 
-  /// 连着这么多帧没有动才算停下（松手后的第一帧惯性还没有走）
+  /// Frames without movement until the picture counts as settled. In the first frame after release
+  /// the glide has not moved yet.
   static const _stillFrames = 3;
   late final Ticker _settle;
   int _still = 0;
   bool _moved = false;
 
-  /// 停下之后，在整数倍时取整一次
+  /// Round once after settling, at integer multiples.
   bool _alignWhenStill = false;
 
-  /// 取整之后要不要当作用户定的（[_base]）：手势停下是，预览区变了不是
+  /// Whether the rounded transform counts as set by the user ([_base]): yes after a gesture, no
+  /// after a change of the preview area.
   bool _alignIsUser = false;
 
-  /// 按在预览区里的指针
+  /// Pointers down in the preview area.
   final _down = <int>{};
 
   void _watchSettle({bool align = false, bool user = false}) {
@@ -853,7 +879,7 @@ class _PreviewZoomViewState extends ConsumerState<PreviewZoomView>
     }
     _still = 0;
     _moved = false;
-    // 还按着的时候不看，抬起时再开始
+    // Not while a pointer is down. Starts on release.
     if (_down.isEmpty && !_settle.isActive) _settle.start();
   }
 
@@ -872,19 +898,19 @@ class _PreviewZoomViewState extends ConsumerState<PreviewZoomView>
       _viewerMoving = false;
       return;
     }
-    // 惯性可能还没有走完（停在边界上）：[_place] 锁住，再等它过去
+    // The glide may not be over (it waits at a boundary): [_place] locks, then wait for it to end.
     _place(m, user: _alignIsUser);
     if (_viewerMoving) _watchSettle();
   }
 
-  /// [m] 在 1:1 的整数倍时取整之后的；别的倍数原样
+  /// [m] rounded at integer multiples of 1:1, unchanged at others.
   Matrix4 _aligned(Matrix4 m) {
     final frame = _frame, box = context.findRenderObject();
     if (frame == null || box is! RenderBox || !box.hasSize || !frame.isWholeRatio(m.getMaxScaleOnAxis())) return m;
     return frame.align(m, box.localToGlobal(Offset.zero));
   }
 
-  /// 把变换定在 [m]。[user]：算作用户定的（[_base]）
+  /// Sets the transform to [m]. [user]: counts as set by the user ([_base]).
   void _place(Matrix4 m, {required bool user}) {
     _lock = _viewerMoving ? m : null;
     final base = _base, baseFrame = _baseFrame;
@@ -894,11 +920,11 @@ class _PreviewZoomViewState extends ConsumerState<PreviewZoomView>
     _publish();
   }
 
-  // ── 快捷键 ──
+  // ---- Shortcuts ----
 
   late final PreviewZoomTarget _target;
 
-  /// 鼠标、笔在预览区里的位置；不在时为 null
+  /// Position of mouse or stylus in the preview area, null when outside.
   Offset? _pointer;
 
   void _onPointerAt(PointerEvent e) {
@@ -908,49 +934,53 @@ class _PreviewZoomViewState extends ConsumerState<PreviewZoomView>
   bool _onCommand(PreviewZoomCommand command) {
     final frame = _frame;
     if (frame == null) return false;
-    // 一笔正在画、正在拖手柄或滑块：画面不动
+    // During a stroke or a drag of a handle or slider the picture does not move.
     if (ref.read(renderSchedulerProvider).interacting) return true;
     final zoom = _scale, one = frame.oneToOne;
     final to = switch (command) {
       PreviewZoomCommand.fit => 1.0,
-      // 小图的 1:1 比适应窗口还小：不动
+      // For small images 1:1 is below fit: do nothing.
       PreviewZoomCommand.oneToOne => one == null || one <= 1 ? zoom : one,
       PreviewZoomCommand.zoomIn => frame.stepUp(zoom),
       PreviewZoomCommand.zoomOut => frame.stepDown(zoom),
       PreviewZoomCommand.toggle => frame.toggled(zoom),
     };
     if (to == zoom) {
-      // 预览区变了之后停在适应窗口的，变回来也不再放大
+      // Fit chosen after the preview area changed: do not zoom in again when it changes back.
       if (command == PreviewZoomCommand.fit) _setView(Matrix4.identity());
       return true;
     }
     final center = frame.viewport.center(Offset.zero);
     final at = command == PreviewZoomCommand.toggle ? _pointer ?? center : center;
-    // 对着照片外面的黑边时，以照片上离它最近的那一点为中心：照片的那条边不动
+    // Over the black area, use the nearest point on the photo as the center, so that its edge does
+    // not move.
     _setView(_aligned(frame.zoomTo(_tc.value, to, frame.nearestOnPicture(_tc.value, at))));
     return true;
   }
 
-  /// 用户（按键、点读数、双击）把画面定在 [m]
+  /// The user sets the picture to [m], by key, by the zoom readout or by double-click.
   void _setView(Matrix4 m) {
     if (_palmLock != null) _palmLock = m;
     if (_beforeTouches != null) _beforeTouches = m.clone();
     _place(m, user: true);
     if (_viewerMoving) _watchSettle();
-    // 「双击复位」「单击进全屏」看的是放没放大
+    // "Double-click to reset" and "tap for fullscreen" depend on whether it is zoomed in.
     setState(() {});
   }
 
-  // ── 按着键（空格）或者用鼠标的中键、右键平移 ──
+  // ---- Pan with a key held (space) or with the middle or right mouse button ----
   //
-  // 平移走 InteractiveViewer 自己的（它的识别器不筛鼠标键），这里只是让 panEnabled 为真、让画面上的东西不接
+  // InteractiveViewer pans, since its recognizer accepts any mouse button. This only sets
+  // panEnabled and keeps the pointer away from what is on the picture.
 
-  /// 这样落下的指针：到抬起为止都是平移，中途松开键也不停
+  /// Pointers that went down this way. They pan until released, even when the key is released
+  /// earlier.
   final _panPointers = <int>{};
 
   bool _startsPan(PointerDownEvent e) => widget.zoomEnabled && (ref.read(previewPanHoldProvider) || _isPanButton(e));
 
-  /// 笔的两个侧键和右键、中键是同样的位：只认鼠标。Alt + 右键拖是改画笔（[BrushResizeRegion]）
+  /// Mouse only: the side buttons of a stylus have the same bits as the right and middle buttons.
+  /// Alt + right-button drag changes the brush ([BrushResizeRegion]).
   bool _isPanButton(PointerDownEvent e) =>
       e.kind == PointerDeviceKind.mouse &&
       (e.buttons == kMiddleMouseButton || e.buttons == kSecondaryMouseButton && !ref.read(altHeldProvider));
@@ -962,8 +992,8 @@ class _PreviewZoomViewState extends ConsumerState<PreviewZoomView>
     _settle.stop();
   }
 
-  /// 触摸板双指正在滑动：画笔在手时也平移。只让 panEnabled 为真——光标不变，画面上的东西照常接指针。
-  /// 开始时有一笔正在画的不算
+  /// Two fingers move on a trackpad: pan also with a brush active. Only sets panEnabled; the cursor
+  /// stays, and the picture still gets pointers. Not when a stroke was running at the start.
   bool _trackpadPan = false;
 
   void _onPanZoomStart(PointerPanZoomStartEvent e) {
@@ -976,7 +1006,7 @@ class _PreviewZoomViewState extends ConsumerState<PreviewZoomView>
   }
 
   void _onPointerGone(PointerEvent e) {
-    // 按着的时候这个预览换掉了，抬起照样送到这里
+    // The release also arrives here when this preview was replaced during the press.
     if (!mounted) return;
     if (e is PointerUpEvent) _onPointerAt(e);
     if (_panPointers.contains(e.pointer)) setState(() => _panPointers.remove(e.pointer));
@@ -987,40 +1017,45 @@ class _PreviewZoomViewState extends ConsumerState<PreviewZoomView>
   void _onInteractionStart(ScaleStartDetails d) {
     _lock = null;
     _alignWhenStill = false;
-    // 滚轮不停掉惯性，也没有指针
+    // A wheel event does not stop the glide and has no pointer.
     if (d.pointerCount == 0) return;
     _settle.stop();
     _viewerMoving = true;
   }
 
   void _onInteractionEnd(ScaleEndDetails d) {
-    // 「双击复位」「单击进全屏」看的是放没放大
+    // "Double-click to reset" and "tap for fullscreen" depend on whether it is zoomed in.
     setState(() {});
     if (_viewerMoving) _watchSettle(align: true, user: true);
   }
 
-  // ── 先落的手掌（触控笔模式、画笔工具激活时）──
+  // ---- Palm down first (stylus mode with a brush tool) ----
   //
-  // 手掌比笔先落下时是触摸，带着画面平移 / 缩放（笔在附近时系统才挡掉触摸）。笔的事件（悬停、落下……）一出现：停掉
-  // 平移 / 缩放，把这几个触摸指针落下以来造成的变换退回去；这些指针全部抬起、并且 [kPalmQuiet] 没有笔的事件之后恢复。
-  // 听的是指针路由的全局路由（只在这时登记）：画面上的 overlay、tile 都在这个控件下面，触摸按落点是否在这个控件上算
+  // A palm that touches before the stylus counts as touch and would pan or zoom, because the system
+  // rejects touch only when the stylus is near. The first stylus event (hover or down) stops pan
+  // and zoom and undoes what these touches changed. They work again once all of them are released
+  // and no stylus event has come for [kPalmQuiet].
+  //
+  // Uses the global pointer route, registered only for this. Overlay and tiles are below this
+  // widget, so a touch counts when it lands on this widget.
 
-  /// 恢复之前要多久没有笔的事件
+  /// Time without stylus events before touch works again.
   static const kPalmQuiet = Duration(milliseconds: 300);
 
   bool _palmRoute = false;
 
-  /// 落在画面上、还按着的触摸指针
+  /// Touch pointers that are down on the picture.
   final _touches = <int>{};
 
-  /// 第一个触摸指针落下时的变换
+  /// Transform when the first touch pointer went down.
   Matrix4? _beforeTouches;
 
-  /// 停掉了平移 / 缩放：变换锁在 [_palmLock]（停掉之前已经交出去的移动也不再改它）
+  /// Pan and zoom are stopped: the transform is locked to [_palmLock], also against moves already
+  /// delivered.
   bool _palm = false;
   Matrix4? _palmLock;
 
-  /// [kPalmQuiet] 里没有笔的事件了
+  /// No stylus event during [kPalmQuiet].
   bool _penQuiet = false;
   Timer? _penQuietTimer;
 
@@ -1046,7 +1081,8 @@ class _PreviewZoomViewState extends ConsumerState<PreviewZoomView>
     }
   }
 
-  /// 登记 / 撤掉手掌的全局路由（build 里按「触控笔模式、画笔工具激活」调用）
+  /// Adds or removes the global route for the palm. Called in build, for stylus mode with a brush
+  /// tool.
   void _syncPalmRoute(bool on) {
     if (on == _palmRoute) return;
     _palmRoute = on;
@@ -1059,7 +1095,8 @@ class _PreviewZoomViewState extends ConsumerState<PreviewZoomView>
     }
   }
 
-  /// 回到没有手掌的状态（不 setState：build 里、换画面时、应用离开时调用，由调用方决定要不要重建）
+  /// Resets the palm state. Without setState, since it is called in build, when the picture changes
+  /// and when the app loses focus: the caller decides about a rebuild.
   void _palmReset() {
     _touches.clear();
     _beforeTouches = null;
@@ -1103,7 +1140,7 @@ class _PreviewZoomViewState extends ConsumerState<PreviewZoomView>
       _palmMaybeRelease();
     });
     if (_palm || _touches.isEmpty) return;
-    // 手掌先落：停掉平移 / 缩放，退回它造成的变换
+    // Palm down first: stop pan and zoom and undo what it changed.
     final back = _beforeTouches ?? _tc.value.clone();
     _palmLock = back;
     setState(() => _palm = true);
@@ -1116,7 +1153,8 @@ class _PreviewZoomViewState extends ConsumerState<PreviewZoomView>
     setState(() => _palm = false);
   }
 
-  /// 应用离开（失去焦点、进后台）：还按着的触摸指针可能再也等不到抬起，手掌的状态清掉
+  /// The app loses focus or goes to the background: touch pointers may never be released, so clear
+  /// the palm state.
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) return;
@@ -1129,14 +1167,15 @@ class _PreviewZoomViewState extends ConsumerState<PreviewZoomView>
     if (wasPalm && mounted) setState(() {});
   }
 
-  /// 布局时（知道了预览区的大小）给控制器定值：provider 里的变换是这个画面的就接着用，预览区变了就换算，不是这个
-  /// 画面的就复位
+  /// Sets the controller at layout, when the size of the preview area is known: keeps the transform
+  /// of the provider when it belongs to this picture, converts it when the area changed, and resets
+  /// it for another picture.
   void _adopt(Size viewport) {
     final frame = PreviewFrame(
       viewport: viewport,
       display: widget.displaySize,
       output: widget.outputSize,
-      // 与 ViewportRenderNotifier 选层用的是同一个值
+      // The same value that ViewportRenderNotifier uses to select the level.
       dpr: ui.PlatformDispatcher.instance.views.first.devicePixelRatio,
     );
     if (_adopted && frame == _frame) return;
@@ -1157,11 +1196,13 @@ class _PreviewZoomViewState extends ConsumerState<PreviewZoomView>
         m = ref.read(viewportTransformProvider);
       } else {
         m = frame.refit(anchor.base, anchor.baseFrame);
-        // 手指还按着时不锁：下一次移动按画面上的那一点接着拖
+        // Do not lock while a finger is down: its next move continues from the same point of the
+        // picture.
         if (_viewerMoving && _down.isEmpty) _lock = m;
         if (_palmLock != null) _palmLock = m;
         if (_beforeTouches != null) _beforeTouches = m.clone();
-        // 取整要知道预览区在屏幕上的位置，布局时还不知道；连着变的时候等它停下
+        // Rounding needs the position of the area on screen, unknown during layout. Wait until
+        // repeated changes settle.
         _watchSettle(align: true);
         _moved = true;
       }
@@ -1178,7 +1219,8 @@ class _PreviewZoomViewState extends ConsumerState<PreviewZoomView>
 
   void _onZoomChanged() {
     _moved = true;
-    // 手掌停掉平移 / 缩放之后，这一帧重建之前已经交给 InteractiveViewer 的移动还会改变换：改回去。惯性同样（[_lock]）
+    // After the palm has stopped pan and zoom, moves already delivered to InteractiveViewer still
+    // change the transform before the rebuild: undo them. The same for the glide ([_lock]).
     final lock = _palmLock ?? _lock;
     if (lock != null && _tc.value != lock) {
       _tc.value = lock.clone();
@@ -1190,8 +1232,9 @@ class _PreviewZoomViewState extends ConsumerState<PreviewZoomView>
     _publish();
   }
 
-  /// 把控制器现在的值发布出去，并记下它是哪一个画面的。值没变时不动 provider（重建之后接着用同一个
-  /// 变换时，不让监听的人以为视口变了）
+  /// Publishes the transform of the controller together with the picture it belongs to. Does not
+  /// touch the providers when nothing changed, so that listeners do not see a changed viewport
+  /// after a rebuild.
   void _publish() {
     final notifier = ref.read(viewportTransformProvider.notifier);
     final frame = _frame, baseFrame = _baseFrame;
@@ -1205,14 +1248,14 @@ class _PreviewZoomViewState extends ConsumerState<PreviewZoomView>
 
   void _reset() => _setView(Matrix4.identity());
 
-  /// 点了左下角的缩放读数
+  /// Tap on the zoom readout in the lower left corner.
   bool _onReadoutTap() {
     if (ref.read(renderSchedulerProvider).interacting) return false;
     _reset();
     return true;
   }
 
-  /// 笔在用的时候，手指碰到读数多半是手掌
+  /// While the stylus is in use, a finger on the readout is most likely the palm.
   bool _readoutAccepts(PointerDeviceKind kind) =>
       kind != PointerDeviceKind.touch || !(_palm || _penQuietTimer != null);
 
@@ -1230,18 +1273,20 @@ class _PreviewZoomViewState extends ConsumerState<PreviewZoomView>
   @override
   Widget build(BuildContext context) {
     final stylusMode = ref.watch(stylusModeProvider.select((s) => s.enabled));
-    // 画面上放着会画东西的 overlay 时，单指、鼠标左键不平移（双指缩放照常）；触控笔模式下手指不画，单指照常平移
+    // With an overlay that paints, one finger and the left mouse button do not pan, while pinch
+    // still zooms. In stylus mode fingers do not paint, so one finger pans.
     final brushTool = ref.watch(_toolOverlayProvider) != null;
     _syncPalmRoute(stylusMode && brushTool);
-    // 换到缩放比例不同的显示器时重算（[_adopt]）
+    // Compute again on a display with another device pixel ratio ([_adopt]).
     MediaQuery.maybeDevicePixelRatioOf(context);
     final panHold = ref.watch(previewPanHoldProvider);
     final panning = panHold || _panPointers.isNotEmpty;
     return MouseRegion(
-      // 指针没有动、预览自己换了一个（进出全屏）时也知道它在哪里
+      // Keeps the position known when the preview is replaced under a resting pointer, as in
+      // fullscreen.
       onEnter: _onPointerAt,
       onExit: (_) => _pointer = null,
-      // Windows 上没有抓手的光标，会显示成普通箭头
+      // Windows has no grab cursor and would show the arrow.
       cursor: !panning
           ? MouseCursor.defer
           : defaultTargetPlatform == TargetPlatform.windows
@@ -1276,8 +1321,9 @@ class _PreviewZoomViewState extends ConsumerState<PreviewZoomView>
           onPointerPanZoomStart: _onPanZoomStart,
           onPointerPanZoomEnd: _onPanZoomEnd,
           child: GestureDetector(
-            onDoubleTap: _scale > kFitZoomTolerance && !panHold ? _reset : null, // 放大状态双击复位
-            // 未放大进全屏；触控笔模式下画笔工具激活时手指单击不进（先落的手掌轻碰一下与单击分不开）
+            onDoubleTap: _scale > kFitZoomTolerance && !panHold ? _reset : null, // Double-click resets when zoomed in.
+            // Enters fullscreen at fit. Not with a brush tool in stylus mode, where a tap cannot be
+            // told from a light touch of the palm.
             onTap: _scale <= kFitZoomTolerance && !panHold && !(stylusMode && brushTool) ? widget.onTapNoZoom : null,
             child: InteractiveViewer(
               transformationController: _tc,
@@ -1288,12 +1334,13 @@ class _PreviewZoomViewState extends ConsumerState<PreviewZoomView>
               clipBehavior: Clip.hardEdge,
               onInteractionStart: _onInteractionStart,
               onInteractionEnd: _onInteractionEnd,
-              // 一直包着：按下时才包上的话下面整棵子树会重建，正在画的一笔就没了
+              // Always wrap it: adding it on press would rebuild the subtree and lose a running
+              // stroke.
               child: IgnorePointer(ignoring: panning, child: widget.child),
             ),
           ),
         );
-        // 全屏时让开系统的边；别的时候外面已经让开了
+        // Avoid the system insets in fullscreen. Otherwise the parent does it.
         final inset = fullscreen ? MediaQuery.paddingOf(context) : EdgeInsets.zero;
         return Stack(
           fit: StackFit.passthrough,
@@ -1334,7 +1381,7 @@ class _ColorReadout extends StatelessWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          // 色块
+          // Color swatch.
           Container(
             width: 28,
             height: 28,

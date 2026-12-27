@@ -8,8 +8,7 @@ import '../core/color/srgb_lut.dart';
 import '../native/raw_bridge.dart';
 import 'gpu_limits.dart';
 
-// 预览图的长边上限
-//  `maxEdge: -1`
+// Limit for the long edge of the preview image. `maxEdge: -1` means none.
 const int kPreviewMaxEdge = 2400;
 Future<ui.Image> rawToUiImage(
   RawDecodedImage raw, {
@@ -24,7 +23,7 @@ Future<ui.Image> rawToUiImage(
   final srcW = raw.width;
   final srcH = raw.height;
 
-  // 目标尺寸
+  // Target size.
   final int tgtW;
   final int tgtH;
   if (maxEdge > 0 && math.max(srcW, srcH) > maxEdge) {
@@ -36,7 +35,7 @@ Future<ui.Image> rawToUiImage(
     tgtH = srcH;
   }
 
-  // downsample + LUT 转换在 isolate 中执行
+  // Downsample and apply the LUT in an isolate.
   final pixels = raw.pixels;
   final rgba = await Isolate.run(() {
     return _convertInIsolate(pixels, srcW, srcH, tgtW, tgtH);
@@ -50,12 +49,12 @@ Future<ui.Image> rawToUiImage(
     ui.PixelFormat.rgba8888,
     completer.complete,
   );
-  // 超过最大纹理边长时引擎不报错、悄悄给一张缩小的图（S3）：核对尺寸
+  // Above the texture size limit the engine silently returns a smaller image, so verify the size.
   return checkDecodedSize(await completer.future, tgtW, tgtH);
 }
 
 
-// Isolate 内实现渲染
+// Runs in the isolate.
 Uint8List _convertInIsolate(TypedData src, int sw, int sh, int tw, int th) {
   final out = Uint8List(tw * th * 4);
   final needScale = (sw != tw || sh != th);
@@ -77,7 +76,7 @@ Uint8List _convertInIsolate(TypedData src, int sw, int sh, int tw, int th) {
   return out;
 }
 
-// 不缩放
+// Without scaling.
 void _copy16ToSrgb8(Uint16List src, Uint8List out, Uint8List lut) {
   for (int i = 0, j = 0; i < src.length; i += 3, j += 4) {
     out[j] = lut[src[i]];
@@ -96,7 +95,7 @@ void _copy8(Uint8List src, Uint8List out) {
   }
 }
 
-// 缩放
+// With scaling.
 void _boxDownsample16ToSrgb8(
   Uint16List src,
   int sw,

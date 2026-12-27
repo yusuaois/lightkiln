@@ -1,4 +1,4 @@
-// 读 Lensfun 的数据库（XML）
+// Reads the Lensfun database (XML).
 
 import 'dart:io';
 import 'dart:isolate';
@@ -9,7 +9,8 @@ import 'package:xml/xml.dart';
 import 'lens_fit.dart';
 import 'lens_match.dart';
 
-/// 读 [dir] 里的全部 .xml，在单独的 isolate 里做。坏的文件跳过；有文件而一个都读不了时抛错
+/// Reads every .xml file in [dir] in an isolate. Skips damaged ones, and throws when there are
+/// files but none can be read.
 Future<LensfunData> readLensfunDir(String dir) => Isolate.run(() => _readDir(dir));
 
 LensfunData _readDir(String dir) {
@@ -83,7 +84,7 @@ LensfunLens? _lens(XmlElement e) {
   );
 }
 
-/// 不认识的模型都跳过，返回 null
+/// Null for unknown models, which are skipped.
 FocalCalibration? _distortion(XmlElement e) {
   double k(String name) => _attr(e, name);
   return switch (e.getAttribute('model')) {
@@ -129,7 +130,7 @@ double _crop(XmlElement e) {
   return v > 0 ? v : 1;
 }
 
-/// 「4:3」或者一个数，没有写是 3:2
+/// "4:3" or a number. 3:2 when missing.
 double _aspect(String? s) {
   final parts = [for (final x in (s ?? '').split(':')) double.tryParse(x.trim()) ?? 0];
   final v = parts.length == 2 && parts[1] > 0 ? parts[0] / parts[1] : parts.first;

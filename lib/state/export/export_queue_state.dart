@@ -13,40 +13,41 @@ import '../../services/image/source_probe.dart';
 import '../../services/notifications/export_notification_service.dart';
 import '../providers.dart';
 
-/// 导出队列：串行执行，后台运行，可取消
-/// - enqueue 后立即返回，任务在后台串行跑
-/// - 取消：排队中的直接标记 cancelled；正在跑的靠 exporter 的阶段检查点中止
-/// - shader 注册表执行时 ref.read；LUT、曲线由执行器按每张图自己的文档解析
+/// Export queue: jobs run in the background, one after the other.
+///
+/// A cancelled job that waits is marked at once; a running one stops at the next checkpoint of the
+/// exporter. LUTs and curves are resolved from the document of each photo.
 class ExportQueueNotifier extends Notifier<List<ExportJob>> {
   bool _running = false;
   final Set<String> _cancelled = {};
 
-  /// 每一批（共用一份配置）里跑完了的：可能已经从队列里清掉，最后说的时候照样算
+  /// Ended jobs of each batch (jobs that share a config). They count in the final notice even when
+  /// cleared from the queue.
   final _ended = Expando<List<ExportJob>>();
 
   @override
   List<ExportJob> build() => const [];
 
-  /// 入队一批任务并启动执行（若未在运行）
+  /// Adds jobs and starts the queue when it is idle.
   void enqueue(List<ExportJob> jobs) {
     if (jobs.isEmpty) return;
     state = [...state, ...jobs];
     _pump();
   }
 
-  /// 取消单个任务
+  /// Cancels a job.
   void cancel(String id) {
     _cancelled.add(id);
     final job = _find(id);
     if (job == null) return;
     if (job.status == ExportJobStatus.queued) {
-      _patch(id, status: ExportJobStatus.cancelled); // 排队中立即取消
+      _patch(id, status: ExportJobStatus.cancelled); // waiting: cancel at once
     } else if (job.status == ExportJobStatus.running) {
-      _patch(id, status: ExportJobStatus.cancelling); // 运行中：标记取消中，等检查点
+      _patch(id, status: ExportJobStatus.cancelling); // running: wait for its next checkpoint
     }
   }
 
-  /// 取消所有未完成任务
+  /// Cancels all unfinished jobs.
   void cancelAll() {
     for (final j in state) {
       if (!j.isFinished) _cancelled.add(j.id);
@@ -62,14 +63,14 @@ class ExportQueueNotifier extends Notifier<List<ExportJob>> {
     ];
   }
 
-  /// 移除已结束（done/failed/cancelled）的任务
+  /// Removes ended jobs (done, failed, cancelled).
   void clearFinished() {
     state = state.where((j) => !j.isFinished).toList();
-    // 清理已结束的取消标记
+    // Drop cancel marks of jobs that are gone.
     _cancelled.removeWhere((id) => _find(id) == null);
   }
 
-  // 内部
+  // ---- Internal ----
 
   ExportJob? _find(String id) {
     for (final j in state) {
@@ -103,7 +104,7 @@ class ExportQueueNotifier extends Notifier<List<ExportJob>> {
     ];
   }
 
-  /// 取出下一个排队任务并立即标记为 running（防止并发 worker 抢到同一个 job）
+  /// Takes the next waiting job and marks it as running at once, so that no other worker takes it.
   ExportJob? _claimNext() {
     for (final j in state) {
       if (j.status == ExportJobStatus.queued) {
@@ -125,7 +126,7 @@ class ExportQueueNotifier extends Notifier<List<ExportJob>> {
     }
   }
 
-  /// 单个 worker：从队列取任务执行，直到队列为空
+  /// Runs jobs until the queue is empty.
   Future<void> _worker() async {
     while (true) {
       final next = _claimNext();
@@ -134,7 +135,8 @@ class ExportQueueNotifier extends Notifier<List<ExportJob>> {
     }
   }
 
-  /// [job] 跑完了。它那一批都结束了，就说一次成功的、说一次没导出的、说一次导出了但选区数据缺失的；取消的不算
+  /// Called when [job] has ended. After the last of a batch, notifies once each about successes,
+  /// failures and photos exported without their selection data. Cancelled ones do not count.
   void _jobEnded(ExportJob job) {
     final batch = _ended[job.config] ??= [];
     if (_find(job.id) case final ended?) batch.add(ended);
@@ -159,7 +161,8 @@ class ExportQueueNotifier extends Notifier<List<ExportJob>> {
     }
   }
 
-  /// 应用没有读到的编辑，自己读一次：可能盘接回来了。只管这一次导出，照片的状态不变
+  /// Reads edits the app could not read before; the drive may be back. Only for this export, the
+  /// state of the photo does not change.
   static Future<EditDocument?> _readEdits(String path) async {
     final source = await SourceProbe.of(path);
     final read = source == null ? null : await SidecarV2Io.read(path, source: source);
@@ -171,7 +174,7 @@ class ExportQueueNotifier extends Notifier<List<ExportJob>> {
   }
 
   Future<void> _runJob(ExportJob job) async {
-    // job 已被 _claimNext 标记为 running
+    // [_claimNext] has marked it as running.
 
     final cfg = job.config;
 
@@ -212,7 +215,8 @@ class ExportQueueNotifier extends Notifier<List<ExportJob>> {
     } catch (e, st) {
       debugPrint('[ExportQueue] Job failed: ${job.inputPath}: $e');
       debugPrint('[ExportQueue] $st');
-      // 认识的错误（超分的内存不够等）给出说明，其余的原样显示
+      // Known errors, such as too little memory for super-resolution, get an explanation, others
+      // are shown as they are.
       final message = userErrorText(e, path: job.inputPath);
       _patch(job.id, status: ExportJobStatus.failed, error: message);
     } finally {
@@ -226,13 +230,13 @@ final exportQueueProvider =
       ExportQueueNotifier.new,
     );
 
-/// 未完成任务数
+/// Number of unfinished jobs.
 final exportQueuePendingCountProvider = Provider<int>((ref) {
   final jobs = ref.watch(exportQueueProvider);
   return jobs.where((j) => !j.isFinished).length;
 });
 
-/// 是否有正在运行的任务
+/// Whether a job is running.
 final exportQueueRunningProvider = Provider<bool>((ref) {
   final jobs = ref.watch(exportQueueProvider);
   return jobs.any((j) => j.status == ExportJobStatus.running);

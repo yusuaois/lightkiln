@@ -13,8 +13,8 @@ import '../../render/graph/v2/doc_lod.dart';
 import '../../render/graph/v2/doc_purposes.dart';
 
 class AIInputRenderer {
-  /// 与预览同一张渲染图（[DocPurpose.aiInput]：长边不超过 2 × [maxEdge] 的一层），再在 isolate
-  /// 里缩到 [maxEdge]
+  /// Renders the photo with the render graph of the preview ([DocPurpose.aiInput], a level whose
+  /// long edge is at most 2 × [maxEdge]), then reduces it to [maxEdge] in an isolate.
   static Future<String> renderToTempFile(
     ShaderRegistry shaders, {
     required ui.Image sourceImage,

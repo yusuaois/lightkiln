@@ -1,3 +1,4 @@
-// local_apply.frag 的宽版：uInput 和输出是宽图（core/wide.frag），uDeveloped 仍是 8 位图；影调曲线的表到 TOP 为止
+// Wide version of local_apply.frag: uInput and the output are wide images (core/wide.frag),
+// uDeveloped stays 8-bit. The tone curve table ends at TOP.
 #define WIDE
 #include "local_apply.frag"

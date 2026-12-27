@@ -19,8 +19,9 @@ import '../services/feedback/feedback_report.dart';
 import '../state/providers.dart';
 import '../state/stored_setting.dart';
 
-/// 反馈问题：写下问题，存一份日志，打开已经填好的 GitHub 页面。应用自己什么都不上传；
-/// 两个框里的字合起来就是发出去的全文
+/// Reports a problem: write a description, save a log, open a prefilled GitHub page.
+///
+/// The app uploads nothing itself. The text of both fields together is exactly what will be sent.
 class FeedbackScreen extends ConsumerStatefulWidget {
   const FeedbackScreen({super.key});
 
@@ -37,7 +38,7 @@ class _FeedbackScreenState extends ConsumerState<FeedbackScreen> {
   Timer? _saving;
   String _written = '';
 
-  /// 打开这一页时的日志：看到的和存下的是同一份
+  /// Log at the time this page was opened, so that the shown and the saved one are the same.
   final Future<String> _log = collectFeedbackLog()..ignore();
   final _loggingWasOff = !DebugLogService.instance.enabled;
 
@@ -58,7 +59,7 @@ class _FeedbackScreenState extends ConsumerState<FeedbackScreen> {
 
   @override
   void dispose() {
-    // 这时候不能改 provider
+    // Providers must not be modified here.
     if (_saving?.isActive ?? false) {
       final (draft, text) = (_draft, _what.text);
       scheduleMicrotask(() => draft.set(text));
@@ -72,7 +73,7 @@ class _FeedbackScreenState extends ConsumerState<FeedbackScreen> {
   }
 
   void _onWhatChanged() {
-    // 只是光标动了
+    // Only the cursor moved.
     if (_what.text == _written) return;
     _written = _what.text;
     _saving?.cancel();
@@ -89,7 +90,7 @@ class _FeedbackScreenState extends ConsumerState<FeedbackScreen> {
     final before = _what.text;
     _what.clear();
     _saveDraft();
-    // 提示还在、这一页已经关了：直接改存着的那一份
+    // The message outlives this page. After the page is closed, undo writes to the stored draft.
     _say(tr('feedbackCleared'), undo: () => mounted ? _what.text = before : unawaited(_draft.set(before)));
   }
 
@@ -107,7 +108,7 @@ class _FeedbackScreenState extends ConsumerState<FeedbackScreen> {
     ].join('\n');
   }
 
-  /// `ARW · 6000 × 4000 · Sony ILCE-7M4`。不带文件名
+  /// `ARW · 6000 × 4000 · Sony ILCE-7M4`, without the file name.
   static String _describe(DecodedImageState photo) {
     final make = photo.metadata?.cameraMake.trim() ?? '';
     final model = photo.metadata?.cameraModel.trim() ?? '';
@@ -115,7 +116,7 @@ class _FeedbackScreenState extends ConsumerState<FeedbackScreen> {
     return [
       p.extension(photo.path).replaceFirst('.', '').toUpperCase(),
       '$width × $height',
-      // 有的相机型号里已经带着厂商
+      // Some model names already contain the maker.
       [if (!model.toLowerCase().contains(make.split(' ').first.toLowerCase())) make, model].join(' ').trim(),
     ].where((e) => e.isNotEmpty).join(' · ');
   }
@@ -139,7 +140,7 @@ class _FeedbackScreenState extends ConsumerState<FeedbackScreen> {
     try {
       final path = await saveFeedbackLog(_report.logFile(await _log));
       if (!mounted || path == null) return;
-      // 手机上位置是用户自己选的，路径没有意义
+      // On phones the user picked the place, and the path means nothing.
       setState(() => _saved = _Result(tr('feedbackLogSaved', args: [_touch ? p.basename(path) : path])));
     } catch (e) {
       debugPrint('[Feedback] Failed to save the log: $e');
@@ -194,7 +195,7 @@ class _FeedbackScreenState extends ConsumerState<FeedbackScreen> {
     return Scaffold(
       backgroundColor: AppColors.surround,
       appBar: AppBar(title: Text(tr('feedback'))),
-      // 宽窗口里最宽 720、居中（和设置页一样）
+      // In wide windows at most 720 wide and centered, like the settings.
       body: LayoutBuilder(
         builder: (context, c) {
           final side = c.maxWidth > 744 ? (c.maxWidth - 720) / 2 : 12.0;
@@ -312,7 +313,7 @@ class _FeedbackScreenState extends ConsumerState<FeedbackScreen> {
         ),
         for (final (i, step) in steps.indexed) step(i + 1),
         Padding(
-          // 按钮的字和上面的字对齐
+          // Lines the button label up with the text above.
           padding: const EdgeInsets.fromLTRB(AppSpacing.xs, 0, AppSpacing.xs, AppSpacing.sm),
           child: TextButton(onPressed: _copy, child: Text(tr('feedbackCopy'))),
         ),
@@ -351,7 +352,8 @@ class _Card extends StatelessWidget {
               ...children,
             ],
           ),
-          // 和标题的第一行对齐。按钮比标题高，叠在上面：出现、收起时下面的不动
+          // Aligned with the first line of the title. The button is taller, so it is stacked on
+          // top: nothing below moves when it appears.
           if (action != null)
             Positioned(
               top: 0,
@@ -404,7 +406,7 @@ class _Field extends StatelessWidget {
   }
 }
 
-/// 一步：编号、做什么，右边（窄的时候下面）是按钮
+/// A numbered step with its button on the right, or below in narrow windows.
 class _Step extends StatelessWidget {
   final int number;
   final String title;
@@ -465,7 +467,7 @@ class _Step extends StatelessWidget {
   }
 }
 
-/// 一步做完之后的结果，留在那里，能选中复制
+/// Result of a finished step. It stays and can be selected and copied.
 class _Result extends StatelessWidget {
   final String text;
   final bool failed;
@@ -476,7 +478,7 @@ class _Result extends StatelessWidget {
       SelectableText(text, style: AppTypography.label.copyWith(color: failed ? AppColors.error : AppColors.text2));
 }
 
-/// 日志文件里的原文，只读
+/// The text of the log file, read-only.
 class FeedbackLogScreen extends StatelessWidget {
   final String text;
   const FeedbackLogScreen({super.key, required this.text});

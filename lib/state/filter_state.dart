@@ -8,8 +8,8 @@ enum FlagFilter { all, pickOnly, rejectHidden }
 
 @immutable
 class ShotFilter {
-  final int minRating; // 0 = 不限
-  final FlagFilter flag; // all = 不限
+  final int minRating; // 0 = any
+  final FlagFilter flag; // all = any
 
   const ShotFilter({this.minRating = 0, this.flag = FlagFilter.all});
 
@@ -51,8 +51,11 @@ final shotFilterProvider = NotifierProvider<ShotFilterNotifier, ShotFilter>(
   ShotFilterNotifier.new,
 );
 
-/// 上一张 / 下一张：从 [active] 往 [delta]（±1）的方向走到第一张看得见的，到头绕回去。[active] 自己看不见时，从它在
-/// 全表里的位置找起。一张都看不见、[active] 不在全表里时为 null
+/// Next or previous photo: the first visible one from [active] in the direction [delta] (±1),
+/// wrapping around.
+///
+/// When [active] is hidden, starts from its position in the full list. Null when none is visible or
+/// [active] is not in [all].
 String? stepVisible(List<TetheredShot> all, List<TetheredShot> visible, String active, int delta) {
   final at = all.indexWhere((s) => s.path == active);
   if (at < 0) return null;
@@ -64,7 +67,8 @@ String? stepVisible(List<TetheredShot> all, List<TetheredShot> visible, String a
   return null;
 }
 
-/// [active] 看不见了换到哪一张：全表里它后面第一张看得见的，后面没有就往前找。一张都看不见、[active] 不在全表里时为 null
+/// Where to go when [active] gets hidden: the first visible photo after it, else before it. Null
+/// when none is visible or [active] is not in [all].
 String? nearestVisible(List<TetheredShot> all, List<TetheredShot> visible, String active) {
   final at = all.indexWhere((s) => s.path == active);
   if (at < 0) return null;
@@ -75,7 +79,7 @@ String? nearestVisible(List<TetheredShot> all, List<TetheredShot> visible, Strin
   return null;
 }
 
-/// 过滤后的 shots
+/// The photos that pass the filter.
 final filteredShotsProvider = Provider<List<TetheredShot>>((ref) {
   final shots = ref.watch(shotsNotifierProvider);
   final filter = ref.watch(shotFilterProvider);

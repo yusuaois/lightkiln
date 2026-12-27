@@ -7,11 +7,11 @@ import 'app_spacing.dart';
 import 'app_typography.dart';
 import 'neutral_slider.dart';
 
-/// 从种子色构建完整的暗色 [ThemeData]
+/// Builds the dark [ThemeData] from a color scheme.
 ///
-/// 灰阶种子（白/灰/黑）走 [_grayScheme] 中性路径，避免
-/// [ColorScheme.fromSeed] 注入默认蓝色调。无论种子是什么，面和线都换成中性灰（[_neutral]）：
-/// 强调色只留给选中、开关打开、主要操作和键盘焦点
+/// Gray seeds go through [_grayScheme], because [ColorScheme.fromSeed] would add a blue tint.
+/// Surfaces and lines always become neutral gray ([_neutral]): the accent color only marks
+/// selection, active switches, primary actions and keyboard focus.
 ThemeData appTheme(ColorScheme seedScheme) {
   final scheme = _neutral(seedScheme);
   final focusSide = BorderSide(color: scheme.primary, width: 2);
@@ -42,7 +42,7 @@ ThemeData appTheme(ColorScheme seedScheme) {
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadii.sheet)),
       titleTextStyle: AppTypography.headline.copyWith(color: AppColors.text),
       contentTextStyle: AppTypography.body.copyWith(color: AppColors.text2),
-      // 上下只留一点：手机横屏开着键盘时没多少高度
+      // Small vertical insets: a phone in landscape with the keyboard open has little height left.
       insetPadding: const EdgeInsets.symmetric(horizontal: 40, vertical: 8),
     ),
     bottomSheetTheme: const BottomSheetThemeData(
@@ -65,7 +65,7 @@ ThemeData appTheme(ColorScheme seedScheme) {
       behavior: SnackBarBehavior.floating,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadii.control)),
     ),
-    // 键盘焦点：按钮类加一圈 2 的强调色（Windows 上看得见）；InkWell 类用强调色的底
+    // Keyboard focus: a 2 px accent outline on buttons, an accent background on InkWell.
     textButtonTheme: TextButtonThemeData(style: focusOnly),
     filledButtonTheme: FilledButtonThemeData(style: focusOnly),
     elevatedButtonTheme: ElevatedButtonThemeData(style: focusOnly),
@@ -90,10 +90,11 @@ ThemeData appTheme(ColorScheme seedScheme) {
         TargetPlatform.iOS: CupertinoPageTransitionsBuilder(),
       },
     ),
-    // 滑块是中性的仪表：轨道 [AppColors.outline]，填充和拇指中性灰，不用强调色。控件高 24（和原来一样）；
-    // 要更大触控区的行自己给（DevelopSliderTile）
+    // Sliders are neutral: track in [AppColors.outline], gray fill and thumb. The control is 24
+    // high; rows that need a larger touch area add it themselves (DevelopSliderTile).
     sliderTheme: SliderThemeData(
-      // 触屏上只认横着拖：滑块在能上下滚的面板里，按着它停一下再滚，不能改到数值
+      // Touch screens accept only horizontal drags. The panels scroll vertically, and a finger that
+      // rests on a slider before scrolling must not change it.
       allowedInteraction: switch (defaultTargetPlatform) {
         TargetPlatform.android || TargetPlatform.iOS || TargetPlatform.fuchsia => SliderInteraction.slideOnly,
         _ => SliderInteraction.tapAndSlide,
@@ -117,7 +118,8 @@ ThemeData appTheme(ColorScheme seedScheme) {
   );
 }
 
-/// 面和线换成中性灰（R = G = B），文字换成 [AppColors] 的内容色；强调色（primary 一组）、错误色照旧
+/// Replaces surfaces and lines by neutral grays and text by [AppColors]. Accent and error colors
+/// stay.
 ColorScheme _neutral(ColorScheme s) => s.copyWith(
   surface: AppColors.surface,
   onSurface: AppColors.text,
@@ -137,7 +139,7 @@ ColorScheme _neutral(ColorScheme s) => s.copyWith(
   error: AppColors.error,
 );
 
-/// 从种子色构建暗色 [ColorScheme]
+/// Builds a dark [ColorScheme] from a seed color.
 ColorScheme customColorScheme(int seed) {
   final r = (seed >> 16) & 0xFF;
   final g = (seed >> 8) & 0xFF;
@@ -151,9 +153,10 @@ ColorScheme customColorScheme(int seed) {
   ).copyWith(surface: AppColors.surface, onSurface: AppColors.textPrimary);
 }
 
-/// 从灰度 seed 构建纯中性 ColorScheme
+/// Builds a neutral [ColorScheme] from a gray seed.
 ///
-/// 种子色的 luma 会被重映射到 [148, 255] 区间：强调色做字时在对话框的底（raised）上也够 4.5:1
+/// The luma of the seed is mapped to 148–255, so that accent text has a contrast of 4.5:1 on
+/// dialogs too.
 ColorScheme _grayScheme(int seed) {
   final r = (seed >> 16) & 0xFF;
   final g = (seed >> 8) & 0xFF;

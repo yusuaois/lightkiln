@@ -10,67 +10,74 @@ import '../render/graph/v2/doc_graph.dart';
 import '../render/tiles/tile_id.dart';
 import 'retouch_runtime.dart';
 
-/// 一笔的覆盖率矩形超过这么多像素时（能切的工具）按 [kRetouchPieceEdge] 的网格切成几块，每块一个补丁
-/// （阶段 6 子步骤 d：一笔跨大半幅图的长仿制在 L0 上是 20 MP、80 MB 的补丁）
+/// Largest coverage rectangle in pixels that a stroke keeps as a single patch. Above it, tools that
+/// allow it split the stroke on a grid of [kRetouchPieceEdge] into pieces with a patch each.
 const int kRetouchPatchMaxPixels = 2048 * 2048;
 
-/// 切块的网格边长（层的像素，网格锚在层的原点）
+/// Grid size for the pieces in layer pixels, anchored at the origin of the layer.
 const int kRetouchPieceEdge = 1024;
 
-/// 测试用：代替 [kRetouchPatchMaxPixels] / [kRetouchPieceEdge]（小图上也能测到切块）。null = 用常量
+/// For tests: replaces [kRetouchPatchMaxPixels] and [kRetouchPieceEdge], so that small images can
+/// be split. Null uses the constants.
 @visibleForTesting
 int? debugRetouchPatchMaxPixels;
 @visibleForTesting
 int? debugRetouchPieceEdge;
 
-/// 切块的两个门槛现在的取值：门槛不同，同一份修饰层的计划不同
+/// Current values of both limits. The plan of the same retouch layers depends on them.
 (int, int) get retouchPieceLimits =>
     (debugRetouchPatchMaxPixels ?? kRetouchPatchMaxPixels, debugRetouchPieceEdge ?? kRetouchPieceEdge);
 
-/// 修饰层在一个规范 frame 上的计划里的一个单元：一笔（或一笔的一块）的「补丁」，或者层不透明度 < 1 时这一层
-/// 末尾的一块混合补丁。
+/// A unit of the retouch plan on a canonical frame: the patch of a stroke or a piece of one, or a
+/// mix patch at the end of a layer with opacity below 1.
 ///
-/// 补丁 = 它的矩形 [rect] 上「到这个单元为止」的完整合成结果。所以任何一块区域的修饰结果 = 底图 + 与它相交的
-/// 补丁按下标顺序画上去（后面的盖住前面的）。
+/// A patch is the complete composite on [rect] up to and including this unit. The retouched result
+/// of any region is therefore the base with the patches that touch it drawn in index order, later
+/// ones on top.
 @immutable
 final class RetouchUnit {
-  /// 在 [RetouchPlan.units] 里的下标（= 合成顺序）
+  /// Index in [RetouchPlan.units], which is also the order of compositing.
   final int index;
 
-  /// 依赖分段的段号（跨层统一编号；层的混合自成一段）。一笔从「段输入」读：只有段号更小的单元
+  /// Number of the dependency segment, counted across layers; the mix of a layer is a segment of
+  /// its own. A stroke reads the segment input, which contains only units of lower stages.
   final int stage;
 
-  /// 所在的修饰层
+  /// Its retouch layer.
   final NodeId layer;
 
-  /// 笔画单元：这一笔；混合单元为 null
+  /// The stroke, or null for a mix unit.
   final RetouchStroke? stroke;
 
-  /// 写的矩形（规范层的像素）
+  /// Rectangle that it writes, in canonical pixels.
   final TileRect rect;
 
-  /// 这一笔是整笔（覆盖率矩形）还是切出来的一块
+  /// Whether this is a piece of a stroke rather than the whole coverage rectangle.
   final bool piece;
 
-  /// 从段输入读的矩形；null = 不读（历史画笔、混合单元）
+  /// Rectangle that it reads from the segment input. Null when it reads none (history brush, mix
+  /// unit).
   final TileRect? read;
 
-  /// 混合单元：这一层的不透明度
+  /// Layer opacity, for a mix unit.
   final double? mixOpacity;
 
-  /// 画这个单元之前画布上的内容：下标更小、矩形与 [rect] 相交的单元（按下标升序）。
-  /// 混合单元：层之前的单元（「层输入」）
+  /// Content of the canvas before this unit: units with a lower index that touch [rect], in
+  /// ascending order. For a mix unit, the units before the layer (its input).
   final List<int> dst;
 
-  /// 读的段输入：段号更小、矩形与 [read] 相交的单元（升序）。混合单元：到层末尾为止的单元（「层结果」）
+  /// Segment input that it reads: units of lower stages that touch [read], in ascending order. For
+  /// a mix unit, the units up to the end of the layer (its result).
   final List<int> src;
 
-  /// 补丁的键：单元自己的内容（笔画指纹、矩形、frame、底图）+ [dst]、[src] 的键 + 快照的键（Merkle 式：
-  /// 只有与它传递相交的单元变了它才变）。64 位（[retouchKey]）：缓存里条目多，`Object.hash` 的 29 位撞上
-  /// 就是静默显示错的内容
+  /// Key of the patch: its own content (stroke fingerprint, rectangle, frame, base), the keys of
+  /// [dst] and [src], and that of the snapshot. It changes only when a unit it transitively depends
+  /// on changes. 64 bits ([retouchKey]), because a collision of the 29-bit `Object.hash` would
+  /// silently show wrong content.
   final int key;
 
-  /// 修复的膜的键（膜只读段输入：笔画、覆盖率矩形、frame、底图、[src] 的键）；不是修复时为 null
+  /// Key of the heal membranes, which read only the segment input (stroke, coverage rectangle,
+  /// frame, base, keys of [src]). Null for other tools.
   final int? membraneKey;
 
   const RetouchUnit({
@@ -96,26 +103,31 @@ final class RetouchUnit {
       '${read == null ? '' : ', read $read'}, dst $dst, src $src)';
 }
 
-/// 修饰层在一个规范 frame 上的计划（阶段 6 子步骤 d）：每个单元写哪里、读哪里、依赖谁、键是什么。
-/// 纯 Dart，不碰 GPU；整层渲染（每段一个整层 pass）和按区域渲染（补丁）共用它的键（膜缓存、补丁缓存）。
+/// Plan of the retouch layers on a canonical frame: what each unit writes, reads and depends on,
+/// and its key. Does no GPU work. Whole-layer renders (one pass per segment) and region renders
+/// (patches) share its keys.
 ///
-/// 依赖一律按 frame 上的**像素矩形**判断（覆盖率矩形含 ±2 px 和抗锯齿边，读取矩形含双线性的一圈），
-/// 不用 C 里的 `retouchTargetBounds`：粗 LOD 上像素的取整和抗锯齿边比 C 里的余量大。语义与依赖分段相同：
-/// 一笔读段输入（段号更小的单元），写在紧邻的前一状态上（下标更小的单元，含同段更早的笔画）。
+/// Dependencies are decided by **pixel rectangles** on the frame, which include the antialiased
+/// edge, rounding and bilinear neighbors, and not by `retouchTargetBounds` in C, whose margin is
+/// too small on coarse LODs. The meaning is that of the dependency segments: a stroke reads the
+/// segment input (units of lower stages) and writes onto the state right before it (units with a
+/// lower index, including earlier strokes of its segment).
 final class RetouchPlan {
   final RasterFrame frame;
 
-  /// 底图的键：源图身份、frame、降噪
+  /// Key of the base: source identity, frame and denoise.
   final int baseKey;
   final List<RetouchUnit> units;
 
-  /// 修复笔画（按对象身份）→ 它的膜的键（整层渲染查膜缓存用；修复不切块，一笔只有一个单元）
+  /// Membrane keys of heal strokes by object identity, for whole-layer renders. Heal is never
+  /// split, so each stroke has one unit.
   final Map<RetouchStroke, int> membraneKeys;
 
   RetouchPlan._(this.frame, this.baseKey, this.units, this.membraneKeys);
 
-  /// [segments]：渲染图里的修饰段（按顺序）。[baseKey]：底图的键（[retouchKey]）。[snapshotKey]：历史画笔
-  /// 引用的快照的内容键
+  /// Builds the plan for the retouch [segments] of the render graph, in order. [baseKey] is the key
+  /// of the base ([retouchKey]). [snapshotKey] returns the content key of a snapshot that a history
+  /// brush refers to.
   factory RetouchPlan.build({
     required List<RetouchSegmentNode> segments,
     required RasterFrame frame,
@@ -182,8 +194,9 @@ final class RetouchPlan {
       }
       stage++;
       if (seg.lastOfLayer && seg.layer.opacity < 1) {
-        // 层不透明度：mix(层输入, 层结果, opacity)。层里每个单元的矩形一块混合补丁；它们都在这一层的
-        // 单元之后，所以盖住层结果
+        // Layer opacity: mix(layer input, layer result, opacity), with a mix patch per unit
+        // rectangle of the layer. They come after all units of the layer and therefore cover its
+        // result.
         final end = units.length;
         final op = seg.layer.opacity.clamp(0.0, 1.0);
         for (var i = layerFirst; i < end; i++) {
@@ -213,8 +226,9 @@ final class RetouchPlan {
     return RetouchPlan._(frame, baseKey, List.unmodifiable(units), membraneKeys);
   }
 
-  /// 长笔画切块：覆盖率矩形与 [kRetouchPieceEdge] 网格的交，只留笔画经过的格子（折线每一段的外包 ⊕ 半径 ⊕
-  /// 抗锯齿边与格子相交）。没有经过的格子里覆盖率处处为 0，这一笔不改那里的像素
+  /// Splits a long stroke: intersects its coverage rectangle with the grid of [kRetouchPieceEdge]
+  /// and keeps only cells that the stroke passes, that is, that touch the bounds of a segment
+  /// expanded by radius and antialiased edge. Its coverage is 0 in all other cells.
   static List<TileRect> _pieces(Stroke s, TileRect cov, RasterFrame frame) {
     final edge = debugRetouchPieceEdge ?? kRetouchPieceEdge;
     final sx = frame.width / frame.extent.width, sy = frame.height / frame.extent.height;
@@ -248,10 +262,14 @@ final class RetouchPlan {
     return out;
   }
 
-  /// 要画出 [consumers]（规范层的像素矩形）上的修饰结果，需要哪些单元的补丁：与它们相交的单元，加上这些单元
-  /// 传递依赖的单元（[RetouchUnit.dst]、[RetouchUnit.src]）。[have] 返回 true 的单元（缓存里已有）不再展开
-  /// 它的依赖。返回升序的下标。[where]：只从它选中的单元出发（它们的依赖照常展开）——只拼一部分单元时用
-  /// （实时会话的检查点：这一笔之前的内容不含它所在的层末尾的混合补丁）
+  /// Returns the units whose patches are needed to draw [consumers], rectangles in canonical
+  /// pixels: those that touch them and all their transitive dependencies ([RetouchUnit.dst],
+  /// [RetouchUnit.src]), in ascending order.
+  ///
+  /// Units for which [have] returns true are already cached and their dependencies are not
+  /// followed. [where] limits the units to start from, but not their dependencies, to composite
+  /// only some of them. Live sessions use it for the content before a stroke, without the trailing
+  /// mix patches of its layer.
   List<int> needed(
     Iterable<TileRect> consumers, {
     bool Function(RetouchUnit u)? have,
@@ -281,12 +299,14 @@ final class RetouchPlan {
     ];
   }
 
-  /// 与 [r] 相交的单元（升序）：画 [r] 上的合成结果要画的补丁
+  /// Returns the units that touch [r], in ascending order: the patches to draw for the composite on
+  /// [r].
   List<int> overlapping(TileRect r) => [
     for (final u in units)
       if (u.rect.overlaps(r)) u.index,
   ];
 }
 
-/// 修饰层缓存的键：64 位 FNV-1a（[TreeHasher]）。[parts] 只能是基本类型和它们的 List
+/// Returns a key for the retouch cache: 64-bit FNV-1a ([TreeHasher]). [parts] may contain only
+/// basic types and lists of them.
 int retouchKey(List<Object?> parts) => (TreeHasher()..add(parts)).value;

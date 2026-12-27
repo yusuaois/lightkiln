@@ -3,8 +3,10 @@ import 'package:flutter/services.dart';
 import '../../utils/debouncer.dart';
 import 'camera_controller.dart';
 
-/// 插上了一台相机。只有 Windows 有：窗口收到「设备有变化」就说一声（`windows/runner/flutter_window.cpp`），
-/// 停了 1 秒再看接着哪些相机。每个型号从打开应用起只说一次
+/// Reports a camera that was plugged in, only on Windows.
+///
+/// The window reports device changes (`windows/runner/flutter_window.cpp`). One second after the
+/// last change the connected cameras are listed. Each model is reported once per run of the app.
 class CameraArrivals {
   CameraArrivals({required this.detect, required this.isWanted, required this.onArrived}) {
     _channel.setMethodCallHandler((_) async => _debouncer.run(const Duration(seconds: 1), _look));
@@ -14,14 +16,14 @@ class CameraArrivals {
 
   final Future<List<DetectedCamera>> Function() detect;
 
-  /// 现在提示合不合适。不合适时不看，也不算说过
+  /// Whether a prompt is wanted now. If not, nothing is looked up or marked as reported.
   final bool Function() isWanted;
   final void Function(DetectedCamera camera) onArrived;
 
   final _debouncer = Debouncer();
   final _known = <String>{};
 
-  /// 这台已经在用了，不用再说
+  /// Marks a camera in use as already reported.
   void markKnown(DetectedCamera camera) => _known.add(camera.model);
 
   Future<void> _look() async {
@@ -38,6 +40,7 @@ class CameraArrivals {
     }
   }
 
-  /// 通道不放掉：页面重建时，新的那个先接上，旧的后拆
+  /// The channel is not released: when the page is rebuilt, the new object connects before the old
+  /// one is disposed.
   void dispose() => _debouncer.dispose();
 }

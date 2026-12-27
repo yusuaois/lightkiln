@@ -9,32 +9,33 @@ import '../core/document/stroke.dart';
 import '../core/geometry/vec.dart';
 import 'stroke_smoother.dart';
 
-/// 笔尖离指针不到这么远（显示坐标）时算已经跟上
+/// Distance in display coordinates below which the tip has caught up with the pointer.
 const double _kCaughtUp = 0.01;
 
-/// 一笔的输入：原始指针事件 → 点（阶段 7a，`docs/plan/spikes/S7.md`）。
+/// Turns the raw pointer events of one stroke into points.
 ///
-/// 每个指针事件追加一个点，O(1)：
-/// - **位置**：事件在 overlay 里的本地坐标（显示坐标）经 [toCanonical] 换到规范空间 C；没有原像的点
-///   （强桶形折叠区、地平线以外）丢弃——显示坐标的那一份也不留，两边的下标始终一一对应。
-/// - **时间差**：与上一个**留下的点**之间、事件自己的时间戳之差（毫秒，0..65535；第一个点为 0）。
-///   不是收到事件的时刻：界面忙的时候事件是攒着一起派发的。
-/// - **压力**：只有手写笔（stylus / invertedStylus）取 `(pressure − min) / (max − min)`；手指、鼠标一律写 1。
-///   这不是「不采用」：平板上手指的压力字段恒为 0.001、鼠标是 0，没有可用的值（S7）。
+/// Each event adds one point in O(1):
+/// - Position: the local position of the event, mapped to canonical space by [toCanonical]. Points
+///   without a preimage are dropped, also from the display list, so both lists share their indices.
+/// - Time: milliseconds since the previous kept point, from the timestamps of the events, not their
+///   arrival: a busy UI thread delivers events in batches.
+/// - Pressure: `(pressure − min) / (max − min)` for pens. Fingers and mice get 1, their values are
+///   useless.
 ///
-/// 抬起的事件不加点（它带的是最后一个 move 的位置和压力）。
+/// The up event adds no point: it repeats the last move.
 ///
-/// **Windows 上笔落下那个事件的压力不可信**（引擎给的是笔的旋转角，[firstPressureUntrusted]）：落下的点先留着不交
-/// （[length] 仍是 0），下一个事件到时按「落点的位置和时间 + 那个事件的压力」补成第一个点，再加那个事件自己；一直
-/// 没有下一个事件就抬起时由 [finish] 补（压力按 1）。交出去的点因此仍然只增不改。
+/// On Windows the pressure of a pen-down event is really the rotation ([firstPressureUntrusted]).
+/// That point is held back, with [length] still 0, until the next event supplies the pressure or
+/// [finish] adds it with 1. Points already handed out therefore never change.
 ///
-/// **平滑**（[smoother]）：每个事件仍是一个点，记的是笔尖的位置和压力，不是指针的；抬起时 [finish] 把笔尖补到指针那里。
-/// 第一个留下的点原样，滤波从它开始；之后跟着指针走，不管指针那里有没有原像，算出来的笔尖没有原像时才丢。坐标不是有限数
-/// 的事件不进滤波。没有 [smoother] 时每个点就是事件自己的。
+/// With a [smoother], points are those of the tip, not of the pointer, and [finish] moves the tip
+/// to the pointer. The first kept point is used as it is and starts the filter. The filter follows
+/// the pointer even where it has no preimage; only tips without one are dropped. Events with
+/// coordinates that are not finite do not reach it.
 ///
-/// 缓冲区成倍增长：追加不拷贝已有的点，N 个点一共重新分配 O(log N) 次。[points]、[displayPoints]、
-/// [displayOffsets] 是到目前为止的视图，不拷贝：视图建好之后它看到的那些点不会再变（只在后面追加；缓冲区
-/// 重新分配之后旧的那一块不再写），所以可以交给还没画完的光栅化。一笔一个采样器，不复用。
+/// The buffers double in size. [points], [displayPoints] and [displayOffsets] are views without
+/// copies, and the points they show never change, so they can be handed to a rasterization that is
+/// still running. Use one sampler per stroke.
 final class StrokeInputSampler {
   StrokeInputSampler({required this.toCanonical, this.smoother, int initialCapacity = 64})
     : assert(initialCapacity > 0),
@@ -43,13 +44,13 @@ final class StrokeInputSampler {
       _pressure = Uint8List(initialCapacity),
       _dt = Uint16List(initialCapacity);
 
-  /// 显示坐标（overlay 的本地坐标）→ C；没有原像时为 null
+  /// Maps display coordinates (local to the overlay) to canonical space. Null without a preimage.
   final Vec2? Function(Offset display) toCanonical;
 
-  /// 平滑；null 时不平滑
+  /// Smoothing, null for none.
   final StrokeSmoother? smoother;
 
-  /// 平滑的一笔已经 [finish]，之后的事件不再收
+  /// Whether [finish] ended a smoothed stroke. Later events are ignored.
   bool _finished = false;
 
   Float32List _xy;
@@ -58,7 +59,8 @@ final class StrokeInputSampler {
   Uint16List _dt;
   int _n = 0;
 
-  /// 第一个点的时间戳、到上一个点为止累计的毫秒数（按累计值取整：逐点取整会漂）
+  /// Time of the first point and milliseconds up to the last one. Rounding each interval would
+  /// drift.
   Duration? _t0;
   int _lastMs = 0;
 
@@ -68,25 +70,25 @@ final class StrokeInputSampler {
   int _reallocations = 0;
   int _dropped = 0;
 
-  /// 留着还没交的落点（见类的说明）
+  /// The first point while it is held back (see the class comment).
   ({Offset display, Duration timeStamp})? _held;
 
-  /// 留下了几个点
+  /// Number of points kept.
   int get length => _n;
   bool get isEmpty => _n == 0;
   bool get isNotEmpty => _n != 0;
 
-  /// 缓冲区重新分配过几次（测试看的：N 个点是 O(log N) 次）
+  /// How often the buffers were reallocated, for tests.
   int get debugReallocations => _reallocations;
 
-  /// 丢弃了几个事件（没有原像，或坐标不是有限数）
+  /// Number of events dropped: no preimage, or coordinates that are not finite.
   int get dropped => _dropped;
 
-  /// 这个事件是手写笔的（笔尖或橡皮端）
+  /// Whether the event comes from a pen, tip or eraser.
   static bool isPen(PointerEvent event) =>
       event.kind == PointerDeviceKind.stylus || event.kind == PointerDeviceKind.invertedStylus;
 
-  /// 这个事件的归一化压力：手写笔按设备的范围归一，别的一律 1
+  /// Normalized pressure of the event: by the range of the device for pens, 1 for everything else.
   static double pressureOf(PointerEvent event) {
     if (!isPen(event)) return 1.0;
     final span = event.pressureMax - event.pressureMin;
@@ -95,14 +97,17 @@ final class StrokeInputSampler {
     return v.isFinite ? v.clamp(0.0, 1.0) : 1.0;
   }
 
-  /// 这个事件的压力不可信、要用下一个事件的：Windows 上笔落下的那一个
+  /// Whether the pressure of this event is wrong and that of the next must be used: pen down on
+  /// Windows.
   static bool firstPressureUntrusted(PointerEvent event) =>
       event is PointerDownEvent && isPen(event) && defaultTargetPlatform == TargetPlatform.windows;
 
-  /// 有一个落点留着还没交
+  /// Whether the first point is held back.
   bool get hasHeld => _held != null;
 
-  /// 追加 [event]（落下或移动）这一个点。返回留下了没有（没有原像的点丢弃；压力不可信的落点先留着，也算没留下）
+  /// Adds the point of a down or move event. Returns whether it was kept.
+  ///
+  /// Points without a preimage are dropped. A point that is held back also returns false.
   bool add(PointerEvent event) {
     if (_finished) return false;
     if (_n == 0 && _held == null && firstPressureUntrusted(event)) {
@@ -120,7 +125,7 @@ final class StrokeInputSampler {
     return _follow(event.localPosition, event.timeStamp, p);
   }
 
-  /// 留着的落点补成第一个点，压力 [pressure01]（没有下一个事件可用时按 1）。没有留着的时返回 false
+  /// Adds the point that was held back, with [pressure01]. Returns false when there is none.
   bool takeHeld([double pressure01 = 1.0]) {
     final h = _held;
     if (h == null) return false;
@@ -128,8 +133,10 @@ final class StrokeInputSampler {
     return _follow(h.display, h.timeStamp, pressure01);
   }
 
-  /// 指针在 [timeStamp] 抬起：补上留着的落点；平滑的一笔再补一个点到最后一个事件的位置（笔尖已经在那里的不补）。
-  /// 返回加了点没有
+  /// Ends the stroke when the pointer lifts at [timeStamp]. Returns whether points were added.
+  ///
+  /// Adds the point that was held back. A smoothed stroke also gets a point at the last pointer
+  /// position, unless the tip is already there.
   bool finish(Duration timeStamp) {
     final held = takeHeld();
     final f = smoother;
@@ -139,7 +146,7 @@ final class StrokeInputSampler {
     return addAt(f.pointer, timeStamp, f.pointerPressure) || held;
   }
 
-  /// 追加指针到了 [display] 这个事件的点：有平滑时是笔尖的，没有时是它自己的
+  /// Adds the point for a pointer at [display]: that of the tip with smoothing, else its own.
   bool _follow(Offset display, Duration timeStamp, double pressure01) {
     final f = smoother;
     if (f == null) return addAt(display, timeStamp, pressure01);
@@ -156,7 +163,7 @@ final class StrokeInputSampler {
     return addAt(f.tip, timeStamp, f.tipPressure);
   }
 
-  /// 原样追加一个点：显示坐标 [display]、时间戳 [timeStamp]、归一化压力 [pressure01]
+  /// Adds a point as it is: display coordinates, timestamp and normalized pressure.
   bool addAt(Offset display, Duration timeStamp, double pressure01) {
     final c = display.isFinite ? toCanonical(display) : null;
     if (c == null || !c.x.isFinite || !c.y.isFinite) {
@@ -198,41 +205,41 @@ final class StrokeInputSampler {
     _reallocations++;
   }
 
-  /// 到目前为止的点（C 坐标）：视图，不拷贝
+  /// The points so far in canonical coordinates, as a view.
   StrokePoints get points => StrokePoints.trusted(
     xy: Float32List.sublistView(_xy, 0, 2 * _n),
     pressure: Uint8List.sublistView(_pressure, 0, _n),
     dt: Uint16List.sublistView(_dt, 0, _n),
   );
 
-  /// 到目前为止的点，坐标是显示坐标（涂抹中的示意在显示坐标里画；7b / 7c 之后不再需要）：视图，不拷贝
+  /// The points so far in display coordinates, as a view.
   StrokePoints get displayPoints => StrokePoints.trusted(
     xy: Float32List.sublistView(_display, 0, 2 * _n),
     pressure: Uint8List.sublistView(_pressure, 0, _n),
     dt: Uint16List.sublistView(_dt, 0, _n),
   );
 
-  /// 同上，作为 `List<Offset>`（给 painter：光栅化结果到达之前的折线）
+  /// The same as a `List<Offset>`, for painting a polyline before the rasterized result arrives.
   List<Offset> get displayOffsets => _OffsetView(Float32List.sublistView(_display, 0, 2 * _n));
 
-  /// 平滑的笔尖现在在哪里（最后一个点，显示坐标）；不平滑、还没有点时为 null
+  /// Position of the smoothed tip in display coordinates. Null without smoothing or points.
   Offset? get smoothedTip =>
       smoother == null || _n == 0 ? null : Offset(_display[2 * _n - 2], _display[2 * _n - 1]);
 
-  /// 显示坐标里点的外包（不含半径）；没有点时为 null。逐点维护，不遍历
+  /// Bounding box of the points in display coordinates, without the radius. Null without points.
   Rect? get displayBounds => _n == 0 ? null : Rect.fromLTRB(_minX, _minY, _maxX, _maxY);
 
-  /// 第一个 / 最后一个点（C）
+  /// First and last point, in canonical coordinates.
   Vec2 get first => Vec2(_xy[0], _xy[1]);
   Vec2 get last => Vec2(_xy[2 * _n - 2], _xy[2 * _n - 1]);
 
-  /// 第 [i] 个点（C）
+  /// Point [i], in canonical coordinates.
   Vec2 operator [](int i) {
     RangeError.checkValidIndex(i, this, null, _n);
     return Vec2(_xy[2 * i], _xy[2 * i + 1]);
   }
 
-  /// 交给文档的那一份：恰好这么大的拷贝（不带着缓冲区多出来的那一半）
+  /// A copy for the document, without the spare capacity of the buffers.
   StrokePoints toStrokePoints() => StrokePoints.trusted(
     xy: Float32List.fromList(Float32List.sublistView(_xy, 0, 2 * _n)),
     pressure: Uint8List.fromList(Uint8List.sublistView(_pressure, 0, _n)),
@@ -240,7 +247,7 @@ final class StrokeInputSampler {
   );
 }
 
-/// (x, y) 交替存放的 float 视图当作 `List<Offset>`，只读
+/// Read-only `List<Offset>` over a float view of alternating x and y.
 final class _OffsetView extends ListBase<Offset> {
   _OffsetView(this._xy);
   final Float32List _xy;

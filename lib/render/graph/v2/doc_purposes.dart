@@ -4,7 +4,8 @@ import '../../../core/document/document.dart';
 import '../../../core/geometry/geometry_chain.dart';
 import 'doc_graph.dart';
 
-/// 渲染的用途（§3.1.6 用途表）：只决定从图的哪里取（tap）和用哪一层（LOD），算法不分用途
+/// Purpose of a render. Decides only the tap and the LOD; the algorithm is the same for all
+/// purposes.
 enum DocPurpose {
   viewport,
   export,
@@ -14,7 +15,7 @@ enum DocPurpose {
   aiInput,
   maskView,
 
-  /// 取样：局部调整之前的画面（调色之后）
+  /// For sampling: the developed image, before local adjustments.
   developedSample,
   samGuide,
   smartRegionGuide,
@@ -24,55 +25,59 @@ enum DocPurpose {
   compareBefore,
 }
 
-/// LOD 规则
+/// LOD rule.
 sealed class DocLodRule {
   const DocLodRule();
 }
 
-/// 输出 LOD 由调用方给（显示 LOD、读回尺寸……）
+/// The caller gives the output LOD, such as the display LOD or a readback size.
 final class OutLodByCaller extends DocLodRule {
   const OutLodByCaller();
 }
 
-/// 输出 LOD 0（全尺寸）
+/// Output LOD 0 (full size).
 final class OutLodFull extends DocLodRule {
   const OutLodFull();
 }
 
-/// 长边不小于 [minEdge] 的最粗输出 LOD（缩略图、直方图）
+/// The coarsest output LOD whose long edge is at least [minEdge], for thumbnails and histograms.
 final class OutLodCoarsest extends DocLodRule {
   final int minEdge;
   const OutLodCoarsest(this.minEdge);
 }
 
-/// 规范空间的整图，长边不超过 [maxEdge]（SAM / 智能选区的 guide）
+/// The whole canonical layer with a long edge of at most [maxEdge], as guide for smart select.
 final class CanonMaxEdge extends DocLodRule {
   final int maxEdge;
   const CanonMaxEdge(this.maxEdge);
 }
 
-/// 规范空间，跟随请求方（H1 的快照子图：与请求方同一个 frame）
+/// Canonical space on the same frame as the requesting render, for the snapshot sub-graph of the
+/// history brush.
 final class CanonByCaller extends DocLodRule {
   const CanonByCaller();
 }
 
 @immutable
 class DocPurposeSpec {
-  /// 截断点（[DocPurpose.maskView] 的局部调整由请求给出）
+  /// The tap. For [DocPurpose.maskView] the request names the local adjustment.
   final DocTapKind tap;
 
-  /// 渲染哪份文档：同一份，或由它派生的「另一份文档」（裁剪编辑、对比原图）
+  /// Returns the document to render: the same one or one derived from it (crop editing, comparing
+  /// with the original).
   final EditDocument Function(EditDocument doc) document;
 
-  /// 结果所在的空间
+  /// Space of the result.
   final GeoSpace space;
   final DocLodRule lod;
 
-  /// 渲染之后还有导出阶段（超分 → 水印 → 编码），写进清单
+  /// Whether export stages follow the render (super-resolution → watermark → encoding). Recorded in
+  /// the manifest.
   final bool exportStages;
 
-  /// 区域规则：可以只请求输出层的一部分——若干 tile（`DocRenderExecutor.renderTiles`，超清预览）或分批的
-  /// 矩形（`DocRenderExecutor.renderRegions`，导出逐块渲染）。其余用途只有整图
+  /// Whether a request can cover parts of the output layer: tiles (`DocRenderExecutor.renderTiles`)
+  /// or batches of rectangles for export (`DocRenderExecutor.renderRegions`). Other purposes render
+  /// whole layers only.
   final bool tiles;
 
   const DocPurposeSpec({
@@ -87,16 +92,17 @@ class DocPurposeSpec {
 
 EditDocument _same(EditDocument doc) => doc;
 
-/// 裁剪编辑（§3.5.8 / §3.5.9）：去掉整个 crop（方向 / 拉直 / 翻转由显示矩阵完成，裁剪框由
-/// overlay 画），镜头和透视照常渲染
+/// Removes the crop for crop editing, including orientation, straightening and flips. The display
+/// matrix applies the orientation and an overlay draws the crop box. Lens correction and
+/// perspective still render.
 EditDocument _withoutCrop(EditDocument doc) => doc.copyWith(
   geometry: doc.geometry.copyWith(orient: OrientGeometry.none, crop: CropBox.full),
 );
 
-/// 对比原图：没有任何编辑（与旧管线的 compareBefore 相同，C 里的源图）
+/// Returns the document without any edits, for comparing with the original.
 EditDocument _original(EditDocument doc) => EditDocument.original(doc.source);
 
-/// 用途表：写死，调用方不能改
+/// Fixed table of purposes. Callers cannot change it.
 const Map<DocPurpose, DocPurposeSpec> docPurposeTable = {
   DocPurpose.viewport: DocPurposeSpec(
     tap: DocTapKind.full,
@@ -169,8 +175,9 @@ const Map<DocPurpose, DocPurposeSpec> docPurposeTable = {
     space: GeoSpace.canonical,
     lod: CanonByCaller(),
   ),
-  // 恢复历史画面的源：快照的子文档截到局部调整之后（锐化之前），区域和 LOD 跟着请求方。执行器在请求它的那次渲染里
-  // 按矩形算快照的画面，不另起请求；这一行给参照渲染和键的调试用
+  // Source of history restore: the sub-document of the snapshot up to the local adjustments, before
+  // sharpen, with the region and LOD of the requesting render. The executor computes it within that
+  // render and makes no request of its own; this row serves reference renders and key debugging.
   DocPurpose.historyRestoreSource: DocPurposeSpec(
     tap: DocTapKind.localsApplied,
     document: _same,

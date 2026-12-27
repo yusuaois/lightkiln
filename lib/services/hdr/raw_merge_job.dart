@@ -21,14 +21,14 @@ import 'gray_level.dart';
 import 'hdr_merge_job.dart';
 import 'image_alignment_service.dart';
 
-/// 这几张不能放在一起合：种类、机身、尺寸、马赛克的排列有不一样的
+/// The photos cannot be merged: kind, camera, size or mosaic pattern differ.
 class RawMergeMismatchException implements Exception {
   const RawMergeMismatchException();
   @override
   String toString() => 'RAW merge: the photos differ in camera, size or sensor layout';
 }
 
-/// 盘上的地方不够放临时文件和结果：没有开始
+/// Not enough disk space for the temporary files and the result. The merge was not started.
 class RawMergeNotEnoughDiskException implements Exception {
   const RawMergeNotEnoughDiskException({required this.dir, required this.requiredBytes, required this.availableBytes});
   final String dir;
@@ -38,20 +38,24 @@ class RawMergeNotEnoughDiskException implements Exception {
       'RAW merge: not enough disk space in $dir (needs ${requiredBytes >> 20} MB, ${availableBytes >> 20} MB free)';
 }
 
-/// 去重影的强度
+/// Strength of deghosting.
 enum RawMergeDeghost { off, low, medium, high }
 
-/// 合成好的文件和原生那边回的数（直方图、各张的曝光、动了的占多少）
+/// The merged file and the native result (histogram, exposures, moved fraction).
 typedef RawMergeOutput = ({File file, RawMergeResult result});
 
-/// 估计每一张 → 参考张的矩阵。`levels[i]` 是第 i 张的 `[细, 粗]` 两级小图；没有对上的回 null
+/// Estimates the matrix of each photo to the reference. `levels[i]` holds the reduced levels
+/// `[fine, coarse]` of photo i. Null for photos that cannot be aligned.
 typedef RawMergeAlign =
     Future<List<List<double>?>> Function(List<List<GrayLevel>> levels, int reference, int width, int height);
 
-/// 一次 RAW 合成：先看每一张的种类、尺寸、机身，算内存和盘上的地方，一张一张解（全尺寸的线性值放临时文件），
-/// 对齐，合成成一个宽范围的 DNG，存到第一张旁边。曝光都一样的、有没能对齐的，停下来问一句要不要继续。
+/// A RAW merge: checks kind, size, camera, memory and disk space, decodes photo by photo (full-size
+/// linear values go to temporary files), aligns, and merges to a DNG with a wide range next to the
+/// first photo.
 ///
-/// 像素都在原生那边：取消时原生的调用在下一个检查点结束；怎么结束都把解好的几张放掉、临时文件删掉
+/// Asks before it goes on when all exposures are equal or photos cannot be aligned. The pixels are
+/// on the native side, and a cancel takes effect at its next checkpoint. However it ends, the
+/// photos are freed and temporary files deleted.
 class RawMergeJob implements MergeJob<RawMergeOutput> {
   RawMergeJob(
     this.paths, {
@@ -68,7 +72,7 @@ class RawMergeJob implements MergeJob<RawMergeOutput> {
        _tempDir = tempDir,
        _threads = threads ?? math.min(Platform.numberOfProcessors, 8);
 
-  /// 2–[kRawMergeMaxFrames] 张；第一张决定存到哪里、叫什么
+  /// 2 to [kRawMergeMaxFrames] photos. The first decides the folder and the name.
   final List<String> paths;
   final RawMergeDeghost deghost;
   final RawMergeNative _native;
@@ -89,26 +93,30 @@ class RawMergeJob implements MergeJob<RawMergeOutput> {
   RawMergeCancel? _cancel;
   Completer<bool>? _answer;
 
-  /// 应用的临时文件夹里放这些临时文件的子文件夹，和它们名字的开头
+  /// Subfolder of the temporary folder, and prefix of the file names in it.
   static const kTempFolder = 'raw_merge', kTempPrefix = 'e4pix-merge-';
 
-  /// 「结果写到哪里了」那个小文件名字的结尾；结果写完之前用的名字的结尾（留着图片的扩展名：Android 的相册
-  /// 文件夹里建不了别的）
+  /// Suffix of the note that records where the result goes, and of the result while it is being
+  /// written. The latter keeps an image extension, because Android media folders refuse others.
   static const kNoteSuffix = 'out.txt', kPartSuffix = '.part.dng';
 
-  /// 结果占的名字 [claimed] 在写完之前用的名字
+  /// Name used for the result [claimed] until it is complete.
   static String partPath(String claimed) => '${p.withoutExtension(claimed)}$kPartSuffix';
 
-  /// 正在跑的几次合成各自的临时文件名（开头的那一段）
+  /// Prefixes of the temporary files of running merges.
   static final _running = <String>{};
 
-  /// 解一张的峰值（每个像素的字节）；一张解好之后留在内存里的小图（每个像素的字节，再加对齐用的两级灰度）；
-  /// 临时文件（每张每个像素的字节）；结果最大（每个像素的字节：3 个半精度，压不动的时候）
+  /// Bytes per pixel: peak while decoding a photo; reduced photo kept in memory (plus the gray
+  /// levels for the alignment); temporary file per photo; largest possible result (three half
+  /// floats, incompressible).
   static const kBytesDecode = 16, kGrayBytes = 12 << 20, kBytesTemp = 6, kBytesOutput = 6;
   static const kBytesSmall = 0.75;
 
-  /// 合成 [count] 张 [width]×[height] 的图大约要多少内存（字节）：「解最后一张的时候」和「合成的时候」里大的那个。
-  /// 合成时每个线程手里有一条 256 行的带，每个像素 8 + 4 × 张数 个字节，再加 64 MB
+  /// Estimated memory in bytes for merging [count] photos of [width]×[height]: the larger of
+  /// decoding the last photo and merging.
+  ///
+  /// While merging, each thread holds a band of 256 rows with 8 + 4 × count bytes per pixel, plus
+  /// 64 MB in total.
   static int estimateBytes(int width, int height, int count, int threads) {
     final pixels = width * height;
     final small = (pixels * kBytesSmall).ceil() + kGrayBytes;
@@ -117,19 +125,22 @@ class RawMergeJob implements MergeJob<RawMergeOutput> {
     return math.max(decoding, merging);
   }
 
-  /// 拍摄信息里的曝光（快门 × ISO ÷ 光圈²）最多和最少的差不到这么多倍：当作一样。相机的一档最细是 1/3 EV（1.26 倍）
+  /// Exposures (shutter × ISO ÷ aperture²) within this ratio count as equal. The smallest camera
+  /// step is 1/3 EV, a ratio of 1.26.
   static const kSameExposure = 1.2;
 
-  /// 照拍摄信息看，这几张的曝光是不是都一样；有一张不知道快门或 ISO 的不算
+  /// Whether the metadata shows equal exposures. False when shutter or ISO of a photo is unknown.
   static bool sameExposure(List<RawMergeInfo> infos) {
     final exposures = [for (final i in infos) i.shutter * i.iso / (i.aperture > 0 ? i.aperture * i.aperture : 1)];
     final least = exposures.reduce(math.min);
     return least > 0 && exposures.reduce(math.max) < least * kSameExposure;
   }
 
-  /// 清掉以前没来得及删的临时文件（应用崩溃、被系统杀掉留下的）：只删 [kTempFolder] 里名字以 [kTempPrefix] 开头、
-  /// 又不属于正在跑的合成的；其中记着结果写到哪里的小文件，先照它把照片旁边没写完的结果收拾掉。
-  /// 每次合成开始前自己会调；应用启动时也可以调
+  /// Deletes temporary files left by a crash or kill.
+  ///
+  /// Only files in [kTempFolder] with the prefix [kTempPrefix] that belong to no running merge. A
+  /// note among them also leads to an unfinished result next to the photos. Runs before every
+  /// merge, and can run at startup.
   static Future<void> clearLeftovers({Future<Directory> Function() tempDir = getTemporaryDirectory}) async {
     try {
       final dir = Directory(p.join((await tempDir()).path, kTempFolder));
@@ -149,8 +160,11 @@ class RawMergeJob implements MergeJob<RawMergeOutput> {
     }
   }
 
-  /// 照 [note] 记的两行（结果占的名字、写完之前用的名字）收拾：写了一半的删掉；占着的名字还是空的才删，
-  /// 有内容的是改过名的成品，不动。两行没写全的不认。另一个还开着的应用锁着它（它正在写）时回 false，什么都不动
+  /// Cleans up by the two names in [note]: the claimed name and the one used while writing.
+  ///
+  /// Deletes a partial file, and the claimed one only while it is empty, because with content it is
+  /// a finished result. Ignores an incomplete note. Returns false and does nothing when another
+  /// running app holds the lock.
   static Future<bool> _clearOutput(File note) async {
     final held = await note.open(mode: FileMode.append);
     try {
@@ -171,8 +185,10 @@ class RawMergeJob implements MergeJob<RawMergeOutput> {
     }
   }
 
-  /// 开始写结果之前记下它占的名字和写完之前用的名字，开着并锁住，写完（或者失败、取消）再删：应用在这中间
-  /// 被杀掉的话，下一次靠它收拾（[clearLeftovers]）。记不下来不拦合成
+  /// Records the claimed name and the one used while writing, before the result is written.
+  ///
+  /// The file stays open and locked until the write ends, and is then deleted. If the app is killed
+  /// in between, [clearLeftovers] uses it. A failure does not stop the merge.
   static Future<RandomAccessFile?> _leaveNote(File note, String claimed, String part) async {
     RandomAccessFile? held;
     try {
@@ -197,7 +213,7 @@ class RawMergeJob implements MergeJob<RawMergeOutput> {
     }
   }
 
-  /// 默认的对齐：在单独的 isolate 里跑 [ImageAlignmentService.estimate]
+  /// Default alignment: runs [ImageAlignmentService.estimate] in an isolate.
   static Future<List<List<double>?>> alignInIsolate(
     List<List<GrayLevel>> levels,
     int reference,
@@ -207,7 +223,8 @@ class RawMergeJob implements MergeJob<RawMergeOutput> {
     () => ImageAlignmentService.estimate(levels: levels, reference: reference, width: width, height: height),
   );
 
-  /// 回答「继续」：接着做，没能对齐的照原样合。没有在问时什么都不做
+  /// Continues: photos that could not be aligned are merged as they are. Does nothing when not
+  /// asked.
   @override
   void goOn() {
     final answer = _answer;
@@ -215,7 +232,8 @@ class RawMergeJob implements MergeJob<RawMergeOutput> {
     answer?.complete(true);
   }
 
-  /// 开始改名之前随时可以取消：[run] 以 null 结束，不留文件。来不及了（在存、跑完了）回 false
+  /// Cancels at any time before the final rename: [run] returns null and leaves no file. Returns
+  /// false when it is too late.
   @override
   bool cancel() {
     if (!progress.value.cancellable) return false;
@@ -227,14 +245,16 @@ class RawMergeJob implements MergeJob<RawMergeOutput> {
     return true;
   }
 
-  /// 跑完回存下来的文件和结果；取消了回 null。失败时抛 [RawMergeUnsupportedException]（有不收的种类）、
-  /// [RawMergeMismatchException]、[HdrNotEnoughMemoryException]、[RawMergeNotEnoughDiskException]、
-  /// [HdrDecodeException]（某一张打不开、解不出），或者合成、存盘里的错
+  /// Returns the saved file and the result, or null when cancelled.
+  ///
+  /// Throws [RawMergeUnsupportedException], [RawMergeMismatchException],
+  /// [HdrNotEnoughMemoryException], [RawMergeNotEnoughDiskException], [HdrDecodeException] for a
+  /// photo that cannot be opened or decoded, or an error of the merge or save.
   @override
   Future<RawMergeOutput?> run() async {
     final frames = <RawMergeFrame>[];
     final cancel = _cancel = _native.newCancel();
-    // 取消在拿到令牌之前就来了
+    // Cancelled before the token existed.
     if (_cancelled) cancel.cancel();
     final stamp = '$kTempPrefix$pid-${DateTime.now().microsecondsSinceEpoch}-';
     _running.add(stamp);
@@ -259,7 +279,8 @@ class RawMergeJob implements MergeJob<RawMergeOutput> {
     final n = paths.length;
     debugPrint('[RawMerge] Merging $n photos');
 
-    // 不解码就知道的：不收的、放不到一起的、内存和盘不够的、存不下结果的，不开始
+    // Checks that need no decoding: unsupported or different photos, too little memory or disk
+    // space, no place for the result.
     final infos = <RawMergeInfo>[];
     for (final path in paths) {
       infos.add(await _guard(path, () => _native.probe(path)));
@@ -268,7 +289,8 @@ class RawMergeJob implements MergeJob<RawMergeOutput> {
     }
     final width = infos.first.width, height = infos.first.height;
     _ensureMemory(width, height);
-    // 结果存在第一张旁边，那里要建得了文件（写保护的卡、只读的网络盘）
+    // The result goes next to the first photo, so files must be allowed there (write-protected
+    // cards, read-only shares).
     await NewFile.create(dir: p.dirname(paths.first), base: stamp, extension: 'dng', write: (file) => file.delete());
     await clearLeftovers(tempDir: _tempDir);
     final temp = Directory(p.join((await _tempDir()).path, kTempFolder));
@@ -336,7 +358,7 @@ class RawMergeJob implements MergeJob<RawMergeOutput> {
         extension: 'dng',
         isTaken: (path) => File(SidecarV2Io.sidecarPath(path)).exists(),
         write: (file) async {
-          // 先写到旁边的临时名字，写完、刷到盘上之后再换成占好的名字
+          // Write under a temporary name, flush to disk, then rename to the claimed one.
           final part = File(partPath(file.path));
           held = await _leaveNote(note, file.path, part.path);
           try {
@@ -364,7 +386,7 @@ class RawMergeJob implements MergeJob<RawMergeOutput> {
         },
       );
     } finally {
-      // 到这里占着的名字已经是成品，或者已经删掉了
+      // By now the claimed name is a finished file or was deleted.
       await _dropNote(note, held);
     }
     debugPrint('[RawMerge] Saved ${file.path}');
@@ -372,7 +394,8 @@ class RawMergeJob implements MergeJob<RawMergeOutput> {
     return (file: file, result: result!);
   }
 
-  /// 打不开、解不出的、不收的那一张记上是哪一张；取消原样抛
+  /// Adds the path to errors of a photo that cannot be opened, decoded or merged. A cancel passes
+  /// through.
   Future<T> _guard<T>(String path, Future<T> Function() body) async {
     try {
       return await body();
@@ -403,7 +426,9 @@ class RawMergeJob implements MergeJob<RawMergeOutput> {
     }
   }
 
-  /// 临时文件和结果各自够不够；两个文件夹剩的地方一样多时当作同一个盘，要够放两样
+  /// Checks the space for temporary files and the result.
+  ///
+  /// Two folders with the same free space count as one drive that must hold both.
   void _ensureDisk(String tempDir, String outputDir, int pixels) {
     final forTemp = pixels * kBytesTemp * paths.length, forOutput = pixels * kBytesOutput;
     final inTemp = _native.freeSpace(tempDir), inOutput = _native.freeSpace(outputDir);
@@ -418,7 +443,7 @@ class RawMergeJob implements MergeJob<RawMergeOutput> {
     need(outputDir, inOutput, forOutput);
   }
 
-  /// 停下来问一句，等 [goOn] 或 [cancel]；取消了回 false
+  /// Asks and waits for [goOn] or [cancel]. Returns false when cancelled.
   Future<bool> _ask(double value, String key, {List<String>? args}) {
     final answer = _answer = Completer<bool>();
     _report(value, key, args: args, asks: true);

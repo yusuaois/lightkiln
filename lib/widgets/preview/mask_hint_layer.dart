@@ -9,15 +9,18 @@ import '../../render/tiles/tile_id.dart';
 import '../../state/providers.dart';
 import '../develop/sections/local/mask_tint.dart';
 
-/// 蒙版提示（红色半透明，[kMaskTintFilter]）：把 [viewportRenderProvider] 里的蒙版提示画在 tile 之上、笔迹之下（7d：
-/// 蒙版提示由视口渲染，原来是局部调整的 overlay 自己画的整图）。
+/// Draws the mask hint of [viewportRenderProvider] in translucent red ([kMaskTintFilter]), above
+/// the tiles and below the traces.
 ///
-/// 整图那一张（`maskBase`，涂抹中是 `liveMask`）铺满画面，tile（`maskTiles`，涂抹中这一笔改到的换成 `liveMaskTiles`）
-/// 盖在上面。蒙版提示是半透明的：**每个像素只由一张图画**——细的 tile 先画，粗的 tile、整图都裁掉已经画过的地方，
-/// 两张重叠的话那里的红色会加深一层（换层的那一批到齐之前两层的 tile 会同时在）。裁剪和贴图都不抗锯齿：相邻的
-/// tile 在不落在像素上的边界处各盖一部分的话，那一圈像素的透明度叠不满，会出现一道浅色的缝。
+/// The whole image (`maskBase`, `liveMask` during a stroke) fills the picture, with tiles on top
+/// (`maskTiles`, replaced by `liveMaskTiles` where the stroke changed them).
 ///
-/// 这里不持有图：只画状态里现有的，状态换了就重画（图的释放由 `ViewportRenderNotifier` 管，帧之后才释放）
+/// Every pixel comes from **a single image**, because translucent overlaps would be darker: fine
+/// tiles are drawn first, and coarser ones and the whole image are clipped to the rest. Two levels
+/// can be present while the level changes. Clips and images are not antialiased, or boundaries
+/// between pixels would show as light seams.
+///
+/// Owns no images: `ViewportRenderNotifier` disposes them after the frame.
 class MaskHintLayer extends ConsumerWidget {
   final Size displaySize;
   const MaskHintLayer({super.key, required this.displaySize});
@@ -49,14 +52,14 @@ class MaskHintLayer extends ConsumerWidget {
   }
 }
 
-/// [MaskHintLayer] 的画法（公开给测试）
+/// Painter of [MaskHintLayer]. Public for tests.
 class MaskHintPainter extends CustomPainter {
   final ui.Image? base;
   final Map<TileId, ui.Image> tiles;
   final Size2i outputSize;
   final Size displaySize;
 
-  /// 见 [pixelZoomProvider]
+  /// See [pixelZoomProvider].
   final bool pixels;
 
   const MaskHintPainter({
@@ -75,7 +78,7 @@ class MaskHintPainter extends CustomPainter {
       ..colorFilter = kMaskTintFilter
       ..isAntiAlias = false;
     final smooth = tint(FilterQuality.low), nearest = tint(FilterQuality.none);
-    // 细的先画（LOD 小的在前）：粗的一层、整图都要裁掉已经画过的地方
+    // Fine levels (small LOD) first: coarser ones and the whole image are clipped to the rest.
     final ids = tiles.keys.toList()..sort((a, b) => a.lod.compareTo(b.lod));
     final layers = <int, TileLayer>{};
     final drawn = <Rect>[];

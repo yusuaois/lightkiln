@@ -7,12 +7,12 @@ import '../../../../state/providers.dart';
 import '../shared.dart';
 import 'curve_section.dart';
 
-/// 曲线展示模式
+/// How the curve editor is shown.
 enum CurveMode {
-  /// 横屏：曲线 inline 嵌入，替换滑块区域
+  /// Landscape: replaces the sliders in the panel.
   inline,
 
-  /// 竖屏：曲线以浮层 overlay 展示
+  /// Portrait: over the preview.
   overlay,
 }
 
@@ -35,16 +35,16 @@ class LightSection extends ConsumerStatefulWidget {
 class _LightSectionState extends ConsumerState<LightSection> {
   late final _histogram = ref.read(histogramCollapsedProvider.notifier);
 
-  /// 打开曲线之前直方图是不是收着；没有打开曲线时为 null
+  /// Whether the histogram was collapsed before the curve was opened, null while it is closed.
   bool? _collapsedBefore;
 
   void _enterCurve() {
     if (widget.curveMode == CurveMode.inline) {
-      // 横屏：inline 嵌入曲线面板，开着的时候收起柱状图
+      // Landscape: show the curve in the panel and collapse the histogram meanwhile.
       setState(() => _collapsedBefore = ref.read(histogramCollapsedProvider));
       _histogram.set(true);
     } else {
-      // 竖屏：打开浮层 overlay
+      // Portrait: open the overlay.
       ref
           .read(activeOverlayProvider.notifier)
           .open(const CurveActiveOverlay(channel: 0));
@@ -58,7 +58,7 @@ class _LightSectionState extends ConsumerState<LightSection> {
 
   @override
   void dispose() {
-    // 曲线开着就换到了别的页面。卸载途中不能改 provider
+    // The page changed while the curve was open. Providers must not change during unmounting.
     if (_collapsedBefore case final before?) Future(() => _histogram.set(before));
     super.dispose();
   }

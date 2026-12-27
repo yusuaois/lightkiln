@@ -6,11 +6,12 @@ import '../document/retouch.dart';
 import '../document/snapshot.dart';
 import 'retouch_tools.dart';
 
-/// 快照之间的引用：修饰层里历史记录画笔的源、局部调整里恢复历史画面的快照
+/// References between snapshots, from history brush strokes and history restores.
 extension SnapshotClosure on EditDocument {
-  /// 快照 [from] 传递地引用的快照，都从这份文档的 [snapshots] 里取：[from] 直接引用的（[snapshotRefsOf]），再加上
-  /// 它们引用的，依此类推。这份文档里没有的跳过（引用照旧是缺失）；读不懂的原样带上、不往下找；每个快照只走一次
-  /// （坏文件里可能有环）。按找到的先后排
+  /// All snapshots of this document that [from] refers to, directly or through others.
+  ///
+  /// Missing ones are skipped. Unknown ones are included but not followed. Each is visited once,
+  /// since a damaged file may contain cycles. Ordered as found.
   Map<NodeId, Snapshot> snapshotClosure(HistorySnapshot from) {
     final out = <NodeId, Snapshot>{};
     final ids = [...snapshotRefsOf(from)];
@@ -25,7 +26,7 @@ extension SnapshotClosure on EditDocument {
     return out;
   }
 
-  /// 这份文档直接引用、而且能用的快照（修饰层里历史记录画笔的源、局部调整里恢复历史画面的快照），按 [snapshots] 的次序
+  /// Usable snapshots this document refers to directly, in the order of [snapshots].
   Map<NodeId, HistorySnapshot> get referencedSnapshots {
     final ids = _refs(retouch, locals).toSet();
     return {
@@ -35,8 +36,8 @@ extension SnapshotClosure on EditDocument {
   }
 }
 
-/// 快照 [s] 直接引用的快照 id（按文档顺序，可能重复）：修饰层里历史记录画笔的源、局部调整里恢复历史画面的快照。
-/// 读不懂的笔画、读不懂的局部调整不看
+/// Ids of the snapshots that [s] refers to directly, in document order, possibly repeated. Unknown
+/// strokes and local adjustments are ignored.
 Iterable<NodeId> snapshotRefsOf(HistorySnapshot s) => _refs(s.retouch, s.locals);
 
 Iterable<NodeId> _refs(RetouchStack retouch, List<LocalAdjustment> locals) sync* {

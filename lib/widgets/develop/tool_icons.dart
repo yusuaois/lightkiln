@@ -4,7 +4,8 @@ import 'package:flutter/material.dart';
 import '../../retouch/retouch_tool_state.dart';
 import '../../state/providers.dart';
 
-/// 显影工具的顺序：竖向布局的 tab 行和横向布局的工具栏都按它排
+/// Order of the develop tools in the tabs of the portrait layout and the toolbar of the landscape
+/// layout.
 const kDevelopToolOrder = <DevelopTool>[
   DevelopTool.light,
   DevelopTool.color,
@@ -25,7 +26,7 @@ const kDevelopToolOrder = <DevelopTool>[
   DevelopTool.watermark,
 ];
 
-/// 每个显影工具的名字：竖向布局的 tab、横向布局工具栏的提示
+/// Name of a develop tool, for the tabs in portrait and the tooltips of the toolbar in landscape.
 String developToolTitle(DevelopTool t) {
   final retouch = RetouchToolKind.ofTool(t);
   if (retouch != null) return tr(retouch.titleKey);
@@ -39,7 +40,7 @@ String developToolTitle(DevelopTool t) {
   };
 }
 
-/// 每个显影工具的图标：两种布局用同一个，互不重复
+/// Icon of a develop tool, the same in both layouts and different for every tool.
 IconData developToolIcon(DevelopTool t) => switch (t) {
   DevelopTool.light => Icons.light_mode_outlined,
   DevelopTool.color => Icons.palette_outlined,

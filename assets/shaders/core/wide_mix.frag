@@ -1,16 +1,18 @@
-// wide_mix.frag —— 两张宽图按覆盖率混：out = mix(under, over, cov·opacity)
+// Mixes two wide images by coverage: out = mix(under, over, cov·opacity).
 //
-// 宽图的两个半边不能交给画布混（srcOver 会各混各的），修饰工具的一笔、修饰层的不透明度都在这里混。
+// The canvas cannot blend wide images: srcOver would mix the high and low bytes separately. Retouch
+// strokes and the opacity of a retouch layer are mixed here instead.
 //
-// 输入      四张图画的是层里同一个矩形，uSize 是它的像素尺寸；FilterQuality.none
-//   uUnder     下面的内容，宽图，不透明
-//   uOver      上面的内容，宽图；A 是 0 的地方没有内容
-//   uCoverage  覆盖率（预乘白色，读 .a），不是宽图；处处一样时可以只有一个纹素
-//   uOpacity   不透明度
-// 输出      宽图，不透明。覆盖率是 0 的像素原样是 uUnder
+// Inputs, all covering the same rectangle of the layer, FilterQuality.none
+//   uUnder     Content below, a wide image, opaque.
+//   uOver      Content above, a wide image. No content where alpha = 0.
+//   uCoverage  Coverage: premultiplied white, .a is read. Not a wide image; may be a single texel
+//              when it is uniform.
+//   uOpacity   Opacity.
+//   uSize      Size of the rectangle in pixels.
+// Output: a wide image, opaque. Equals uUnder where the coverage is 0.
 //
-// 颜色空间：在 sRGB 编码值上混（与普通照片画布上的 srcOver 相同）。
-// 坐标约定：见 wide.frag。保护：尺寸下限 1；覆盖率、不透明度钳到 [0, 1]。
+// Mixes sRGB-encoded values, like srcOver does for standard photos.
 
 #define WIDE
 #include "wide.frag"

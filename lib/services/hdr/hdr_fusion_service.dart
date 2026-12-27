@@ -3,35 +3,34 @@ import 'dart:typed_data';
 
 import '../../core/constants/hdr_constants.dart';
 
-/// Mertens 曝光融合算法
+/// Mertens exposure fusion, which needs no camera response curve.
 ///
-/// 不需要相机响应曲线，直接融合各曝光的亮部/暗部
-/// 权重 = 对比度 × 饱和度 × 曝光良好度
-/// 融合方式：拉普拉斯金字塔混合（按 RGB 通道独立处理，保留色彩）
-///
-/// 几千万像素的图上，一份浮点的图就是一百来 MB：一张一张地算、算完就加进去，中间的结果只留一两行
+/// Weight = contrast × saturation × well-exposedness, blended with Laplacian pyramids per RGB
+/// channel. One float image of a large photo takes over 100 MB, so photos are added one at a time
+/// and intermediate results are kept for a row or two only.
 class HdrFusionService {
   HdrFusionService._();
 
-  /// 权重下限，避免零权重导致除零
+  /// Lower limit of the weights, to avoid dividing by zero.
   static const double _weightEpsilon = 1e-6;
 
-  /// 曝光良好度高斯 sigma
+  /// Sigma of the Gaussian for well-exposedness.
   static const double _exposureSigma = 0.2;
   static const double _exposureSigmaSq2 = _exposureSigma * _exposureSigma * 2;
 
-  /// 权重算完、三个通道融合完时的进度
+  /// Progress when the weights are done and when the three channels are blended.
   static const double _weighed = 0.4, _blended = 0.9;
 
-  /// 8 位的值 → 0–1，→ 曝光良好度
+  /// Tables for 8-bit values: → 0–1, → well-exposedness.
   static final Float64List _unit = Float64List.fromList([for (var v = 0; v < 256; v++) v / 255.0]);
   static final Float64List _wellExposed = Float64List.fromList([
     for (final v in _unit) math.exp(-((v - 0.5) * (v - 0.5)) / _exposureSigmaSq2),
   ]);
 
-  /// 金字塔的层数：一直减半到短边不到 16 为止（两千四百万像素的 10 层）。
+  /// Number of pyramid levels: halved until the short edge is below 16.
   ///
-  /// 停得早的话，最粗一层还分得出细节，几张在那里各取各的，平滑的天空里就有一团一团像烟一样的花纹
+  /// With fewer levels the coarsest one still has detail, each photo wins in other places, and
+  /// smooth skies get smoke-like patches.
   static int levelsFor(int w, int h) {
     var levels = 1;
     for (var side = math.min(w, h); side >= 16; side = (side + 1) ~/ 2) {
@@ -40,27 +39,21 @@ class HdrFusionService {
     return levels;
   }
 
-  /// 曝光融合
-  ///
-  /// [images] RGBA 像素列表，所有图片尺寸必须一致
-  /// [w], [h] 图片宽高
-  /// [onProgress] 进度回调 0.0~1.0
-  ///
-  /// 返回融合后的 RGBA 像素
+  /// Fuses RGBA [images] of equal size [w]×[h] and returns RGBA pixels. [onProgress] gets 0.0–1.0.
   static Uint8List fuse(List<Uint8List> images, int w, int h, {void Function(double)? onProgress}) {
     final n = images.length;
     if (n == 0) throw ArgumentError('No images');
     if (n == 1) return images[0];
 
     final pixelCount = w * h;
-    // 每一层的宽高
+    // Size of each level.
     final sizes = [(w, h)];
     for (var l = levelsFor(w, h); l > 1; l--) {
       final (lw, lh) = sizes.last;
       sizes.add(((lw + 1) ~/ 2, (lh + 1) ~/ 2));
     }
 
-    // 每张图的权重（单通道）。它们的高斯金字塔三个通道共用
+    // Weights of each photo. The three channels share their Gaussian pyramids.
     final weights = <Float32List>[];
     for (int i = 0; i < n; i++) {
       weights.add(_computeWeight(images[i], w, h));
@@ -69,7 +62,6 @@ class HdrFusionService {
     _normalizeWeights(weights, pixelCount);
     final weightPyramids = [for (final weight in weights) _gaussianPyramid(weight, sizes)];
 
-    // 按 RGB 通道独立融合
     final result = Uint8List(pixelCount * 4);
     for (int ch = 0; ch < 3; ch++) {
       final blended = [for (final (lw, lh) in sizes) Float32List(lw * lh)];
@@ -88,7 +80,6 @@ class HdrFusionService {
       }
     }
 
-    // Alpha 通道
     for (int at = 3; at < result.length; at += 4) {
       result[at] = 255;
     }
@@ -97,13 +88,15 @@ class HdrFusionService {
     return result;
   }
 
-  /// 权重 = 对比度 × 饱和度 × 曝光良好度。对比度是亮度的拉普拉斯，只看画面里有的邻居
+  /// Weight = contrast × saturation × well-exposedness.
+  ///
+  /// Contrast is the Laplacian of the luminance, over neighbors inside the image only.
   static Float32List _computeWeight(Uint8List rgba, int w, int h) {
     final weight = Float32List(w * h);
-    // 上一行、这一行、下一行的亮度，轮着用
+    // Luminance of the previous, current and next row, used in turn.
     var above = Float64List(w), here = Float64List(w), below = Float64List(w);
     _luma(rgba, w, 0, here);
-    // 三项各自先收成单精度再乘
+    // Round each factor to single precision before multiplying.
     final factors = Float32List(3);
     for (int y = 0; y < h; y++) {
       if (y < h - 1) _luma(rgba, w, y + 1, below);
@@ -145,14 +138,14 @@ class HdrFusionService {
     return weight;
   }
 
-  /// 第 [y] 行的亮度（0–255）
+  /// Luminance of row [y], 0–255.
   static void _luma(Uint8List rgba, int w, int y, Float64List out) {
     for (int x = 0, p = y * w * 4; x < w; x++, p += 4) {
       out[x] = kLumaR * rgba[p] + kLumaG * rgba[p + 1] + kLumaB * rgba[p + 2];
     }
   }
 
-  /// 归一化权重
+  /// Scales the weights of each pixel to a sum of 1.
   static void _normalizeWeights(List<Float32List> weights, int pixelCount) {
     for (int i = 0; i < pixelCount; i++) {
       double sum = 0;
@@ -167,7 +160,7 @@ class HdrFusionService {
     }
   }
 
-  /// 高斯金字塔，第一层就是 [data] 自己
+  /// Gaussian pyramid. The first level is [data] itself.
   static List<Float32List> _gaussianPyramid(Float32List data, List<(int, int)> sizes) {
     final pyramid = [data];
     for (int l = 0; l < sizes.length - 1; l++) {
@@ -176,7 +169,7 @@ class HdrFusionService {
     return pyramid;
   }
 
-  /// [data] 的拉普拉斯金字塔乘权重，一层一层加进 [blended]
+  /// Adds the Laplacian pyramid of [data] times the weights to [blended], level by level.
   static void _addWeighted(
     Float32List data,
     List<Float32List> weights,
@@ -206,7 +199,7 @@ class HdrFusionService {
     }
   }
 
-  /// 从拉普拉斯金字塔重建，结果写在最细的一层里
+  /// Rebuilds the image from a Laplacian pyramid, in place of its finest level.
   static Float32List _reconstruct(List<Float32List> pyramid, List<(int, int)> sizes) {
     for (int l = sizes.length - 2; l >= 0; l--) {
       final (w, h) = sizes[l];
@@ -222,13 +215,15 @@ class HdrFusionService {
     return pyramid.first;
   }
 
-  /// 下采样：5×5 的高斯核（两个方向都是 [1, 4, 6, 4, 1]），画面外的不算、按剩下的权重归一。
-  /// 比 2×2 平均平滑，重建时少一些混叠
+  /// Downsamples with a 5×5 Gaussian ([1, 4, 6, 4, 1] in both directions), normalized by the
+  /// weights inside the image. Smoother than averaging 2×2, with less aliasing after the
+  /// reconstruction.
   static Float32List _downsample(Float32List src, (int, int) size) {
     final (w, h) = size;
     final nw = (w + 1) ~/ 2, nh = (h + 1) ~/ 2;
     final result = Float32List(nw * nh);
-    // 横着收好的五行，轮着用：结果的一行要源图上它自己和上下各两行
+    // Five horizontally reduced rows, used in turn: a result row needs its own source row and two
+    // on each side.
     final rows = [for (int i = 0; i < 5; i++) Float64List(nw)];
     final sum = Float64List(nw), across = Float64List(nw);
     for (int x = 0; x < nw; x++) {
@@ -262,7 +257,7 @@ class HdrFusionService {
 
   static const List<double> _tap5 = [1, 4, 6, 4, 1];
 
-  /// 从 [start] 起的一行，横着收成一半（没有归一）
+  /// Reduces the row at [start] to half its width, not normalized.
   static void _downsampleRow(Float32List src, int start, int w, Float64List out) {
     for (int x = 0; x < out.length; x++) {
       final at = x * 2, p = start + at;
@@ -278,7 +273,8 @@ class HdrFusionService {
     }
   }
 
-  /// 上采样（双线性）出来的第 [y] 行。偶数的位置正好在源图的像素上，奇数的在两个中间
+  /// Row [y] of the bilinear upsampling. Even positions fall on source pixels, odd ones halfway
+  /// between two.
   static void _upsampleRow(Float32List src, (int, int) size, int y, Float32List out) {
     final (srcW, srcH) = size;
     final a = (y >> 1) * srcW, last = srcW - 1;

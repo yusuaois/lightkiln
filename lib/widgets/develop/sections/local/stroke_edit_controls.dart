@@ -12,18 +12,23 @@ import '../shared.dart';
 import 'local_controls.dart';
 import 'local_section.dart';
 
-/// 改一笔的大小：相对选中时的百分比，[kStrokeSizeMin]–[kStrokeSizeMax]。滑块走的是位置 0..1，对数刻度，中点是 100
+/// Range for resizing a stroke, in percent of its size when selected. The slider has a position in
+/// 0–1 on a logarithmic scale, with 100 in the middle.
 const int kStrokeSizeMin = 25, kStrokeSizeMax = 400;
 
 int strokeSizeFromSlider(double t) =>
     (kStrokeSizeMin * math.pow(kStrokeSizeMax / kStrokeSizeMin, t.clamp(0.0, 1.0))).round();
 
-/// [strokeSizeFromSlider] 的反函数；范围之外的落在两端
+/// Inverse of [strokeSizeFromSlider]. Values out of range go to the ends.
 double strokeSizeToSlider(num percent) =>
     math.log(percent.clamp(kStrokeSizeMin, kStrokeSizeMax) / kStrokeSizeMin) / math.log(kStrokeSizeMax / kStrokeSizeMin);
 
-/// 画笔设置，连同改画过的笔画（局部画笔、减淡 / 加深、海绵、恢复历史画面共用）。第一行「选择笔画」「上一笔」一直在；
-/// 有选中的一笔时下面是它的设置，代替画笔自己的；开着「选择笔画」、还没选中时只有一句说明
+/// Brush settings that also edit painted strokes, shared by local brushes, dodge and burn, sponge
+/// and history restore.
+///
+/// The first row always has "Select stroke" and "Last stroke". Below it are the settings of the
+/// selected stroke instead of those of the brush, or only a hint while "Select stroke" is on and
+/// nothing is selected.
 class StrokeAwareBrushSettings extends ConsumerWidget {
   final bool showAutoMask;
   final bool showErase;
@@ -37,7 +42,8 @@ class StrokeAwareBrushSettings extends ConsumerWidget {
       children: [
         const _StrokePickRow(),
         if (selected != null)
-          // 换了选中的一笔就换一套滑块：拖到一半的那一条卸载时照常提交，新的不会接着被拖
+          // Another stroke gets new sliders: a running drag commits on unmount and does not go on
+          // with the new one.
           _SelectedStrokeControls(key: ValueKey(selected.id), selected: selected)
         else if (picking)
           Padding(
@@ -51,7 +57,8 @@ class StrokeAwareBrushSettings extends ConsumerWidget {
   }
 }
 
-/// 「选择笔画」「上一笔」。没有笔画可选时变淡、点不动；跟着每一笔变的只有它
+/// "Select stroke" and "Last stroke". Disabled without strokes. The only part that rebuilds with
+/// every stroke.
 class _StrokePickRow extends ConsumerWidget {
   const _StrokePickRow();
 
@@ -93,8 +100,11 @@ class _StrokePickRow extends ConsumerWidget {
   }
 }
 
-/// 选中的一笔的设置：删除、完成，大小、硬度、流量。它现在的数自己从文档里看；出了滑块范围的只在显示时收住。
-/// 刚选中时面板滚到整块看得见的地方，本来就看得见时不动
+/// Settings of the selected stroke: delete, done, size, hardness and flow. Reads its values from
+/// the document, and clamps those outside the slider range for display only.
+///
+/// A stroke that was just selected scrolls the panel until the whole block is in view. The panel
+/// stays where it is when it already was.
 class _SelectedStrokeControls extends ConsumerStatefulWidget {
   final SelectedStroke selected;
   const _SelectedStrokeControls({super.key, required this.selected});

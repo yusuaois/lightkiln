@@ -2,7 +2,7 @@
 import 'dart:ffi';
 import 'package:ffi/ffi.dart';
 
-// E4pixDecodeResult 结构体 — 字段顺序须与 C 头文件完全一致
+// The field order must match the C header.
 final class E4pixDecodeResult extends Struct {
   @Int32()
   external int errorCode;
@@ -24,7 +24,7 @@ final class E4pixDecodeResult extends Struct {
   @Size()
   external int pixelsSize;
 
-  /// LibRaw flip 位域（0 / 3 / 5 / 6），不是 EXIF 1-8
+  /// LibRaw flip bit field (0 / 3 / 5 / 6), not an EXIF value.
   @Int32()
   external int orientation;
   @Int32()
@@ -49,13 +49,13 @@ final class E4pixDecodeResult extends Struct {
   @Array(4)
   external Array<Float> camMul;
 
-  // CA 校正系数
+  // Coefficients of the chromatic aberration correction.
   @Float()
   external double caRed;
   @Float()
   external double caBlue;
 
-  // 镜头元数据（makernotes）
+  // Lens data from the maker notes.
   @Array(32)
   external Array<Uint8> lensMountBytes;
   @Array(16)
@@ -82,14 +82,15 @@ final class E4pixDecodeResult extends Struct {
   @Int32()
   external int thumbFormat;
 
-  // 规范空间 C 的网格（S0）：非 half-size 解码、按 flip 摆正后的输出尺寸。
-  // 追加在末尾，与 e4pix_raw.h 的顺序一致（旧 DLL + 新绑定会读越界：两边必须同时更新）
+  // Size of the canonical grid: a full decode, oriented. Appended at the end as in e4pix_raw.h.
+  // Update the library and the bindings together, or the struct is read out of bounds.
   @Int32()
   external int s0Width;
   @Int32()
   external int s0Height;
 
-  /// 1 = 宽范围的线性 DNG；[pixels] 是「宽图」（格式见 e4pix_raw.h 的 `e4pix_decode_rgba8`）
+  /// 1 for a linear DNG with a wide range. [pixels] then has the wide format of
+  /// `e4pix_decode_rgba8` (see e4pix_raw.h).
   @Int32()
   external int wide;
 }
@@ -137,12 +138,13 @@ class RawBridgeBindings {
     'e4pix_decode_rgba8',
   );
 
-  /// 取消令牌（`E4pixCancel`）：新建、请求取消、释放
+  /// Creates, triggers and frees a cancel token (`E4pixCancel`).
   late final CancelNewDart cancelNew = _lib.lookupFunction<CancelNewC, CancelNewDart>('e4pix_cancel_new');
   late final CancelOpDart cancelRequest = _lib.lookupFunction<CancelOpC, CancelOpDart>('e4pix_cancel_request');
   late final CancelOpDart cancelFree = _lib.lookupFunction<CancelOpC, CancelOpDart>('e4pix_cancel_free');
 
-  /// `e4pix_free_pixels` 的地址：从解码结果里交出来的像素缓冲用它释放（可以给 `NativeFinalizer`）
+  /// Address of `e4pix_free_pixels`, which frees pixel buffers taken from a result. Works with
+  /// `NativeFinalizer`.
   late final Pointer<NativeFinalizerFunction> freePixels = _lib.lookup<NativeFinalizerFunction>(
     'e4pix_free_pixels',
   );

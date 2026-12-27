@@ -2,14 +2,14 @@
 
 precision highp float;
 
-// 能力探针（spike S1）：只给 test/shader_capability_test.dart 用，不参与渲染
-// 每种 uMode 把一种平台行为编码进输出颜色，测试读回后比对
+// Capability probe, used only by test/shader_capability_test.dart. Each uMode encodes one platform
+// behavior in the output color for the test to read back.
 
 uniform vec2 uSize;
 uniform float uMode;
 uniform float uValue;
 uniform vec4 uArr[4];
-// 采样模式：xy = 加到 FlutterFragCoord 上的偏移，zw = 纹理尺寸（像素）
+// Sampling mode: xy = offset added to FlutterFragCoord, zw = texture size in pixels.
 uniform vec4 uSample;
 uniform sampler2D uTex;
 
@@ -18,13 +18,14 @@ out vec4 fragColor;
 void main() {
     vec2 fc = FlutterFragCoord().xy;
     if (uMode < 0.5) {
-        // 0：FlutterFragCoord 的小数部分（R、G）和 x 的整数部分（B）
+        // 0: fraction of FlutterFragCoord (R, G) and integer part of x (B).
         fragColor = vec4(fract(fc.x), fract(fc.y), floor(fc.x) / 255.0, 1.0);
     } else if (uMode < 1.5) {
-        // 1：y 的整数部分
+        // 1: integer part of y.
         fragColor = vec4(floor(fc.y) / 255.0, 0.0, 0.0, 1.0);
     } else if (uMode < 2.5) {
-        // 2：第 floor(x) 列输出 uArr[floor(x)]（常量上限循环里用循环下标访问 uniform 数组）
+        // 2: column floor(x) outputs uArr[floor(x)], indexed by the loop variable of a loop with a
+        // constant bound.
         int idx = int(floor(fc.x));
         vec4 v = vec4(0.0, 0.0, 0.0, 1.0);
         for (int k = 0; k < 4; k++) {
@@ -34,10 +35,11 @@ void main() {
         }
         fragColor = v;
     } else if (uMode < 3.5) {
-        // 3：输出 uValue（同一个 shader 在一个 Picture 里多次 draw 时的 uniform 快照）
+        // 3: outputs uValue, to check the uniform snapshot when one shader draws several times in a
+        // Picture.
         fragColor = vec4(uValue, uValue, uValue, 1.0);
     } else {
-        // 4：在 (fc + 偏移) / 纹理尺寸 处采样
+        // 4: samples at (fc + offset) / texture size.
         fragColor = texture(uTex, (fc + uSample.xy) / uSample.zw);
     }
 }

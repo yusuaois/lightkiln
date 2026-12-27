@@ -9,47 +9,53 @@ import 'gray_level.dart';
 import 'image_warper.dart';
 import 'transform_estimator.dart';
 
-/// 对齐的结果
+/// Result of the alignment.
 class AlignmentResult {
-  /// 对齐后的 RGBA，都裁到每一张都有像素的那一块
+  /// Aligned RGBA, cropped to the area that all photos cover.
   final List<Uint8List> images;
   final int width, height;
 
-  /// 每一张 → 参考图的矩阵（原图的下标，3×3 行优先）。参考图和没有动过的是单位矩阵；没有对上、照原样留着的是 null
+  /// Matrix of each photo to the reference, in full-size indices, 3×3, row-major.
+  ///
+  /// The identity for the reference and photos that did not move, null for those that could not be
+  /// aligned.
   final List<List<double>?> transforms;
 
   const AlignmentResult({required this.images, required this.width, required this.height, required this.transforms});
 
-  /// 没有对上的有几张
+  /// Number of photos that could not be aligned.
   int get unaligned => transforms.where((m) => m == null).length;
 }
 
-/// 估计出来的变换怎么用
+/// What to do with an estimated transform.
 enum AlignmentMotion {
-  /// 四角都没怎么动：不重新取样
+  /// The corners hardly move: do not resample.
   still,
 
-  /// 动了：重新取样
+  /// Moved: resample.
   moved,
 
-  /// 动得不像是同一组连拍：当作没对上
+  /// Too much for one bracket: counts as not aligned.
   excessive,
 }
 
-/// 把手持拍的一组不同曝光对到一起。
+/// Aligns a handheld exposure bracket.
 ///
-/// 每一张单独对参考图，分两级：600 的一级在大范围里找，只用来去掉配错的；2400 的一级从那里起再找一遍，用它估计变换。
-/// 相机转一点，画面做的是单应性变换；点太少、太挤时退回相似变换。对不上的照原样留着，由调用的人告诉用户
+/// Each photo is matched to the reference on two levels. The coarse one searches a wide range and
+/// only removes wrong matches; the fine one searches again from there and gives the transform. A
+/// turned camera makes a homography; with few or crowded points a similarity is used. Photos that
+/// cannot be aligned stay as they are, and the caller tells the user.
 class ImageAlignmentService {
   ImageAlignmentService._();
 
   static const _identity = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
 
-  /// 进度：缩小、配点、重新取样各占到哪里
+  /// Progress after reducing, matching and resampling.
   static const double _shrunk = 0.2, _matched = 0.5;
 
-  /// [images]：尺寸都是 [width]×[height] 的 RGBA。对好一张就在这个列表里换掉一张，原来的马上能收走：两千四百万像素的
-  /// 一张是 96 MB，不留两份
+  /// Aligns [images], RGBA of size [width]×[height] each.
+  ///
+  /// Replaces the items of the list one by one, so that the originals can be freed at once.
   static AlignmentResult align({
     required List<Uint8List> images,
     required int width,
@@ -61,7 +67,8 @@ class ImageAlignmentService {
         AlignmentResult(images: images, width: width, height: height, transforms: transforms);
     if (n < 2) return untouched([for (final _ in images) _identity]);
 
-    // 参考图要先看过每一张才知道是哪张，所以每张的两级小图都留着（两千四百万像素的一张约 16 MB）
+    // The reference is known only after looking at every photo, so keep both reduced levels of
+    // each.
     final levels = <List<GrayLevel>>[];
     for (final image in images) {
       levels.add(GrayLevel.shrink(image, width, height, const [kAlignFineEdge, kAlignCoarseEdge]));
@@ -82,7 +89,8 @@ class ImageAlignmentService {
     ];
     if (moved.isEmpty) return untouched(transforms);
     final region = ImageWarper.validRegion(moved, width, height);
-    // 又细又长的图上，动得不算多也可能没有一块是每张都有的：都不动
+    // In a very long and narrow photo a normal shift can leave no common area. Then nothing is
+    // moved.
     if (region == null) return untouched([for (final m in transforms) identical(m, _identity) ? m : null]);
 
     for (var i = 0; i < n; i++) {
@@ -95,9 +103,12 @@ class ImageAlignmentService {
     return AlignmentResult(images: images, width: region.width, height: region.height, transforms: transforms);
   }
 
-  /// 只估计、不重新取样。[levels]：每一张的 `[细, 粗]` 两级小图（调用的人已经把亮度拉平了），都对着第 [reference] 张；
-  /// [width]×[height] 是原图的尺寸。回每一张 → 参考图的矩阵（原图的下标，3×3 行优先）：参考图和没有动过的是单位矩阵，
-  /// 没有对上的是 null
+  /// Estimates the transforms without resampling.
+  ///
+  /// [levels] are the reduced levels `[fine, coarse]` of each photo with equalized brightness,
+  /// [width]×[height] is the full size. Returns the matrix of each photo to photo [reference]
+  /// (full-size indices, 3×3, row-major): the identity for the reference and photos that did not
+  /// move, null for those that could not be aligned.
   static List<List<double>?> estimate({
     required List<List<GrayLevel>> levels,
     required int reference,
@@ -116,7 +127,9 @@ class ImageAlignmentService {
     return transforms;
   }
 
-  /// 参考图：平均亮度排在中间的那一张，偶数张取中间偏暗的，一样亮的取在前的。最亮、最暗的都有大片死白、死黑，别的张在那里配不上
+  /// Picks the photo with the median brightness, the darker one of two, the first of equals.
+  ///
+  /// The brightest and the darkest have large clipped areas where others find no match.
   @visibleForTesting
   static int pickReference(List<double> means) {
     final order = [for (var i = 0; i < means.length; i++) i]
@@ -127,7 +140,8 @@ class ImageAlignmentService {
     return order[(means.length - 1) ~/ 2];
   }
 
-  /// [src] → [ref] 的矩阵（原图的下标）；没有动过是 [_identity] 本身，没有对上是 null。两边都是 `[细, 粗]`
+  /// Matrix from [src] to [ref], in full-size indices. [_identity] itself when nothing moved, null
+  /// when alignment failed. Both sides are `[fine, coarse]`.
   static List<double>? _estimate(List<GrayLevel> ref, List<GrayLevel> src, int width, int height, String name) {
     final [refFine, refCoarse] = ref;
     final [srcFine, srcCoarse] = src;
@@ -148,7 +162,8 @@ class ImageAlignmentService {
       return null;
     }
 
-    // 每个点从它自己在粗的一级找到的位置起再找，不用拟合出来的：那是相似变换，边上可能差得比搜索的范围还远
+    // Search from the position each point had on the coarse level, not from the fitted one: that is
+    // a similarity and can be off by more than the search range near the edges.
     PixelAt toFine(Offset p) {
       final full = TransformEstimator.apply(srcCoarse.toFull, p);
       return (
@@ -192,7 +207,7 @@ class ImageAlignmentService {
     };
   }
 
-  /// RANSAC，内点够多才算
+  /// RANSAC, accepted only with enough inliers.
   static RobustFit? _enough(
     PointPairs pairs,
     TransformType type, {
@@ -206,7 +221,8 @@ class ImageAlignmentService {
     return fit == null || fit.inliers.length < math.max(least, n * kMinInlierRatio) ? null : fit;
   }
 
-  /// 单应性。点不够多、不够散的回 null：那时它在没有点的地方会乱跑
+  /// Homography, null when the points are too few or too crowded: it would be unstable where there
+  /// are none.
   static RobustFit? _homography(PointPairs pairs, int width, int height) {
     int cells(Iterable<Offset> points) => {for (final p in points) (p.dx * 4 ~/ width, p.dy * 4 ~/ height)}.length;
     if (pairs.src.length < kHomographyMinInliers || cells(pairs.src) < kHomographyMinCells) return null;
@@ -223,7 +239,7 @@ class ImageAlignmentService {
     return cells(inliers) >= kHomographyMinCells && spreadEnough ? fit : null;
   }
 
-  /// 点在自己最窄的那个方向上的均方根散开
+  /// RMS spread of the points along their narrowest direction.
   @visibleForTesting
   static double spread(List<Offset> points) {
     final center = points.reduce((a, b) => a + b) / points.length.toDouble();
@@ -234,19 +250,19 @@ class ImageAlignmentService {
       yy += d.dy * d.dy;
       xy += d.dx * d.dy;
     }
-    // 2×2 协方差的小的那个特征值
+    // The smaller eigenvalue of the 2×2 covariance.
     final least = (xx + yy) / 2 - Offset((xx - yy) / 2, xy).distance;
     return math.sqrt(math.max(0, least) / points.length);
   }
 
-  /// [matrix]（原图的下标）让四角动了多少
+  /// How far [matrix] (full-size indices) moves the corners.
   @visibleForTesting
   static AlignmentMotion judge(List<double> matrix, int width, int height) {
     final x = width - 1.0, y = height - 1.0;
     Offset shift(Offset p) => TransformEstimator.apply(matrix, p) - p;
     final center = shift(Offset(x / 2, y / 2));
     final corners = [Offset.zero, Offset(x, 0), Offset(0, y), Offset(x, y)].map(shift).toList();
-    // 写成「都在以内」：算出来不是有限数的，也算动得太多
+    // Written as "all within", so that values that are not finite also count as excessive.
     if (!corners.every((d) => (d - center).distance <= kMaxCornerShift * math.max(width, height))) {
       return AlignmentMotion.excessive;
     }

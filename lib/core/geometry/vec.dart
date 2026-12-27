@@ -3,7 +3,7 @@ import 'dart:ui' show Offset;
 
 import 'package:flutter/foundation.dart';
 
-/// 二维点 / 向量（double）。几何模块内部统一用它，进出 UI 时再转成 [Offset]
+/// 2D point or vector. Used throughout the geometry code; convert to [Offset] only at the UI.
 @immutable
 final class Vec2 {
   final double x;
@@ -38,8 +38,7 @@ final class Vec2 {
   String toString() => 'Vec2(${x.toStringAsFixed(4)}, ${y.toStringAsFixed(4)})';
 }
 
-/// 2×2 矩阵，行主序：| a b |
-///                    | c d |
+/// Row-major 2×2 matrix (a, b; c, d).
 @immutable
 final class Mat2 {
   final double a, b, c, d;
@@ -48,7 +47,7 @@ final class Mat2 {
 
   static const identity = Mat2(1, 0, 0, 1);
 
-  /// 外积 u vᵀ
+  /// Outer product u vᵀ.
   factory Mat2.outer(Vec2 u, Vec2 v) =>
       Mat2(u.x * v.x, u.x * v.y, u.y * v.x, u.y * v.y);
 
@@ -67,7 +66,7 @@ final class Mat2 {
 
   Mat2 scale(double s) => Mat2(a * s, b * s, c * s, d * s);
 
-  /// 奇异时返回 null
+  /// Null when singular.
   Mat2? inverse() {
     final k = det;
     if (k == 0 || !k.isFinite) return null;
@@ -89,7 +88,7 @@ final class Mat2 {
   String toString() => 'Mat2($a, $b; $c, $d)';
 }
 
-/// 整数尺寸（像素）
+/// Integer size in pixels.
 @immutable
 final class Size2i {
   final int width;

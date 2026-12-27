@@ -1,14 +1,13 @@
 import 'package:flutter/foundation.dart';
 
-/// 透视/梯形校正参数
+/// Perspective correction by four corner offsets.
 ///
-/// 持久化的只有四角偏移：[topLeft]～[bottomLeft] 为归一化坐标偏移（相对原始角）。
-/// 「水平 / 垂直」滑块（[fromKeystone]）生成真正的梯形；四角不是这种形状时
-/// （例如旧版本滑块的「按轴缩放」，或以后的四角编辑）视为自定义四角，照原样渲染
+/// Only the offsets [topLeft] to [bottomLeft] are stored, normalized and relative to the original
+/// corners. The horizontal and vertical sliders ([fromKeystone]) make trapezoids; other shapes,
+/// such as those of older versions, count as custom corners and are rendered as they are.
 @immutable
 class PerspectiveParams {
-  /// 四角偏移（归一化，相对原始角的偏移）
-  /// 顺序：左上，右上，右下，左下
+  /// Corner offsets, normalized: top left, top right, bottom right, bottom left.
   final double topLeftX;
   final double topLeftY;
   final double topRightX;
@@ -41,7 +40,7 @@ class PerspectiveParams {
       bottomLeftX == 0.0 &&
       bottomLeftY == 0.0;
 
-  /// 四个源点（归一化坐标）
+  /// The four source points, normalized.
   List<({double x, double y})> get sourceQuad => [
     (x: 0.0 + topLeftX, y: 0.0 + topLeftY),
     (x: 1.0 + topRightX, y: 0.0 + topRightY),
@@ -49,7 +48,7 @@ class PerspectiveParams {
     (x: 0.0 + bottomLeftX, y: 1.0 + bottomLeftY),
   ];
 
-  /// 四个目标点（归一化，矩形）
+  /// The four target points, normalized: the unit square.
   static const destQuad = [
     (x: 0.0, y: 0.0),
     (x: 1.0, y: 0.0),
@@ -57,18 +56,18 @@ class PerspectiveParams {
     (x: 0.0, y: 1.0),
   ];
 
-  /// 滑块 ±60 对应的单边内收量（归一化）：被收窄的那条边两端各内收这么多，
-  /// 到头时该边只剩原长的一半
+  /// Inset of each end of the narrowed edge at slider value ±60, normalized. The edge then has half
+  /// its length.
   static const double _maxInset = 0.25;
   static const double _sliderMax = 60.0;
 
-  /// 由「水平 / 垂直」滑块生成梯形四角，[horizontal] / [vertical] 范围 [-60, 60]
+  /// Makes the trapezoid of the horizontal and vertical sliders, each −60 to 60.
   ///
-  /// - 垂直 > 0：上边两角内收，输出的上部被拉宽（矫正仰拍时向上收拢的竖线）；
-  ///   < 0：下边两角内收
-  /// - 水平 > 0：右边两角内收，输出的右侧被拉高；< 0：左边两角内收
+  /// - vertical > 0 insets the top corners, which widens the top of the output and corrects lines
+  ///   that converge upward; < 0 insets the bottom corners
+  /// - horizontal > 0 insets the right corners, < 0 the left ones
   ///
-  /// 只把一条边往里收，源四边形始终在原图内，不会采样到原图以外
+  /// Edges only move inward, so nothing outside the photo is sampled.
   factory PerspectiveParams.fromKeystone({
     double horizontal = 0.0,
     double vertical = 0.0,
@@ -78,7 +77,7 @@ class PerspectiveParams {
     final v = inset(vertical), h = inset(horizontal);
     final top = v > 0 ? v : 0.0, bottom = v < 0 ? -v : 0.0;
     final right = h > 0 ? h : 0.0, left = h < 0 ? -h : 0.0;
-    // 不写出 -0.0（sidecar 里会多出一个负号）
+    // Avoid writing -0.0 to sidecars.
     double neg(double x) => x == 0 ? 0.0 : -x;
     return PerspectiveParams(
       topLeftX: top,
@@ -92,11 +91,11 @@ class PerspectiveParams {
     );
   }
 
-  /// 四角能由滑块表示时返回滑块值，否则（自定义四角）返回 null。恒等时为 (0, 0)
+  /// Slider values of the corners, or null for custom corners. (0, 0) for the identity.
   ({double horizontal, double vertical})? get keystone {
     const eps = 1e-9;
     bool zero(double v) => v.abs() < eps;
-    // 每条边两端对称内收
+    // Both ends of an edge are inset by the same amount.
     if (!zero(topLeftX + topRightX) ||
         !zero(bottomLeftX + bottomRightX) ||
         !zero(topLeftY + bottomLeftY) ||
@@ -105,7 +104,7 @@ class PerspectiveParams {
     }
     final top = topLeftX, bottom = bottomLeftX;
     final left = topLeftY, right = topRightY;
-    // 只能往里收，且上下、左右各只有一条边收
+    // Only inward, and only one edge of each opposite pair.
     if (top < -eps || bottom < -eps || left < -eps || right < -eps) return null;
     if (!zero(top) && !zero(bottom)) return null;
     if (!zero(left) && !zero(right)) return null;
@@ -115,9 +114,7 @@ class PerspectiveParams {
     return (horizontal: h, vertical: v);
   }
 
-  /// 非恒等、又不能由「水平 / 垂直」滑块表示的四角
-  ///
-  /// 旧版本的滑块生成的是「按轴缩放」形状，读回时就是这种情况
+  /// Whether the corners cannot be expressed by the sliders, as in files of older versions.
   bool get isCustom => keystone == null;
 
   PerspectiveParams copyWith({
@@ -141,7 +138,7 @@ class PerspectiveParams {
         bottomLeftY: bottomLeftY ?? this.bottomLeftY,
       );
 
-  /// 改水平滑块；当前是自定义四角时，另一个滑块从 0 开始（自定义四角被替换）
+  /// Changes the horizontal slider. Custom corners are replaced, with the other slider at 0.
   PerspectiveParams withHorizontalKeystone(double degrees) =>
       PerspectiveParams.fromKeystone(
         horizontal: degrees,
@@ -154,10 +151,10 @@ class PerspectiveParams {
         vertical: degrees,
       );
 
-  /// 水平滑块的值；自定义四角时为 0
+  /// Value of the horizontal slider, 0 for custom corners.
   double currentHorizontal() => keystone?.horizontal ?? 0.0;
 
-  /// 垂直滑块的值；自定义四角时为 0
+  /// Value of the vertical slider, 0 for custom corners.
   double currentVertical() => keystone?.vertical ?? 0.0;
 
   @override

@@ -12,18 +12,20 @@ import '../../render/tiles/tile_cache.dart';
 import '../providers.dart';
 import 'texture_notifier.dart';
 
-/// 全部节点的 shader（[ShaderId.all]）。某个加载失败时，只有用到它的渲染以
-/// [ShaderNotReady] 失败，其余照常
+/// Shaders of all nodes ([ShaderId.all]). When one fails to load, only renders that use it fail,
+/// with [ShaderNotReady].
 final shaderRegistryProvider = FutureProvider<ShaderRegistry>((ref) {
-  // 渲染都从这里拿 shader：在第一次渲染之前装好「请求出一帧」的钩子（已释放的纹理到下一帧才回收）
+  // All rendering gets its shaders here, so install the hook that requests a frame before the first
+  // render: released textures are only reclaimed in the next frame.
   installGpuFrameHook();
   return ShaderRegistry.load(ShaderId.all);
 });
 
-/// 当前这张图的渲染缓存（阶段 6 子步骤 g）：预览、超清、直方图、蒙版显示、取色器、历史缩略图的执行器共用
-/// 一份，按内容键存取（同一份文档在同一 LOD 下的结果，谁先算出来别人都能用）。
+/// Render cache of the current photo, shared by the executors of the preview, tiles, histogram,
+/// mask display, color picker and history thumbnails, and keyed by content.
 ///
-/// 换源图时清空。键里有源图身份，旧图的条目本来就不会再命中，清空只是把内存马上还回去
+/// Cleared when the source changes. Its entries would never hit again, so this only frees the
+/// memory early.
 final renderCacheProvider = Provider<TileCache>((ref) {
   final cache = TileCache();
   ref.listen(imageNotifierProvider.select((s) => s.value?.uiImage), (prev, next) {
@@ -33,15 +35,18 @@ final renderCacheProvider = Provider<TileCache>((ref) {
   return cache;
 });
 
-/// 启动时预加载所有 shader 文件到内存（CPU 侧），不执行 GPU PSO 创建
-/// GPU 预热在第一张图出来之后趁空闲做（[runWarmupChain]）
-/// 应在 [E4pixApp.build] 中尽早 watch
+/// Loads all shader files into memory at startup without creating GPU pipelines. Watch it early in
+/// [E4pixApp.build].
+///
+/// The GPU warm-up runs when idle after the first photo ([runWarmupChain]).
 final shaderWarmupProvider = FutureProvider<void>((ref) async {
   await ref.watch(shaderRegistryProvider.future);
 });
 
-/// 整图预览渲染完成计数器：主预览或裁剪编辑每出一帧 +1（对比原图不计）。
-/// 性能脚本用它等「这一帧出来了」；overlay 判断提交是否已上屏用 [lastRenderedDocumentProvider]
+/// Counts frames of the base and the crop editor, but not of the original in a comparison.
+///
+/// Performance scripts wait for a frame with it. To tell whether a commit is on screen, use
+/// [lastRenderedDocumentProvider].
 class RenderedPreviewGenerationNotifier extends Notifier<int> {
   @override
   int build() => 0;
@@ -53,8 +58,11 @@ final renderedPreviewGenerationProvider =
       RenderedPreviewGenerationNotifier.new,
     );
 
-/// 最后一次主预览（`DocPurpose.viewport`）渲染的文档，与 developOutputProvider 同时更新。
-/// overlay 用它判断「包含这次提交的那一帧是否已经出来」，再清掉自己的临时预览
+/// Document of the last base render (`DocPurpose.viewport`), updated together with
+/// developOutputProvider.
+///
+/// Overlays use it to see that the frame with a commit is there before they clear their temporary
+/// preview.
 class LastRenderedDocumentNotifier extends Notifier<EditDocument?> {
   @override
   EditDocument? build() => null;
@@ -66,18 +74,17 @@ final lastRenderedDocumentProvider =
       LastRenderedDocumentNotifier.new,
     );
 
-/// 最近一次整图预览的输出（输出空间，预览 LOD）
-/// 修饰工具的 overlay 用它做涂抹中的临时预览
+/// Output of the last base render (output space, preview level), used by the overlays of the
+/// retouch tools while painting.
 ///
-/// 通过 [TextureNotifier] mixin 集中管理旧纹理的 dispose：
-/// [update] 自动延迟一帧释放旧图，避免 GPU 并发冲突
-/// 调用方无需手动管理生命周期
+/// [TextureNotifier] owns the texture: [update] releases the old one a frame later, so callers have
+/// nothing to dispose.
 class DevelopOutputNotifier extends Notifier<ui.Image?> with TextureNotifier {
   ui.Image? _held;
 
   @override
   ui.Image? build() {
-    // 最后那一张也要放掉
+    // Release the last one too.
     ref.onDispose(() {
       try {
         _held?.dispose();
@@ -158,7 +165,8 @@ class LutNotifier extends Notifier<LutState> {
       documentProvider.select((s) => s.doc?.develop.lutNameB ?? ''),
     );
 
-    // 缓存命中则同步构造（切图前已预加载，命中即不闪）；未命中则异步加载后更新
+    // Preloaded before the photo changes: a cache hit is applied synchronously, so nothing
+    // flickers. Otherwise load and update later.
     final cachedA = nameA.isEmpty ? null : _cache.peek(nameA);
     final cachedB = nameB.isEmpty ? null : _cache.peek(nameB);
 

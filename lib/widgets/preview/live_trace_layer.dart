@@ -7,13 +7,18 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../state/providers.dart';
 import '../develop/sections/local/mask_tint.dart';
 
-/// 笔迹层（阶段 7b 第四段）：涂抹中真实结果出不来的帧里这一笔的笔迹，和松手时还没有真实结果、画面上的文档还没有
-/// 包含它的那几笔的笔迹（[ViewportRenderState.liveTraces]）。画在基层、tile 之上，画笔 overlay 之下，**在这一层自己
-/// 的那一帧里直接用 Canvas 画**：显示坐标的折线，宽度是落笔处笔的直径（压力控制大小的一笔逐点按压力缩，
-/// [LiveTracePainter.outlineOf]），圆头圆角，半透明、硬边；局部画笔是蒙版提示的
-/// 颜色，修饰工具是它原来范围示意的颜色（[LiveTrace.color]：主题色、25% 不透明度，`retouchTraceColor`）。不做
-/// 离屏的 pass（手机上一个离屏 pass 连提交、GPU、往返约 5 ms：渲染出来的笔迹三个 pass，每帧 13–15 ms，还要排在备料
-/// 后面）
+/// Traces: the current stroke in frames without a rendered result, and finished strokes that are
+/// not yet in the document on screen ([ViewportRenderState.liveTraces]). Above base and tiles,
+/// below the brush overlay.
+///
+/// Drawn directly on the Canvas in the frame of this layer: a translucent polyline in display
+/// coordinates with hard edges and round caps and joins, as wide as the brush at the first point,
+/// or per point with pressure for size ([LiveTracePainter.outlineOf]). Local brushes use the color
+/// of the mask hint, retouch tools the accent color at 25% opacity ([LiveTrace.color],
+/// `retouchTraceColor`).
+///
+/// No offscreen pass: on phones each one costs several milliseconds and would also wait behind
+/// preparation work.
 class LiveTraceLayer extends ConsumerWidget {
   const LiveTraceLayer({super.key});
 
@@ -27,23 +32,23 @@ class LiveTraceLayer extends ConsumerWidget {
   }
 }
 
-/// 修饰工具的笔迹的边：宽度上限（屏幕上的逻辑像素）、不透明度
+/// Edge of a retouch trace: maximum width in logical pixels on screen, and opacity.
 const double kRetouchTraceEdge = 1.5;
 const double kRetouchTraceEdgeAlpha = 0.8;
 
-/// 蒙版提示的颜色（[kMaskTintFilter] 在覆盖率 1 处给出的颜色）
+/// Color of the mask hint, as [kMaskTintFilter] gives it at coverage 1.
 const Color kTraceColor = Color.fromARGB(89, 230, 40, 40); // 0.35 × 255 ≈ 89
 
-/// 画 [traces]（公开给测试：画到一张图上核对几何）
+/// Paints [traces]. Public for tests, which check the geometry in an image.
 class LiveTracePainter extends CustomPainter {
   final List<LiveTrace> traces;
   const LiveTracePainter(this.traces);
 
-  /// 一笔的折线（只有一个点时是一个圆点）
+  /// Polyline of a stroke, a dot for a single point.
   static ui.Path pathOf(LiveTrace t) {
     final path = ui.Path();
     final pts = t.points;
-    // 从 [LiveTrace.from] 画起：它前面的那一段已经在真实结果里了
+    // Start at [LiveTrace.from]: the part before it is already in the rendered result.
     final first = math.min(math.max(0, t.from), math.max(0, pts.length - 1));
     if (pts.isEmpty) return path;
     path.moveTo(pts[first].dx, pts[first].dy);
@@ -57,8 +62,12 @@ class LiveTracePainter extends CustomPainter {
     return path;
   }
 
-  /// 逐点宽度的一笔（[LiveTrace.scale]）的轮廓：每个点一个圆、每一段一个两端宽度不同的四边形，绕向相同、一次
-  /// 填充（自己和自己重叠的地方不会更深）。[shrink]：每一处的半径都减掉这么多（描边时清掉的内圈；减到 0 的不画）
+  /// Outline of a stroke with a width per point ([LiveTrace.scale]): a circle per point and a quad
+  /// per segment, whose ends have different widths. All have the same winding and are filled at
+  /// once, so overlaps do not get darker.
+  ///
+  /// [shrink] is subtracted from every radius, for the inside cleared when drawing an edge. Radii
+  /// reduced to 0 are not drawn.
   static ui.Path outlineOf(LiveTrace t, {double shrink = 0}) {
     final path = ui.Path()..fillType = ui.PathFillType.nonZero;
     final pts = t.points, scale = t.scale!;
@@ -74,7 +83,7 @@ class LiveTracePainter extends CustomPainter {
       final d = b - a;
       final len = d.distance;
       if (len < 1e-6 || (ra <= 0 && ri <= 0)) continue;
-      // 法向取 (dy, −dx)：四边形与 addOval 的圆同一个绕向
+      // Normal (dy, −dx): the quads get the winding of the circles from addOval.
       final nx = d.dy / len, ny = -d.dx / len;
       path
         ..moveTo(a.dx + nx * ra, a.dy + ny * ra)
@@ -86,7 +95,8 @@ class LiveTracePainter extends CustomPainter {
     return path;
   }
 
-  /// 逐点宽度的一笔：画法与等宽的一样（填充；修饰工具另描一圈边；擦除只描轮廓），形状换成 [outlineOf]
+  /// Draws a stroke with a width per point like one of constant width (filled, with an edge for
+  /// retouch tools, or only the outline for erasing), but with the shape from [outlineOf].
   void _paintVarying(Canvas canvas, LiveTrace t) {
     final w = t.width;
     final fill = Paint()
@@ -135,15 +145,17 @@ class LiveTracePainter extends CustomPainter {
         ..isAntiAlias = true
         ..color = t.color ?? kTraceColor;
       if (!t.erase) {
-        // 一次 draw：自己和自己重叠的地方不会更深
+        // A single draw, so that overlaps with itself do not get darker.
         canvas.drawPath(path, stroke);
-        // 修饰工具的笔迹另描一圈边（同一个颜色、不透明）：填充很淡，盖在亮的内容上看不清这一笔的范围；
-        // 边只在外缘，下面要修的内容照样看得见
+        // Retouch traces get an edge in the same color, more opaque: the fill is faint and hard to
+        // see over bright content. Only at the outside, so that what is being retouched stays
+        // visible.
         final c = t.color;
         if (c != null) _edge(canvas, path, w, c.withValues(alpha: kRetouchTraceEdgeAlpha));
         continue;
       }
-      // 擦除：只描出这一笔的轮廓（空心），和画的区分开。轮廓线宽在屏幕上约 2 个像素以内，取直径的 1/6 封顶
+      // Erasing: only the outline, to tell it from painting. Its width is 1/6 of the diameter, at
+      // most about 2 pixels on screen.
       final edge = (w / 6).clamp(0.5, 2.0);
       canvas.saveLayer(null, Paint());
       canvas.drawPath(path, stroke..color = const Color.fromARGB(200, 230, 40, 40));
@@ -162,7 +174,8 @@ class LiveTracePainter extends CustomPainter {
     }
   }
 
-  /// [path]（宽 [w] 的折线）的外缘描一圈 [color]：宽 [w] 的画上去、中间宽 w − 2·边 的清掉
+  /// Draws an edge in [color] along the outside of [path], a polyline of width [w]: draws it at
+  /// full width and clears the middle, which is w − 2 · edge wide.
   static void _edge(Canvas canvas, ui.Path path, double w, Color color) {
     final edge = (w / 6).clamp(0.5, kRetouchTraceEdge);
     if (w <= 2 * edge) return;

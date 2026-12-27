@@ -5,17 +5,19 @@ import 'package:flutter/foundation.dart';
 
 import '../../core/geometry/vec.dart';
 
-/// tile 的边长（层的像素）。S2：512 合适
+/// Tile size in layer pixels.
 const int kTileEdge = 512;
 
-/// 两条边都不超过它的层整层当作一个 tile（S2：适合窗口显示时少掉每个 tile 的 pass 固定开销）
+/// Layers whose edges are both within this size form a single tile, which saves the fixed cost per
+/// tile at fit.
 const int kSingleTileMaxEdge = 2048;
 
-/// tile 所在的空间：规范空间 C（修饰层、覆盖率）或输出空间 O（warp 及之后）
+/// Space of a tile: canonical space C (retouch, coverage) or output space O (from the warp on).
 enum TileSpace { canonical, output }
 
-/// 层的像素网格上的整数矩形：像素 `[left, right) × [top, bottom)`（像素 i 覆盖 [i, i+1)）。
-/// 规范空间的层可以伸到源图之外，坐标可以是负的
+/// Integer rectangle on the pixel grid of a layer: pixels `[left, right) × [top, bottom)`, where
+/// pixel i covers [i, i+1). Coordinates can be negative, because canonical layers can extend
+/// outside the source.
 @immutable
 final class TileRect {
   final int left, top, right, bottom;
@@ -24,7 +26,7 @@ final class TileRect {
   const TileRect.fromLTWH(int left, int top, int width, int height)
     : this(left, top, left + width, top + height);
 
-  /// 包住 [r] 的最小整像素矩形
+  /// The smallest whole-pixel rectangle that contains [r].
   factory TileRect.enclosing(ui.Rect r) =>
       TileRect(r.left.floor(), r.top.floor(), r.right.ceil(), r.bottom.ceil());
 
@@ -45,7 +47,7 @@ final class TileRect {
   bool contains(TileRect o) =>
       o.left >= left && o.top >= top && o.right <= right && o.bottom <= bottom;
 
-  /// 包住两者的最小矩形
+  /// Returns the smallest rectangle that contains both.
   TileRect expandToInclude(TileRect o) => TileRect(
     math.min(left, o.left),
     math.min(top, o.top),
@@ -75,14 +77,16 @@ final class TileRect {
   String toString() => 'TileRect($left, $top, $right, $bottom)';
 }
 
-/// 一个 tile（§3.1.9）：空间、LOD、网格下标。网格锚在空间的原点：tile (ix, iy) 覆盖层的像素
-/// `[ix·512, (ix+1)·512) × [iy·512, (iy+1)·512)`，与层的范围相交的部分才存在。单 tile 的层只有
-/// (0, 0)，覆盖整层
+/// A tile: space, LOD and grid index.
+///
+/// The grid is anchored at the origin of the space. Tile (ix, iy) covers the pixels `[ix·512,
+/// (ix+1)·512) × [iy·512, (iy+1)·512)`, clipped to the layer. A layer with a single tile has only
+/// (0, 0), which covers all of it.
 @immutable
 final class TileId {
   final TileSpace space;
 
-  /// 输出空间：输出 LOD k；规范空间：规范层级 m
+  /// Output LOD k in output space, canonical level m in canonical space.
   final int lod;
   final int ix, iy;
 
@@ -99,7 +103,7 @@ final class TileId {
   String toString() => '${space == TileSpace.canonical ? 'C' : 'O'}$lod($ix, $iy)';
 }
 
-/// 一层的 tile 划分：层在自己的像素网格上占 [bounds]
+/// Division of a layer into tiles. The layer occupies [bounds] on its own pixel grid.
 @immutable
 final class TileLayer {
   final TileSpace space;
@@ -108,8 +112,8 @@ final class TileLayer {
 
   const TileLayer(this.space, this.lod, this.bounds);
 
-  /// 输出空间 LOD [k] 的层：`ceil(L0 输出尺寸 / 2^k)` 个像素（与 `GeometryChainWarp.warpGeometry`
-  /// 的输出尺寸相同）
+  /// The output layer at LOD [k], with `ceil(L0 output size / 2^k)` pixels. Matches the output size
+  /// of `GeometryChainWarp.warpGeometry`.
   factory TileLayer.output(Size2i l0Size, int k) {
     final s = 1 << k;
     return TileLayer(
@@ -124,7 +128,8 @@ final class TileLayer {
     );
   }
 
-  /// 测试用：代替 [kTileEdge] / [kSingleTileMaxEdge]（用小图也能测到多 tile 的层）。null = 用常量
+  /// For tests: replaces [kTileEdge] and [kSingleTileMaxEdge], so that small images can have
+  /// several tiles. Null uses the constants.
   @visibleForTesting
   static int? debugTileEdge;
   @visibleForTesting
@@ -133,10 +138,10 @@ final class TileLayer {
   static int get _edge => debugTileEdge ?? kTileEdge;
   static int get _singleMax => debugSingleTileMaxEdge ?? kSingleTileMaxEdge;
 
-  /// 整层一个 tile
+  /// Whether the whole layer is a single tile.
   bool get isSingle => bounds.width <= _singleMax && bounds.height <= _singleMax;
 
-  /// [id] 覆盖的像素（已裁到层内）
+  /// Returns the pixels of [id], clipped to the layer.
   TileRect rectOf(TileId id) {
     assert(id.space == space && id.lod == lod, '$id 不属于这一层');
     if (isSingle) {
@@ -146,7 +151,7 @@ final class TileLayer {
     return TileRect.fromLTWH(id.ix * _edge, id.iy * _edge, _edge, _edge).intersect(bounds);
   }
 
-  /// 与像素矩形 [r] 相交的 tile（按行、再按列）
+  /// Returns the tiles that touch the pixel rectangle [r], by row, then by column.
   List<TileId> tilesCovering(TileRect r) {
     final c = r.intersect(bounds);
     if (c.isEmpty) return const [];
@@ -159,12 +164,14 @@ final class TileLayer {
     ];
   }
 
-  /// 这一层的全部 tile
+  /// All tiles of the layer.
   List<TileId> get tiles => tilesCovering(bounds);
 
-  /// 把这一层均分成边长不超过 [maxEdge] 的块（按行、再按列；每个方向上块数最少、各块大小最多差 1 个像素）。
-  /// 导出逐块渲染用：块不进缓存，不需要对齐 tile 网格，均分可以避免最后一列 / 一行只剩一条窄边
-  /// （每一块的 pass 数是固定的）
+  /// Splits the layer evenly into blocks with edges of at most [maxEdge], by row, then by column.
+  /// Uses as few blocks as possible in each direction, and their sizes differ by at most 1 pixel.
+  ///
+  /// For exporting block by block. These blocks are not cached and need no tile grid, and even
+  /// sizes avoid a narrow last row or column, since the number of passes per block is fixed.
   List<TileRect> blocks(int maxEdge) {
     assert(maxEdge > 0);
     final nx = (bounds.width + maxEdge - 1) ~/ maxEdge, ny = (bounds.height + maxEdge - 1) ~/ maxEdge;
@@ -176,7 +183,8 @@ final class TileLayer {
     ];
   }
 
-  /// 向下取整的除法（坐标可以是负的；Dart 的 % 对正除数总是非负）
+  /// Divides and rounds down, for coordinates that can be negative (% is never negative in Dart for
+  /// a positive divisor).
   static int _floorDiv(int v) => (v - v % _edge) ~/ _edge;
 
   @override

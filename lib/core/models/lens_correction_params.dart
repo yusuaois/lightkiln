@@ -1,40 +1,38 @@
 import 'package:flutter/foundation.dart';
 
-/// 镜头校正参数
-///
-/// 包含色差(CA)、畸变(Distortion)、暗角(Vignetting)三个子模块
+/// Lens correction: chromatic aberration, distortion and vignetting.
 @immutable
 class LensCorrectionParams {
-  /// 色差校正开关
+  /// Whether chromatic aberration is corrected.
   final bool enabled;
 
-  /// CA 红通道缩放系数（LibRaw aber[0]）
+  /// Scale of the red channel (LibRaw aber[0]).
   final double caRed;
 
-  /// CA 蓝通道缩放系数（LibRaw aber[2]）
+  /// Scale of the blue channel (LibRaw aber[2]).
   final double caBlue;
 
-  /// 畸变校正开关
+  /// Whether distortion is corrected.
   final bool distortionEnabled;
 
-  /// 畸变多项式系数 k1..k5（Lensfun poly5 模型）
+  /// Distortion coefficients k1..k5 (Lensfun poly5).
   final double distortionK1;
   final double distortionK2;
   final double distortionK3;
   final double distortionK4;
   final double distortionK5;
 
-  /// 按多项式校正之后再绕光心缩放的倍数（正数，1 = 不缩放）
+  /// Scale around the optical center after the polynomial. Positive, 1 = none.
   final double distortionScale;
 
-  /// 光心偏移（归一化，默认 0.5 即正中心）
+  /// Optical center, normalized. 0.5 is the middle.
   final double opticalCenterX;
   final double opticalCenterY;
 
-  /// 暗角校正开关
+  /// Whether vignetting is corrected.
   final bool vignettingEnabled;
 
-  /// 暗角多项式系数 k1..k3（Lensfun 模型）
+  /// Vignetting coefficients k1..k3 (Lensfun).
   final double vignettingK1;
   final double vignettingK2;
   final double vignettingK3;
@@ -199,6 +197,6 @@ class LensCorrectionParams {
     );
   }
 
-  /// 缩放不是有限的正数时当没有写：几何要除以它
+  /// The geometry divides by the scale, so anything but a finite positive number counts as absent.
   static double _positiveOr1(double v) => v > 0 && v.isFinite ? v : 1.0;
 }

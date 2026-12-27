@@ -4,41 +4,43 @@ import 'dart:typed_data';
 
 import '../../core/color/srgb_lut.dart';
 
-/// 照片里带的颜色配置（ICC）到 sRGB 的换算。
+/// Converts the color profile (ICC) of a photo to sRGB.
 ///
-/// 只认「曲线加矩阵」的 RGB 配置（Display P3、Adobe RGB、ProPhoto RGB……）和只有一条曲线的灰度配置；
-/// 查表的（有 `A2B0`）、CMYK 的不认，照片按 sRGB 显示。
+/// Supports RGB profiles with curves and a matrix (Display P3, Adobe RGB, ProPhoto RGB) and gray
+/// profiles with one curve. Table-based (`A2B0`) and CMYK profiles are not supported, and such
+/// photos are shown as sRGB. Each channel goes through its curve to linear light, then through the
+/// matrix to linear sRGB, is clipped to 0–1 and encoded as sRGB. Profiles use XYZ under D50, so the
+/// sRGB matrix is that for D50.
 ///
-/// 没有带配置的 JPEG，EXIF 里 `ColorSpace` 是 0xFFFF（没有校准）、互通标记是 `R03` 的，是 DCF 的可选色彩空间，
-/// 按 Adobe RGB (1998) 换算。
-///
-/// 一个像素：三个通道各自按曲线变成线性光，乘矩阵到线性 sRGB，截到 0–1，再按 sRGB 编码。
-/// 配置里的 XYZ 都是 D50 的，所以矩阵也用 D50 的 sRGB
+/// A JPEG without a profile counts as Adobe RGB (1998) when its EXIF has `ColorSpace` 0xFFFF
+/// (uncalibrated) and interoperability index `R03`, the optional color space of DCF.
 final class IccToSrgb {
-  /// 每个通道的每一级，给线性 sRGB 的三个通道各加多少光：[通道 × 768 + 级 × 3 + 结果的通道]
+  /// Light that each level of each channel adds to linear sRGB: [channel × 768 + level × 3 + output
+  /// channel].
   final Int32List _light;
 
-  /// [_light] 里的 1.0
+  /// 1.0 in [_light].
   static const _one = 65535 << 8;
 
-  /// 依据是文件里带的配置。引擎解码时只照带着的配置换算
+  /// Whether the conversion comes from a profile in the file. The engine only converts those.
   final bool embedded;
 
   IccToSrgb._(this._light, {required this.embedded});
 
-  /// XYZ（D50）→ 线性 sRGB，一行是一个通道
+  /// XYZ (D50) → linear sRGB, one channel per row.
   static const _fromXyz = [
     [3.1338561, -1.6168667, -0.4906146],
     [-0.9787684, 1.9161415, 0.0334540],
     [0.0719453, -0.2289914, 1.4052427],
   ];
 
-  /// Adobe RGB (1998)：伽马 563/256，红、绿、蓝的 XYZ（D50）
+  /// Adobe RGB (1998): gamma 563/256 and the XYZ of red, green and blue under D50.
   static const _adobeGamma = 563 / 256;
   static const _adobeXyz = [0.60974, 0.31111, 0.01947, 0.20528, 0.62567, 0.06087, 0.14919, 0.06322, 0.74457];
 
-  /// 照片文件 [file]（JPEG、PNG、TIFF、WebP）要的换算。不用换算的为 null：没有带配置也没有标着 Adobe RGB，
-  /// 带的就是 sRGB，或者配置坏了、不认得。带着配置的只看配置
+  /// The conversion [file] (JPEG, PNG, TIFF, WebP) needs. Null for sRGB, for damaged or unsupported
+  /// profiles, and without a profile unless EXIF says Adobe RGB. EXIF is ignored when there is a
+  /// profile.
   static IccToSrgb? of(Uint8List file) {
     try {
       final icc = embeddedIcc(file);
@@ -54,14 +56,14 @@ final class IccToSrgb {
       final result = IccToSrgb._(light, embedded: icc != null);
       return result._isSrgb ? null : result;
     } catch (_) {
-      return null; // 截断的、写坏的：读到了外面，或者算出来不是数
+      return null; // Truncated or damaged: read past the end, or the result is not a number
     }
   }
 
   static Int32List? _read(ByteData icc) {
     final gray = _text(icc, 16) == 'GRAY';
     if (_text(icc, 36) != 'acsp' || _text(icc, 20) != 'XYZ ' || !gray && _text(icc, 16) != 'RGB ') return null;
-    // 标签表：名字、位置、长度
+    // Tag table: name, offset, length.
     ByteData? tag(String name) {
       for (var at = 132, left = icc.getUint32(128); left > 0; at += 12, left--) {
         if (_text(icc, at) != name) continue;
@@ -82,7 +84,8 @@ final class IccToSrgb {
     );
   }
 
-  /// 三个通道的曲线 [curves] 和红、绿、蓝的 XYZ [xyz]（灰度的没有）算成 [_light]；算不成的为 null
+  /// Computes [_light] from the curves of the three channels and the XYZ of red, green and blue
+  /// ([xyz], empty for gray). Null when they are not usable.
   static Int32List? _table(List<double Function(double)> curves, List<double> xyz) {
     final gray = xyz.isEmpty;
     final levels = [
@@ -99,7 +102,8 @@ final class IccToSrgb {
           else
             _fromXyz[out][0] * xyz[c * 3] + _fromXyz[out][1] * xyz[c * 3 + 1] + _fromXyz[out][2] * xyz[c * 3 + 2],
       ];
-      // 三个通道一样多是白，白对着白：除掉零头，灰的换算完三个通道仍然相等
+      // Equal channels are white, and white maps to white: remove the residue so that grays stay
+      // gray.
       final white = row[0] + row[1] + row[2];
       if (white < 0.5 || white > 2) return null;
       for (var c = 0; c < 3; c++) {
@@ -113,7 +117,7 @@ final class IccToSrgb {
 
   static String _text(ByteData icc, int at) => String.fromCharCodes(Uint8List.sublistView(icc, at, at + 4));
 
-  /// 一条曲线：编码值 0–1 → 线性光 0–1
+  /// A curve from encoded values to linear light, both 0–1.
   static double Function(double) _curve(ByteData tag) {
     if (_text(tag, 0) == 'curv') {
       final count = tag.getUint32(8);
@@ -129,7 +133,7 @@ final class IccToSrgb {
       };
     }
     if (_text(tag, 0) != 'para') throw const FormatException('curve');
-    // x ≥ d：(a·x + b)^g + e，x < d：c·x + f
+    // x ≥ d: (a·x + b)^g + e, x < d: c·x + f.
     final p = [for (var at = 12; at + 4 <= tag.lengthInBytes; at += 4) tag.getInt32(at) / 65536];
     final (g, a, b, c, d, e, f) = switch (tag.getUint16(8)) {
       0 => (p[0], 1.0, 0.0, 0.0, 0.0, 0.0, 0.0),
@@ -142,8 +146,11 @@ final class IccToSrgb {
     return (x) => x >= d ? math.pow(a * x + b, g) + e : c * x + f;
   }
 
-  /// 就是 sRGB：每个通道的每一级都差不到一级，三原色的光差不到千分之一。原色看没有截断的：
-  /// Display P3 的纯红、纯绿、纯蓝截断之后和 sRGB 的一样
+  /// Whether the profile is sRGB: every level is off by less than one level, and the primaries by
+  /// less than 0.001.
+  ///
+  /// The primaries are compared before clipping: after it, pure red, green and blue of Display P3
+  /// equal those of sRGB.
   bool get _isSrgb {
     for (var c = 0; c < 3; c++) {
       for (var out = 0; out < 3; out++) {
@@ -156,7 +163,7 @@ final class IccToSrgb {
     return true;
   }
 
-  /// 就地换算 [rgba]（8 位，预乘的）
+  /// Converts [rgba] in place (8 bits, premultiplied).
   void apply(Uint8List rgba) {
     final light = _light, encode = srgbLut16To8;
     int code(int sum) => encode[sum <= 0 ? 0 : (sum >= _one ? 65535 : sum >> 8)];
@@ -182,16 +189,18 @@ final class IccToSrgb {
   }
 }
 
-/// 「曲线加矩阵」的配置最多几百 KB（三条 65536 级的曲线）；再大的是查表的
+/// Profiles with curves and a matrix have a few hundred KB at most. Larger ones are table-based.
 const _maxIcc = 1 << 20;
 
-/// 照片文件里的颜色配置，原样取出来；没有时为 null。写坏的文件会抛 [RangeError] 或 [FormatException]
+/// The color profile in a photo file, null without one. A damaged file throws [RangeError] or
+/// [FormatException].
 Uint8List? embeddedIcc(Uint8List file) {
   if (file.length < 16) return null;
   final data = ByteData.sublistView(file);
   String text(int at, int length) => String.fromCharCodes(file, at, at + length);
 
-  // JPEG：APP2 里 `ICC_PROFILE\0`、第几段（从 1 数）、一共几段、内容；各段的次序不一定对
+  // JPEG: APP2 with `ICC_PROFILE\0`, part number from 1, number of parts, content. Parts may be out
+  // of order.
   if (data.getUint16(0) == 0xFFD8) {
     final parts = <int, Uint8List>{};
     var count = 0;
@@ -209,7 +218,8 @@ Uint8List? embeddedIcc(Uint8List file) {
     return count == 0 ? null : icc.takeBytes();
   }
 
-  // PNG：一块是长度、名字、内容、校验。`iCCP` 在图像数据之前，内容是名字、\0、压缩方式、zlib
+  // PNG chunks: length, name, content, checksum. `iCCP` comes before the image data and holds a
+  // name, \0, the compression method and zlib data.
   if (text(1, 3) == 'PNG') {
     for (var at = 8; text(at + 4, 4) != 'IDAT'; at += 12 + data.getUint32(at)) {
       if (text(at + 4, 4) != 'iCCP') continue;
@@ -226,7 +236,7 @@ Uint8List? embeddedIcc(Uint8List file) {
     return null;
   }
 
-  // WebP：一块是名字、长度、内容，补成偶数
+  // WebP chunks: name, length, content, padded to even size.
   if (text(0, 4) == 'RIFF' && text(8, 4) == 'WEBP') {
     for (var at = 12; at + 8 <= file.length;) {
       final length = data.getUint32(at + 4, Endian.little);
@@ -236,7 +246,7 @@ Uint8List? embeddedIcc(Uint8List file) {
     return null;
   }
 
-  // TIFF：第一张目录里的标签 34675
+  // TIFF: tag 34675 of the first directory.
   final endian = switch (text(0, 2)) {
     'II' => Endian.little,
     'MM' => Endian.big,
@@ -253,10 +263,10 @@ Uint8List? embeddedIcc(Uint8List file) {
   return null;
 }
 
-/// JPEG 图像数据之前的各段：标记和内容（长度那两个字节之后的）
+/// The segments before the image data of a JPEG: the marker and the content after the length.
 Iterable<(int, Uint8List)> _jpegSegments(Uint8List file) sync* {
   for (var at = 2; ;) {
-    // 标记是 0xFF（可以重复）后面跟一个不是 0 的字节
+    // A marker is 0xFF, possibly repeated, followed by a byte other than 0.
     while (file[at] != 0xFF) {
       at++;
     }
@@ -273,15 +283,15 @@ Iterable<(int, Uint8List)> _jpegSegments(Uint8List file) sync* {
   }
 }
 
-/// [file] 是 JPEG，EXIF 里 `ColorSpace`（0xA001）是 0xFFFF，互通目录里的标记（1）是 `R03`。
-/// EXIF 目录 → 0x8769 → 那张目录里的 0xA005 → 互通目录
+/// Whether [file] is a JPEG whose EXIF has `ColorSpace` (0xA001) 0xFFFF and `R03` as tag 1 of the
+/// interoperability directory. The path is IFD0 → 0x8769 (EXIF) → 0xA005 (interoperability).
 bool _taggedAdobeRgb(Uint8List file) {
   if (file.length < 4 || file[0] != 0xFF || file[1] != 0xD8) return false;
   for (final (marker, body) in _jpegSegments(file)) {
     if (marker != 0xE1 || body.length < 14 || String.fromCharCodes(body, 0, 6) != 'Exif\u0000\u0000') continue;
     final data = ByteData.sublistView(body, 6);
     final endian = data.getUint16(0) == 0x4D4D ? Endian.big : Endian.little;
-    // 目录 [ifd] 里标签 [tag] 的值在哪里
+    // Position of the value of [tag] in the directory at [ifd].
     int? value(int? ifd, int tag) {
       if (ifd == null) return null;
       for (var at = ifd + 2, left = data.getUint16(ifd, endian); left > 0; at += 12, left--) {

@@ -5,16 +5,17 @@ import 'package:flutter/services.dart';
 
 import 'camera_controller.dart';
 
-/// Android 端 USB 联机
+/// USB tethering on Android.
 class LibGphoto2AndroidController implements CameraController {
   static const _channel = MethodChannel('e4pix/camera');
 
-  /// 所有控制器共用一个：各开一个的话，前一个收尾时会把后一个的也关掉
+  /// Shared by all controllers: with one stream each, closing the first would also close the next.
   static final Stream<dynamic> _nativeEvents = const EventChannel(
     'e4pix/camera/events',
   ).receiveBroadcastStream();
 
-  /// 每次联机一个号，事件里带着：停得慢的上一次，它的事件会在这一次开始之后才到
+  /// Number of the session, carried by its events: those of a slow previous session can arrive
+  /// after this one starts.
   static int _lastSession = 0;
   int _session = 0;
 
@@ -25,7 +26,6 @@ class LibGphoto2AndroidController implements CameraController {
   @override
   bool get isActive => _active;
 
-  // 探测相机
   @override
   Future<List<DetectedCamera>> detectCameras() async {
     if (!Platform.isAndroid) {
@@ -54,7 +54,6 @@ class LibGphoto2AndroidController implements CameraController {
     }
   }
 
-  // 启动 tether
   @override
   Stream<CameraEvent> startTether({
     required DetectedCamera camera,
@@ -131,7 +130,6 @@ class LibGphoto2AndroidController implements CameraController {
     return null;
   }
 
-  // 停止
   @override
   Future<void> stopTether() async {
     if (!_active) return;
@@ -157,7 +155,7 @@ class LibGphoto2AndroidController implements CameraController {
     _active = false;
   }
 
-  /// 同步清理资源
+  /// Releases resources synchronously.
   void dispose() {
     _cleanup();
   }
@@ -171,7 +169,7 @@ class LibGphoto2AndroidController implements CameraController {
     }
   }
 
-  /// libgphoto2 版本字符串
+  /// Version string of libgphoto2.
   Future<String> getLibraryVersion() async {
     return (await _channel.invokeMethod<String>('getLibraryVersion')) ?? '';
   }

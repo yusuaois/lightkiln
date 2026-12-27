@@ -11,33 +11,37 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../persistence/atomic_file.dart';
 
-/// 目标目录里的文件归谁
+/// Who owns the files in the target folder.
 enum AssetsOwner {
-  /// 整个目录是 app 自己的：同名的盖掉，自带清单里没有的删掉
+  /// The whole folder belongs to the app: files are overwritten, and those no longer bundled are
+  /// deleted.
   app,
 
-  /// 目录里也有用户的文件：只动「我们放下的、之后没有人改过」的
+  /// The folder also holds files of the user: only files placed by the app and unchanged since are
+  /// touched.
   user,
 }
 
-/// 把打包的 assets 按 app 版本释放到可写目录：首次启动和升级时做一次，版本没变就跳过
+/// Copies bundled assets to a writable folder, once after each install or update.
 ///
-/// 用户的目录（[AssetsOwner.user]）里，放下过的文件连同内容的 sha256 记在偏好里
-/// （换行按 LF 算：同一个文件在 Windows 上打包时可能是 CRLF）。每个自带的文件：
-/// - 目录里没有：放下，记下
-/// - 内容和现在自带的一样：只记下
-/// - 内容和记录一样（我们放的，没有人改过）：换成新的，记下
-/// - 其余（用户改过，或者没有记录而内容不同）：不动，不记
+/// In a folder of the user ([AssetsOwner.user]) the preferences record each file with the sha256 of
+/// its content, with line ends counted as LF because the same file may be bundled with CRLF on
+/// Windows. For each bundled file:
+/// - not in the folder: copy and record it
+/// - same content as the bundled one: record it
+/// - same content as the record, so nobody changed it: replace and record it
+/// - otherwise, changed by the user or different without a record: leave it alone
 ///
-/// 自带清单里没有的文件，只有记录里有、内容也没变过的才删。
-///
-/// 开始记录之前的版本放下的，靠调用方给的那一份认（[releaseIfNeeded] 的 `releasedBeforeRecords`）
+/// Files that are no longer bundled are deleted only when they are recorded and unchanged. Files
+/// from versions before the records are recognized by `releasedBeforeRecords` of [releaseIfNeeded].
 class AssetsInit {
-  /// 检查 app 版本，变了就把 [assetPrefix] 下匹配 [fileExtension] 的文件释放到 [targetDirPath]。
+  /// Copies the files below [assetPrefix] with [fileExtension] to [targetDirPath] when the version
+  /// changed.
   ///
-  /// [deletedBasenames]（不带扩展名）是用户删掉或者改过名的，不再放。
-  /// [releasedBeforeRecords]（文件名 → sha256）是开始记录之前放下过的内容：偏好里还没有记录时拿它当记录。
-  /// [onReleased] 在释放之后、版本号记下之前调用：中途被结束时，下次启动会连它一起重来
+  /// [deletedBasenames] (without extension) were deleted or renamed by the user and are not placed
+  /// again. [releasedBeforeRecords] (file name → sha256) stands in for the records while there are
+  /// none. [onReleased] runs before the version is stored, so an interrupted run repeats it at the
+  /// next start.
   static Future<ReleaseResult> releaseIfNeeded({
     required String namespace,
     required String assetPrefix,
@@ -49,8 +53,8 @@ class AssetsInit {
     Future<void> Function(SharedPreferences prefs)? onReleased,
   }) async {
     final prefs = await SharedPreferences.getInstance();
-    // 旧版本用的键是 assets_init_version_<namespace>：不读也不改。装回旧版本时，它看到的还是
-    // 自己的版本号，就不会按旧规则清目录
+    // Older versions use the key assets_init_version_<namespace>. Leave it alone: when one is
+    // installed again, it sees its own version and does not clear the folder by its old rules.
     final versionKey = 'assets_release_version_$namespace';
     final currentVersion = (await PackageInfo.fromPlatform()).version;
     if (prefs.get(versionKey) == currentVersion) return ReleaseResult.skipped;
@@ -74,12 +78,12 @@ class AssetsInit {
     return ReleaseResult.released;
   }
 
-  /// 打包的清单里 [assetPrefix] 下的文件名（不带扩展名）
+  /// Names of the bundled files below [assetPrefix], without extension.
   static Future<Set<String>> bundledBasenames({required String assetPrefix, required String fileExtension}) async => {
     for (final filename in (await _bundled(assetPrefix, fileExtension)).keys) p.basenameWithoutExtension(filename),
   };
 
-  /// 文件名 → 资源的键
+  /// File name → asset key.
   static Future<Map<String, String>> _bundled(String assetPrefix, String fileExtension) async {
     final manifest = await AssetManifest.loadFromAssetBundle(rootBundle);
     return {
@@ -88,7 +92,8 @@ class AssetsInit {
     };
   }
 
-  /// 用户删掉或者改名了 [filename]：去掉它的记录，升级时不再当成我们放的
+  /// Drops the record of [filename], which the user deleted or renamed. Updates then no longer
+  /// treat it as a bundled file.
   static Future<void> forget({required String namespace, required String filename}) async {
     final prefs = await SharedPreferences.getInstance();
     final hashes = _loadHashes(prefs, namespace);
@@ -111,7 +116,7 @@ class AssetsInit {
     }
   }
 
-  /// [hashes]：放下过的文件的记录，照放下、删掉的改好
+  /// [hashes] are the records of placed files, updated for every copy and deletion.
   static Future<void> _releaseAmongUserFiles(
     Map<String, String> hashes,
     Map<String, String> assets,
@@ -119,7 +124,8 @@ class AssetsInit {
     String extension,
     Set<String> deletedBasenames,
   ) async {
-    // 不分大小写：用户的 warm 换掉了自带的 Warm，再删掉，名单里记的是 warm
+    // Ignore case: when the user replaces the bundled Warm by warm and deletes it, the list holds
+    // warm.
     final deleted = {for (final name in deletedBasenames) name.toLowerCase()};
 
     for (final MapEntry(key: filename, value: assetKey) in assets.entries) {
@@ -127,8 +133,8 @@ class AssetsInit {
       try {
         final bytes = await _loadAsset(assetKey);
         final shipped = _hash(bytes);
-        // 有没有只问这一个路径，不拿目录列表比名字：Windows 不分大小写，
-        // 往 Warm.xmp 写会写进用户的 warm.xmp
+        // Ask for this path instead of comparing listed names: Windows ignores case, and writing
+        // Warm.xmp would write into the user's warm.xmp.
         final file = File(p.join(dir, filename));
         if (await file.exists()) {
           final current = _hash(await AtomicFile.readBytes(file.path));
@@ -145,8 +151,8 @@ class AssetsInit {
       }
     }
 
-    // 不再自带的：没有人改过的删掉，其余的从此是用户的。
-    // 和自带清单只差大小写的不算「不再自带」：在 Windows 上那是同一个文件
+    // No longer bundled: delete unchanged files, all others now belong to the user. A name that
+    // differs only in case is still bundled, because it is the same file on Windows.
     final shippedNames = {for (final name in assets.keys) name.toLowerCase()};
     final onDisk = {for (final file in _filesIn(dir, extension)) p.basename(file.path): file};
     for (final filename in hashes.keys.toList()) {
@@ -171,7 +177,7 @@ class AssetsInit {
       if (entry is File && p.extension(entry.path) == extension) entry,
   ];
 
-  /// 内容的 sha256，`\r\n` 当成 `\n`
+  /// sha256 of the content, with `\r\n` read as `\n`.
   static String _hash(List<int> bytes) {
     const cr = 0x0D, lf = 0x0A;
     final out = BytesBuilder(copy: false);

@@ -1,4 +1,4 @@
-// 镜头库：按照片的机身、镜头、焦距、光圈算出镜头校正的参数
+// Lens database: lens correction from the camera, lens, focal length and aperture of a photo.
 
 import 'dart:math' as math;
 
@@ -13,17 +13,17 @@ import 'lens_match.dart';
 import 'lensfun_update_service.dart';
 import 'lensfun_xml.dart';
 
-/// 「自动」找到的校正
+/// The correction found by "Auto".
 @immutable
 final class LensAutoCorrection {
-  /// 库里的镜头名
+  /// Name of the lens in the database.
   final String lens;
   final LensCorrectionParams params;
 
   const LensAutoCorrection(this.lens, this.params);
 }
 
-/// 镜头库。第一次用到时读进来，之后留着
+/// The lens database. Loaded on first use and then kept.
 class LensfunDatabase {
   final Future<String> Function() _dir;
   final Future<LensfunData> Function(String dir) _read;
@@ -37,25 +37,26 @@ class LensfunDatabase {
 
   static LensfunDatabase get instance => debugOverride ?? _app;
 
-  /// 测试钩子：换成 [LensfunDatabase.forTest]
+  /// Test hook: replaced by a [LensfunDatabase.forTest].
   @visibleForTesting
   static LensfunDatabase? debugOverride;
 
-  /// 测试用：直接读 [dir]，不释放自带的库
+  /// For tests: reads [dir] directly, without releasing the bundled database.
   @visibleForTesting
   LensfunDatabase.forTest(String dir, {Future<LensfunData> Function(String dir) read = readLensfunDir})
     : this._(() async => dir, read);
 
   Future<LensfunData>? _loading;
 
-  /// 读进来的库。同时来几次只读一遍；读不了或者一支镜头都没有时不记住，下次再试
+  /// The loaded database. Concurrent calls share one load. A failed load, or one without lenses, is
+  /// not kept, so the next call tries again.
   Future<LensfunData> load() {
     final known = _loading;
     if (known != null) return known;
     final started = _start();
     _loading = started;
     void forget() {
-      // 作废之后可能已经另外起了一次，不能清掉它
+      // After an invalidation another load may have started: do not clear that one.
       if (identical(_loading, started)) _loading = null;
     }
 
@@ -73,10 +74,10 @@ class LensfunDatabase {
     return data;
   }
 
-  /// 库的文件换过了：下次用到时重新读
+  /// The files have changed: read them again on next use.
   void invalidate() => _loading = null;
 
-  /// 见 [autoLensCorrection]。读不了库时抛错
+  /// See [autoLensCorrection]. Throws when the database cannot be read.
   Future<LensAutoCorrection?> auto({
     required String cameraMake,
     required String cameraModel,
@@ -98,8 +99,10 @@ class LensfunDatabase {
 
   Future<void>? _released;
 
-  /// 首次启动 / 升级时把自带的数据库释放到可写目录。一个进程只做一次；
-  /// 读数据库和检查更新都先等它，不会同时写同一批文件
+  /// Copies the bundled database to a writable folder on first start and after an upgrade.
+  ///
+  /// Runs once per process. Loading and the update check wait for it, so they never write the same
+  /// files at the same time.
   Future<void> ensureReleased() => _released ??= () async {
     try {
       await releaseBundled(await _lensfunDir());
@@ -109,8 +112,10 @@ class LensfunDatabase {
     }
   }();
 
-  /// 自带的数据库换进 [dir]。换过之后目录里不再是下载来的那一份，它的版本记录一起清掉，
-  /// 检查更新时才会重新下载
+  /// Puts the bundled database into [dir].
+  ///
+  /// The folder then no longer holds the downloaded one, so its version record is cleared and the
+  /// next update check downloads it again.
   @visibleForTesting
   static Future<ReleaseResult> releaseBundled(String dir) => AssetsInit.releaseIfNeeded(
     namespace: 'lensfun',
@@ -127,9 +132,11 @@ class LensfunDatabase {
   }
 }
 
-/// 照片用的那支镜头的校正。库里没有这台机身、这支镜头，或者一样能用的标定都没有时是 null。
+/// Correction for the lens of a photo. Null without this camera, this lens or any usable
+/// calibration in the database.
 ///
-/// [lensNames]：依次试的镜头名；焦距、光圈不知道时是 0；[width]、[height] 只用到长宽比。没有标定的那一样关着、是中性的
+/// [lensNames] are tried in order. Focal length and aperture are 0 when unknown. Of [width] and
+/// [height] only the ratio matters. A quantity without calibration stays off and neutral.
 LensAutoCorrection? autoLensCorrection(
   LensfunData data, {
   required String cameraMake,
@@ -146,7 +153,7 @@ LensAutoCorrection? autoLensCorrection(
   if (lens == null) return null;
   final focal = focalLength > 0 ? focalLength : lens.minFocal;
   LensfunLens? closest(bool Function(LensfunLens) has) => closestCalibrated(data, camera, lens, focal, has);
-  // 照片的半对角线在标定坐标（短边的一半 = 1）里是几
+  // Half the diagonal of the photo in calibration units (half the short side = 1).
   double corner(LensfunLens l) => math.sqrt(l.aspect * l.aspect + 1) * l.crop / camera.crop;
 
   DistortionFit? distortion;
@@ -162,7 +169,7 @@ LensAutoCorrection? autoLensCorrection(
   final withTca = closest((l) => l.tca.isNotEmpty);
   if (withTca != null) {
     final (red, blue) = averageTca(interpolateFocal(withTca.tca, focal, plain: 2)!, corner(withTca));
-    // 库里的都在 0.998 – 1.002，差得远的是写坏的数
+    // Real values are within 0.998–1.002; far from that they are typos.
     if ((red - 1).abs() < 0.2 && (blue - 1).abs() < 0.2) ca = (red, blue);
   }
   List<double>? vignetting;

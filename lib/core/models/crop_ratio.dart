@@ -2,7 +2,8 @@ import 'package:flutter/foundation.dart';
 
 import 'crop_params.dart';
 
-/// 裁剪面板上的比例。[free]：随便拖；[original]：照片摆正以后、裁剪以前的宽高比
+/// Ratios of the crop panel. [free] has no limit, [original] is the ratio of the oriented,
+/// uncropped photo.
 enum CropRatio {
   free,
   original,
@@ -16,11 +17,12 @@ enum CropRatio {
 
   final int w, h;
 
-  /// 横竖对调以后不一样的
+  /// Whether swapping width and height gives a different ratio.
   bool get canSwap => this != free && this != r1x1;
 }
 
-/// 裁剪框锁住的比例。只是界面上的状态，不存进编辑里：再进裁剪时照当时的框 [recognize]
+/// Locked ratio of the crop box. UI state only: when cropping starts again, [recognize] derives it
+/// from the box.
 @immutable
 class CropAspect {
   const CropAspect(this.ratio, {this.swapped = false});
@@ -29,25 +31,25 @@ class CropAspect {
 
   final CropRatio ratio;
 
-  /// 横竖对调（3:2 成了 2:3）
+  /// Whether width and height are swapped (3:2 becomes 2:3).
   final bool swapped;
 
   bool get locked => ratio != CropRatio.free;
 
-  /// 宽 ÷ 高；[photo] 是裁剪以前的画面的宽 ÷ 高。[free] 是 null
+  /// Width / height, null for [free]. [photo] is the width / height of the uncropped picture.
   double? of(double photo) {
     if (!locked) return null;
     final a = ratio == CropRatio.original ? photo : ratio.w / ratio.h;
     return swapped ? 1 / a : a;
   }
 
-  /// 画面转 90° 以后同一个框是什么比例。[CropRatio.original] 跟着画面自己就倒过来了
+  /// Ratio of the same box after a 90° turn. [CropRatio.original] turns with the picture.
   CropAspect get turned => ratio.canSwap && ratio != CropRatio.original ? CropAspect(ratio, swapped: !swapped) : this;
 
-  /// 横竖对调
+  /// The ratio with width and height swapped.
   CropAspect get swap => ratio.canSwap ? CropAspect(ratio, swapped: !swapped) : this;
 
-  /// [crop] 的框是哪个比例：差不到 0.5% 就算。没有裁过、和哪个都不像时是 [free]
+  /// Finds the ratio of the box of [crop], within 0.5%. [free] when uncropped or nothing matches.
   static CropAspect recognize(CropParams crop, double photo) {
     if (crop.width == 1 && crop.height == 1) return free;
     final now = crop.width / crop.height * photo;

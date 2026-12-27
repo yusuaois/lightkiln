@@ -31,7 +31,8 @@ class SettingsScreen extends ConsumerWidget {
         backgroundColor: AppColors.surround,
         elevation: 0,
       ),
-      // 宽窗口里内容最宽 720、居中；滑块的触控区照平台（触屏 48）
+      // In wide windows the content is at most 720 wide and centered. The touch area of sliders
+      // follows the platform (48 on touch screens).
       body: SliderTheme(
         data: SliderTheme.of(context).copyWith(
           overlayShape: HitOverlayShape(hit: AppSpacing.hitFor(Theme.of(context).platform)),

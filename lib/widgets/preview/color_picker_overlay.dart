@@ -16,10 +16,11 @@ import '../../render/graph/v2/doc_purposes.dart';
 import '../../state/providers.dart';
 import '../../utils/single_pointer_gesture_detector.dart';
 
-/// 取色 readback 层：覆盖在预览上，捕获鼠标位置，从渲染后的小图取色
+/// Color sampling layer: covers the preview and reads the color under the mouse from a small render
+/// of the current picture.
 ///
-/// 仅在取色模式开启时挂载，渲染当前预览到 [_readbackEdge]px，readback 一次缓存；
-/// 鼠标移动从缓存取点（不重渲染）；参数变化时重渲染
+/// Mounted only in sampling mode. Renders the preview at [_readbackEdge] px, reads it back once and
+/// samples from that buffer on mouse moves. Renders again only when parameters change.
 class ColorPickerOverlay extends ConsumerStatefulWidget {
   final ShaderRegistry shaders;
   final ui.Image sourceImage;
@@ -41,12 +42,12 @@ class ColorPickerOverlay extends ConsumerStatefulWidget {
 class _ColorPickerOverlayState extends ConsumerState<ColorPickerOverlay> {
   static const _readbackEdge = 512;
 
-  Uint8List? _rgba; // 渲染后小图的像素
+  Uint8List? _rgba; // Pixels of the small render.
   int _rbW = 0, _rbH = 0;
   bool _rendering = false;
-  bool _stale = false; // 正在算的时候照片、编辑又变了：算完再算一次
-  Offset? _cursor; // 当前光标位置
-  /// 用这张图的渲染缓存（与预览共用）
+  bool _stale = false; // Photo or edits changed during the render: render again afterwards.
+  Offset? _cursor; // Current cursor position.
+  /// Shares the render cache of the photo with the preview.
   late DocRenderExecutor _executor = DocRenderExecutor(widget.shaders, cache: ref.read(renderCacheProvider));
 
   @override
@@ -76,7 +77,8 @@ class _ColorPickerOverlayState extends ConsumerState<ColorPickerOverlay> {
       final src = widget.sourceImage;
       final doc = widget.params;
 
-      // 与预览同一张渲染图（用途只决定 LOD），读数才与画面一致
+      // The same render graph as the preview, so that the values match the picture. The purpose
+      // only sets the level.
       final result = await _executor.render(
         DocRenderRequest(
           document: doc,
@@ -113,7 +115,7 @@ class _ColorPickerOverlayState extends ConsumerState<ColorPickerOverlay> {
     final rgba = _rgba;
     if (rgba == null || _rbW == 0 || _rbH == 0) return;
 
-    // 读回图覆盖整个输出，取包含该点的像素（以前是 round(n · (w − 1))，偏向中心）
+    // The readback covers the whole output: take the pixel that contains the point.
     final n = ViewTransform.normalized(
       displaySize: widget.displaySize,
     ).displayToOutput(localPos);
@@ -135,12 +137,12 @@ class _ColorPickerOverlayState extends ConsumerState<ColorPickerOverlay> {
       children: [
         MouseRegion(
           cursor: SystemMouseCursors.precise,
-          // 处理电脑端鼠标悬停
+          // Mouse hover on desktop.
           onHover: (e) {
             _cursor = e.localPosition;
             _updateReadingAt(e.localPosition);
           },
-          // 处理鼠标移出区域
+          // The mouse left the area.
           onExit: (_) {
             _cursor = null;
             ref.read(pickedColorProvider.notifier).set(null);

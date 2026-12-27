@@ -12,12 +12,14 @@ import '../../../retouch/retouch_runtime.dart';
 import '../../raster/stroke_gate.dart';
 import '../shader_registry.dart';
 
-/// 新管线（§3.1.6）的节点种类。合成顺序固定：
+/// Node kinds of the render graph, in their fixed order:
 ///
-/// 规范空间 C：Source → Denoise? → RetouchSegment… ══ Tap.retouched
-/// 输出空间 O：GeometryWarp → Develop ══ Tap.developed →
-///   每个局部调整：组件（CoverageRaster → EdgeRefine? → CoverageWarp | AnalyticMask | RangeMask）→ MaskCompose
-///   ══ Tap.mask(id) → LocalApply | HistoryApply → … ══ Tap.localsApplied → Sharpen? ══ Tap.full
+///   Canonical space C: Source → Denoise? → RetouchSegment… ══ Tap.retouched
+///   Output space O: GeometryWarp → Develop ══ Tap.developed →
+///     per local adjustment: components
+///       (CoverageRaster → EdgeRefine? → CoverageWarp | AnalyticMask | RangeMask)
+///       → MaskCompose ══ Tap.mask(id) → LocalApply | HistoryApply → …
+///     ══ Tap.localsApplied → Sharpen? ══ Tap.full
 enum DocNodeKind {
   source,
   denoise,
@@ -35,12 +37,13 @@ enum DocNodeKind {
   sharpen,
 }
 
-/// 截断点：一个用途只能截掉渲染图末尾的一段（§3.1.6「用途与截断点」）
+/// A tap: the point up to which a render runs the graph. A purpose can only cut off the end of the
+/// graph.
 @immutable
 final class DocTap {
   final DocTapKind kind;
 
-  /// [DocTapKind.mask] 时的局部调整
+  /// The local adjustment for [DocTapKind.mask].
   final NodeId? local;
 
   const DocTap._(this.kind, [this.local]);
@@ -51,7 +54,7 @@ final class DocTap {
   static const full = DocTap._(DocTapKind.full);
   const DocTap.mask(NodeId local) : this._(DocTapKind.mask, local);
 
-  /// 截断点在规范空间 C（否则在输出空间 O）
+  /// Whether the tap is in canonical space C, otherwise in output space O.
   bool get canonical => kind == DocTapKind.retouched;
 
   @override
@@ -67,23 +70,27 @@ final class DocTap {
 
 enum DocTapKind { retouched, developed, mask, localsApplied, full }
 
-/// 渲染图里的一个节点：只是描述（参数和指纹），执行在 `doc_executor.dart` 里按种类穷尽地 switch。
-/// 是否出现只由文档决定（[DocGraphBuilder]）
+/// A node of the render graph: only a description with parameters and a fingerprint.
+/// `doc_executor.dart` executes it with an exhaustive switch. Whether a node exists depends only on
+/// the document ([DocGraphBuilder]).
 sealed class DocNode {
   const DocNode();
 
-  /// 在一份文档里唯一
+  /// Unique within a document.
   String get id;
   DocNodeKind get kind;
 
-  /// 参数指纹：与 LOD、区域无关（同一文档在各用途下清单一致）
+  /// Fingerprint of the parameters. Independent of LOD and region, so a document has the same graph
+  /// for every purpose.
   int get fp;
 
-  /// 这个节点需要的 shader；执行前全部检查，缺一个整次渲染就失败
+  /// Shaders this node needs. All are checked before execution, and the render fails if one is
+  /// missing.
   Set<ShaderId> get shaders;
 }
 
-/// 源图：规范空间 C 的金字塔层级（盒式降采样）。源图身份和分辨率属于 LOD，不进 fp
+/// The source: a pyramid level of canonical space C, reduced by box filtering. Its identity and
+/// resolution belong to the LOD, not to [fp].
 final class DocSourceNode extends DocNode {
   const DocSourceNode();
   @override
@@ -93,12 +100,13 @@ final class DocSourceNode extends DocNode {
   @override
   int get fp => 0;
 
-  /// 源图的层级逐级 2×2 缩小；规范层不是金字塔的一层时最后再缩放一次
+  /// Levels are halved 2×2 one by one, with a last scaling step when the canonical layer is not a
+  /// pyramid level.
   @override
   Set<ShaderId> get shaders => const {ShaderId.pyramidDown, ShaderId.scaleLevel};
 }
 
-/// GPU 降噪（在 C 里，修饰层之前）
+/// Denoise on the GPU, in C before the retouch layers.
 final class DocDenoiseNode extends DocNode {
   /// 0..1
   final double luma;
@@ -114,8 +122,9 @@ final class DocDenoiseNode extends DocNode {
   Set<ShaderId> get shaders => const {ShaderId.denoise, ShaderId.denoiseChromaDown, ShaderId.denoiseChroma};
 }
 
-/// 修饰层的一段（§3.1.8 依赖分段）：段里的笔画都读「段输入」，读取区域与同段更早笔画的目标
-/// 不相交，所以结果与严格逐笔执行相同
+/// A segment of a retouch layer. All its strokes read the segment input. What they read does not
+/// touch what earlier strokes of the segment write, so the result equals running the strokes one by
+/// one.
 final class RetouchSegmentNode extends DocNode {
   final RetouchLayer layer;
   final int index;
@@ -123,7 +132,8 @@ final class RetouchSegmentNode extends DocNode {
   final bool firstOfLayer;
   final bool lastOfLayer;
 
-  /// 段里历史画笔引用的快照的指纹（快照内容变了，这一段也要重算）
+  /// Fingerprints of the snapshots that history brushes in this segment refer to. The segment is
+  /// recomputed when a snapshot changes.
   final List<int> snapshotFps;
 
   const RetouchSegmentNode({
@@ -153,11 +163,13 @@ final class RetouchSegmentNode extends DocNode {
   };
 }
 
-/// 一次几何 warp：K⁻¹·O⁻¹·H⁻¹·L⁻¹ 一次采样 + TCA + 暗角增益
+/// The single geometry warp: K⁻¹·O⁻¹·H⁻¹·L⁻¹ in one sampling step, with lateral chromatic
+/// aberration and vignetting gain.
 final class GeometryWarpNode extends DocNode {
   final GeometryChain chain;
 
-  /// 镜头的颜色部分（TCA、暗角）；几何部分在 [chain] 里
+  /// Color part of the lens correction (lateral chromatic aberration, vignetting). The geometric
+  /// part is in [chain].
   final LensCorrectionParams lens;
   const GeometryWarpNode(this.chain, this.lens);
   @override
@@ -178,11 +190,11 @@ final class GeometryWarpNode extends DocNode {
   Set<ShaderId> get shaders => const {ShaderId.geometryWarp};
 }
 
-/// 全局调色（在 O 里，几何之后）。颗粒在输出 L0 全局坐标上生成
+/// Global develop, in O after the geometry. Grain is generated in global output L0 coordinates.
 final class DocDevelopNode extends DocNode {
   final DevelopParams params;
 
-  /// 颗粒尺寸的参考高度（L0 像素，源图高度）
+  /// Reference height for the grain size: the source height in L0 pixels.
   final int grainRefHeight;
   const DocDevelopNode(this.params, this.grainRefHeight);
   @override
@@ -190,7 +202,8 @@ final class DocDevelopNode extends DocNode {
   @override
   DocNodeKind get kind => DocNodeKind.develop;
 
-  /// develop pass 用到的字段：编码后去掉降噪、锐化（它们各有节点）求哈希，不手挑字段
+  /// Hash of the encoded parameters without denoise and sharpen, which have their own nodes. No
+  /// field is picked by hand.
   @override
   int get fp => (TreeHasher()
         ..add('develop')
@@ -200,31 +213,32 @@ final class DocDevelopNode extends DocNode {
 
   static final _passFpMemo = Expando<int>('developPassFp');
 
-  /// [p] 里 develop pass 用到的字段（编码后去掉降噪、锐化）的指纹
+  /// Returns the fingerprint of the fields of [p] that the develop pass uses (encoded, without
+  /// denoise and sharpen).
   static int _passFp(DevelopParams p) => _passFpMemo[p] ??= () {
     final tree = DocumentEncoder.write().develop(p)
       ..removeWhere((k, _) => k.startsWith('denoise') || k.startsWith('sharpen'));
     return (TreeHasher()..add(tree)).value;
   }();
 
-  /// develop pass 用到的字段全部是中性的：shader 算出来的就是输入本身（只差浮点误差），执行器不跑这个 pass，
-  /// 输入原样往下走。
+  /// Whether all fields that the develop pass uses are neutral. The executor then skips the pass
+  /// and hands the input on.
   ///
-  /// 不跳过的话输入要经过 sRGB → 线性 → sRGB 再量化一次：往返的误差平时远小于半级，四舍五入之后看不出来；
-  /// 量化带抖动（6i）之后，误差超过抖动留的余量（1/64 级）的像素有机会被推到相邻的一级——flutter_tester 的软件
-  /// 光栅化器上 `pow` 是近似的，中性文档里有 0.2% 的值因此差 1 级。没有编辑过的图必须一个像素都不变
+  /// Running it would quantize again after a round trip between sRGB and linear light. With dither,
+  /// a value whose rounding error exceeds the margin of 1/64 level can move to the next level, and
+  /// an unedited photo must not change in a single pixel.
   bool get isNeutral => _passFp(params) == _passFp(DevelopParams.neutral);
 
   @override
   Set<ShaderId> get shaders => const {ShaderId.develop};
 }
 
-/// 画笔组件在 C 里的覆盖率
+/// Coverage of a brush component in C.
 final class CoverageRasterNode extends DocNode {
   final NodeId local;
   final BrushComponent component;
 
-  /// 带颜色门（自动蒙版）时的容差，钳过的；不带门时为 null
+  /// Clamped tolerance of the color gate (Auto Mask), or null without a gate.
   final double? gate;
   const CoverageRasterNode(this.local, this.component, {this.gate});
   @override
@@ -232,7 +246,8 @@ final class CoverageRasterNode extends DocNode {
   @override
   DocNodeKind get kind => DocNodeKind.coverageRaster;
 
-  /// 光栅化只看笔画：不含边缘感知的参数（它在 [EdgeRefineNode] 里）。带颜色门时还看容差
+  /// Rasterization depends only on the strokes and, with a color gate, on the tolerance. Edge
+  /// refinement parameters belong to [EdgeRefineNode].
   @override
   int get fp {
     final strokes =
@@ -247,8 +262,9 @@ final class CoverageRasterNode extends DocNode {
       gate == null ? const {ShaderId.dabCoverage} : const {ShaderId.dabCoverage, ShaderId.dabCoverageGated};
 }
 
-/// 边缘感知：画笔组件在 C 里的覆盖率按规范层（`Tap.retouched`，同一个 LOD）的亮度做导向滤波
-/// （`edge_refine_*.frag`，`edge_refine.dart`）。在它的 `CoverageWarp` 里、覆盖率光栅化之后做
+/// Edge refinement: a guided filter on the coverage of a brush component in C, guided by the
+/// luminance of the canonical layer at the same LOD (`edge_refine_*.frag`, `edge_refine.dart`).
+/// Runs within its `CoverageWarp`, after the coverage is rasterized.
 final class EdgeRefineNode extends DocNode {
   final NodeId local;
   final BrushComponent component;
@@ -266,7 +282,8 @@ final class EdgeRefineNode extends DocNode {
       const {ShaderId.edgeRefineCoeff, ShaderId.edgeRefineMean, ShaderId.edgeRefineApply};
 }
 
-/// C 里的覆盖率（画笔组件的光栅化结果，或栅格组件）经 geometry_warp 的单通道模式到 O
+/// Warps coverage from C, either rasterized brush strokes or a raster component, to O with the
+/// single-channel mode of geometry_warp.
 final class CoverageWarpNode extends DocNode {
   final NodeId local;
   final MaskComponent component;
@@ -282,7 +299,7 @@ final class CoverageWarpNode extends DocNode {
   Set<ShaderId> get shaders => const {ShaderId.geometryWarp};
 }
 
-/// 线性 / 径向渐变：在 O 里解析求值，锚点由 GeometryChain 前向映射（D2）
+/// Linear or radial gradient, evaluated analytically in O. GeometryChain maps its anchors forward.
 final class AnalyticMaskNode extends DocNode {
   final NodeId local;
   final MaskComponent component;
@@ -298,11 +315,11 @@ final class AnalyticMaskNode extends DocNode {
   Set<ShaderId> get shaders => const {ShaderId.maskCompose};
 }
 
-/// 明亮度范围、颜色范围：读 Tap.developed（折叠时直接读调色之后的图，没有自己的 pass）
+/// Luminance or color range. Reads Tap.developed directly in the fold and has no pass of its own.
 final class RangeMaskNode extends DocNode {
   final NodeId local;
 
-  /// [LuminanceRangeComponent] 或 [ColorRangeComponent]
+  /// A [LuminanceRangeComponent] or [ColorRangeComponent].
   final MaskComponent component;
   const RangeMaskNode(this.local, this.component);
   @override
@@ -312,17 +329,20 @@ final class RangeMaskNode extends DocNode {
   @override
   int get fp => component.fp;
 
-  /// 没有自己的 pass：在蒙版的折叠里求值（`mask_fold.dart`，6i）
+  /// No pass of its own: evaluated in the mask fold (`mask_fold.dart`).
   @override
   Set<ShaderId> get shaders => const {ShaderId.maskCompose};
 }
 
-/// 按顺序组合一个局部调整的组件（加 / 减 / 交、opacity），再做反相和数量 ══ Tap.mask(id)。
-/// 蒙版显示时它把蒙版画成一张图；出效果时不单独跑 pass，组件留到 `LocalApply` 里折叠（6i）
+/// Combines the components of a local adjustment in order (add, subtract, intersect, with opacity),
+/// then applies inversion and amount ══ Tap.mask(id).
+///
+/// For a mask view it draws the mask as an image. For the effect it runs no pass: `LocalApply`
+/// folds the components.
 final class MaskComposeNode extends DocNode {
   final LocalAdjustment local;
 
-  /// 参与组合的组件（已启用、能读懂），按文档顺序
+  /// Components to combine, enabled and readable, in document order.
   final List<MaskComponent> components;
   const MaskComposeNode(this.local, this.components);
   @override
@@ -339,8 +359,9 @@ final class MaskComposeNode extends DocNode {
   Set<ShaderId> get shaders => const {ShaderId.maskCompose};
 }
 
-/// 局部调整的参数效果（`local_apply.frag`）。蒙版的组件在这个 pass 里当场折叠（`mask_fold.dart`，6i）；
-/// 组件多到一个 pass 放不下时前面几组先用 `mask_compose.frag` 折叠成中间结果
+/// Parameter effect of a local adjustment (`local_apply.frag`). Folds the mask components in the
+/// same pass (`mask_fold.dart`). When there are too many for one pass, `mask_compose.frag` folds
+/// the leading groups into intermediates first.
 final class LocalApplyNode extends DocNode {
   final LocalAdjustment local;
   final ParamsEffect effect;
@@ -357,13 +378,17 @@ final class LocalApplyNode extends DocNode {
   Set<ShaderId> get shaders => const {ShaderId.localApply, ShaderId.maskCompose};
 }
 
-/// 恢复历史画面：out = mix(in, 快照的画面, 蒙版)。快照的画面是它的子文档（`snapshotDocumentWithLocals`）在同一矩形上
-/// 截到 [DocTap.localsApplied] 的结果；蒙版的组件与 [LocalApplyNode] 一样在这个 pass 里当场折叠
+/// History restore: out = mix(in, snapshot picture, mask).
+///
+/// The snapshot picture is its sub-document (`snapshotDocumentWithLocals`) rendered on the same
+/// rectangle up to [DocTap.localsApplied]. Folds the mask components in the same pass, like
+/// [LocalApplyNode].
 final class HistoryApplyNode extends DocNode {
   final LocalAdjustment local;
   final HistoryRestoreEffect effect;
 
-  /// 快照和比它早的快照的指纹（子文档带的那些）：快照的内容变了，这个节点的结果也变
+  /// Fingerprints of the snapshot and all earlier ones, which its sub-document contains. The result
+  /// of this node changes with their content.
   final List<int> snapshotFps;
 
   const HistoryApplyNode(this.local, this.effect, {this.snapshotFps = const []});
@@ -374,19 +399,20 @@ final class HistoryApplyNode extends DocNode {
   @override
   DocNodeKind get kind => DocNodeKind.historyApply;
 
-  /// 快照 id、快照的内容（[snapshotFps]）和局部调整自己的数量、反相（组件在 [MaskComposeNode] 里）
+  /// Covers the snapshot id, its content ([snapshotFps]) and the amount and inversion of the local
+  /// adjustment. The components belong to [MaskComposeNode].
   @override
   int get fp => Object.hash(effect.snapshotId, local.amount, local.invert, Object.hashAll(snapshotFps));
   @override
   Set<ShaderId> get shaders => const {ShaderId.historyApply, ShaderId.maskCompose};
 }
 
-/// 锐化（在 O 里，最后）。半径按 LOD 缩放（§3.5.10）
+/// Sharpen, the last node in O. The radius scales with the LOD.
 final class DocSharpenNode extends DocNode {
   /// 0..1
   final double amount;
 
-  /// L0 像素
+  /// In L0 pixels.
   final double radius;
 
   /// 0..1
@@ -402,25 +428,27 @@ final class DocSharpenNode extends DocNode {
   Set<ShaderId> get shaders => const {ShaderId.sharpen, ShaderId.sharpenBlur};
 }
 
-/// 只从文档构建的渲染图（按执行顺序的节点列表 + 各截断点的位置）
+/// A render graph built from the document alone: its nodes in execution order and the position of
+/// each tap.
 @immutable
 final class DocGraph {
   final EditDocument doc;
   final List<DocNode> nodes;
 
-  /// [DocTap.retouched] / [DocTap.developed] 截到第几个节点（不含）
+  /// End index (exclusive) of the nodes for [DocTap.retouched] and [DocTap.developed].
   final int retouchedEnd;
   final int developedEnd;
 
-  /// [DocTap.mask] 截到第几个节点（不含）：这个局部调整的 MaskCompose 之后
+  /// End index (exclusive) of the nodes for [DocTap.mask], after the MaskCompose of each local
+  /// adjustment.
   final Map<NodeId, int> maskEnd;
 
-  /// [DocTap.localsApplied] 截到第几个节点（不含）：锐化之前
+  /// End index (exclusive) of the nodes for [DocTap.localsApplied], before sharpen.
   final int localsEnd;
 
   const DocGraph(this.doc, this.nodes, this.retouchedEnd, this.developedEnd, this.maskEnd, this.localsEnd);
 
-  /// 截断点之前（含）要执行的节点：只截掉末尾一段
+  /// Returns the nodes to execute up to and including [tap]. Only cuts off the end of the graph.
   List<DocNode> nodesFor(DocTap tap) => switch (tap.kind) {
     DocTapKind.retouched => nodes.sublist(0, retouchedEnd),
     DocTapKind.developed => nodes.sublist(0, developedEnd),
@@ -440,12 +468,10 @@ final class DocGraph {
   };
 }
 
-/// 构造新管线渲染图的唯一入口：只看文档。调用方不传 program，也不传「要不要某个 pass」的开关
+/// The only place that builds render graphs. Depends on the document alone: callers pass neither
+/// programs nor switches for passes.
 abstract final class DocGraphBuilder {
-  /// [maskLocal]：蒙版显示（[DocTapKind.mask]）要看的局部调整。它的蒙版节点总是进图（效果是中性的、
-  /// 数量为 0、关着时也一样），否则新建后还没调参数的局部调整画了也看不到红色提示；
-  /// 它的 LocalApply 照常只在生效时进图
-  /// 这份调色参数会不会让图里有降噪节点
+  /// Whether these develop parameters put a denoise node in the graph.
   static bool denoises(DevelopParams d) => d.denoiseLuma > kParamEpsilon || d.denoiseColor > kParamEpsilon;
 
   static DocGraph build(EditDocument doc, {NodeId? maskLocal}) {
@@ -478,8 +504,9 @@ abstract final class DocGraphBuilder {
     return DocGraph(doc, List.unmodifiable(nodes), retouchedEnd, developedEnd, maskEnd, localsEnd);
   }
 
-  /// 修饰层：每层按依赖分段（§3.1.8）。读不懂的笔画、未知工具、不能渲染的笔画（快照缺失的历史画笔、
-  /// 还没选源点的污点修复）跳过，数据保留
+  /// Places the retouch layers, each split into segments by dependency. Skips strokes that are
+  /// unreadable, use an unknown tool or cannot be rendered (history brush without its snapshot,
+  /// spot heal without a source). Their data stays in the document.
   static void _placeRetouch(EditDocument doc, List<DocNode> nodes) {
     for (final layer in doc.retouch.layers) {
       if (layer.isPlaceholder || !layer.enabled || layer.opacity <= 0) continue;
@@ -512,10 +539,12 @@ abstract final class DocGraphBuilder {
   static bool _renderable(RetouchStroke s, EditDocument doc) =>
       retouchRuntimeFor(s.toolId)?.canRender(s, doc) ?? false;
 
-  /// [local] 的效果进不进渲染图：开着、数量大于 0，而且是参数不全是中性的参数效果，或是快照在 [doc] 里能用
-  /// （[EditDocument.snapshotRefStatus] 为 ok）的恢复历史画面。不进图的局部调整画上去
-  /// 画面逐位不变（它的蒙版只在蒙版显示时渲染）——「这个局部调整现在是不是中性的」只有这一个判断，界面也用它
-  /// （效果是中性的时候涂抹中临时显示蒙版提示）
+  /// Whether the effect of [local] is part of the render graph.
+  ///
+  /// It is when the adjustment is enabled, has an amount above 0, and has either parameters that
+  /// are not all neutral or a history restore whose snapshot is usable in [doc]
+  /// ([EditDocument.snapshotRefStatus] is ok). Otherwise painting it changes no pixel. The UI uses
+  /// this same test to show the mask overlay while painting an adjustment that has no effect yet.
   static bool localApplies(LocalAdjustment local, EditDocument doc) {
     if (!local.enabled || local.amount <= 0) return false;
     return switch (local.effect) {
@@ -526,8 +555,10 @@ abstract final class DocGraphBuilder {
     };
   }
 
-  /// [doc] 渲染出来少了一块选区：进渲染图的局部调整（[localApplies]）里，有开着、强度不是 0 的组件选区数据缺失
-  /// （[UnknownComponent.missingAsset]，渲染时当它不在）。恢复历史画面用到的快照里的也算
+  /// Whether the render of [doc] lacks a selection: a local adjustment in the render graph
+  /// ([localApplies]) has an enabled component with nonzero opacity whose selection data is missing
+  /// ([UnknownComponent.missingAsset]) and which is therefore ignored. Includes the snapshots that
+  /// history restores use.
   static bool selectionDataMissing(EditDocument doc) {
     for (final local in doc.locals) {
       if (local.isPlaceholder || !localApplies(local, doc)) continue;
@@ -542,7 +573,8 @@ abstract final class DocGraphBuilder {
     return false;
   }
 
-  /// 快照 [id] 和比它早的、读得懂的快照的指纹（它的子文档带的就是这些）
+  /// Returns the fingerprints of snapshot [id] and all earlier readable ones, which make up its
+  /// sub-document.
   static List<int> _snapshotFps(EditDocument doc, NodeId id) {
     final snap = doc.snapshots[id];
     if (snap is! HistorySnapshot) return const [];
@@ -553,7 +585,8 @@ abstract final class DocGraphBuilder {
     ];
   }
 
-  /// 局部调整的生效位置只在这里决定（现在：develop 之后、锐化之前，`LocalStage.postDevelop`）
+  /// Places the local adjustments. The only place that decides their position: after develop and
+  /// before sharpen (`LocalStage.postDevelop`).
   static void _placeLocals(
     EditDocument doc,
     GeometryChain chain,
@@ -566,15 +599,17 @@ abstract final class DocGraphBuilder {
       final shown = local.id == maskLocal;
       final applies = localApplies(local, doc);
       if (!applies && !shown) continue;
-      // 还没有取颜色的颜色范围当成没有这个组件：显示蒙版、反相时也一样
+      // A color range without a sampled color counts as absent, also in the mask view and when
+      // inverted.
       final enabled = [
         for (final c in local.components)
           if (c.enabled && c is! UnknownComponent && !(c is ColorRangeComponent && c.samples.isEmpty)) c,
       ];
       if (enabled.isEmpty) continue;
-      // 不起作用的组件不进图：结果与带着它们组合完全相同（mask_compose.frag 从 0 开始折叠）。
-      // 只剩这种组件、又不反相时整个局部调整没有作用（例如新建后还没画的画笔），跳过。
-      // 显示蒙版时照原样组合
+      // Leave out components without influence: the fold starts at 0, so the result is the same. If
+      // nothing else remains and the mask is not inverted, the whole adjustment does nothing (for
+      // example a new brush without strokes) and is skipped. The mask view combines them as they
+      // are.
       final live = shown ? enabled : [for (final c in enabled) if (!_inert(c)) c];
       if (live.isEmpty && !local.invert) continue;
       final comps = live.isEmpty ? enabled : live;
@@ -598,7 +633,7 @@ abstract final class DocGraphBuilder {
       nodes.add(MaskComposeNode(local, comps));
       maskEnd[local.id] = nodes.length;
       if (!applies) continue;
-      // 效果按种类放节点；读不懂的效果不生效（localApplies 为 false）
+      // One node per kind of effect. An unreadable effect does nothing (localApplies is false).
       switch (local.effect) {
         case final ParamsEffect e:
           nodes.add(LocalApplyNode(local, e));
@@ -610,35 +645,43 @@ abstract final class DocGraphBuilder {
     }
   }
 
-  /// 测试用：打开边缘感知，带 [BrushComponent.refine] 的组件改走导向滤波、不带颜色门。产品里关着：导向滤波只把
-  /// 蒙版的边抹软，不是只留颜色相近的像素。不进键：切换之后要用新的执行器和缓存
+  /// Test switch for edge refinement: components with [BrushComponent.refine] use the guided filter
+  /// instead of the color gate. Off in the product, because the guided filter only softens the mask
+  /// edge instead of keeping similar colors. Not part of any key, so use a new executor and cache
+  /// after changing it.
   @visibleForTesting
   static bool debugEdgeRefine = false;
 
-  /// 文档之外决定图的结构的东西：按文档对象记着图的地方把它放进签名
+  /// What the graph structure depends on besides the document. Include it in the signature wherever
+  /// graphs are memoized on documents.
   static Object get structureSig => debugEdgeRefine;
 
-  /// 画笔组件 [c] 的覆盖率要不要做边缘感知：打开了、有参数而且强度大于 0（强度为 0 时结果逐位等于不做）
+  /// Whether the coverage of [c] gets edge refinement: the switch is on and the strength is above
+  /// 0. At strength 0 the result is bit-identical to none.
   static bool refines(BrushComponent c) => debugEdgeRefine && (c.refine?.edgeStrength ?? 0) > 0;
 
-  /// 画笔组件 [c] 的覆盖率带不带颜色门（自动蒙版）：有参数就带
+  /// Whether the coverage of [c] has a color gate (Auto Mask), which is whenever it has refine
+  /// parameters.
   static bool gates(BrushComponent c) => !debugEdgeRefine && c.refine != null;
 
-  /// 带颜色门的组件的容差（钳到 [kAutoMaskMinTolerance]..1）；不带门时为 null
+  /// Returns the tolerance of a gated component, clamped to [kAutoMaskMinTolerance]..1, or null
+  /// without a gate.
   static double? gateOf(BrushComponent c) =>
       gates(c) ? c.refine!.tolerance.clamp(kAutoMaskMinTolerance, 1.0).toDouble() : null;
 
-  /// 组合时不改变结果的组件：不透明度为 0（三种运算都是恒等），或没有笔画的画笔做相加 / 相减
-  /// （覆盖率处处为 0；相交则会把结果清零，不算）
+  /// Whether a component never changes the combined result: its opacity is 0, or it is a brush
+  /// without strokes that adds or subtracts. An empty brush that intersects clears the result, so
+  /// it does not count.
   static bool _inert(MaskComponent c) =>
       c.opacity <= 0 ||
       (c is BrushComponent && c.strokes.isEmpty && c.op != MaskOp.intersect);
 }
 
-/// 依赖分段（§3.1.8）：第 k 笔的读取区域与当前段里已有笔画的目标相交，就从第 k 笔开新段。
-/// 段内的笔画都读段输入；它们读的区域没有被同段更早的笔画写过，所以结果与严格逐笔执行相同。
+/// Splits strokes into segments by dependency: a stroke starts a new segment when what it reads
+/// touches the target of a stroke in the current one.
 ///
-/// 复杂度 O(笔画数 × 段长)；阶段 6 换成规范空间的均匀网格索引
+/// Strokes of a segment read the segment input. No earlier stroke of the segment has written there,
+/// so the result equals running the strokes one by one. Takes O(strokes × segment length).
 List<List<RetouchStroke>> segmentRetouchStrokes(List<RetouchStroke> strokes) {
   final out = <List<RetouchStroke>>[];
   var current = <RetouchStroke>[];
@@ -656,9 +699,11 @@ List<List<RetouchStroke>> segmentRetouchStrokes(List<RetouchStroke> strokes) {
   return out;
 }
 
-/// 依赖分段的那一条判断：当前段里已有笔画的目标是 [currentTargets]（各自的 [retouchTargetBounds]）时，[next] 接在
-/// 后面要不要另起一段——它的读取足迹与其中一个相交。[segmentRetouchStrokes] 用它；实时会话也用它定涂抹中的这一笔
-/// 这一帧落在哪一段（`LiveSession`：同样的判断，结果才与渲染图里的分段一致）
+/// Whether [next] starts a new segment after strokes with targets [currentTargets]
+/// ([retouchTargetBounds]), that is, whether its read footprint touches one of them.
+///
+/// [segmentRetouchStrokes] and live sessions share this test, so that a stroke being painted falls
+/// into the same segment as in the render graph.
 bool retouchStartsNewSegment(Iterable<ui.Rect> currentTargets, RetouchStroke next) {
   final read = retouchRuntimeFor(next.toolId)?.readFootprint(next);
   return read != null && currentTargets.any((t) => t.overlaps(read));

@@ -13,14 +13,15 @@ import 'package:onnxruntime_v2/onnxruntime_v2.dart';
 import '../../utils/system_memory.dart';
 import '../debug/debug_log_service.dart';
 
-/// 全图超分被取消（[SrService.upscaleFull] 的 isCancelled 返回 true）
+/// Super-resolution was cancelled: `isCancelled` of [SrService.upscaleFull] returned true.
 class SrCancelledException implements Exception {
   const SrCancelledException();
   @override
   String toString() => 'SrCancelledException';
 }
 
-/// 全图超分没有完成：模型加载失败、推理出错、isolate 意外退出
+/// Super-resolution did not finish: the model failed to load, inference failed or the isolate
+/// exited.
 class SrFailedException implements Exception {
   final String reason;
   const SrFailedException(this.reason);
@@ -28,15 +29,16 @@ class SrFailedException implements Exception {
   String toString() => 'Super resolution failed: $reason';
 }
 
-/// 全图超分要的内存超过系统此刻能给的：没有开始（不让系统因为内存不足杀掉进程）
+/// Super-resolution needs more memory than the system can give now. It was not started, or the
+/// system might kill the process.
 class SrInsufficientMemoryException extends SrFailedException {
-  /// 估算的需要量（[SrService.estimateFullBytes]）
+  /// Estimated need ([SrService.estimateFullBytes]).
   final int requiredBytes;
 
-  /// 系统此刻的可用内存（[SystemMemory.availableBytes]）
+  /// Memory available now ([SystemMemory.availableBytes]).
   final int availableBytes;
 
-  /// 要给系统和 app 的其余部分留着的量
+  /// Left for the system and the rest of the app.
   final int reserveBytes;
 
   SrInsufficientMemoryException({
@@ -51,14 +53,15 @@ class SrInsufficientMemoryException extends SrFailedException {
   static String _gb(int bytes) => (bytes / (1 << 30)).toStringAsFixed(1);
 }
 
-/// 全图超分 isolate 的入口。约定：每算一块之前看一次 [SrIsolateParams.cancelled]，要停就放干净、不发结果、退出；
-/// 自己建的原生对象都放掉了，才把结果发回去。开始算时发 0.0，每算完一块发算完了几成（double）
+/// Entry point of the isolate for whole images.
+///
+/// It must check [SrIsolateParams.cancelled] before every tile and, when set, free everything and
+/// exit without a result. It sends the result only after freeing its own native objects. Progress
+/// is a double: 0.0 at the start, then the fraction done after each tile.
 typedef SrIsolateEntry = void Function(SrIsolateParams params);
 
-/// 超分辨率推理服务
-///
-/// 使用 Real-ESRGAN ONNX 模型进行 2x 超分辨率
-/// 通过 onnxruntime_v2 的 appendDefaultProviders() 自动选择最佳硬件
+/// 2× super-resolution with a Real-ESRGAN ONNX model. `appendDefaultProviders()` of onnxruntime_v2
+/// picks the hardware.
 class SrService {
   static final instance = SrService._(_isolateUpscale);
   SrService._(this._entry)
@@ -68,9 +71,11 @@ class SrService {
       _availableMemory = SystemMemory.availableBytes,
       _memoryReserve = Platform.isAndroid ? kSrMemoryReserveAndroid : kSrMemoryReserveDesktop;
 
-  /// 测试用：全图超分的 isolate 跑 [entry]，不加载 ONNX 模型。[availableMemory] 代替读系统的可用内存
-  /// （不给 = 读不到，不做内存检查），[memoryReserve] 是要留着的量，[exitGrace] 是取消之后等 isolate 自己退出的时间，
-  /// [load] 代替加载模型
+  /// For tests: whole images run [entry] in the isolate, without the ONNX model.
+  ///
+  /// [availableMemory] replaces the system query (without it there is no memory check),
+  /// [memoryReserve] is the amount to leave free, [exitGrace] the time for the isolate to exit
+  /// after a cancel, and [load] replaces loading the model.
   @visibleForTesting
   SrService.forTesting(
     this._entry, {
@@ -91,27 +96,29 @@ class SrService {
   static const int _overlap = 8;
   static const _pollInterval = Duration(milliseconds: 200);
 
-  /// kill 之后最多再等这么久。kill 打断不了原生调用：卡住一次，后面的超分不能一直排着
+  /// Longest wait after a kill, which cannot interrupt a native call: a stuck one must not block
+  /// later requests forever.
   static const _killGrace = Duration(seconds: 5);
 
-  /// 全图超分每个**输入**像素占的内存（字节），都在超分的 isolate 里：
-  /// - 发给 isolate 的那份输入：4；
-  /// - 2 倍宽高的浮点累加缓冲（4 通道 × 4 字节 × 4 个输出像素）：64；
-  /// - 权重图（4 字节 × 4 个输出像素）：16；
-  /// - 归一化后的 8 位输出（4 字节 × 4 个输出像素）：16；
-  /// - 把输出发回主 isolate 时的那份拷贝：16。
-  /// 最后两项与前面的同时存在（归一化、发送时累加缓冲还没有释放）
+  /// Memory per input pixel in bytes for a whole image, all in its isolate:
+  /// - the input sent to the isolate: 4
+  /// - the float accumulation buffer at twice the size (4 channels × 4 bytes × 4 output pixels): 64
+  /// - the weights (4 bytes × 4 output pixels): 16
+  /// - the normalized 8-bit output (4 bytes × 4 output pixels): 16
+  /// - the copy made when sending the output back: 16
+  ///
+  /// The last two exist together with the others, since the accumulation buffer is still held.
   static const int kSrBytesPerInputPixel = 4 + 64 + 16 + 16 + 16;
 
-  /// 与图像尺寸无关的部分：发给 isolate 的模型（约 70 MB）、ONNX 会话解析出的权重、推理一个小块的中间结果
+  /// The part independent of the size: the model sent to the isolate (about 70 MB), the parsed
+  /// weights of the ONNX session, and intermediate results of a tile.
   static const int kSrFixedBytes = 400 << 20;
 
-  /// 超分期间要给系统和 app 的其余部分留着的可用内存。
+  /// Memory to leave available for the system and the rest of the app.
   ///
-  /// Android：2 GB。可用内存被压得很低时系统直接杀进程（2304FPN6DC 上低于约 1 GB 时连 system_server 都会被
-  /// 重启），设备测试里「不被杀」的判据是不低于 1.8 GB（`tool/perf/android_watchdog.ps1`）；这里比它再多留
-  /// 一点，因为估算不含 Dart 堆的碎片和别的 app 在这期间多用的量。
-  /// 桌面：1 GB。超过可用物理内存时不会被杀，但会大量换页，整台机器卡住
+  /// Android kills processes when memory gets low, so 2 GB; the estimate includes neither heap
+  /// fragmentation nor what other apps take meanwhile. A desktop does not kill but swaps until the
+  /// machine stalls, so 1 GB.
   static const int kSrMemoryReserveAndroid = 2 << 30;
   static const int kSrMemoryReserveDesktop = 1 << 30;
 
@@ -121,25 +128,29 @@ class SrService {
   final int? Function() _availableMemory;
   final int _memoryReserve;
 
-  /// 等 isolate 自己放干净、退出的时间，过了就 kill
+  /// Time for the isolate to clean up and exit before it is killed.
   final Duration _exitGrace;
   OrtSession? _session;
   String? _inputName;
   Uint8List? _modelBytes;
 
-  /// 模型能用了；上次没加载成；正在加载的那一次
+  /// The model is ready; the last load failed; the load in progress.
   bool _loaded = false, _failed = false;
   Future<bool>? _loading;
 
-  /// 最后一个全图超分请求（包括排队中的）结束时完成。新请求排在它后面
+  /// Completes when the last request for a whole image, waiting ones included, has ended. A new one
+  /// queues behind it.
   Future<void> _queueTail = Future.value();
 
-  /// 推理一个像素要几微秒：最近一次全图超分（半路取消的也算）量到的
+  /// Microseconds per pixel of inference, from the last whole image, also a cancelled one.
   final pace = ValueNotifier<double?>(null);
 
   bool get available => _loaded;
 
-  /// 加载模型，同时要几次只加载一次。上次没加载成时直接返回 false，[retry] 时才再试：预览每动一下都会来要
+  /// Loads the model once, also for concurrent calls.
+  ///
+  /// After a failure it returns false right away and tries again only with [retry], because the
+  /// preview asks on every change.
   Future<bool> ensureLoaded({bool retry = false}) async {
     if (_loaded) return true;
     if (_failed && _loading == null && !retry) return false;
@@ -150,13 +161,12 @@ class SrService {
     });
   }
 
-  /// appendDefaultProviders() 自动选择最佳硬件
+  /// Loads the model with the providers chosen by `appendDefaultProviders()`.
   Future<bool> _load() async {
     OrtSessionOptions? options;
     try {
       OrtEnv.instance.init();
 
-      // ① 检查可用的 provider 列表
       final providers = OrtEnv.instance.availableProviders();
       debugPrint('[SrService] Available providers: $providers');
 
@@ -168,7 +178,6 @@ class SrService {
 
       options = OrtSessionOptions();
 
-      // ② 自动选择最佳 provider
       options.appendDefaultProviders();
       debugPrint('[SrService] Providers configured via appendDefaultProviders');
 
@@ -179,9 +188,8 @@ class SrService {
 
       debugPrint('[SrService] Session ready. inputs=${_session!.inputNames}');
 
-      // 注意：此处跳过 test inference，因为部分 Android 设备上
-      // onnxruntime CPU 内核使用了不支持的 ARM 指令集（SIGILL）
-      // 实际推理在 upscaleRegion/upscaleFull 中执行，出错会被 try-catch 捕获
+      // No test inference here: on some Android devices the CPU kernels of onnxruntime use
+      // unsupported ARM instructions (SIGILL). Errors are caught in upscaleRegion and upscaleFull.
       return true;
     } catch (e) {
       debugPrint('[SrService] Load failed: $e');
@@ -192,7 +200,7 @@ class SrService {
     }
   }
 
-  /// 预览推理（小区域）
+  /// Upscales a small region for the preview.
   Future<ui.Image?> upscaleRegion({
     required Uint8List rgbaBytes,
     required int width,
@@ -213,8 +221,10 @@ class SrService {
     }
   }
 
-  /// 推理一块（[nchw]，[w]×[h]），取出第一个输出的数据；没有输出时为 null。
-  /// 输入、输出占的是原生内存，包里没有终结器，不 release 就一直占到进程结束。取出来的是拷贝，所以在这里就放掉
+  /// Runs one tile ([nchw], [w]×[h]) and returns a copy of the first output, null without outputs.
+  ///
+  /// Input and output are native memory without a finalizer and would stay until the process ends,
+  /// so they are released here.
   static Float64List? _infer(OrtSession session, OrtRunOptions options, String inputName, Float32List nchw, int w, int h) {
     final input = OrtValueTensor.createTensorWithDataList(nchw, [1, 3, h, w]);
     var outputs = const <OrtValue?>[];
@@ -230,24 +240,28 @@ class SrService {
     }
   }
 
-  /// 全图超分一张 [width]×[height] 的图大约要多少内存（字节）：超分的 isolate 运行期间的峰值，不含调用方
-  /// 手里的那份输入。与像素数成正比（2400 万像素约 3 GB，6100 万像素约 7 GB）：isolate 里是整幅的浮点
-  /// 累加缓冲（[kSrBytesPerInputPixel]），再加与尺寸无关的 [kSrFixedBytes]
+  /// Estimated peak memory in bytes of the isolate for a photo of [width]×[height], without the
+  /// input held by the caller.
+  ///
+  /// Proportional to the pixels ([kSrBytesPerInputPixel]) plus the fixed [kSrFixedBytes]: about 3
+  /// GB for 24 megapixels and 7 GB for 61.
   static int estimateFullBytes(int width, int height) => width * height * kSrBytesPerInputPixel + kSrFixedBytes;
 
-  /// 全图超分时一边切成哪几段：每段前后各多带 [_overlap]
+  /// Tiles along one side, each with [_overlap] more on both ends.
   static List<(int, int)> _spans(int size) => [
     for (var at = 0; at < size; at += _tileSize - _overlap * 2)
       (math.max(at - _overlap, 0), math.min(math.max(at - _overlap, 0) + _tileSize, size)),
   ];
 
-  /// 全图超分一张 [width]×[height] 的图要推理多少像素（几块重叠的地方重复算）：乘上 [pace] 就是要多久
+  /// Pixels of inference for a photo of [width]×[height], counting overlaps repeatedly. Times
+  /// [pace] gives the duration.
   static int inferredPixels(int width, int height) {
     int along(int size) => _spans(size).fold(0, (sum, span) => sum + span.$2 - span.$1);
     return along(width) * along(height);
   }
 
-  /// 量出 [pace]：前面有在算的就等它量好，没有才超分一小块。没做成时 [pace] 不变
+  /// Measures [pace]: waits for a running request, or else upscales one tile. On failure [pace]
+  /// stays as it is.
   Future<void> measure() async {
     await _queueTail;
     if (pace.value != null) return;
@@ -259,11 +273,11 @@ class SrService {
     }
   }
 
-  /// 超分一张 [width]×[height] 的图之前检查内存：估算的需要量（[estimateFullBytes]）加上要留着的量超过系统
-  /// 此刻的可用内存时抛 [SrInsufficientMemoryException]。读不到可用内存的平台不拦。
+  /// Checks the memory before upscaling a photo of [width]×[height].
   ///
-  /// [upscaleFull] 在启动 isolate 之前自己会调用；导出在解码之前也调一次（`Exporter.exportDocument`），
-  /// 明显不够时不必先花时间解码、渲染
+  /// Throws [SrInsufficientMemoryException] when the estimate ([estimateFullBytes]) plus the
+  /// reserve exceeds the memory available now. Does nothing where that is unknown. [upscaleFull]
+  /// calls it before starting the isolate, and the export calls it before decoding, to fail early.
   void ensureMemoryFor(int width, int height) {
     final available = _availableMemory();
     if (available == null) return;
@@ -279,17 +293,17 @@ class SrService {
     }
   }
 
-  /// 全图超分，在单独的 isolate 里跑。输入、输出都是 CPU 上的 8 位 RGBA（行优先）：导出的整幅图不是纹理
-  /// （阶段 6 子步骤 f），2 倍之后的尺寸也可以超过 GPU 的最大纹理边长。[rgba] 在发给 isolate 时拷贝一份，
-  /// 返回之后调用方就可以释放自己的那份。
+  /// Upscales a whole image in an isolate of its own.
   ///
-  /// 同一时间只跑一个：前面还有请求时排队等它的 isolate 退出，不会跳过。
-  /// [isCancelled] 返回 true 时（排队中或运行中）结束本次请求，抛 [SrCancelledException]：先请它自己的 isolate
-  /// 放干净、退出，[_exitGrace] 之内没有退出才 kill（kill 时手上的原生内存就不还了）。
-  /// 没能完成时抛 [SrFailedException]。
-  /// 轮到它时先检查内存（[ensureMemoryFor]）：不够就抛 [SrInsufficientMemoryException]（也是
-  /// [SrFailedException]），不启动 isolate。
-  /// 无论哪种结局，下一个请求都能正常执行
+  /// Input and output are 8-bit RGBA in memory, row by row, because the result may exceed the
+  /// largest texture. [rgba] is copied when sent, so the caller may release its own after the
+  /// return.
+  ///
+  /// Only one runs at a time; others wait until its isolate has exited. When [isCancelled] returns
+  /// true, waiting or running, it throws [SrCancelledException] after asking the isolate to clean
+  /// up and exit. It is killed only after [_exitGrace], which leaks its native memory. Throws
+  /// [SrInsufficientMemoryException] before starting when memory is short ([ensureMemoryFor]), and
+  /// [SrFailedException] on any other failure. The next request can run in every case.
   Future<SrIsolateResult> upscaleFull({
     required Uint8List rgba,
     required int width,
@@ -299,7 +313,7 @@ class SrService {
   }) async {
     final previous = _queueTail;
     final done = Completer<void>();
-    // 本请求排队中被取消时，后面的请求仍要等 previous 结束
+    // When this request is cancelled while waiting, later ones must still wait for `previous`.
     _queueTail = Future.wait([previous, done.future]);
     try {
       if (!await _untilDone(previous, isCancelled)) {
@@ -312,8 +326,8 @@ class SrService {
     }
   }
 
-  /// 等 [future] 完成，期间每 [_pollInterval] 检查一次 [isCancelled]。
-  /// 完成返回 true，被取消返回 false
+  /// Waits for [future] and checks [isCancelled] every [_pollInterval]. Returns true when
+  /// completed, false when cancelled.
   Future<bool> _untilDone(Future<void> future, bool Function()? isCancelled) async {
     var finished = false;
     final tracked = future.then((_) => finished = true);
@@ -324,7 +338,7 @@ class SrService {
     return true;
   }
 
-  /// [future] 在 [limit] 之内完成没有
+  /// Whether [future] completes within [limit].
   static Future<bool> _within(Future<void> future, Duration limit) =>
       future.then((_) => true).timeout(limit, onTimeout: () => false);
 
@@ -347,15 +361,16 @@ class SrService {
     if (srcBytes.length != srcW * srcH * 4) {
       throw const SrFailedException('pixel buffer does not match the image size');
     }
-    // 模型已经加载、前一个请求已经结束：此刻的可用内存就是这次超分能用的
+    // The model is loaded and the previous request has ended, so the memory available now is what
+    // this one can use.
     ensureMemoryFor(srcW, srcH);
     debugPrint(
       '[SrService] upscaleFull: ${srcW}x$srcH → ${srcW * 2}x${srcH * 2}',
     );
 
     final sw = Stopwatch()..start();
-    // 结果、isolate 里的错误、isolate 退出（包括被 kill）都送到这个端口，所以等待一定会结束。
-    // 退出的那一条是 null，在它发的所有消息之后
+    // Result, errors and exit of the isolate (also after a kill) arrive at this port, so the wait
+    // always ends. The exit is null and comes after everything the isolate sent.
     final port = ReceivePort();
     Object? message;
     final replied = Completer<void>(), exited = Completer<void>();
@@ -392,11 +407,12 @@ class SrService {
       cancelled = !await _untilDone(replied.future, isCancelled);
     } finally {
       if (cancelled) cancel.value = 1;
-      // 等它真的退出才算结束：排在后面的那一次开始之前要查内存
+      // Finished only when it has really exited: the next request checks the memory before it
+      // starts.
       if (await _within(exited.future, _exitGrace)) {
         calloc.free(cancel);
       } else {
-        // [cancel] 不放：它可能还在原生代码里，回来还会看
+        // Do not free `cancel`: native code may still be running and read it on return.
         debugPrint('[SrService] SR isolate did not exit in time, killing it');
         isolate.kill(priority: Isolate.immediate);
         await _within(exited.future, _killGrace);
@@ -415,21 +431,21 @@ class SrService {
         debugPrint('[SrService] Done in ${secs}s');
         return result;
       case final String error:
-        // isolate 自己捕获的错误
+        // Error caught by the isolate.
         debugPrint('[SrService] upscaleFull failed: $error');
         throw SrFailedException(error);
       case [final error, _]:
-        // isolate 里未捕获的错误（onError）
+        // Uncaught error in the isolate (onError).
         debugPrint('[SrService] upscaleFull failed: $error');
         throw SrFailedException('$error');
       default:
-        // onExit：isolate 没有给结果就退出了（被 kill、崩溃）
+        // onExit: the isolate ended without a result (killed or crashed).
         debugPrint('[SrService] SR isolate exited without a result');
         throw const SrFailedException('worker exited without a result');
     }
   }
 
-  // ── 辅助方法 ──
+  // ---- Helpers ----
 
   static Float32List _rgbaToNchw(Uint8List rgba, int w, int h) {
     final nchw = Float32List(3 * h * w);
@@ -491,10 +507,10 @@ class SrService {
   }
 }
 
-// ── Isolate 通信 ──
+// ---- Isolate messages ----
 
-/// 全图超分 isolate 的输入。isolate 通过 [sendPort] 发回一个 [SrIsolateResult]，
-/// 失败时发回错误描述（String）
+/// Input of the isolate for whole images. It sends an [SrIsolateResult] to [sendPort], or a String
+/// on failure.
 class SrIsolateParams {
   final SendPort sendPort;
   final Uint8List modelBytes;
@@ -502,7 +518,7 @@ class SrIsolateParams {
   final int srcW;
   final int srcH;
 
-  /// 主 isolate 要它停时写 1 的那个字节的地址
+  /// Address of the byte the main isolate sets to 1 to stop it.
   final int cancelAddress;
   final String? logFilePath;
   const SrIsolateParams({
@@ -515,11 +531,11 @@ class SrIsolateParams {
     this.logFilePath,
   });
 
-  /// 请求被取消了
+  /// Whether the request was cancelled.
   bool get cancelled => Pointer<Uint8>.fromAddress(cancelAddress).value != 0;
 }
 
-/// Isolate 入口：接收参数，处理完后通过 SendPort 发回结果；被取消时什么都不发
+/// Entry point of the isolate: sends the result, or nothing when cancelled.
 Future<void> _isolateUpscale(SrIsolateParams p) async {
   DebugLogService.setupIsolateLogging(logFilePath: p.logFilePath);
   Object? reply;
@@ -529,11 +545,14 @@ Future<void> _isolateUpscale(SrIsolateParams p) async {
     debugPrint('[SrService:isolate] Failed: $e');
     reply = '$e';
   }
-  // 会话在这之前已经放掉
+  // The session has been released by now.
   if (reply != null) p.sendPort.send(reply);
 }
 
-/// 切成小块推理、拼起来；被取消时为 null。会话和运行选项只在这里的 finally 放（放两次会闪退）
+/// Upscales tile by tile and blends them. Null when cancelled.
+///
+/// Session and run options are released only in this finally block, because releasing them twice
+/// crashes.
 Future<SrIsolateResult?> _upscaleTiles(SrIsolateParams p) async {
   OrtEnv.instance.init();
   final options = OrtSessionOptions();
@@ -559,7 +578,7 @@ Future<SrIsolateResult?> _upscaleTiles(SrIsolateParams p) async {
     final totalTiles = columns.length * rows.length;
     final outW = srcW * 2;
     final outH = srcH * 2;
-    // 用 Float32 累加，避免 Uint8 中间值截断导致接缝暗带
+    // Accumulate as floats: truncating to 8 bits in between leaves dark seams.
     final outAccum = Float32List(outW * outH * 4);
     final weightMap = Float32List(outW * outH);
 
@@ -576,11 +595,11 @@ Future<SrIsolateResult?> _upscaleTiles(SrIsolateParams p) async {
         final tw = x1 - x0;
         final th = y1 - y0;
 
-        // 模型要求输入尺寸为偶数，边缘 tile 需要 padding
+        // The model needs even sizes, so pad tiles at the edges.
         final padW = tw.isOdd ? tw + 1 : tw;
         final padH = th.isOdd ? th + 1 : th;
 
-        // 提取 tile（padding 区域填零）
+        // Copy the tile, padded with zeros.
         final tileBytes = Uint8List(padW * padH * 4);
         for (int y = 0; y < th; y++) {
           final srcOff = ((y0 + y) * srcW + x0) * 4;
@@ -601,13 +620,12 @@ Future<SrIsolateResult?> _upscaleTiles(SrIsolateParams p) async {
           }
         }
 
-        // 推理（使用 padding 后的尺寸）
         final flat = SrService._infer(session, runOptions, inputName, input, padW, padH);
         if (flat != null) {
-          // 输出尺寸基于实际 tile 大小（不含 padding）
+          // Output size of the tile without padding.
           final oTw = tw * 2;
           final oTh = th * 2;
-          // 模型输出基于 padding 后的尺寸
+          // Size of the model output, with padding.
           final oPadW = padW * 2;
           final oPadH = padH * 2;
           final oPlanePad = oPadH * oPadW;
@@ -622,7 +640,7 @@ Future<SrIsolateResult?> _upscaleTiles(SrIsolateParams p) async {
                 if (edge < overlapPx) w = (edge + 1) / (overlapPx + 1);
               }
               final outIdx = ((y0 * 2 + y) * outW + (x0 * 2 + x)) * 4;
-              // 从 padded 输出中读取（跳过 padding 区域）
+              // Read from the padded output and skip the padding.
               final srcIdx = y * oPadW + x;
               for (int c = 0; c < 3; c++) {
                 final v = flat[oPlanePad * c + srcIdx].clamp(0.0, 1.0) * 255;
@@ -645,7 +663,7 @@ Future<SrIsolateResult?> _upscaleTiles(SrIsolateParams p) async {
       }
     }
 
-    // 归一化并转为 Uint8List
+    // Normalize and convert to 8 bits.
     final outBytes = Uint8List(outW * outH * 4);
     for (int i = 0; i < outW * outH; i++) {
       final idx = i * 4;
@@ -666,7 +684,7 @@ Future<SrIsolateResult?> _upscaleTiles(SrIsolateParams p) async {
   }
 }
 
-/// 全图超分 isolate 的输出：RGBA8
+/// Output of the isolate for whole images, RGBA8.
 class SrIsolateResult {
   final Uint8List bytes;
   final int width;

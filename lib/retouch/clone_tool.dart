@@ -9,7 +9,7 @@ import '../render/graph/v2/named_uniforms.dart';
 import '../render/tiles/tile_id.dart';
 import 'retouch_runtime.dart';
 
-/// 仿制（§3.1.8）：`out = mix(out, in(p + offset), cov·opacity)`，一笔一次 draw
+/// Clone stamp: `out = mix(out, in(p + offset), cov·opacity)`, one draw per stroke.
 final class CloneToolRuntime extends RetouchToolRuntime {
   const CloneToolRuntime();
 
@@ -22,7 +22,7 @@ final class CloneToolRuntime extends RetouchToolRuntime {
   @override
   ui.Rect? readFootprint(RetouchStroke s) {
     final o = (s.data as OffsetToolData).offset;
-    // 双线性取样多读一圈
+    // One more ring for bilinear sampling.
     return retouchTargetBounds(s).shift(ui.Offset(o.x, o.y)).inflate(2);
   }
 
@@ -48,7 +48,7 @@ final class CloneToolRuntime extends RetouchToolRuntime {
     u.vec4('uCovFrame', rect.left, rect.top, rect.width, rect.height);
     final lim = ctx.sourcePixels;
     u.vec4('uSrcLimit', lim.left, lim.top, lim.right, lim.bottom);
-    // 源在小数位置：shader 按层的像素下标自己做双线性
+    // The source has a fractional position. The shader interpolates by texel index of the layer.
     ctx.bindInput(u);
     u.sampler('uCoverage', img);
     u.debugExpectAll(shaderUniformNames[ShaderId.retouchClone]!);

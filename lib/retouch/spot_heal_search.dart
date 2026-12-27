@@ -12,34 +12,30 @@ import '../core/geometry/vec.dart';
 import '../render/tiles/tile_id.dart';
 import 'retouch_runtime.dart';
 
-/// 污点修复的自动选源（§3.1.8 `resolveOnCommit`，§3.5.16 决定 C）：在这一笔下面的 retouched 图
-/// （低分辨率读回）上搜索取样偏移，返回偏移（C 像素，源 = 目标 + 偏移）。
+/// Searches the source for a spot heal on the retouched image below the stroke, read back at low
+/// resolution. Returns the sample offset in C pixels (source = target + offset), or null without a
+/// suitable candidate.
 ///
-/// [rgba] 是搜索的 [frame] 里 [window] 那一块的像素（[window] 不给时是整个 frame）。搜索只读笔画周围的一块
-/// （[spotHealSearchWindow]）：[window] 包住它就行，给整幅和只给这一块**选到的偏移、算出来的分数逐位相同**
-/// （亮度细节用整数求和：一个像素的值只取决于它周围盒子里的像素，与这一块从哪里起算无关）。
+/// [rgba] holds the pixels of [window] in the search [frame], by default all of it. The search
+/// reads only around the stroke, so [window] must contain [spotHealSearchWindow]; offset and scores
+/// are then **bit-identical** to searching the whole frame.
 ///
-/// 打分 =（「目标外一圈」与「候选外一圈」**亮度细节**的平均 SSD + 源笔画内部细节能量超出目标外一圈
-/// 的部分）×（1 + 0.02·距离 / 外包半径）。亮度细节 = 亮度减去半径约一个笔尖的盒式平均：修复的
-/// 边界颜色由膜对齐（`heal.frag` 的 M_T − M_S），背景的颜色渐变不该影响选源，细线、纹理要对齐。
-/// 内部能量那一项：外一圈相似、内部却有枝条、叶片这类强纹理的位置不选（修复会把源内部的纹理整个
-/// 带过去，平滑区域里就是一串碎点，5c 手测 C4）。
+/// Score = (mean SSD of **luminance detail** between the ring around the target and that around the
+/// candidate + energy of the detail inside the source beyond that of the ring around the target) ×
+/// (1 + 0.02·distance / bounds radius). Detail is luminance minus a box average of about one brush
+/// radius: the membrane matches colors, so background gradients must not affect the choice, but
+/// fine lines and texture must. The energy term rejects sources with strong texture inside, which
+/// heal would copy.
 ///
-/// 候选要求：源笔画连同它外一圈的内半圈（修复的 halo 的一半；求源的膜 M_S 时主要由这一圈决定）
-/// 不压在目标笔画上，按笔画足迹（到折线的距离）判断。以前按外包框判断，斜的长笔画外包框很大，
-/// 只能选很远的地方（实测左塔尖那一笔选到 1050 px 外）；源的外一圈压在瑕疵上时 S + M_T − M_S 会把
-/// 瑕疵反着带进来。要求整个 halo 都让开时，紧挨着的平行位置常被排除（左塔尖那一笔又回到 1050 px），
-/// 而 halo 外半圈对膜的影响很小（淡斑测试里看不到鬼影）
+/// The source stroke with the inner half of its ring must not touch the target stroke, measured by
+/// the distance to the polyline. The inner half dominates the membrane M_S, and a blemish there
+/// would come back inverted.
 ///
-/// 两级搜索：先在半径 `max(8·外包, 64 px)` 的圆里按半个笔尖半径的步长遍历全部偏移（周期性的纹理，
-/// 例如网格，能找到对齐的位置），再在最好的 5 个候选周围按 1 像素细化。纯函数、确定性：
-/// 同样的输入总是选同一个偏移（同分时取先遇到的），选定后写回文档（`SpotHealData.offset`），
-/// 以后渲染不再搜索。没有合适的候选时返回 null。
-///
-/// 一个候选算到一半、分数已经不可能进前 5（细化时：不可能比现在最好的更好）就不再算下去：SSD 只增不减，
-/// 剩下的两项非负，所以这样跳过的候选本来也不会被选中，留下来的候选的分数与全部算完时逐位相同。
-///
-/// 粗搜可以分给几个 worker（[spotHealScoreInIsolates]）：结果与一个 worker 逐位相同，见 [spotHealScore]
+/// Searches all offsets within `max(8·bounds, 64 px)` in steps of half the brush radius, so that
+/// periodic textures can align, then refines around the best 5 in steps of 1 pixel. Deterministic:
+/// equal scores keep the first one. Stops scoring a candidate once it can no longer win, which does
+/// not change the result. The coarse search can be split between workers
+/// ([spotHealScoreInIsolates]) with bit-identical results, see [spotHealScore].
 Vec2? searchSpotHealOffset({
   required Uint8List rgba,
   required RasterFrame frame,
@@ -47,34 +43,38 @@ Vec2? searchSpotHealOffset({
   TileRect? window,
 }) => spotHealScore(rgba: rgba, frame: frame, stroke: stroke, window: window).offset;
 
-/// 粗搜的一个候选：（分数，dx，dy），dx、dy 是搜索 frame 的像素
+/// A candidate of the coarse search: (score, dx, dy), with dx and dy in pixels of the search frame.
 typedef SpotCandidate = (double, int, int);
 
-/// 一次打分的结果
+/// Result of scoring.
 class SpotHealScore {
-  /// 选到的偏移（C 像素，源 = 目标 + 偏移）；没有合适的候选时为 null
+  /// The chosen offset in C pixels (source = target + offset), or null without a suitable
+  /// candidate.
   final Vec2? offset;
 
-  /// 粗搜的前 5 名，按（分数，扫描的先后）排（测试拿它与原来的实现逐位对照）
+  /// The best 5 of the coarse search by score, then scan order. For tests.
   final List<SpotCandidate> coarseTop;
 
-  /// 各段的时间（ms）、worker 数、候选数（性能脚本）
+  /// Time of each part in ms, number of workers and number of candidates, for measurements.
   final Map<String, num> stats;
 
   const SpotHealScore(this.offset, this.coarseTop, this.stats);
 }
 
-/// [searchSpotHealOffset] 的分步版本，在调用它的 isolate 里算完：粗搜的各行偏移（一行 = 一个 dy）分给 [parts] 份
-/// （默认按行交错：第 i 行归第 i mod [parts] 份；[assignSeed] 给了时随机分），各份各算各的，再合并。怎么分、分成
-/// 几份，结果都与一份时**逐位相同**，只要每一份按全局的扫描顺序（外层 dy、内层 dx）扫它分到的行：
-/// - 每一份留它自己的前 5 名，拿它们的第 5 名作界、照「≥」剪：界里的候选都比正在算的这个先遇到，同分时排在它
-///   前面，所以剪掉的候选进不了这一份的前 5，更进不了全局的；
-/// - 全局的前 5 名一定在各份的前 5 名里，合并时按（分数，dy，dx）排——同分按扫描的先后，与一份时「先遇到的在前」
-///   是同一条——取前 5（与各份交来的先后无关）；
-/// - 每个候选的分数是同一段代码、同样的累加顺序和类型算出来的，位相同。
+/// Does the work of [searchSpotHealOffset] in the calling isolate, in [parts] parts.
 ///
-/// 细化照原来的顺序，一份算。[assignSeed]、[mergeOrder]：测试用（行随机分给各份；各份按这个先后交给合并）。
-/// [spotHealScoreInIsolates] 是同一套规则：行按先后一块一块地发给先来要的 worker
+/// The rows of the coarse search (one per dy) are divided between the parts, by default row i to
+/// part i mod [parts], or randomly with [assignSeed]. The result is **bit-identical** for any
+/// division, as long as each part scans its rows in the global order (dy outside, dx inside):
+/// - Each part prunes against its own fifth best score with ≥. Candidates that set this bound were
+///   scanned earlier and win ties, so a pruned candidate cannot be among the best 5 of the part,
+///   let alone overall.
+/// - The overall best 5 are among the best 5 of the parts. Merging sorts by (score, dy, dx), which
+///   resolves ties by scan order, whatever order the parts arrive in.
+/// - Every score comes from the same code with the same order of additions.
+/// A single part does the refinement. [assignSeed] and [mergeOrder] are for tests.
+/// [spotHealScoreInIsolates] follows the same rules, handing out blocks of rows in order to
+/// whichever worker asks.
 SpotHealScore spotHealScore({
   required Uint8List rgba,
   required RasterFrame frame,
@@ -102,12 +102,17 @@ SpotHealScore spotHealScore({
   return SpotHealScore(offset, top, _stats(input, n, prepUs, coarseUs, sw.elapsedMicroseconds));
 }
 
-/// 在别的 isolate 里打分（界面线程不算）：[rgba] 先拷进原生内存，搜索用的 isolate 和它的 worker 都按地址读，它们都
-/// 结束（算完或者出错）之后才释放。亮度、积分图、细节在那边算。[workers] > 1 时粗搜由那么多个 worker isolate 算：
-/// 细节图和目标笔画的位图同样放在原生内存里；搜索用的 isolate 只管发活：行按全局的先后一块一块地发给先来要的 worker（动态分，
-/// 落在小核上的 worker 少做一些），每个 worker 收到的块是递增的，所以与 [spotHealScore] 的规则相同、结果逐位相同。
-/// 一个 worker 出错时搜索带着那个错结束（别的 worker 放走、原生内存照样等它们都结束才放）。[debugFailBand]：测试用，
-/// 算到这一带的 worker 抛异常
+/// Scores in other isolates, away from the UI thread.
+///
+/// Copies [rgba] into native memory, which the search isolate and its workers read by address; it
+/// is freed only after all of them have ended. With [workers] > 1, workers run the coarse search
+/// and share the detail image and the target mask in native memory. The search isolate hands out
+/// blocks of rows in global order to whichever worker asks, so that slower cores do less. Each
+/// worker receives increasing blocks, so the rules of [spotHealScore] hold and the result is
+/// bit-identical.
+///
+/// If a worker fails, the search ends with its error after the other workers have stopped.
+/// [debugFailBand] is for tests: the worker that gets this band throws.
 Future<SpotHealScore> spotHealScoreInIsolates({
   required Uint8List rgba,
   required RasterFrame frame,
@@ -126,7 +131,8 @@ Future<SpotHealScore> spotHealScoreInIsolates({
   }
 }
 
-/// 单独一个函数：闭包只带地址过去，不连带调用的地方的像素
+/// Runs [_scoreCoordinated] in an isolate. A separate function, so that the closure carries only
+/// addresses and not the pixels of its caller.
 Future<SpotHealScore> _runCoordinated(
   int address,
   int length,
@@ -137,9 +143,8 @@ Future<SpotHealScore> _runCoordinated(
   int? failBand,
 ) => Isolate.run(() => _scoreCoordinated(address, length, frame, stroke, window, workers, failBand));
 
-/// 默认的 worker 数：给界面线程、栅格线程、IO 和 GPU 驱动留出 4 个核，最多 3 个。手机（8 核，大小核）上量过：
-/// 1 个 worker 打分 294–343 ms 的那一块，3 个 161–168 ms、4 个 160–285 ms（新起的线程先落在小核上，准备那一段
-/// 几乎不随 worker 数变快，粗搜快 2.5–3 倍）
+/// Returns the default number of workers: at most 3, leaving 4 cores to the UI, raster and IO
+/// threads and the GPU driver. More gain little on phones, where new threads start on slow cores.
 int spotScoreWorkersFor(int cores) => math.max(1, math.min(3, cores - 4));
 
 Future<SpotHealScore> _scoreCoordinated(
@@ -159,7 +164,8 @@ Future<SpotHealScore> _scoreCoordinated(
   final win = window ?? TileRect(0, 0, frame.width, frame.height);
   _checkInput(rgba, win, g);
   final ww = win.width, wh = win.height, len = ww * wh;
-  // 两块原生内存在 try 里分配：后一块分配失败时，finally 放掉已经分到的
+  // Both blocks of native memory are allocated inside try, so that finally frees the first if the
+  // second allocation fails.
   Pointer<Double>? detailPtr;
   Pointer<Uint8>? corePtr;
   final helpers = <Future<List<SpotCandidate>>>[];
@@ -169,9 +175,11 @@ Future<SpotHealScore> _scoreCoordinated(
     corePtr = calloc<Uint8>(len);
     final fp = _Footprint.of(frame, g, win, corePtr.asTypedList(len));
     if (fp == null) return const SpotHealScore(null, [], {});
-    // 活的编号：0 ≤ t < bands 是准备的第 t 带（细节图的 bandRows 行），bands ≤ t 是粗搜的第 t − bands 块
-    // （chunkRows 行偏移）。带全部算完才发粗搜的块（粗搜要读整张细节图）。每个 worker 平均分到 4 带、8 块左右：
-    // 块小一点，快的 worker 能多拿
+    // Work items: 0 ≤ t < bands is band t of the preparation (bandRows rows of the detail image),
+    // and t ≥ bands is block t − bands of the coarse search (chunkRows rows of offsets). Blocks are
+    // handed out only after all bands are done, because the coarse search reads the whole detail
+    // image. Each worker gets about 4 bands and 8 blocks on average; small blocks let fast workers
+    // take more.
     final bandRows = math.max(16, (wh + workers * 4 - 1) ~/ (workers * 4));
     final bands = (wh + bandRows - 1) ~/ bandRows;
     final chunkRows = math.max(1, fp.rows ~/ (workers * 8));
@@ -194,7 +202,7 @@ Future<SpotHealScore> _scoreCoordinated(
     }
 
     requests.listen((m) {
-      // 一个 worker 来要活：它手上的那一件做完了
+      // A worker asks for work, so it has finished its last item.
       final p = m as SendPort;
       if (onBand.remove(p) && ++bandsDone == bands) {
         prepUs = sw.elapsedMicroseconds;
@@ -205,8 +213,9 @@ Future<SpotHealScore> _scoreCoordinated(
       serve(p);
     });
     final job = _PartJob(fp, address, length, detailPtr.address, corePtr.address, g.k, bandRows, bands, chunkRows, requests.sendPort, failBand);
-    // 一个 worker 出错退出：它手上的那一带永远算不完，排队等粗搜的 worker 都放走（回 −1），之后来要活的也回 −1——
-    // 搜索带着这个错结束，不一直等
+    // If a worker fails, its band is never finished. Release the workers waiting for the coarse
+    // search with −1, and answer −1 from then on, so that the search ends with this error instead
+    // of waiting forever.
     Future<List<SpotCandidate>> watched(Future<List<SpotCandidate>> part) async {
       try {
         return await part;
@@ -231,7 +240,7 @@ Future<SpotHealScore> _scoreCoordinated(
     final offset = _refine(input, g, top);
     return SpotHealScore(offset, top, _stats(input, workers, prepUs, coarseUs, sw.elapsedMicroseconds));
   } finally {
-    // worker 都结束了（算完或者出错）才放原生内存
+    // Free the native memory only after all workers have ended, successfully or not.
     for (final h in helpers) {
       try {
         await h;
@@ -243,7 +252,8 @@ Future<SpotHealScore> _scoreCoordinated(
   }
 }
 
-/// 单独一个函数：闭包只带 [job] 过去（写在 [_scoreCoordinated] 里的话，闭包的上下文可能连带那里别的局部变量）
+/// Runs [job] in an isolate. A separate function, so that the closure carries only [job]. Inside
+/// [_scoreCoordinated] its context could include other local variables.
 Future<List<SpotCandidate>> _runPart(_PartJob job) => Isolate.run(job.run);
 
 Map<String, num> _stats(_ScoreInput input, int workers, int prepUs, int coarseUs, int endUs) => {
@@ -255,23 +265,26 @@ Map<String, num> _stats(_ScoreInput input, int workers, int prepUs, int coarseUs
   'ringN': input.fp.ring.length,
 };
 
-/// 下面的热循环不查下标（[_scoreAt] 等），这两条在这里查：读的像素都在 [win] 这一块里
+/// Checks that all pixels read lie inside [win], because the hot loops below ([_scoreAt] and
+/// others) have no bounds checks.
 void _checkInput(Uint8List rgba, TileRect win, _SpotGeometry g) {
   final ww = win.width, wh = win.height;
   if (rgba.length != ww * wh * 4) throw ArgumentError('像素 ${rgba.length ~/ 4} 个，[window] 是 $ww×$wh');
   if (!win.contains(g.window)) throw ArgumentError('[window] $win 没有包住搜索要读的那一块 ${g.window}');
 }
 
-/// 一次搜索里只由几何（frame、笔画、那一块）定下来的东西，与像素无关：外包框、目标外一圈、足迹的采样点
+/// What the geometry alone (frame, stroke, window) determines in a search: the bounds, the ring
+/// around the target and the sample points of the footprint.
 final class _Footprint {
   final int w, h, ww, wh;
 
-  /// 笔画连同外一圈的外包框（闭区间，搜索 frame 的像素）
+  /// Bounds of the stroke with its ring, as closed intervals in pixels of the search frame.
   final int x0, y0, x1, y1;
   final int reach, step;
   final double ext;
 
-  /// 目标外一圈、源笔画连同 halo 内半圈的采样点、源笔画内部的采样点（那一块里的像素下标）
+  /// Pixel indices in the window: the ring around the target, the sample points of the source
+  /// stroke with the inner half of the halo, and those inside the source stroke.
   final Int32List ring, foot, core;
 
   _Footprint(
@@ -291,10 +304,10 @@ final class _Footprint {
     this.core,
   );
 
-  /// 粗搜的行数（一行 = 一个 dy：−reach、−reach + step……）
+  /// Number of rows of the coarse search, one per dy: −reach, −reach + step, …
   int get rows => (2 * reach) ~/ step + 1;
 
-  /// 粗搜的候选数
+  /// Number of candidates of the coarse search.
   int get coarseCount {
     var c = 0;
     for (var dy = -reach; dy <= reach; dy += step) {
@@ -305,8 +318,9 @@ final class _Footprint {
     return c;
   }
 
-  /// 与 6da6d55 的 `searchSpotHealOffset` 里同一串运算；目标笔画的位图写进 [targetCore]（长度 = 那一块的像素数，
-  /// 要全是 0）。没有外一圈时为 null（搜不到）
+  /// Computes the footprint and writes the mask of the target stroke into [targetCore], which must
+  /// have one zero byte per pixel of the window. Returns null without a ring, when nothing can be
+  /// found.
   static _Footprint? of(RasterFrame frame, _SpotGeometry g, TileRect win, Uint8List targetCore) {
     final w = frame.width, h = frame.height;
     final ww = win.width, wh = win.height, wl = win.left, wt = win.top;
@@ -314,7 +328,7 @@ final class _Footprint {
     final x0 = g.x0, y0 = g.y0, x1 = g.x1, y1 = g.y1;
     final r = g.r, band = g.band, halo = g.halo;
 
-    // 外包框里每个像素到折线的距离
+    // Distance of every pixel in the bounds to the polyline.
     final bw = x1 - x0 + 1, bh = y1 - y0 + 1;
     final dist = Float64List(bw * bh);
     for (var y = y0; y <= y1; y++) {
@@ -322,7 +336,7 @@ final class _Footprint {
         dist[(y - y0) * bw + (x - x0)] = g.distToPolyline(pixelCenter(x), pixelCenter(y));
       }
     }
-    // 目标外一圈（这一块里的像素下标）
+    // Ring around the target, as pixel indices in the window.
     final ringList = <int>[];
     for (var y = y0; y <= y1; y++) {
       for (var x = x0; x <= x1; x++) {
@@ -333,8 +347,9 @@ final class _Footprint {
     if (ringList.isEmpty) return null;
     final ext = math.max(bw, bh) / 2;
 
-    // 足迹：目标笔画（d ≤ r，留半个采样步长的余量）的位图；源笔画连同 halo 的内半圈
-    // （d ≤ r + halo / 2）的稀疏采样点；源笔画内部（d ≤ r）的稀疏采样点
+    // Footprint: a mask of the target stroke (d ≤ r plus half a sampling step), sparse samples of
+    // the source stroke with the inner half of the halo (d ≤ r + halo / 2), and sparse samples
+    // inside the source stroke (d ≤ r).
     final cstep = math.max(1, (r / 3).round());
     final footList = <int>[];
     final coreList = <int>[];
@@ -349,7 +364,7 @@ final class _Footprint {
       }
     }
     if (coreList.isEmpty) {
-      // 很小的笔画：采样网格没落在里面，用起点所在的像素
+      // Tiny stroke that the sampling grid missed: use the pixel of its first point.
       final px = g.firstX.floor().clamp(0, w - 1), py = g.firstY.floor().clamp(0, h - 1);
       coreList.add((py - wt) * ww + (px - wl));
     }
@@ -372,19 +387,20 @@ final class _Footprint {
   }
 }
 
-/// 打分要用的全部东西：几何（[fp]）+ 细节图和由它算出来的两样。[detail]、[targetCore] 可以是原生内存上的视图
+/// Everything needed for scoring: the geometry ([fp]), the detail image and two values derived from
+/// it. [detail] and [targetCore] can be views of native memory.
 final class _ScoreInput {
   final _Footprint fp;
   final double ringEnergy;
 
-  /// ringDetail[j] = detail[ring[j]]（同一个值，只是连续放）
+  /// ringDetail[j] = detail[ring[j]], stored contiguously.
   final Float64List ringDetail;
   final Float64List detail;
   final Uint8List targetCore;
 
   _ScoreInput._(this.fp, this.ringEnergy, this.ringDetail, this.detail, this.targetCore);
 
-  /// 细节图算好之后：外一圈的能量（与 6da6d55 同一个累加顺序）
+  /// Computes the energy of the ring once the detail image is ready.
   factory _ScoreInput.of(_Footprint fp, Float64List detail, Uint8List targetCore) {
     final ring = fp.ring;
     final ringN = ring.length;
@@ -397,7 +413,8 @@ final class _ScoreInput {
     return _ScoreInput._(fp, ringEnergy, Float64List.fromList([for (var j = 0; j < ringN; j++) detail[ring[j]]]), detail, targetCore);
   }
 
-  /// 在调用的 isolate 里一次算完（与 6da6d55 打分之前的那一段同一串运算）。没有外一圈时为 null（搜不到）
+  /// Prepares everything in the calling isolate. Returns null without a ring, when nothing can be
+  /// found.
   static _ScoreInput? prepare(Uint8List rgba, RasterFrame frame, _SpotGeometry g, TileRect? window) {
     final win = window ?? TileRect(0, 0, frame.width, frame.height);
     _checkInput(rgba, win, g);
@@ -405,9 +422,11 @@ final class _ScoreInput {
     final targetCore = Uint8List(ww * wh);
     final fp = _Footprint.of(frame, g, win, targetCore);
     if (fp == null) return null;
-    // 亮度细节：亮度 − 盒式平均（积分图）。亮度按 1/10000 的整数算（2126 R + 7152 G + 722 B），积分图里全是
-    // 整数、求和没有舍入：一个像素的细节只取决于它的盒子里的像素。盒子在 frame 的边上截断；[window] 在 frame
-    // 里面的那几条边上，离边不到 k 的像素的盒子被 [window] 截断，但那些像素搜索读不到（见 [spotHealSearchWindow]）
+    // Luminance detail: luminance minus its box average, from a summed-area table. Luminance is an
+    // integer in units of 1/10000 (2126 R + 7152 G + 722 B), so the sums are exact and the detail
+    // of a pixel depends only on the pixels in its box. Boxes are clipped at the frame. Where
+    // [window] lies inside the frame, boxes closer than k to its edge are clipped too, but the
+    // search does not read those pixels (see [spotHealSearchWindow]).
     final lum = Float64List(ww * wh);
     _luminance(rgba, lum);
     final integral = Float64List((ww + 1) * (wh + 1));
@@ -418,7 +437,8 @@ final class _ScoreInput {
   }
 }
 
-// 准备的热循环（与 6da6d55 同一串运算，只是不查下标、不用泛型的 max / min：长度在调用的地方定好、查过）
+// Hot loops of the preparation, without bounds checks and generic max / min. The callers check the
+// lengths.
 
 @pragma('vm:unsafe:no-bounds-checks')
 void _luminance(Uint8List rgba, Float64List lum) {
@@ -456,9 +476,9 @@ void _detail(Float64List lum, Float64List integral, Float64List det, int ww, int
   }
 }
 
-/// 细节图的第 [start] 到 [end] 行（不含），只用这几行上下各 k 行的像素：亮度、积分图都只在这一带里算（积分图的
-/// 原点在这一带的第一行）。逐位等于整幅算的同几行：盒子里的和是整数，积分图里的值都是不超过 2^53 的整数、加减都
-/// 没有舍入，与积分图从哪一行起算无关；之后的运算与 [_detail] 相同
+/// Computes rows [start] to [end] (exclusive) of the detail image from these rows and k rows above
+/// and below. The summed-area table starts at the first row of the band. Bit-identical to the same
+/// rows of the whole image, because all sums are integers up to 2^53 without rounding.
 void _detailBand(Uint8List rgba, Float64List det, int ww, int wh, int k, int start, int end) {
   if (rgba.length != ww * wh * 4 || det.length != ww * wh || start < 0 || end > wh || start >= end) {
     throw ArgumentError('细节图的一带：$start–$end 行，$ww×$wh');
@@ -487,7 +507,8 @@ void _detailRows(Float64List lum, Float64List integral, Float64List det, int ww,
   }
 }
 
-/// 测试：细节图整幅算（[bandRows] 为 null）或者按 [bandRows] 行一带分开算
+/// Computes the detail image as a whole when [bandRows] is null, otherwise in bands of [bandRows]
+/// rows. For tests.
 @visibleForTesting
 Float64List spotDetailForTest(Uint8List rgba, int ww, int wh, int k, {int? bandRows}) {
   final det = Float64List(ww * wh);
@@ -505,15 +526,17 @@ Float64List spotDetailForTest(Uint8List rgba, int ww, int wh, int k, {int? bandR
   return det;
 }
 
-/// 一个 worker：向 [dispatch] 要活（回 −1 时没有了），准备的一带写进原生内存里的细节图，粗搜的块并进自己的前 5 名。
-/// [_Footprint] 随消息复制过去（几个小数组），像素、细节图、目标笔画的位图按地址读写
+/// A worker: asks [dispatch] for work until it returns −1, writes bands of the detail image to
+/// native memory, and merges blocks of the coarse search into its own best 5. [_Footprint] is
+/// copied with the message (a few small arrays); pixels, detail image and target mask are accessed
+/// by address.
 final class _PartJob {
   final _Footprint fp;
   final int rgbaAddress, rgbaLength, detailAddress, targetCoreAddress;
   final int k, bandRows, bands, chunkRows;
   final SendPort dispatch;
 
-  /// 测试：算到这一带时抛异常（一个 worker 出错退出）
+  /// For tests: throws at this band, as if the worker had failed.
   final int? failBand;
 
   _PartJob(
@@ -549,7 +572,7 @@ final class _PartJob {
           if (t == failBand) throw StateError('debugFailBand $t');
           _detailBand(rgba, detail, fp.ww, fp.wh, k, t * bandRows, math.min((t + 1) * bandRows, fp.wh));
         } else {
-          // 细节图全部算完才会发到这里
+          // Handed out only after the whole detail image is done.
           input ??= _ScoreInput.of(fp, detail, targetCore);
           final c = t - bands;
           _coarseRows(input, c * chunkRows, math.min((c + 1) * chunkRows, fp.rows), top);
@@ -563,21 +586,24 @@ final class _PartJob {
   }
 }
 
-/// 候选 (dx, dy) 的分数；不合格（出了图、压在目标上）时为 null。分数不可能小于 [limit] 时也是 null（调用方只关心
-/// 比 [limit] 小的）。与 6da6d55 的 `score` 同一串运算、同样的累加顺序，分数逐位相同；不同只在两处跳过：
-/// - 平移之后的外包框与原来的外包框不相交时不逐点查足迹（目标笔画的位图只在外包框里为 1，查也查不到）；
-/// - 早停每 16 个外圈像素看一次，比较的是一个算好的门槛：门槛乘了 (1 + 1e-9)，`ssd ≥ 门槛` 时 6da6d55 的
-///   `ssd / ringN * near ≥ limit` 一定成立（这里只会比它剪得少，不会多），跳过的候选本来就进不了。
+/// Returns the score of candidate (dx, dy). Null when it is invalid (outside the image, or touching
+/// the target) or cannot be below [limit].
 ///
-/// 不查下标：读的像素是外包框平移 (dx, dy)，在图内、|dx|、|dy| ≤ reach + step（粗搜和细化的候选都是）时都在那一块里
-/// （[spotHealSearchWindow] 四边各留了 reach + step + k；[_ScoreInput.prepare] 查过那一块包住它）
+/// Two shortcuts do not change any score:
+/// - If the shifted bounds do not overlap the original ones, the footprint is not tested point by
+///   point, because the target mask is 0 outside its bounds.
+/// - Every 16 ring pixels, the sum is compared with a precomputed threshold. The factor (1 + 1e-9)
+///   guarantees that `ssd / ringN * near ≥ limit` holds whenever it is reached.
+/// No bounds checks: with |dx| and |dy| ≤ reach + step, as for all candidates, the shifted bounds
+/// stay inside the window, which has a margin of reach + step + k on each side
+/// ([spotHealSearchWindow], checked by [_ScoreInput.prepare]).
 @pragma('vm:unsafe:no-bounds-checks')
 double? _scoreAt(_ScoreInput s, int dx, int dy, double limit) {
   final fp = s.fp;
   final x0 = fp.x0, y0 = fp.y0, x1 = fp.x1, y1 = fp.y1;
   final most = fp.reach + fp.step;
   if (dx > most || -dx > most || dy > most || -dy > most) return null;
-  // 源区域（含外圈）在图内，且不与目标区域重叠
+  // The source area with its ring must lie inside the image and not overlap the target.
   if (x0 + dx < 0 || y0 + dy < 0 || x1 + dx >= fp.w || y1 + dy >= fp.h) return null;
   final shift = dy * fp.ww + dx;
   if ((dx < 0 ? -dx : dx) <= x1 - x0 && (dy < 0 ? -dy : dy) <= y1 - y0) {
@@ -586,7 +612,7 @@ double? _scoreAt(_ScoreInput s, int dx, int dy, double limit) {
       if (targetCore[foot[j] + shift] != 0) return null;
     }
   }
-  // 平均 SSD + 超出的内部能量，近处略优先
+  // Mean SSD plus excess energy inside, slightly preferring close candidates.
   final far = math.sqrt((dx * dx + dy * dy).toDouble());
   final near = 1 + 0.02 * far / fp.ext;
   final ring = fp.ring, ringDetail = s.ringDetail, detail = s.detail;
@@ -609,8 +635,9 @@ double? _scoreAt(_ScoreInput s, int dx, int dy, double limit) {
   return (ssd / ringN + math.max(0.0, energy - s.ringEnergy)) * near;
 }
 
-/// 粗搜第 [rowStart] 到 [rowEnd] 行（不含；第 i 行 dy = −reach + i·step，一行里 dx 从小到大，与 6da6d55 的扫描顺序
-/// 相同）的候选并进 [top]（这一份到现在的前 5 名，按（分数，遇到的先后）排）。一份的各行要按先后交进来
+/// Merges the candidates of rows [rowStart] to [rowEnd] (exclusive) of the coarse search into
+/// [top], the best 5 of this part so far by score, then scan order. Row i has dy = −reach + i·step,
+/// with dx ascending. The rows of a part must be passed in order.
 void _coarseRows(_ScoreInput s, int rowStart, int rowEnd, List<SpotCandidate> top) {
   final reach = s.fp.reach, step = s.fp.step;
   for (var row = rowStart; row < rowEnd; row++) {
@@ -619,7 +646,7 @@ void _coarseRows(_ScoreInput s, int rowStart, int rowEnd, List<SpotCandidate> to
       if (dx * dx + dy * dy > reach * reach) continue;
       final full = top.length == 5;
       final sc = _scoreAt(s, dx, dy, full ? top.last.$1 : double.infinity);
-      // 与第 5 名同分的排在它后面（后遇到的）
+      // A candidate that ties with the fifth comes after it, because it was scanned later.
       if (sc == null || (full && sc >= top.last.$1)) continue;
       var at = top.length;
       while (at > 0 && top[at - 1].$1 > sc) {
@@ -631,8 +658,8 @@ void _coarseRows(_ScoreInput s, int rowStart, int rowEnd, List<SpotCandidate> to
   }
 }
 
-/// 各份的前 5 名合并成全局的前 5 名：按（分数，dy，dx）排——同分时按扫描的先后（外层 dy、内层 dx），与一份时
-/// 「先遇到的在前」相同。与各份交来的先后无关
+/// Merges the best 5 of each part into the overall best 5, sorted by (score, dy, dx). Ties follow
+/// the scan order (dy outside, dx inside), whatever order the parts arrive in.
 List<SpotCandidate> _mergeTop(List<List<SpotCandidate>> tops) {
   final all = [for (final t in tops) ...t];
   all.sort((a, b) {
@@ -644,8 +671,8 @@ List<SpotCandidate> _mergeTop(List<List<SpotCandidate>> tops) {
   return all.length > 5 ? all.sublist(0, 5) : all;
 }
 
-/// 在粗搜最好的 5 个候选周围按 1 像素细化（与 6da6d55 同一个顺序：候选按排名，各自 dy、dx 从小到大；比现在最好的
-/// 严格小才换）。没有候选时为 null
+/// Refines around the best 5 of the coarse search in steps of 1 pixel, by rank, then dy and dx
+/// ascending. Only a strictly lower score replaces the best one. Returns null without candidates.
 Vec2? _refine(_ScoreInput s, _SpotGeometry g, List<SpotCandidate> top) {
   if (top.isEmpty) return null;
   final step = s.fp.step;
@@ -661,22 +688,22 @@ Vec2? _refine(_ScoreInput s, _SpotGeometry g, List<SpotCandidate> top) {
   return Vec2(best.$2 / g.sx, best.$3 / g.sy);
 }
 
-/// [searchSpotHealOffset] 在 [frame] 上搜 [stroke] 的源点时要读的那一块（frame 的像素矩形）；没有可搜的
-/// （笔画没有点）时为 null。
+/// Returns the part of [frame], in pixels, that [searchSpotHealOffset] reads for [stroke], or null
+/// for a stroke without points.
 ///
-/// = 笔画连同外一圈的外包框，四边各外扩「搜索的半径 + 细化的一步 + 亮度细节的盒子半径」，截到 frame 之内。
-/// 候选偏移不超过搜索的半径（细化时再多一步），读的像素都在外包框平移这么多的范围里；它们的盒子再往外 k 个像素
+/// It is the bounds of the stroke with its ring, expanded on each side by the search radius, one
+/// refinement step and the box radius k of the luminance detail, and clipped to the frame.
 TileRect? spotHealSearchWindow(RasterFrame frame, Stroke stroke) => _SpotGeometry.of(frame, stroke)?.window;
 
-/// 一次搜索里由 frame 和笔画定下来的量（搜索的像素坐标）
+/// What the frame and the stroke determine in a search, in search pixels.
 class _SpotGeometry {
   final double sx, sy;
 
-  /// 折线的顶点、各段的方向和长度平方
+  /// Vertices of the polyline, and the direction and squared length of its segments.
   final Float64List px, py;
   final double r, band, halo;
 
-  /// 笔画连同外一圈的外包框（闭区间，截到 frame 之内）
+  /// Bounds of the stroke with its ring, as closed intervals clipped to the frame.
   final int x0, y0, x1, y1;
   final int k, reach, step;
   final TileRect window;
@@ -721,7 +748,7 @@ class _SpotGeometry {
     }
     final r = math.max(1.0, stroke.radius * math.sqrt(sx * sy));
     final band = math.max(2.0, 0.5 * r);
-    // 修复的 halo（源的膜从这一圈求）
+    // Halo of heal, the ring that determines the source membrane.
     final halo = healHalo(stroke) * math.sqrt(sx * sy);
     final pad = r + math.max(band, halo);
     final x0 = math.max(0, (minX - pad).floor()), y0 = math.max(0, (minY - pad).floor());
@@ -740,7 +767,7 @@ class _SpotGeometry {
     return _SpotGeometry._(sx, sy, px, py, r, band, halo, x0, y0, x1, y1, k, reach, step, window);
   }
 
-  /// 像素中心 (x, y) 到折线的距离（与按 [Vec2] 写的同一串运算，只是不分配对象）
+  /// Returns the distance from the pixel center (x, y) to the polyline, without allocating objects.
   double distToPolyline(double x, double y) {
     final n = px.length;
     if (n == 1) {

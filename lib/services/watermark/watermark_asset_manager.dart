@@ -5,16 +5,13 @@ import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
-/// 自定义水印资源管理器
-///
-/// 管理 `e4pix/custom_watermarks/` 目录下的用户自定义图片
-/// 支持 png / webp / jpg 格式
+/// Custom watermark images of the user, in `e4pix/custom_watermarks/`: png, webp, jpg.
 class WatermarkAssetManager {
   WatermarkAssetManager._();
 
   static String? _dir;
 
-  /// 获取或创建自定义水印资源目录
+  /// The folder of the custom images, created when missing.
   static Future<String> get dir async {
     if (_dir != null) return _dir!;
     final appDir = await getApplicationDocumentsDirectory();
@@ -23,11 +20,10 @@ class WatermarkAssetManager {
     return _dir!;
   }
 
-  /// 允许的图片扩展名
   static const _allowedExtensions = ['png', 'webp', 'jpg', 'jpeg'];
 
-  /// 打开文件选择器并拷贝选中图片到水印目录
-  /// 返回目标路径（相对文件名），失败返回 null
+  /// Opens a file picker and copies the image to the folder. Returns the file name, null on
+  /// failure.
   static Future<String?> pickAndSaveCustomImage() async {
     try {
       final result = await FilePicker.pickFiles(
@@ -44,21 +40,21 @@ class WatermarkAssetManager {
 
       final base = await dir;
       final ext = p.extension(srcPath);
-      // 用时间戳 + 原文件名避免冲突
+      // A timestamp in the name avoids conflicts.
       final name = p.basenameWithoutExtension(srcPath);
       final stamp = DateTime.now().millisecondsSinceEpoch;
       final destName = '${name}_$stamp$ext';
       final destPath = p.join(base, destName);
 
       await srcFile.copy(destPath);
-      return destName; // 仅返回文件名，目录由 dir 管理
+      return destName; // name only, [dir] gives the folder
     } catch (e) {
       debugPrint('[WatermarkAsset] pickAndSave failed: $e');
       return null;
     }
   }
 
-  /// 列出所有自定义水印图片
+  /// Lists all custom images.
   static Future<List<String>> listCustomImages() async {
     try {
       final base = await dir;
@@ -77,7 +73,7 @@ class WatermarkAssetManager {
     }
   }
 
-  /// 删除指定自定义图片
+  /// Deletes a custom image.
   static Future<bool> deleteCustomImage(String filename) async {
     try {
       final base = await dir;
@@ -93,7 +89,7 @@ class WatermarkAssetManager {
     }
   }
 
-  /// 解析图片路径 → 文件系统绝对路径
+  /// Returns the absolute path of a custom image.
   static Future<String?> resolveFilePath(String filename) async {
     try {
       final base = await dir;
@@ -107,7 +103,7 @@ class WatermarkAssetManager {
     }
   }
 
-  /// 读取图片文件为字节
+  /// Reads a custom image.
   static Future<Uint8List?> readImageBytes(String filename) async {
     try {
       final filePath = await resolveFilePath(filename);

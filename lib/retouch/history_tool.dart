@@ -8,8 +8,9 @@ import '../render/tiles/region_assembler.dart';
 import '../render/tiles/tile_id.dart';
 import 'retouch_runtime.dart';
 
-/// H1 历史修饰画笔（§3.1.8、§3.5.2）：读快照文档的 `Tap.retouched` 的同一位置（没有偏移）。
-/// 快照只用到降噪和修饰层；快照缺失、读不懂时这一笔不生效（数据保留，UI 提示「快照缺失」）
+/// History brush: reads the same position, without an offset, of the snapshot at `Tap.retouched`.
+/// Uses only denoise and retouch of the snapshot. Without a readable snapshot the stroke has no
+/// effect, its data stays, and the UI says that the snapshot is missing.
 final class HistoryToolRuntime extends RetouchToolRuntime {
   const HistoryToolRuntime();
 
@@ -19,7 +20,7 @@ final class HistoryToolRuntime extends RetouchToolRuntime {
   @override
   Set<ShaderId> get shaders => const {ShaderId.retouchHistory, ShaderId.dabCoverage};
 
-  /// 读快照，不读本层
+  /// Reads the snapshot and not its own layer.
   @override
   ui.Rect? readFootprint(RetouchStroke s) => null;
 

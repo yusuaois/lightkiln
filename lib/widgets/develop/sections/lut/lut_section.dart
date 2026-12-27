@@ -120,7 +120,7 @@ class _LutSlotState extends ConsumerState<_LutSlot> {
 
   @override
   Widget build(BuildContext context) {
-    // 照片换了：开着的菜单关掉，选下去写的是换上来的那张
+    // The photo changed: close an open menu, or its choice would go to the new photo.
     ref.listen(documentProvider.select((s) => s.path), (_, _) => _menuController.close());
     final loaded = widget.lutName != null && widget.lutName!.isNotEmpty;
     final selected = _findSelected();
@@ -141,7 +141,7 @@ class _LutSlotState extends ConsumerState<_LutSlot> {
     );
   }
 
-  /// 写到 [path] 那张照片上，它已经不是当前照片时返回 false
+  /// Writes to the photo at [path]. Returns false when it is no longer the current one.
   bool _writeLutName(DocumentNotifier docs, String? path, String name) => docs.applyTo(
     path,
     (d) => d.copyWith(

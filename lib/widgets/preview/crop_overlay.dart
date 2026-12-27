@@ -27,8 +27,8 @@ class _CropOverlayState extends ConsumerState<CropOverlay> {
   Offset _dragStart = Offset.zero;
   CropParams _cropAtDragStart = CropParams.identity;
 
-  /// 「正在拖动」的标志：是不是这个 overlay 设成 true 的。拖动中被卸载时（裁剪编辑被别的
-  /// 入口关掉）由 dispose 复位（见 [IsUserDraggingSliderNotifier]）
+  /// Whether this overlay has set the drag flag. Reset in dispose when unmounted during a drag, for
+  /// example because cropping is closed from elsewhere (see [IsUserDraggingSliderNotifier]).
   late final IsUserDraggingSliderNotifier _dragFlag = ref.read(
     isUserDraggingSliderProvider.notifier,
   );
@@ -37,7 +37,7 @@ class _CropOverlayState extends ConsumerState<CropOverlay> {
   @override
   void initState() {
     super.initState();
-    _dragFlag; // dispose 里不能再 ref.read：先取好
+    _dragFlag; // ref.read is not allowed in dispose, so read it here
   }
 
   @override
@@ -57,29 +57,30 @@ class _CropOverlayState extends ConsumerState<CropOverlay> {
   static const double _knobRadius = 14;
   static const double _knobOffset = 36;
 
-  /// 裁剪框是 oriented 空间里的归一化矩形，裁剪编辑模式按比例显示整幅 oriented 图
+  /// The crop frame is a normalized rectangle in oriented space, and cropping shows the whole
+  /// oriented image to scale.
   ViewTransform get _view =>
       ViewTransform.normalized(displaySize: widget.imageDisplaySize);
 
   Rect _cropToScreen(CropParams c) => _cropRectOnDisplay(_view, c);
 
-  // 旋钮位置（始终 clamp 在 displaySize 内）
+  // Position of the rotation knob, always inside the display.
   Offset _knobPosition(Rect screenRect) {
     final dW = widget.imageDisplaySize.width;
     final dH = widget.imageDisplaySize.height;
     final spaceBelow = dH - screenRect.bottom;
-    final margin = _knobRadius + 4; // 旋钮中心距边缘的最小距离
+    final margin = _knobRadius + 4; // Smallest distance of the knob center from the edge.
     final cx = (screenRect.left + screenRect.right) / 2;
     final knobY = spaceBelow >= _knobOffset + 28
         ? screenRect.bottom + _knobOffset
         : screenRect.top - _knobOffset;
-    // 画面比两个边距还小时放在正中
+    // Center it when the picture is smaller than both margins.
     double inside(double v, double size) => size < 2 * margin ? size / 2 : v.clamp(margin, size - margin);
     return Offset(inside(cx, dW), inside(knobY, dH));
   }
 
   _Handle _hitTest(Offset pos, Rect screenRect) {
-    // 优先旋钮（在裁剪矩形外侧）
+    // The knob, outside the crop rectangle, has priority.
     if ((pos - _knobPosition(screenRect)).distance < _knobRadius + 4) {
       return _Handle.rotationKnob;
     }
@@ -151,7 +152,7 @@ class _CropOverlayState extends ConsumerState<CropOverlay> {
   void _handlePanUpdate(DragUpdateDetails d) {
     if (_drag == _Handle.none) return;
 
-    // rotation knob 单独处理（角度增量而非位置增量）
+    // The knob changes an angle and not a position.
     if (_drag == _Handle.rotationKnob) {
       final c0 = _cropAtDragStart;
       final cropCenter = _cropToScreen(c0).center;
@@ -224,14 +225,15 @@ class _CropOverlayState extends ConsumerState<CropOverlay> {
         return;
     }
 
-    // 保留 orientation / flip / straighten
+    // Keep orientation, flip and straighten.
     ref
         .read(cropDraftProvider.notifier)
         .update(c0.copyWith(x: x, y: y, width: w, height: h));
   }
 
-  /// 比例锁着时拖手柄：框按原来的宽高比整个缩放，对面那个角（拖边时是对边的中点）不动。碰到画面的边、
-  /// 小到 [_minSize] 就停住
+  /// Dragging a handle with a locked aspect ratio: scales the whole frame and keeps the opposite
+  /// corner, or for a side the midpoint of the opposite one. Stops at the edges of the picture and
+  /// at [_minSize].
   CropParams _resizeLocked(CropParams c0, double dx, double dy) {
     final (sx, sy) = switch (_drag) {
       _Handle.tl => (-1, -1),
@@ -243,13 +245,15 @@ class _CropOverlayState extends ConsumerState<CropOverlay> {
       _Handle.b => (0, 1),
       _ => (1, 1),
     };
-    // 从不动的那一点到手柄（显示像素）。指针不在这条线上时取线上离它最近的一点
+    // From the fixed point to the handle, in display pixels. For a pointer beside that line take
+    // the nearest point on it.
     final size = widget.imageDisplaySize;
     final to = Offset(sx * c0.width * size.width, sy * c0.height * size.height);
     final moved = Offset(dx * size.width, dy * size.height);
     final wanted = 1 + (moved.dx * to.dx + moved.dy * to.dy) / to.distanceSquared;
 
-    // 往手柄那一侧还能放多大；这个方向没在拖时两边一起放大
+    // Largest size towards the side of the handle. A direction that is not dragged grows on both
+    // sides.
     double room(int side, double from, double length) => switch (side) {
       -1 => from + length,
       1 => 1 - from,
@@ -259,7 +263,7 @@ class _CropOverlayState extends ConsumerState<CropOverlay> {
     final least = math.min(1.0, _minSize / math.min(c0.width, c0.height));
     final scale = math.max(least, math.min(most, wanted));
 
-    // 碰到边时正好是 0 和 1，不留浮点的零头
+    // At the edges use exactly 0 and 1, without rounding errors.
     (double, double) side(int side, double from, double length) {
       var l = length * scale;
       if (l > 1 - 1e-9) l = 1;
@@ -309,21 +313,21 @@ class _CropPainter extends CustomPainter {
       crop,
     );
 
-    // 外部暗化
+    // Darken the outside.
     final dark = Paint()..color = Colors.black.withValues(alpha: 0.55);
     canvas.drawRect(Rect.fromLTWH(0, 0, w, r.top), dark);
     canvas.drawRect(Rect.fromLTWH(0, r.bottom, w, h - r.bottom), dark);
     canvas.drawRect(Rect.fromLTWH(0, r.top, r.left, r.height), dark);
     canvas.drawRect(Rect.fromLTWH(r.right, r.top, w - r.right, r.height), dark);
 
-    // 边框
+    // Border.
     final border = Paint()
       ..color = AppColors.activeValue
       ..style = PaintingStyle.stroke
       ..strokeWidth = 1.5;
     canvas.drawRect(r, border);
 
-    // 三分线
+    // Rule of thirds.
     final grid = Paint()
       ..color = AppColors.dividerLine
       ..strokeWidth = 0.5;
@@ -334,7 +338,7 @@ class _CropPainter extends CustomPainter {
       canvas.drawLine(Offset(r.left, dy), Offset(r.right, dy), grid);
     }
 
-    // 8 个手柄
+    // Eight handles.
     final handle = Paint()..color = AppColors.textPrimary;
     void hSquare(Offset c) => canvas.drawRect(
       Rect.fromCenter(center: c, width: 10, height: 10),
@@ -349,7 +353,7 @@ class _CropPainter extends CustomPainter {
     hSquare(Offset(r.left, r.center.dy));
     hSquare(Offset(r.right, r.center.dy));
 
-    // 旋转旋钮
+    // Rotation knob.
     canvas.drawCircle(knobPosition, 14, Paint()..color = AppColors.activeValue);
     canvas.drawCircle(
       knobPosition,
@@ -359,7 +363,7 @@ class _CropPainter extends CustomPainter {
         ..style = PaintingStyle.stroke
         ..strokeWidth = 1,
     );
-    // 指示线（从中心朝上，随 straighten 旋转）
+    // Pointer line, up from the center and rotated by the straighten angle.
     canvas.save();
     canvas.translate(knobPosition.dx, knobPosition.dy);
     canvas.rotate(crop.straighten * math.pi / 180.0);
@@ -374,7 +378,7 @@ class _CropPainter extends CustomPainter {
     canvas.drawCircle(const Offset(0, -9), 2.5, Paint()..color = primaryColor);
     canvas.restore();
 
-    // 角度文字
+    // Angle as text.
     final tp = TextPainter(
       text: TextSpan(
         text: '${signedText(crop.straighten, 1, plus: true)}°',
@@ -398,7 +402,7 @@ class _CropPainter extends CustomPainter {
       old.crop != crop || old.knobPosition != knobPosition;
 }
 
-/// 裁剪框（oriented 空间的归一化矩形）在显示上的位置
+/// Crop frame (a normalized rectangle in oriented space) in display coordinates.
 Rect _cropRectOnDisplay(ViewTransform view, CropParams c) => Rect.fromPoints(
   view.outputToDisplay(Vec2(c.x, c.y)),
   view.outputToDisplay(Vec2(c.x + c.width, c.y + c.height)),

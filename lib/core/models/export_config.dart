@@ -3,7 +3,7 @@ import 'package:flutter/foundation.dart';
 import '../../render/export/exporter.dart';
 import 'watermark_config.dart';
 
-/// 一次导出（一个批次）共享的配置，都是入队那一刻的：之后再改设置，排着队的不跟着变
+/// Settings shared by one export batch, as they were when it was queued.
 @immutable
 class ExportConfig {
   final ExportFormat format;
@@ -12,7 +12,7 @@ class ExportConfig {
   final String outputDir;
   final bool writeExif;
 
-  /// 要加的水印边框；没有开时为 null
+  /// Watermark border to add, null when off.
   final WatermarkConfig? watermark;
 
   const ExportConfig({

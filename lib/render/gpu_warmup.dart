@@ -29,7 +29,7 @@ RetouchStroke _retouch(String id, String tool, ToolData data) => RetouchStroke(
   data: data,
 );
 
-/// 预热用的最小文档：每种带 shader 的节点（§3.1.6 节点表）至少在一份里出现
+/// Minimal documents for the warmup. Together they contain every node type that has a shader.
 final List<(String, EditDocument)> _warmupDocs = [
   ('develop', const EditDocument(source: _src, develop: DevelopParams(exposure: 0.1))),
   (
@@ -104,7 +104,7 @@ final List<(String, EditDocument)> _warmupDocs = [
   ),
 ];
 
-/// 恢复历史画面：快照的子图和 `history_apply.frag`
+/// History restore: a snapshot's sub-graph and history_apply.frag.
 final (String, EditDocument) _historyRestoreWarmup = (
   'historyRestore',
   EditDocument(
@@ -129,22 +129,23 @@ final (String, EditDocument) _historyRestoreWarmup = (
   ),
 );
 
-/// app 启动时调用一次：渲染切断一条中间纹理的链之后请求出一帧，让已经释放的纹理真正被回收
-/// （[requestFrameForGpuCleanup]）
+/// Makes rendering request a frame after it cuts a chain of textures, so that released ones are
+/// reclaimed ([requestFrameForGpuCleanup]). Called once at startup.
 void installGpuFrameHook() {
   requestFrameForGpuCleanup = () => SchedulerBinding.instance.scheduleFrame();
 }
 
-/// 按节点类型构建有序预热任务：每份最小文档经新管线的执行器在 64×64 上真实执行一次
-/// （与真实渲染同一条代码）。shader 没加载成功的节点照常失败、只打日志（真正渲染时会以
-/// [ShaderNotReady] 失败）
+/// Builds the warmup tasks, one per minimal document, each rendered at 64×64 by the real executor.
+///
+/// A node whose shader did not load fails here and is only logged; real renders throw
+/// [ShaderNotReady].
 List<(String, Future<void> Function())> buildWarmupTasks({
   required ShaderRegistry shaders,
   required ui.Image sample,
 }) {
   final executor = DocRenderExecutor(shaders);
   return [
-    // 最大纹理边长（dart:ui 没有查询接口，建几张 1 像素高的图探测）：之后分配渲染目标时按它检查
+    // Render targets are checked against this limit later.
     ('gpuLimits', () async => GpuLimits.probe()),
     for (final (name, doc) in [..._warmupDocs, _historyRestoreWarmup])
       (
@@ -161,7 +162,7 @@ List<(String, Future<void> Function())> buildWarmupTasks({
           await _settled(r);
         },
       ),
-    // 蒙版显示：`mask_compose.frag` 只在把蒙版画成图时用（6i 起出效果时蒙版在 local_apply 里折叠）
+    // mask_compose.frag runs only when a mask is drawn as an image.
     (
       'maskView',
       () async {
@@ -181,7 +182,8 @@ List<(String, Future<void> Function())> buildWarmupTasks({
   ];
 }
 
-/// 等栅格线程把这一份做完（着色器在那里编译）：小的 pass 不逐个等，执行器返回时它们可能还排着
+/// Waits for the raster thread, which compiles the shaders. Small passes may still be queued when
+/// the executor returns.
 Future<void> _settled(DocRenderResult r) async {
   try {
     await settlePass(r.image);
@@ -190,23 +192,24 @@ Future<void> _settled(DocRenderResult r) async {
   }
 }
 
-/// Session 级守卫——整个 app 生命周期内只预热一次
+/// The warmup runs once per process.
 bool _warmupDone = false;
 bool _warmupRunning = false;
 
-/// 测试：当作还没有预热过
+/// Resets the warmup for tests.
 @visibleForTesting
 void debugResetWarmup() => _warmupDone = _warmupRunning = false;
 
-/// 还没空下来时，隔多久再问一次
+/// Delay before asking again while the app is busy.
 const Duration _kWarmupPoll = Duration(milliseconds: 40);
 
-/// 一份一份预热：每一份等 [idle]（没有人在画、在拖，画面也都出来了）才做，栅格线程做完了才看下一份。
+/// Runs the warmup tasks one by one, each only when [idle] says that nothing is being painted,
+/// dragged or rendered.
 ///
-/// **自己往下走，不靠帧推着**：排在「下一帧之后」做的话，画面静止之后没有帧，剩下的几份会留到用户动手的头几帧里，
-/// 而一份在 Windows 上要编译几百毫秒的着色器，那几帧就停住那么久。
+/// It must not wait for frames: a still picture has none, and the remaining tasks would then
+/// compile shaders during the first frames of the user's next action.
 ///
-/// [sample] 做完、提前停下时在这里释放
+/// Disposes [sample] when it finishes or stops early.
 Future<void> runWarmupChain(
   List<(String, Future<void> Function())> tasks,
   ui.Image sample, {

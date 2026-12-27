@@ -8,10 +8,9 @@ import 'geometry_chain.dart';
 import 'raster_frame.dart';
 import 'vec.dart';
 
-/// 显示坐标 ↔ 链上某个空间 [space] 的归一化坐标
+/// Converts between display coordinates and normalized coordinates of [space].
 ///
-/// overlay 用它把手势换算到数据所在的空间、把数据画回屏幕。例如旧管线的像素画笔
-/// marks 在 [GeoSpace.lensCorrected]（镜头校正后、透视之前），换算要经过透视的逆
+/// Overlays use it to map gestures into the space of their data and to draw that data on screen.
 @immutable
 final class ChainView {
   final GeometryChain chain;
@@ -24,8 +23,9 @@ final class ChainView {
         displaySize: displaySize,
       );
 
-  /// 显示坐标 → [space] 归一化坐标。[clampToOutput] 时先钳到输出画面内。
-  /// 落在定义域外返回 null
+  /// Converts display coordinates to normalized coordinates of [space]. Null outside the domain.
+  ///
+  /// With [clampToOutput] the point is first clamped to the output.
   Offset? displayToSpaceNorm(Offset d, {bool clampToOutput = true}) {
     var n = view.displayToOutputNorm(d);
     if (clampToOutput) {
@@ -36,7 +36,7 @@ final class ChainView {
         ?.toOffset();
   }
 
-  /// [space] 归一化坐标 → 显示坐标；落到地平线以外返回 null
+  /// Converts normalized coordinates of [space] to display coordinates. Null beyond the horizon.
   Offset? spaceNormToDisplay(Offset n) {
     final o = chain.mapNorm(
       Vec2.fromOffset(n),
@@ -46,8 +46,9 @@ final class ChainView {
     return o == null ? null : view.outputNormToDisplay(o.toOffset());
   }
 
-  /// [space] 里以 [center] 为起点、沿 x 方向长 [r]（相对 [space] 的宽）的线段，
-  /// 在显示上的长度（局部线性化）
+  /// Length on the display of a horizontal segment in [space] that starts at [center].
+  ///
+  /// [r] is relative to the width of [space]. Uses a local linearization.
   double spaceLengthToDisplay(double r, Offset center) {
     final p = chain.normToPx(space, Vec2.fromOffset(center));
     final j = chain.jacobian(p, from: space, to: GeoSpace.output);
@@ -56,8 +57,10 @@ final class ChainView {
     return view.outputLengthToDisplay(j.transform(Vec2(len, 0)).length);
   }
 
-  /// 覆盖整个 [space] 的 [width]×[height] 位图（像素坐标）→ 显示坐标的 Canvas 矩阵。
-  /// [space] 到输出之间有非恒等的镜头段时返回 null
+  /// Canvas matrix from the pixels of a [width]×[height] bitmap that covers all of [space] to the
+  /// display.
+  ///
+  /// Null when a lens stage that is not the identity lies between [space] and the output.
   Matrix4? imageToDisplayMatrix(int width, int height) {
     final toOutput = chain.canvasMatrix(from: space, to: GeoSpace.output);
     if (toOutput == null) return null;
@@ -69,19 +72,20 @@ final class ChainView {
       );
   }
 
-  /// 归一化坐标 ↔ [width]×[height] 位图像素坐标
+  /// Frame between normalized coordinates and the pixels of a [width]×[height] bitmap.
   static RasterFrame imageFrame(int width, int height) =>
       RasterFrame.covering(1, 1, width, height);
 }
 
-/// 输出空间 ↔ 显示 ↔ 屏幕。overlay 的手势、光标、手柄都只从这里取变换
+/// Maps between output, display and screen. Overlays take gestures, cursors and handles only from
+/// here.
 ///
-/// - 输出：[outputSize] 像素的输出图（L0，或任何按同一比例显示的空间，例如裁剪编辑模式下
-///   的 oriented 空间）
-/// - 显示（display）：输出图按 `BoxFit.contain` 缩放后的 [displaySize] 逻辑像素，
-///   即 `InteractiveViewer` 子树里 overlay 的本地坐标
-/// - 屏幕（screen）：`InteractiveViewer` 视口的逻辑像素。子树是占满视口的 `Center`，
-///   [viewerMatrix] 是 child → viewport 的变换
+/// - Output: an image of [outputSize] pixels, at full size or any space shown at the same scale,
+///   such as oriented space while editing the crop
+/// - Display: the output scaled by `BoxFit.contain` to [displaySize] logical pixels, the local
+///   coordinates of overlays inside the `InteractiveViewer`
+/// - Screen: logical pixels of the viewport of the `InteractiveViewer`. Its child is a `Center`
+///   that fills the viewport, and [viewerMatrix] maps the child to the viewport
 @immutable
 final class ViewTransform {
   final Size outputSize;
@@ -96,8 +100,9 @@ final class ViewTransform {
     this.viewportSize,
   });
 
-  /// 输出以归一化坐标表示（输出尺寸 = 1×1）：给存成归一化输出坐标的数据用
-  /// （局部调整的笔画和渐变、取色点），[outputToDisplay] / [displayToOutput] 直接是归一化值
+  /// Output in normalized coordinates (size 1×1), for data stored as normalized output coordinates.
+  ///
+  /// [outputToDisplay] and [displayToOutput] then use normalized values directly.
   const ViewTransform.normalized({
     required this.displaySize,
     this.viewerMatrix,
@@ -107,28 +112,28 @@ final class ViewTransform {
   double get _sx => displaySize.width / outputSize.width;
   double get _sy => displaySize.height / outputSize.height;
 
-  // ── 输出 ↔ 显示 ──
+  // ---- Output ↔ display ----
 
   Offset outputToDisplay(Vec2 o) => Offset(o.x * _sx, o.y * _sy);
 
   Vec2 displayToOutput(Offset d) => Vec2(d.dx / _sx, d.dy / _sy);
 
-  /// 输出空间的归一化坐标（相对输出宽、高）→ 显示坐标
+  /// Converts normalized output coordinates to display coordinates.
   Offset outputNormToDisplay(Offset n) =>
       Offset(n.dx * displaySize.width, n.dy * displaySize.height);
 
-  /// 显示坐标 → 输出空间的归一化坐标
+  /// Converts display coordinates to normalized output coordinates.
   Offset displayToOutputNorm(Offset d) =>
       Offset(d.dx / displaySize.width, d.dy / displaySize.height);
 
-  /// 输出像素长度 → 显示长度（按 x 轴比例；`BoxFit.contain` 下两轴相同）
+  /// Converts a length in output pixels to the display. Both axes have the same scale.
   double outputLengthToDisplay(double l) => l * _sx;
 
-  /// 输出 → 显示的 Canvas 矩阵
+  /// Canvas matrix from output to display.
   Matrix4 outputToDisplayMatrix() =>
       Matrix4.diagonal3Values(_sx, _sy, 1);
 
-  // ── 显示 ↔ 屏幕（视口）──
+  // ---- Display ↔ screen (viewport) ----
 
   Offset get _centerOffset {
     final vp = viewportSize ?? displaySize;
@@ -144,7 +149,7 @@ final class ViewTransform {
     return m == null ? child : MatrixUtils.transformPoint(m, child);
   }
 
-  /// 视口奇异（缩放为 0）时返回 null
+  /// Null when the viewport is singular (scale 0).
   Offset? screenToDisplay(Offset s) {
     final m = viewerMatrix;
     Offset child = s;
@@ -163,7 +168,7 @@ final class ViewTransform {
     return d == null ? null : displayToOutput(d);
   }
 
-  /// 只用于绘制已经在输出空间里的东西
+  /// Only for drawing things that are already in output space.
   Matrix4 outputToScreenMatrix() {
     final c = _centerOffset;
     final m = (viewerMatrix ?? Matrix4.identity()).clone()
@@ -172,9 +177,11 @@ final class ViewTransform {
     return m;
   }
 
-  /// 视口里可见的那部分输出（输出像素）及其显示位置。没有可见区域时返回 null
+  /// The visible part of the output, in output pixels, and its display rectangle. Null when nothing
+  /// is visible.
   ///
-  /// 显示矩形按 [displaySize] 裁到图像范围内；宽或高在屏幕上不足 1 个逻辑像素视为不可见
+  /// The display rectangle is clipped to the image. Less than one logical pixel on screen counts as
+  /// not visible.
   ({Rect output, Rect display})? visibleRegion() {
     final vp = viewportSize ?? displaySize;
     final m = viewerMatrix;
@@ -202,9 +209,11 @@ final class ViewTransform {
 
   Rect? visibleOutputRect() => visibleRegion()?.output;
 
-  /// 当前缩放下应使用的输出 LOD：取最大的 k，使 2^k 级的分辨率仍不低于屏幕物理像素
+  /// Output LOD for the current zoom: the largest k whose resolution still covers the physical
+  /// pixels.
   ///
-  /// [zoom] 是视口缩放倍数，[dpr] 是设备像素比；[maxLod] 是金字塔最高层
+  /// [zoom] is the scale of the viewport, [dpr] the device pixel ratio, [maxLod] the top of the
+  /// pyramid.
   int displayLod({required double zoom, required double dpr, int maxLod = 30}) {
     final neededW = displaySize.width * zoom * dpr;
     final neededH = displaySize.height * zoom * dpr;

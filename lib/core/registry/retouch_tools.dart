@@ -6,16 +6,17 @@ import '../document/retouch.dart';
 import '../geometry/vec.dart';
 import 'json_support.dart';
 
-/// 修饰笔画读哪里（§3.1.5 ④）
+/// What a retouch stroke reads.
 enum RetouchInput {
-  /// 本层之前所有笔画的结果 + 下层（PS 的「当前和下方」，Q6）
+  /// The result of all earlier strokes of this layer and the layers below, like "Current & Below"
+  /// in Photoshop.
   layerBelow,
 
-  /// 快照文档的 `Tap.retouched`（H1）
+  /// `Tap.retouched` of the snapshot document (history brush).
   snapshot,
 }
 
-/// 仿制、修复：取样源相对目标的偏移（C 像素）
+/// Clone and heal: offset from the target to the sampled source, in canonical pixels.
 @immutable
 final class OffsetToolData extends ToolData implements ScalableToolData {
   final Vec2 offset;
@@ -33,8 +34,9 @@ final class OffsetToolData extends ToolData implements ScalableToolData {
   int get hashCode => offset.hashCode;
 }
 
-/// 污点修复：提交时（`resolveOnCommit`）自动选定源点并写回。[offset] 为 null 表示还没选
-/// （v1 迁移来的笔画是这样，第一次渲染时选定，下次提交时写回）
+/// Spot heal: the source is searched after the stroke is committed, then written back.
+///
+/// A null [offset] means not found yet, as in strokes migrated from v1.
 @immutable
 final class SpotHealData extends ToolData implements ScalableToolData {
   final Vec2? offset;
@@ -57,8 +59,10 @@ final class SpotHealData extends ToolData implements ScalableToolData {
   int get hashCode => offset.hashCode;
 }
 
-/// H1 历史修饰画笔：读快照 [snapshotId] 的同一位置。null = 快照缺失（v1 迁移来的笔画，
-/// v1 从来没存过快照），渲染时不生效，UI 提示「快照缺失」
+/// History brush: reads snapshot [snapshotId] at the same position.
+///
+/// Null means the snapshot is missing, as in strokes migrated from v1, which never saved any. The
+/// stroke then has no effect, and the UI reports the missing snapshot.
 @immutable
 final class HistoryToolData extends ToolData {
   final NodeId? snapshotId;
@@ -72,18 +76,19 @@ final class HistoryToolData extends ToolData {
   int get hashCode => snapshotId.hashCode;
 }
 
-/// 扩展点 ④（§3.1.5）：复制内容类的修饰工具。阶段 5a 只有数据侧（工具 id、版本、输入、
-/// 工具数据的编解码）；取样足迹、halo、shader、绘制、提交时解析、overlay 在 5b 加
+/// Data side of a retouch tool that copies content: tool id, version, input, codec of the tool
+/// data.
 abstract class RetouchTool {
   const RetouchTool();
 
   String get toolId;
 
-  /// 文件里的 `toolV`。读到比它大的版本时这一笔变成 [UnknownRetouchStroke]，原样保留
+  /// The `toolV` in files. A stroke with a higher version becomes [UnknownRetouchStroke] and is
+  /// kept verbatim.
   int get version;
   RetouchInput get input;
 
-  /// 读 `data` 对象。读不懂时抛 [FormatException]
+  /// Reads the `data` object. Throws [FormatException] when it is unreadable.
   ToolData decodeData(JsonReader r);
 
   Map<String, Object?> encodeData(ToolData d);

@@ -5,7 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:onnxruntime_v2/onnxruntime_v2.dart';
 
-/// EdgeSAM 推理
+/// EdgeSAM inference.
 class SamSession {
   SamSession._();
   static final SamSession instance = SamSession._();
@@ -22,10 +22,10 @@ class SamSession {
   bool _initTried = false;
   bool get available => _encoder != null && _decoder != null;
 
-  // 提示点
+  // Prompt points.
   final List<double> _ptX = [];
   final List<double> _ptY = [];
-  final List<int> _ptLabel = []; // 1=正, 0=负
+  final List<int> _ptLabel = []; // 1 = positive, 0 = negative
 
   OrtValue? _embOrt;
   Object? _embSig;
@@ -87,7 +87,8 @@ class SamSession {
     final newW = (gw * scale).round().clamp(1, _inputSize);
     final newH = (gh * scale).round().clamp(1, _inputSize);
 
-    // NCHW 归一化输入：双线性重采样 guide → newW×newH，右下补零
+    // Normalized NCHW input: the guide resampled bilinearly to newW×newH, zeros at the right and
+    // bottom.
     final input = Float32List(3 * _inputSize * _inputSize);
     const plane = _inputSize * _inputSize;
     for (int ty = 0; ty < newH; ty++) {
@@ -123,9 +124,8 @@ class SamSession {
     try {
       final outs = _encoder!.run(runOptions, {encInName: inT});
 
-      // 缓存 embedding（第一个输出）
+      // Keep the embedding, the first output.
       _embOrt = outs.first;
-      // 释放其他输出
       for (int i = 1; i < outs.length; i++) {
         outs[i]?.release();
       }
@@ -142,7 +142,8 @@ class SamSession {
     debugPrint('[SAM] Embedding cached');
   }
 
-  /// 追加一个提示点（正/负），用累积的所有点解码，返回 gw×gh 软 mask
+  /// Adds a prompt point (positive or negative) and decodes with all points so far. Returns a soft
+  /// mask of gw×gh.
   Future<Float32List?> decode(
     ui.Offset seedNorm, {
     bool negative = false,
@@ -177,7 +178,7 @@ class SamSession {
         inNames[2]: labelT,
       });
 
-      // 查找 low_res 或 mask 输出
+      // Find the low_res or mask output.
       final outNames = _decoder!.outputNames;
       int pickIdx = outNames.indexWhere((n) => n.contains('low_res'));
       if (pickIdx < 0) {
@@ -194,7 +195,6 @@ class SamSession {
         return null;
       }
 
-      // 读取输出数据
       final outData = maskTensor.value;
       final shape = _inferShape(outData);
       final outH = shape.length >= 2 ? shape[shape.length - 2] : 1;
@@ -207,12 +207,11 @@ class SamSession {
         flat[i] = (flatList[i] as num).toDouble();
       }
 
-      // 释放输出
       for (final v in outs) {
         v?.release();
       }
 
-      // 双线性上采样到 gw×gh
+      // Upsample to gw×gh bilinearly.
       final upscaled = (outW == gw && outH == gh);
       final validW = upscaled ? outW.toDouble() : outW * (_newW / _inputSize);
       final validH = upscaled ? outH.toDouble() : outH * (_newH / _inputSize);
@@ -249,7 +248,7 @@ class SamSession {
     }
   }
 
-  /// 从嵌套 List 推断形状
+  /// Infers the shape of nested lists.
   static List<int> _inferShape(dynamic data) {
     final shape = <int>[];
     var current = data;
@@ -260,7 +259,7 @@ class SamSession {
     return shape;
   }
 
-  /// 将嵌套 List 展平为一维 List
+  /// Flattens nested lists.
   static List<dynamic> _flattenToList(dynamic data) {
     if (data is List<double> || data is Float32List || data is Float64List) {
       return data as List<dynamic>;
@@ -293,6 +292,6 @@ class SamSession {
 
   void resetPoints() => _clearPoints();
 
-  /// 当前累积的提示点数（[decode] 追加一个；[resetPoints] 清零）
+  /// Number of prompt points: [decode] adds one, [resetPoints] clears them.
   int get pointCount => _ptX.length;
 }

@@ -2,9 +2,10 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
-/// 盖上一个返回键、点旁边都关不掉的对话框，回收起它的函数。
+/// Shows a dialog that neither the back key nor a tap outside closes, and returns the function that
+/// closes it.
 ///
-/// 收起的只是它自己这一层：上面还开着别的页面时不动别的，它已经不在了时什么都不做。可以调多次
+/// That removes only this dialog, not pages above it, and may be called repeatedly.
 VoidCallback showBlockingDialog(BuildContext context, WidgetBuilder builder) {
   final navigator = Navigator.of(context, rootNavigator: true);
   final route = DialogRoute<void>(

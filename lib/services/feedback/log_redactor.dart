@@ -6,10 +6,13 @@ import '../../core/constants/lut_formats.dart';
 import '../../core/constants/raw_formats.dart';
 import '../ai/ai_settings.dart';
 
-/// 把日志里能认出人的东西换成占位：完整路径、照片的文件名、系统用户名、密钥、网址的参数、序列号、机主名、GPS、邮箱。
-/// 分不清一处到哪里结束时多去掉一点
+/// Replaces personal data in logs by placeholders: full paths, names of photos, user names, keys,
+/// URL parameters, serial numbers, owner names, GPS positions, email addresses.
+///
+/// When the end of an item is unclear, it removes a little more.
 class LogRedactor {
-  /// [secrets]：存着的密钥，原样出现就换掉。[addresses]：用户自己填的服务地址。[names]：系统用户名、电脑名
+  /// [secrets] are stored keys, [addresses] custom endpoints, [names] the user name and computer
+  /// name.
   LogRedactor({
     Iterable<String> secrets = const [],
     Iterable<String> addresses = const [],
@@ -27,7 +30,7 @@ class LogRedactor {
   final List<(RegExp, String)> _known;
   final List<RegExp> _names;
 
-  /// 文件名（不带扩展名）→ 编号：同一张照片在每一行里都是同一个号
+  /// File name without extension → number, so a photo has the same number in every line.
   final _numbers = <String, int>{};
 
   String apply(String text) {
@@ -50,8 +53,11 @@ class LogRedactor {
     return s;
   }
 
-  /// 路径、文件名 → `<file 1>.arw`；认不出扩展名的（多半是文件夹）→ `<path 1>`。
-  /// 路径里有非英文字符时注明：有的系统、库打不开这种路径
+  /// Replaces a path or file name by `<file 1>.arw`, or by `<path 1>` without a known extension
+  /// (mostly folders).
+  ///
+  /// Paths with characters outside ASCII are marked as such: some systems and libraries cannot open
+  /// them.
   String _file(String path) {
     final parts = path.split(RegExp(r'[\\/]+')).where((e) => e.trim().isNotEmpty);
     final name = parts.isEmpty ? path : parts.last.trim();
@@ -66,7 +72,7 @@ class LogRedactor {
     return '<${extension.isEmpty ? 'path' : 'file'} $number$note>$extension';
   }
 
-  /// 照这台设备配好的：存着的密钥和地址、系统用户名、电脑名
+  /// A redactor for this device, with its stored keys and endpoints, user name and computer name.
   static Future<LogRedactor> forThisDevice() async {
     final ai = await AISettings.secrets();
     final env = Platform.environment;
@@ -87,7 +93,7 @@ class LogRedactor {
       if (s.trim().length >= minLength) s.trim(),
   }.toList()..sort((a, b) => b.length.compareTo(a.length));
 
-  /// 地址本身，和里面的主机名：连不上时系统的错误里只有主机名
+  /// The address and its host name: system errors about failed connections contain only the host.
   static Iterable<String> _withHost(String address) {
     final uri = Uri.tryParse(address.trim());
     return [
@@ -96,7 +102,8 @@ class LogRedactor {
     ];
   }
 
-  /// 前后不能连着别的字母；中文的名字前后本来就连着字，不管
+  /// Matches a name with no letters next to it. Chinese names are exempt, because text there has no
+  /// spaces.
   static RegExp _wholeWord(String name) {
     final escaped = RegExp.escape(name);
     final ascii = !name.contains(RegExp(r'[^\x00-\x7F]'));
@@ -115,7 +122,7 @@ class LogRedactor {
     'pc',
   };
 
-  /// 应用打得开的照片和 LUT
+  /// Extensions of the photos and LUTs that the app opens.
   static final _opened = [
     for (final e in [...RawFormats.extensions, ...RawFormats.standardExtensions, ...LutFormats.extensions])
       e.substring(1),
@@ -129,23 +136,28 @@ class LogRedactor {
   };
   static final _anyExtension = '(?:${_extensions.join('|')})(?![A-Za-z0-9])';
 
-  /// 不带路径时也去掉的：照片、LUT、预设和编辑文件
+  /// Extensions removed even without a path: photos, LUTs, presets and edit files.
   static final _userExtension =
       '(?:${_opened.join('|')}'
       '|heic|heif|avif|jxl|3dl|xmp|e4pix)(?:\\.[A-Za-z0-9]+)*(?![A-Za-z0-9])';
 
-  /// 路径里的一个字。引号在后面跟着空白、括号、标点时是结束的那个引号；冒号后面跟着空白时是句子里的；
-  /// 盘符是下一个路径的开头
+  /// A character of a path.
+  ///
+  /// A quote followed by whitespace, a bracket or punctuation closes the path. A colon followed by
+  /// whitespace belongs to the sentence. A drive letter starts the next path.
   static const _char = r'''(?:(?![A-Za-z]:[\\/])(?:[^\\/:*?"<>|\r\n']|'(?![\s,;.)\]]|$)|:(?![\s\\/]|$)))''';
 
-  /// 开头：盘符、网络位置，或者一个不接在字母后面的斜杠（`package:a/b.dart`、`1/3` 不是）
+  /// Start of a path: a drive, a network share, or a slash that does not follow a letter, which
+  /// rules out `package:a/b.dart` and `1/3`.
   static const _root =
       r'''(?:file:/{2,3}(?:[A-Za-z]:[\\/]+)?|(?:\\\\[?.]\\)?(?<![A-Za-z0-9])[A-Za-z]:[\\/]+|\\\\[^\\/\s]+[\\/]+|(?<![\w./\\<>])/(?=[^\s/\\]))''';
 
-  /// 后面的文件夹：分隔符前面是空白的不算（`从 /a/b 到 /c/d` 是两个）
+  /// Folders after the start. A separator after whitespace does not count: `from /a/b to /c/d` has
+  /// two paths.
   static const _folders = '(?:$_char*(?<!\\s)[\\\\/]+)';
 
-  /// 结束：最后一个认得的扩展名；没有就到句子里的标点、行尾为止。以斜杠开头的至少有两级
+  /// A path ends at the last known extension, or else at punctuation or the end of the line. One
+  /// that starts with a slash needs two levels.
   static final _path = RegExp(
     '(?:(?=[^/]|/[^/\\s]+[/\\\\]|//)$_root)$_folders*(?:$_char*\\.$_anyExtension|$_char*)',
     caseSensitive: false,
@@ -154,7 +166,7 @@ class LogRedactor {
 
   static final _contentUri = RegExp(r'''content://[^\s"'<>,;)]+''');
 
-  /// 括号、引号里的整个文件名，中间可以有空格
+  /// A whole file name in brackets or quotes, which may contain spaces.
   static final _wrappedName = RegExp(
     '''(?<=[("“'「])[^"“”<>|:*?\\r\\n\\\\/]*?\\.$_userExtension(?=[)"”'」])''',
     caseSensitive: false,
@@ -174,7 +186,7 @@ class LogRedactor {
       r'\bAIza[\w-]{10,}',
       r'\bBearer\s+[^\s"]+',
       r'''(?<=(?:api[-_ ]?key|token|secret|password|authorization)["']?\s*[:=]\s*["']?)[^\s"',}<]{8,}''',
-      // 字母和数字混着的一长串，中间没有横线；和 8-4-4-4-12 的编号
+      // Long strings that mix letters and digits, and ids in the form 8-4-4-4-12.
       r'(?<![\w/])(?=[A-Za-z_]*\d)(?=[\d_]*[A-Za-z])\w{24,}',
       r'\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b',
     ].join('|'),

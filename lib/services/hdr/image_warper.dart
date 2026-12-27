@@ -4,21 +4,24 @@ import 'dart:ui';
 
 import 'transform_estimator.dart';
 
-/// 参考图上的一块矩形（像素）
+/// A pixel rectangle on the reference photo.
 typedef PixelRect = ({int x, int y, int width, int height});
 
-/// 按矩阵重新取样、裁剪
+/// Resamples and crops by a matrix.
 class ImageWarper {
   ImageWarper._();
 
-  /// 角变换到的位置离整数像素这么近的，当作就在那里
+  /// A transformed corner this close to a whole pixel counts as being on it.
   static const double _onEdge = 1e-6;
 
-  /// 取样的位置出了源图不到这么多的，照边上的取。要比 [_onEdge] 宽：那样选出来的边，反算回去可能差一点点
+  /// Sample positions this far outside the source use its edge. Larger than [_onEdge], because
+  /// mapping a chosen edge back can miss by a little.
   static const double _slack = 1e-3;
 
-  /// [rgba] 变换到参考图上，只取 [region] 那一块。[matrix]：源 → 参考（3×3，行优先）。双线性；落在源图外面的是全 0，
-  /// [region] 不超过 [validRegion] 时没有这样的
+  /// Transforms [rgba] to the reference and returns the part in [region].
+  ///
+  /// [matrix] maps source to reference (3×3, row-major). Bilinear, all 0 outside the source, which
+  /// does not happen within [validRegion].
   static Uint8List warp({
     required Uint8List rgba,
     required int width,
@@ -50,9 +53,10 @@ class ImageWarper {
     return out;
   }
 
-  /// 每一张变换过来都有像素的矩形；没有这样的一块回 null。
+  /// The rectangle where every transformed photo has pixels, null when there is none.
   ///
-  /// 直边变换之后还是直边，所以看四个角就够：左边取左边两个角里靠右的那个，别的三边一样
+  /// Straight edges stay straight, so the corners are enough: the left side is the rightmost of the
+  /// two left corners, and so on.
   static PixelRect? validRegion(Iterable<List<double>> matrices, int width, int height) {
     final maxX = width - 1.0, maxY = height - 1.0;
     var left = 0, top = 0, right = width - 1, bottom = height - 1;
@@ -78,7 +82,7 @@ class ImageWarper {
     return out;
   }
 
-  /// 3×3 求逆；不可逆回 null
+  /// Inverse of a 3×3 matrix, null when singular.
   static List<double>? invert(List<double> m) {
     final [a, b, c, d, e, f, g, h, i] = m;
     final det = a * (e * i - f * h) - b * (d * i - f * g) + c * (d * h - e * g);

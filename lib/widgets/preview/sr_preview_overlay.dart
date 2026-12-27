@@ -6,10 +6,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/theme/app_colors.dart';
 import '../../services/sr/sr_service.dart';
 
-/// 超分辨率局部预览覆盖层
-///
-/// 显示在预览区右下角，点击可切换预览焦点位置
-/// 直接使用源图进行超分推理，不依赖渲染结果
+/// Preview of super-resolution for a part of the photo, in the lower right corner of the preview. A
+/// tap selects another part. Runs on the source image and does not depend on rendered results.
 class SrPreviewOverlay extends ConsumerStatefulWidget {
   final Size displaySize;
   final ui.Image sourceImage;
@@ -59,7 +57,7 @@ class _SrPreviewOverlayState extends ConsumerState<SrPreviewOverlay> {
       });
     }
 
-    // 根据显示区域缩放：手机 ~100px，桌面 ~200px
+    // Scale with the display area: about 100 px on phones, 200 px on desktop.
     final scale = (widget.displaySize.width / 600).clamp(0.4, 1.0);
     final size = _previewSize * scale;
 
@@ -126,7 +124,7 @@ class _SrPreviewOverlayState extends ConsumerState<SrPreviewOverlay> {
       final srcW = image.width;
       final srcH = image.height;
 
-      // 图片小于 cropSize 时用整张图
+      // Use the whole image when it is smaller than cropSize.
       final cropW = srcW < _cropSize ? srcW : _cropSize;
       final cropH = srcH < _cropSize ? srcH : _cropSize;
 
@@ -135,7 +133,7 @@ class _SrPreviewOverlayState extends ConsumerState<SrPreviewOverlay> {
       final x0 = (cx - cropW ~/ 2).clamp(0, srcW - cropW);
       final y0 = (cy - cropH ~/ 2).clamp(0, srcH - cropH);
 
-      // GPU 侧裁切
+      // Crop on the GPU.
       final recorder = ui.PictureRecorder();
       final canvas = ui.Canvas(recorder);
       canvas.drawImageRect(

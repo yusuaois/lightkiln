@@ -131,7 +131,7 @@ class _PresetBarState extends ConsumerState<PresetBar> {
   }
 }
 
-/// 预设网格 2 列卡片 + 顶部操作按钮
+/// Grid of presets: cards in two columns with buttons above.
 class PresetGrid extends ConsumerWidget {
   const PresetGrid({super.key});
 
@@ -141,7 +141,8 @@ class PresetGrid extends ConsumerWidget {
     final notifier = ref.read(presetNotifierProvider.notifier);
     final thumbs = ref.watch(thumbnailRendererProvider).thumbs;
     final cacheNotifier = ref.read(thumbnailRendererProvider.notifier);
-    // 缩略图带着照片自己留着的曝光、白平衡：松手之后变了、图换了，再要一遍
+    // Thumbnails include the exposure and white balance of the photo: request them again when those
+    // change after a drag or the image is replaced.
     ref.watch(documentProvider.select((s) => s.inTransaction ? null : s.doc?.develop));
     ref.watch(imageNotifierProvider.select((s) => s.value?.uiImage));
 
@@ -283,7 +284,7 @@ class _PresetCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // 中性的卡片：强调色不铺在预览区旁边
+    // Neutral cards: no large areas of the accent color next to the preview.
     return Material(
       color: AppColors.inset,
       shape: RoundedRectangleBorder(
@@ -350,7 +351,7 @@ class _PresetCard extends StatelessWidget {
   }
 }
 
-// 共用
+// ---- Shared ----
 class PresetChip extends ConsumerWidget {
   final Preset preset;
   final VoidCallback onTap;
@@ -391,7 +392,8 @@ Future<void> showSavePresetDialog(
   PresetNotifier notifier,
 ) async {
   final controller = TextEditingController();
-  // 存的是这一刻的照片的调整：输名字的时候，联机来了新照片会切过去
+  // Save the edits of the photo as they are now: a tethered photo may arrive and become current
+  // while the name is typed.
   final params = notifier.currentParams();
   try {
     final name = await showDialog<String>(
@@ -538,7 +540,7 @@ Future<void> showPresetOptions(
   }
 }
 
-/// 导出的预设写进 [dir]，回真正用上的文件
+/// Writes an exported preset into [dir] and returns the file actually used.
 @visibleForTesting
 Future<File> saveExportedPreset(String dir, String xmp) => NewFile.create(
   dir: dir,

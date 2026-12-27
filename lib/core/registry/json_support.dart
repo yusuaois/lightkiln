@@ -1,10 +1,12 @@
 import '../document/raw_json.dart';
 import '../geometry/vec.dart';
 
-/// 读一个 JSON 对象（编解码器用）：取过的键记下来，没取的就是这一层的 extras（T3 规则 1）。
+/// Reads a JSON object and remembers which keys were read. The rest become the extras of that
+/// level.
 ///
-/// 必需字段缺失、类型不对、数不是有限值时抛 [FormatException]，由外层把这一项变成 `Unknown*`
-/// 占位、原样保留。值类型的子对象用 [child] 读，它们读不懂的键记进本层 extras 的 `nested`
+/// Throws [FormatException] for missing fields, wrong types and numbers that are not finite; the
+/// caller then keeps the item verbatim as an `Unknown*` placeholder. Read value-type children with
+/// [child]: their unknown keys go to `nested` of these extras.
 final class JsonReader {
   final Map<String, Object?> json;
   final String _path;
@@ -24,7 +26,7 @@ final class JsonReader {
 
   bool has(String key) => json.containsKey(key);
 
-  /// 原样取值（标记为已读）
+  /// Returns the value as it is and marks it as read.
   Object? raw(String key) {
     _used.add(key);
     return json[key];
@@ -87,7 +89,8 @@ final class JsonReader {
     return v;
   }
 
-  /// 按名字取枚举值；不认识的名字抛 [FormatException]（较新版本加的值）
+  /// Looks up an enum value by name. Throws [FormatException] for unknown names (added by a newer
+  /// version).
   T enumOf<T extends Enum>(String key, List<T> values) {
     final name = str(key);
     for (final v in values) {
@@ -121,7 +124,7 @@ final class JsonReader {
     return [for (var i = 0; i < l.length; i++) _toDouble(l[i], '${_p(key)}[$i]')];
   }
 
-  /// 值类型的子对象：它读不懂的键记进本层 extras 的 `nested[key]`
+  /// Reads a value-type child. Its unknown keys go to `nested[key]` of these extras.
   JsonReader child(String key) {
     final r = JsonReader(_req(key), _p(key));
     _children[key] = r;
@@ -133,7 +136,7 @@ final class JsonReader {
     return json[key] != null ? child(key) : null;
   }
 
-  /// 本层（含值类型子对象）没读过的键
+  /// Keys of this level, value-type children included, that were not read.
   JsonExtras extras() => JsonExtras(
     {
       for (final e in json.entries)
@@ -143,8 +146,9 @@ final class JsonReader {
   );
 }
 
-/// 编码时把 [extras] 里的键放回（已知键之后，按原顺序）。[extras] 的 `nested` 由调用方在
-/// 编码对应的子对象时用 [JsonExtras.nestedOf] 取
+/// Puts the keys of [extras] back after the known ones, in their original order.
+///
+/// The caller handles `nested` when it encodes the child, with [JsonExtras.nestedOf].
 Map<String, Object?> withExtras(Map<String, Object?> known, JsonExtras extras) {
   if (extras.keys.isEmpty) return known;
   for (final e in extras.keys.entries) {

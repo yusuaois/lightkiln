@@ -7,30 +7,26 @@ import 'color_picker_state.dart';
 import 'compare_state.dart';
 import 'crop_state.dart';
 
-/// 当前活跃的浮层 / 覆盖模式
-///
-/// 每个子类通过 [buildOverlay]、[buildMicroBar] 注入 UI，
-/// 调用方无需判断具体子类
-///
-/// 未来新增覆盖模式只需加一个新的 [ActiveOverlay] 子类
+/// An overlay on the preview. Each subclass brings its UI through [buildOverlay] and
+/// [buildMicroBar], so callers need not know which one it is.
 sealed class ActiveOverlay {
   const ActiveOverlay();
 
-  /// 预览区域上方的浮层 widget，null 表示不渲染
+  /// Widget over the preview, null for none.
   Widget? buildOverlay(BuildContext context) => null;
 
-  /// 底部微缩栏 widget，null 表示使用默认 TabBar
+  /// Compact bar at the bottom, null for the normal TabBar.
   Widget? buildMicroBar(BuildContext context, VoidCallback onDone) => null;
 }
 
-/// 无活跃覆盖——正常 UI 模式
+/// No overlay.
 class NoActiveOverlay extends ActiveOverlay {
   const NoActiveOverlay();
 }
 
-/// 曲线编辑浮层：预览区上方半透明网格 + 底部微缩栏
+/// Curve editor: a translucent grid over the preview and a compact bar at the bottom.
 class CurveActiveOverlay extends ActiveOverlay {
-  /// 当前编辑的通道 (0=RGB, 1=R, 2=G, 3=B, 4=明度)
+  /// Channel being edited: 0 = RGB, 1 = R, 2 = G, 3 = B, 4 = luminance.
   final int channel;
 
   const CurveActiveOverlay({this.channel = 0});
@@ -49,7 +45,8 @@ class CurveActiveOverlay extends ActiveOverlay {
 // ---------------------------------------------------------------------------
 
 class ActiveOverlayNotifier extends Notifier<ActiveOverlay> {
-  /// 浮层盖住整个预览区：裁剪、取色、左右对比打开时关掉，不然点不到它们
+  /// The overlay covers the whole preview, so close it when crop, color picker or side-by-side
+  /// compare open: they could not be reached.
   @override
   ActiveOverlay build() {
     void closeWhen(bool opened) {
@@ -65,7 +62,7 @@ class ActiveOverlayNotifier extends Notifier<ActiveOverlay> {
   void open(ActiveOverlay overlay) => state = overlay;
   void close() => state = const NoActiveOverlay();
 
-  /// 仅在当前为 [CurveActiveOverlay] 时切换通道
+  /// Switches the channel while a [CurveActiveOverlay] is open.
   void setChannel(int ch) {
     if (state is CurveActiveOverlay) {
       state = CurveActiveOverlay(channel: ch);

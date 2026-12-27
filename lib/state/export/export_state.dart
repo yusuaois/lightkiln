@@ -34,7 +34,7 @@ class ExportSelectionNotifier extends Notifier<ExportSelection> {
 
   void toggleMode() {
     if (state.multiSelectMode) {
-      state = const ExportSelection(); // 退出清空
+      state = const ExportSelection();
     } else {
       state = state.copyWith(multiSelectMode: true);
     }
@@ -54,7 +54,7 @@ class ExportSelectionNotifier extends Notifier<ExportSelection> {
     state = state.copyWith(selectedPaths: paths.toSet());
   }
 
-  /// 只留下 [keep] 的
+  /// Keeps only the paths accepted by [keep].
   void retain(bool Function(String path) keep) {
     final kept = state.selectedPaths.where(keep).toSet();
     if (kept.length != state.selectedPaths.length) state = state.copyWith(selectedPaths: kept);
@@ -70,7 +70,7 @@ final exportSelectionNotifierProvider =
       ExportSelectionNotifier.new,
     );
 
-/// 多选模式下选中的 shot 列表
+/// The selected photos in multi-select mode.
 final selectedShotsProvider = Provider<List<TetheredShot>>((ref) {
   final shots = ref.watch(shotsNotifierProvider);
   final selection = ref.watch(exportSelectionNotifierProvider);
@@ -78,15 +78,15 @@ final selectedShotsProvider = Provider<List<TetheredShot>>((ref) {
   return shots.where((s) => selection.selectedPaths.contains(s.path)).toList();
 });
 
-// 导出任务
 @immutable
 class ExportTask {
   final String path;
-  /// null：没编辑过的图
+  /// Null for a photo without edits.
   final EditDocument? document;
   final String filename;
 
-  /// 多选里：文档里没有编辑，而编辑文件没有读到（读失败，或者打开自动保存之后还没轮到它）
+  /// Multi-select: the document has no edits and the sidecar was not read, because of a failure or
+  /// because auto save was turned on and its turn has not come.
   final bool editsUnread;
   const ExportTask({
     required this.path,
@@ -95,7 +95,8 @@ class ExportTask {
     this.editsUnread = false,
   });
 
-  /// 排进队列的任务，文档和 [editsUnread] 都是打开导出对话框那一刻的。[batchId]：每一批不同
+  /// Jobs for the queue, with documents and [editsUnread] as of opening the export dialog.
+  /// [batchId] differs for each batch.
   static List<ExportJob> toJobs(List<ExportTask> tasks, ExportConfig config, {required int batchId}) => [
     for (final (i, task) in tasks.indexed)
       ExportJob(
@@ -136,12 +137,14 @@ final exportTasksProvider = Provider<List<ExportTask>>((ref) {
     ];
   }
 
-  // 单张
+  // Single photo.
   final path = ref.watch(activeFilePathProvider);
   if (path == null) return const [];
   final (current, doc) = ref.watch(documentProvider.select((s) => (s.path, s.doc)));
   if (current == path) return [ExportTask(path: path, document: doc, filename: p.basename(path))];
-  // 换照片时文档先换、文件后换（等 LUT 读完）：这之间用那个文件自己的文档。它刚被 RAW 顶掉时列表里没有
+  // When switching photos the document changes first and the file follows after its LUT is loaded.
+  // In between, use the document of the file itself. When a RAW has just replaced it, it is not in
+  // the list.
   return [
     for (final s in shots)
       if (s.path == path) ExportTask(path: path, document: s.document, filename: s.filename),

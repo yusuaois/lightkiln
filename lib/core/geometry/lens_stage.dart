@@ -1,24 +1,26 @@
 part of 'geometry_chain.dart';
 
-/// 镜头畸变多项式 g(r) = 1 + k1·r² + k2·r⁴ + k3·r⁶ + k4·r⁸ + k5·r¹⁰
+/// Lens distortion polynomial g(r) = 1 + k1·r² + k2·r⁴ + k3·r⁶ + k4·r⁸ + k5·r¹⁰.
 ///
-/// r 以半对角线归一化（Lensfun poly5，与 `core/geometry_warp.frag` 相同）。
-/// 源图半径 ρ 处的内容出现在输出半径 f(ρ) = ρ·g(ρ) 处
+/// r is in half diagonals (Lensfun poly5, same as `core/geometry_warp.frag`). Content at source
+/// radius ρ appears at output radius f(ρ) = ρ·g(ρ).
 @immutable
 final class LensPoly {
   final double k1, k2, k3, k4, k5;
 
-  /// f'(ρ) 在 [0, 定义域上限] 内的最小正根；没有根时等于定义域上限。
-  /// [0, rMono] 内 f 单调递增，逆变换只在这一段求解
+  /// Smallest positive root of f'(ρ) within the domain, or the end of the domain when there is
+  /// none.
+  ///
+  /// f increases on [0, rMono], and the inverse is solved only there.
   final double rMono;
 
-  /// f(rMono)：输出半径超过它就没有（单调区内的）原像
+  /// f(rMono). Larger output radii have no preimage.
   final double fAtMono;
 
   LensPoly._(this.k1, this.k2, this.k3, this.k4, this.k5, this.rMono)
     : fAtMono = rMono * _g(k1, k2, k3, k4, k5, rMono);
 
-  /// [domainRadius]：需要覆盖的最大源半径（归一化）
+  /// [domainRadius] is the largest source radius to cover, normalized.
   factory LensPoly(
     double k1,
     double k2,
@@ -31,7 +33,7 @@ final class LensPoly {
       return LensPoly._(0, 0, 0, 0, 0, domainRadius);
     }
     double df(double r) => _df(k1, k2, k3, k4, k5, r);
-    // 粗扫找第一个变号区间，再二分
+    // Coarse scan for the first sign change, then bisection.
     const steps = 4096;
     var prev = 0.0;
     for (var i = 1; i <= steps; i++) {
@@ -81,9 +83,10 @@ final class LensPoly {
   /// f'(ρ)
   double df(double r) => _df(k1, k2, k3, k4, k5, r);
 
-  /// 解 ρ·g(ρ) = [rOut]：牛顿迭代，跳出单调区或不收敛时改用二分
+  /// Solves ρ·g(ρ) = [rOut] with Newton steps, or by bisection when those leave the monotonic range
+  /// or do not converge.
   ///
-  /// 落在折叠区之外（[rOut] > [fAtMono]）返回 null，调用方必须处理
+  /// Null beyond the fold ([rOut] > [fAtMono]).
   double? invertRadial(double rOut) {
     if (rOut <= 0) return 0;
     if (rOut > fAtMono) return null;
@@ -94,7 +97,7 @@ final class LensPoly {
       if ((next - r).abs() < 1e-12) return next;
       r = next;
     }
-    // 单调区间内解唯一
+    // The solution is unique in the monotonic range.
     var lo = 0.0, hi = rMono;
     for (var i = 0; i < 64; i++) {
       final mid = (lo + hi) / 2;
@@ -108,18 +111,19 @@ final class LensPoly {
   }
 }
 
-/// L 段：C → 镜头校正后的空间（同一个 W×H 网格）
+/// Lens stage: canonical → lens-corrected space, on the same W×H grid.
 ///
-/// 光心 `o = (cx·W, cy·H)`，`R = ½√(W² + H²)`，`x' = o + s·d·g(‖d‖/R)`，s 是 [scale]。
-/// TCA 只影响 R、B 通道，几何一律按 G 通道；暗角只影响颜色
+/// With the optical center `o = (cx·W, cy·H)` and `R = ½√(W² + H²)`, `x' = o + s·d·g(‖d‖/R)`, where
+/// s is [scale]. The geometry is that of the G channel; TCA moves only R and B, vignetting changes
+/// only colors.
 final class LensStage extends GeoStage {
   final LensPoly poly;
   final Vec2 center;
 
-  /// 半对角线（像素）
+  /// Half diagonal in pixels.
   final double radius;
 
-  /// 校正之后绕光心缩放的倍数
+  /// Scale around the optical center after the correction.
   final double scale;
 
   LensStage._(this.poly, this.center, this.radius, this.scale);
@@ -127,7 +131,9 @@ final class LensStage extends GeoStage {
   factory LensStage(LensGeometry lens, double w, double h) {
     final o = Vec2(lens.centerX * w, lens.centerY * h);
     final r = 0.5 * math.sqrt(w * w + h * h);
-    // 定义域：4 个角离光心的最大半径 × 1.5，容纳伸出画面的笔画。缩小的时候画面的角来自更远的地方，按倍数放宽
+    // Domain: 1.5 × the largest distance from the optical center to a corner, to allow for strokes
+    // that leave the picture. A scale below 1 brings in content from farther out, so it is widened
+    // by that factor.
     var maxCorner = 0.0;
     for (final p in [Vec2.zero, Vec2(w, 0), Vec2(0, h), Vec2(w, h)]) {
       maxCorner = math.max(maxCorner, (p - o).length / r);
@@ -146,7 +152,7 @@ final class LensStage extends GeoStage {
   @override
   bool get isIdentity => poly.isIdentity && scale == 1;
 
-  /// 绕光心缩小 [scale] 倍：乘过缩放的镜头空间 → 没有乘缩放的
+  /// Divides out [scale]: lens space with the scale → without it.
   Mat3 get _unscale {
     final k = 1 / scale;
     return Mat3(
@@ -165,7 +171,8 @@ final class LensStage extends GeoStage {
     final d = q - center;
     final r = d.length / radius;
     if (r == 0) return q;
-    // 只有缩放：没有定义域的限制（shader 在多项式恒等时也不解方程）
+    // Scale only: no limit on the domain. The shader does not solve either when the polynomial is
+    // the identity.
     if (scale != 1 && poly.isIdentity) return center + d * (1 / scale);
     final rho = poly.invertRadial(r / scale);
     if (rho == null) return null;

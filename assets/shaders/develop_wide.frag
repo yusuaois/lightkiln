@@ -1,3 +1,4 @@
-// develop.frag 的宽版：输入、输出都是宽图（core/wide.frag）；影调曲线的表到 TOP 为止
+// Wide version of develop.frag: input and output are wide images (core/wide.frag). The tone curve
+// table ends at TOP.
 #define WIDE
 #include "develop.frag"

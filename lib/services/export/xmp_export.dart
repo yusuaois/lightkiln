@@ -1,11 +1,12 @@
 import '../../core/models/adjustment_params.dart';
 import '../../core/models/tone_curve.dart';
 
-/// 将 [AdjustmentParams] 序列化为 Lightroom 兼容的 XMP 预设文件内容
+/// Writes [AdjustmentParams] as an XMP preset for Lightroom.
 class XmpExport {
   XmpExport._();
 
-  /// 写在 `x:xmptk` 上的工具名。没有它的旧版本把黑色写成相反的方向，读的时候换过来
+  /// Tool name written to `x:xmptk`. Older versions wrote blacks with the opposite sign and no such
+  /// name, which the import corrects.
   static const toolkit = 'e4pix 2';
 
   static String serialize(AdjustmentParams p) {
@@ -61,7 +62,7 @@ class XmpExport {
       }
     }
 
-    // 曲线（主 + RGB 分通道，与 XmpImport 对应）；线性的不写，导入时缺省就是线性
+    // Master and RGB curves. Linear ones are left out, since the import assumes linear.
     final curves = {
       'ToneCurvePV2012': p.curves.master,
       'ToneCurvePV2012Red': p.curves.red,
@@ -81,8 +82,9 @@ class XmpExport {
     return buf.toString();
   }
 
-  /// Adobe 曲线：`<rdf:li>输入, 输出</rdf:li>`，0..255 整数。
-  /// 控制点按 x 升序，取整后 x 重合的点只留第一个
+  /// Writes an Adobe curve as `<rdf:li>input, output</rdf:li>` with integers 0–255.
+  ///
+  /// Points are sorted by x. Of points that round to the same x only the first is written.
   static void _curve(StringBuffer buf, String tag, ToneCurve c) {
     buf.writeln('      <crs:$tag>');
     buf.writeln('        <rdf:Seq>');

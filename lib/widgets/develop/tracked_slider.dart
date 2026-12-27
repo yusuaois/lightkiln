@@ -7,14 +7,16 @@ import '../../core/theme/app_spacing.dart';
 import '../../core/theme/neutral_slider.dart';
 import '../../state/providers.dart';
 
-/// 跟系统 Slider 用法完全一样，多做一件事：拖动期间自动更新
-/// `isUserDraggingSliderProvider` —— 让 preview / histogram 据此降级渲染。
+/// A [Slider] that also sets `isUserDraggingSliderProvider` during a drag, so that preview and
+/// histogram render at lower quality.
 ///
-/// 数值真的动了才算开始拖。Slider 在按下时先报一次 onChanged：电脑上是按的那一点的值，触屏上（只认横着拖，见
-/// `appTheme`）是现在的值——那时手指多半是要滚面板，不能当成改动
+/// A drag starts only when the value has changed. Slider calls onChanged once on press: with a
+/// mouse it has the value at that point, on touch screens (which accept horizontal drags only, see
+/// `appTheme`) the current one, because the finger usually scrolls the panel.
 ///
-/// 拖动中被移出控件树时（手机上另一根手指切了标签页）Slider 不会调 onChangeEnd：
-/// 标志由 dispose 复位，否则事务一直开着，修改不进历史、不保存
+/// When unmounted during a drag, for example because another finger switches the tab, Slider never
+/// calls onChangeEnd. dispose then resets the flag, or the transaction would stay open and edits
+/// would not reach the history or be saved.
 class TrackedSlider extends ConsumerStatefulWidget {
   final double value;
   final double min;
@@ -36,15 +38,15 @@ class TrackedSlider extends ConsumerStatefulWidget {
 }
 
 class _TrackedSliderState extends ConsumerState<TrackedSlider> {
-  /// dispose 里不能再 ref.read：先取好
+  /// ref.read is not allowed in dispose, so read it here
   late final IsUserDraggingSliderNotifier _dragFlag = ref.read(
     isUserDraggingSliderProvider.notifier,
   );
 
-  /// 标志是不是这个滑块设成 true 的
+  /// Whether this slider has set the flag.
   bool _holding = false;
 
-  /// 按下时的值，数值动过之后是 null
+  /// Value on press, null once it has changed.
   double? _pressedAt;
 
   void _change(double v) {
@@ -90,15 +92,20 @@ class _TrackedSliderState extends ConsumerState<TrackedSlider> {
   }
 }
 
-/// 两个把手重合时，指针离它们这么近以内按拖的方向挑
+/// When both handles are at the same place and the pointer is within this distance, the direction
+/// of the drag selects the handle.
 const double _pickByDirectionWithin = 24;
 
-/// 按下、拖动时动哪个把手（`SliderThemeData.thumbSelector`）。回 null 是还不挑，下一次移动时再问。
-/// - 两个把手的中心隔开半个把手以上：离指针近的那个；
-/// - 更近时：指针离它们 [_pickByDirectionWithin] 以上，在左边就挑左、在右边就挑右；以内按拖的方向。
+/// Handle to move on press and drag (`SliderThemeData.thumbSelector`). Null leaves it open until
+/// the next move.
 ///
-/// [slideOnly]（触屏，见 `appTheme`）：只认横着拖，按下时不挑。[trackSize] 是整个控件的大小：轨道两端各缩进
-/// [AppSpacing.inset]
+/// - Handles at least half a handle apart: the one nearer to the pointer.
+/// - Closer: beyond [_pickByDirectionWithin] from them, the left one for a pointer on the left and
+///   the right one on the right; within it, by the direction of the drag.
+///
+/// With [slideOnly] (touch screens, see `appTheme`) only horizontal drags count, and a press
+/// selects none. [trackSize] is the size of the whole widget, with the track inset by
+/// [AppSpacing.inset] at both ends.
 Thumb? selectRangeThumb(
   TextDirection textDirection,
   RangeValues values,
@@ -125,10 +132,11 @@ Thumb? _selectAnywhere(TextDirection d, RangeValues v, double tap, Size thumb, S
 Thumb? _selectSlideOnly(TextDirection d, RangeValues v, double tap, Size thumb, Size track, double dx) =>
     selectRangeThumb(d, v, tap, thumb, track, dx, slideOnly: true);
 
-/// 两个把手的滑块。拖动的标志、拖动中被移出控件树，和 [TrackedSlider] 一样。
+/// Slider with two handles. Sets the drag flag and handles unmounting like [TrackedSlider].
 ///
-/// 两个把手能拖到重合；动哪个把手见 [selectRangeThumb]；不拿焦点：快捷键照旧到得了外面，松手后把手周围不留光圈。
-/// 轨道两边画出 [feather]（和数值同一个单位）
+/// The handles can be dragged onto each other; [selectRangeThumb] decides which one moves. Takes no
+/// focus, so shortcuts still reach the outside and no halo stays after release. Draws [feather] on
+/// both sides of the range, in the unit of the values.
 class TrackedRangeSlider extends ConsumerStatefulWidget {
   final RangeValues values;
   final double min;
@@ -150,10 +158,10 @@ class TrackedRangeSlider extends ConsumerStatefulWidget {
 }
 
 class _TrackedRangeSliderState extends ConsumerState<TrackedRangeSlider> {
-  /// dispose 里不能再 ref.read：先取好
+  /// ref.read is not allowed in dispose, so read it here
   late final IsUserDraggingSliderNotifier _dragFlag = ref.read(isUserDraggingSliderProvider.notifier);
 
-  /// 标志是不是这个滑块设成 true 的
+  /// Whether this slider has set the flag.
   bool _holding = false;
 
   void _change(RangeValues v) {

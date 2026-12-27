@@ -54,14 +54,14 @@ class LutLibrary {
     return out;
   }
 
-  /// 复制进库。先解析一遍，读不出的抛错、不复制
+  /// Copies a LUT into the library. Parses it first: an unreadable one throws and is not copied.
   static Future<LutEntry> importFrom(String sourcePath) async {
     await CubeLut.fromFile(sourcePath);
     final dir = await _getDir();
     final filename = p.basename(sourcePath);
     var dest = p.join(dir.path, filename);
 
-    // 同名加序号
+    // Number duplicates.
     int i = 1;
     while (await File(dest).exists()) {
       final base = p.basenameWithoutExtension(filename);
@@ -70,7 +70,6 @@ class LutLibrary {
       i++;
     }
 
-    // 复制文件
     await File(sourcePath).copy(dest);
     debugPrint('[LutLibrary] Imported: "$filename" -> "${p.basename(dest)}"');
 

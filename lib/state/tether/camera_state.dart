@@ -17,7 +17,7 @@ class CameraState {
   final String? modelName;
   final bool shutterFlash;
 
-  /// 相机断开了，在等它回来
+  /// Whether the camera is disconnected and expected to return.
   final bool isWaiting;
   final String? lastError;
 
@@ -52,10 +52,10 @@ class CameraNotifier extends Notifier<CameraState> {
   StreamSubscription<CameraEvent>? _sub;
   final _shutterDebouncer = Debouncer();
 
-  /// 与 state 里的相同；onDispose 里不能读 state，所以另存一份
+  /// Copy of the one in the state, which cannot be read in onDispose.
   CameraController? _controller;
 
-  /// 正在开始：文件夹监听还没有就绪。这时再来的一次不算
+  /// Starting: the folder watcher is not ready yet. Further starts are ignored meanwhile.
   bool _starting = false;
 
   @override
@@ -93,7 +93,6 @@ class CameraNotifier extends Notifier<CameraState> {
       clearError: true,
     );
 
-    // 通知
     TetherNotificationService.instance.showCameraOngoing(
       model: camera.model,
       saveFolder: saveFolder,
@@ -136,12 +135,11 @@ class CameraNotifier extends Notifier<CameraState> {
     try {
       await ctrl?.stopTether();
     } finally {
-      // 销毁通知
       TetherNotificationService.instance.dismissCameraOngoing();
     }
   }
 
-  // Riverpod 通过 ref.onDispose 异步清理；此方法供同步场景调用
+  // For synchronous callers; Riverpod cleans up through ref.onDispose.
   void dispose() {
     _shutterDebouncer.dispose();
     _sub?.cancel();
@@ -149,7 +147,7 @@ class CameraNotifier extends Notifier<CameraState> {
   }
 
   Future<void> triggerCapture() async {
-    // 同样的错误再来一次，也要再提示
+    // Clear it first, so that the same error is reported again.
     state = state.copyWith(clearError: true);
     try {
       await state.controller?.triggerCapture();
@@ -159,7 +157,7 @@ class CameraNotifier extends Notifier<CameraState> {
   }
 }
 
-/// 每次联机（和每次看接着哪些相机）用一个新的
+/// Creates a controller for each connection and each camera search.
 final newCameraControllerProvider = Provider<CameraController Function()>(
   (_) => () => Platform.isAndroid ? LibGphoto2AndroidController() : Gphoto2CameraController(),
 );
@@ -168,12 +166,12 @@ final cameraNotifierProvider = NotifierProvider<CameraNotifier, CameraState>(
   CameraNotifier.new,
 );
 
-/// 相机或者文件夹监听开着。只是问一声：没有用过的不为此建出来
+/// Whether a camera or folder watcher is active. Does not create providers that were never used.
 bool isTethering(ProviderContainer c) =>
     c.exists(cameraNotifierProvider) && c.read(cameraNotifierProvider).isActive ||
     c.exists(tetherSessionNotifierProvider) && c.read(tetherSessionNotifierProvider) != null;
 
-/// 停掉相机和文件夹监听；没有开着的不碰
+/// Stops the camera and the folder watcher, whichever is active.
 Future<void> stopTethering(ProviderContainer c) async {
   try {
     if (c.exists(cameraNotifierProvider) && c.read(cameraNotifierProvider).isActive) {

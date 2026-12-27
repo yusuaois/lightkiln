@@ -3,7 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../services/sr/sr_service.dart';
 import '../stored_setting.dart';
 
-/// 超分辨率预览开关（独立于 srEnabled）
+/// Preview of super-resolution, independent of srEnabled.
 class SrPreviewEnabledNotifier extends Notifier<bool> {
   @override
   bool build() => false;
@@ -15,7 +15,8 @@ final srPreviewEnabledProvider =
       SrPreviewEnabledNotifier.new,
     );
 
-/// 这台设备超分有多快（[SrService.pace]）：每次超分完记下。没超分过时为 null
+/// Speed of super-resolution on this device ([SrService.pace]), recorded after each run. Null
+/// before the first.
 class SrPace extends StoredSetting<double?> {
   SrPace() : super('sr_pace', null);
 
@@ -31,7 +32,8 @@ class SrPace extends StoredSetting<double?> {
 
 final srPaceProvider = NotifierProvider<StoredSetting<double?>, double?>(SrPace.new);
 
-/// [srPaceProvider]，没有就先量一小块。量不出来（模型没加载成、内存不够）时为 null
+/// [srPaceProvider], or measured with a small tile when there is none. Null when that fails (model
+/// not loaded, too little memory).
 final srMeasuredPaceProvider = FutureProvider.autoDispose<double?>((ref) async {
   final pace = ref.watch(srPaceProvider);
   if (pace == null) await SrService.instance.measure();

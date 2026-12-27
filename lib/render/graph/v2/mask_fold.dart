@@ -8,37 +8,41 @@ import '../../../core/geometry/geometry_chain.dart';
 import '../../tiles/tile_id.dart';
 import 'named_uniforms.dart';
 
-/// 蒙版折叠的 Dart 侧（阶段 6 子步骤 i，shader 审计 P2）：`mask_compose.frag` 和 `local_apply.frag` 里逐字相同的
-/// `foldMask`（architecture test 核对）在一个 pass 里把一个局部调整的组件按顺序折叠成覆盖率——
-/// c 从 0 开始，逐个组件 c ← op(c, o·x)，最后反相、乘数量。x 的来源：
-/// - 画笔 / 栅格组件：warp 到输出空间的覆盖率（一张纹理）；
-/// - 线性 / 径向渐变：按像素的 L0 输出位置求值；
-/// - 明亮度范围、颜色范围：读调色之后的图。
+/// Dart side of the mask fold. `foldMask`, identical in `mask_compose.frag` and `local_apply.frag`,
+/// folds the components of a local adjustment into its coverage in one pass: c starts at 0, each
+/// component applies c ← op(c, o·x), then come inversion and amount.
 ///
-/// 出效果时折叠在 `local_apply` 里当场做（一个局部调整一个 pass，没有「组合好的蒙版」这张 8 位的中间图）；
-/// 显示蒙版（`Tap.mask`）时由 `mask_compose` 把同样的折叠画成一张图。
+/// Sources of x:
+/// - Brush and raster components: coverage warped to output space, one texture each.
+/// - Linear and radial gradients: evaluated at the L0 output position of the pixel.
+/// - Luminance and color ranges: read from the developed image.
+/// For the effect, the fold runs inside `local_apply`, without an 8-bit image of the combined mask.
+/// For the mask view (`Tap.mask`), `mask_compose` draws the same fold as an image.
 
-/// 一个 pass 里最多折叠几个组件（shader 里的 `MASK_COMPONENTS`，architecture test 核对）
+/// Maximum number of components folded in one pass. Must match `MASK_COMPONENTS` in the shaders.
 const int kMaskFoldComponents = 8;
 
-/// 其中最多几个带纹理的（shader 里的 `uCov0..2`）
+/// Maximum number of those with a texture (`uCov0..2` in the shaders).
 const int kMaskFoldTextures = 3;
 
-/// 折叠里的一项
+/// An item of the fold.
 final class MaskFoldItem {
   final MaskOp op;
   final double opacity;
 
-  /// 带纹理的项：已经在输出空间的覆盖率（读 alpha）——画笔 / 栅格组件，或者前面几组折叠出来的中间结果
+  /// Coverage in output space, read from alpha: a brush or raster component, or the intermediate of
+  /// the leading groups.
   final ui.Image? texture;
 
-  /// [texture] 为 null 时 x 的来源：[kLinear]、[kRadial]、[kRange]、[kColor]（shader 里 `uCompOp[i].z` 的值）
+  /// Source of x when [texture] is null: [kLinear], [kRadial], [kRange] or [kColor], the values of
+  /// `uCompOp[i].z` in the shaders.
   final double source;
 
   /// `uCompA[i]` / `uCompB[i]`
   final (double, double, double, double) a, b;
 
-  /// 颜色范围的四个颜色：`uColorX[i]`、`uColorU[i]`、`uColorV[i]`、`uColorR[i]`。别的来源都是 0
+  /// The four colors of a color range: `uColorX[i]`, `uColorU[i]`, `uColorV[i]` and `uColorR[i]`.
+  /// All 0 for other sources.
   final (double, double, double, double) colorX, colorU, colorV, colorR;
 
   const MaskFoldItem.texture(ui.Image this.texture, {this.op = MaskOp.add, this.opacity = 1})
@@ -65,15 +69,16 @@ final class MaskFoldItem {
   static const double kLinear = 3, kRadial = 4, kRange = 5, kColor = 6;
   static const _zero = (0.0, 0.0, 0.0, 0.0);
 
-  /// 舍入到 float32：uniform 交给 shader 时就是这样舍入的
+  /// Rounds to float32, as uniforms are rounded for the shader.
   static final _f32Buf = Float32List(1);
   static double _f32(double x) {
     _f32Buf[0] = x;
     return _f32Buf[0];
   }
 
-  /// 线性 / 径向渐变：锚点由 [chain] 前向映射到 L0 输出像素（D2）。锚点映射不到输出（地平线以外）时：
-  /// 线性渐变 x = 0（shader 里 ‖e − s‖² → 0），径向渐变整幅都在椭圆外
+  /// Item for a linear or radial gradient. [chain] maps its anchors forward to L0 output pixels.
+  /// When an anchor has no image in the output (beyond the horizon), a linear gradient gives x = 0
+  /// (‖e − s‖² → 0 in the shader), and for a radial gradient every pixel lies outside the ellipse.
   factory MaskFoldItem.gradient(MaskComponent c, GeometryChain chain) {
     switch (c) {
       case LinearGradientComponent():
@@ -84,7 +89,8 @@ final class MaskFoldItem {
         final ctr = chain.toOutput(c.center);
         final sim = chain.similarityAt(c.center);
         if (ctr != null && sim != null) {
-          // 把像素转进椭圆的局部坐标要转 −θ：cos / sin 在这里算好（shader 里每个像素、每个 pass 都要用）
+          // Pixels are rotated by −θ into the local coordinates of the ellipse. Compute cos and sin
+          // here, because the shader needs them for every pixel.
           final angle = -sim.mapAngle(c.rotation);
           return MaskFoldItem.analytic(
             c.op,
@@ -106,7 +112,7 @@ final class MaskFoldItem {
     }
   }
 
-  /// 明亮度范围
+  /// Item for a luminance range.
   factory MaskFoldItem.range(LuminanceRangeComponent c) {
     final a = switch (c.curve) {
       LumPresetCurve(preset: LumPreset.shadows) => (0.0, 0.0, 0.0, 0.0),
@@ -117,21 +123,24 @@ final class MaskFoldItem {
     return MaskFoldItem.analytic(c.op, c.opacity, kRange, a);
   }
 
-  /// 自定义曲线交给 shader 的 (3, lo, hi, 羽化)。上端到 1 就是没有上限：交 2，纯白也在里面。
-  /// 羽化是 0 时 shader 取的是 lo ≤ 亮度 < hi：两端各让出一点，正好落在两端上的灰也算在内，不看各家 GPU 怎么舍入
+  /// Returns (3, lo, hi, feather) of a custom curve for the shader. An upper end of 1 means no
+  /// limit and becomes 2, so that pure white is included. With feather 0 the shader selects lo ≤
+  /// luminance < hi, so both ends move out slightly to include grays exactly on them, however the
+  /// GPU rounds.
   static (double, double, double, double) _customRange(LumCustomCurve c) {
     final hard = c.feather < _hardEdge;
     return (3.0, hard ? c.lo - _edgeSlack : c.lo, c.hi >= 1 ? 2.0 : (hard ? c.hi + _edgeSlack : c.hi), c.feather);
   }
 
-  /// 羽化小于它时 shader 把过渡换成一刀切（`rangeEdgeUp`）
+  /// Feather below which the shader uses a hard edge instead of a transition (`rangeEdgeUp`).
   static const double _hardEdge = 1e-6;
 
-  /// 一刀切时两端让出的量：比 8 位的一级（1/255）小得多
+  /// How far both ends move out for a hard edge. Much smaller than one 8-bit level.
   static const double _edgeSlack = 1e-4;
 
-  /// 颜色范围。至少要有一个颜色（没有颜色的不进图）；不够四个时用第一个补满，shader 里不用知道有几个。
-  /// 除法都在这里做完：交过去的是 1 / 羽化、1 / max(X, [kColorFollowFloor])
+  /// Item for a color range, which must have at least one color (ranges without colors are not in
+  /// the graph). Fills up to four with the first color, so that the shader needs no count. All
+  /// divisions happen here: it passes 1 / feather and 1 / max(X, [kColorFollowFloor]).
   factory MaskFoldItem.color(ColorRangeComponent c) {
     final m = c.metric;
     final band = colorRangeBand(m, c.range);
@@ -163,37 +172,41 @@ final class MaskFoldItem {
     );
   }
 
-  /// 明亮度范围看的亮度：编码值的加权和，各通道先收进 0–1（和 shader 的 `rangeMask` 一样）
+  /// Returns the luminance for luminance ranges: a weighted sum of encoded values with each channel
+  /// clamped to 0–1, like `rangeMask` in the shader.
   static double luminance(double r, double g, double b) =>
       0.2126 * r.clamp(0.0, 1.0) + 0.7152 * g.clamp(0.0, 1.0) + 0.0722 * b.clamp(0.0, 1.0);
 
-  /// 这一项的 x 在 L0 输出空间的矩形 [l0] 上是不是处处为 0。**只许保守**：答 true 时 shader 在这个矩形的每个
-  /// 像素上算出来的必须恰好是 0（执行器据此整个跳过这个局部调整，跳过的结果要与不跳过逐位相同）；拿不准就答 false。
-  /// 带纹理的项、明亮度范围、颜色范围这里不判断（false）
+  /// Whether x is 0 everywhere on the L0 output rectangle [l0].
+  ///
+  /// Must be **conservative**: true only if the shader computes exactly 0 for every pixel, because
+  /// the executor then skips the whole local adjustment and the result must stay bit-identical.
+  /// Always false for textures and for luminance and color ranges.
   bool isZeroOn(ui.Rect l0) {
     if (texture != null) return false;
     if (source == kLinear) {
-      // shader（linearMask）里 s、e 是 float32 的 uniform，dir = e − s、‖dir‖²、t = dot(p − s, dir) / ‖dir‖² 都用
-      // float32 算，x = smoothstep(0, 1, t)。x 恰好为 0 ⇔ 算出来的 t ≤ 0 ⇔ 算出来的 dot ≤ 0（‖dir‖² > 0，
-      // 除法不改变符号）。
+      // In linearMask of the shader, s and e are float32 uniforms, and dir = e − s, ‖dir‖² and t =
+      // dot(p − s, dir) / ‖dir‖² are computed in float32, with x = smoothstep(0, 1, t). x is
+      // exactly 0 ⇔ t ≤ 0 ⇔ the computed dot ≤ 0, since ‖dir‖² > 0.
       //
-      // **必须用 shader 的 float32 锚点和方向来判断**，不能用双精度的：坐标 4096–8192 的 float32 间隔是 2⁻¹¹ px，
-      // dir 的每个分量因此差到半个间隔，方向差 2⁻¹² / ‖dir‖ 弧度，t = 0 那条线在离起点 D 像素处偏
-      // D·2⁻¹² / ‖dir‖ 像素——2 px 长的渐变、离起点 4000 px：半个像素以上（9504 px 宽的图上间隔再大一倍）。
-      // 原来按双精度的锚点、留 t 上千分之一的余量（2 px 长的渐变上是 0.002 px），很短的渐变在离起点几千像素的
-      // tile 上被判成处处为 0，而 shader 在那里不是 0（阶段 6 审查的收尾，第 3 项）。
+      // Use the float32 anchors and direction of the shader here, not double precision. Coordinates
+      // of 4096–8192 are 2⁻¹¹ px apart in float32, which turns the direction by up to 2⁻¹² / ‖dir‖
+      // radians and moves the line t = 0 by D·2⁻¹² / ‖dir‖ pixels at distance D from the start. For
+      // a very short gradient that is more than half a pixel a few thousand pixels away.
       final sx = _f32(a.$1), sy = _f32(a.$2);
       final dx = _f32(_f32(a.$3) - sx), dy = _f32(_f32(a.$4) - sy);
       final lenSq = dx * dx + dy * dy;
-      // 两个手柄重合：shader 里 ‖dir‖² < 1e-12 时 x = 0。那边的 ‖dir‖² 是 float32 算的，与这里的差不到
-      // 百万分之一；离阈值一倍以内的不判断
+      // Both handles in the same place: x = 0 in the shader when ‖dir‖² < 1e-12. Its float32 value
+      // differs from this one by less than a millionth, so stay undecided within a factor of 2 of
+      // the threshold.
       if (lenSq < 0.5e-12) return true;
       if (lenSq < 2e-12) return false;
-      // N(p) = (p − s)·dir 对 p 是仿射的：矩形（像素中心都在里面）上的最大值在四个角上。
-      // shader 算出来的 dot 与 N 的差不超过 E = 2⁻¹⁹ · Σᵢ |dirᵢ|·(|pᵢ| + |sᵢ|)：一次减法、两次乘法、一次加法
-      // 各差不到 1 ulp（2⁻²³ 的相对误差；不假定舍入方式，也不假定乘加有没有合成 fma），合起来不到 2⁻²¹，再留四倍；
-      // 用 |p| + |s| 而不是 |p − s|，编译器把它改写成 p·dir − s·dir 时也在内。E 同样在角上取最大。
-      // 只在 max N ≤ −E 时答「处处为 0」。E 换成像素是 2⁻¹⁹·(|p| + |s|) 上下：9504 px 宽的图上不到 0.04 px
+      // N(p) = (p − s)·dir is affine in p, so its maximum on the rectangle is at a corner. The dot
+      // of the shader differs from N by at most E = 2⁻¹⁹ · Σᵢ |dirᵢ|·(|pᵢ| + |sᵢ|). One
+      // subtraction, two multiplications and one addition each err by less than 1 ulp for any
+      // rounding mode, with or without fma, which makes less than 2⁻²¹ in total; the bound adds a
+      // factor of 4. Using |p| + |s| also covers a compiler that rewrites it as p·dir − s·dir. Zero
+      // everywhere only if max N ≤ −E, a margin of less than 0.04 px for an image 9504 px wide.
       var nMax = double.negativeInfinity, eMax = 0.0;
       for (final (x, y) in [(l0.left, l0.top), (l0.right, l0.top), (l0.left, l0.bottom), (l0.right, l0.bottom)]) {
         nMax = math.max(nMax, (x - sx) * dx + (y - sy) * dy);
@@ -202,12 +215,12 @@ final class MaskFoldItem {
       return nMax <= -eMax / (1 << 19);
     }
     if (source == kRadial) {
-      // 反相的径向渐变在椭圆外是 1
+      // An inverted radial gradient is 1 outside the ellipse.
       if (b.$4 > 0.5) return false;
-      // 椭圆（旋转 θ）的轴对齐外包，再让开 1 个 L0 像素 + 千分之一的半径：矩形与它不相交时 d > 1，x = 0
-      // （b 里是 cos(−θ)、sin(−θ)；下面只用它们的平方）。shader 的 float32 在这里差的是：中心、cos / sin 的
-      // 舍入（位置上不到 0.01 px）和 d 的相对误差（百万分之一上下），都远小于让开的 1 px + 千分之一
-      // （矩形在外包之外 m 像素时 d ≥ (1 + m / 半轴)² ≥ 1.002）；`mask_fold_test ⑥` 用 float32 的模拟核对
+      // Axis-aligned bounds of the rotated ellipse, plus 1 L0 pixel and a thousandth of the radius:
+      // a rectangle outside them has d > 1 and x = 0. b holds cos(−θ) and sin(−θ), of which only
+      // the squares are used. The float32 errors of the shader (center, cos and sin below 0.01 px,
+      // relative error of d about a millionth) are far smaller than this margin.
       final rx = math.max(a.$3, 1e-3), ry = math.max(a.$4, 1e-3);
       final cs = b.$1, sn = b.$2;
       final margin = 1 + 1e-3 * math.max(rx, ry);
@@ -219,9 +232,11 @@ final class MaskFoldItem {
   }
 }
 
-/// 把一个局部调整的组件按顺序分成几组，每组一个 pass 折叠得完：一组最多 [kMaskFoldComponents] 项、其中最多
-/// [kMaskFoldTextures] 项带纹理；第二组起，前一组的结果作为第一项（带纹理）进来，所以它只剩 7 项、2 张纹理的位置。
-/// 一个局部调整通常只有 1–3 个组件：一组
+/// Splits the components of a local adjustment into groups in order, each folded in one pass.
+///
+/// A group has at most [kMaskFoldComponents] items, of which [kMaskFoldTextures] have a texture.
+/// From the second group on, the result of the previous one is the first item and takes a texture,
+/// which leaves 7 items and 2 textures. Most adjustments need a single group.
 List<List<MaskComponent>> maskFoldGroups(List<MaskComponent> components) {
   bool textured(MaskComponent c) => c is BrushComponent || c is RasterComponent;
   final groups = <List<MaskComponent>>[];
@@ -232,7 +247,7 @@ List<List<MaskComponent>> maskFoldGroups(List<MaskComponent> components) {
     if (items + 1 > kMaskFoldComponents || textures + t > kMaskFoldTextures) {
       groups.add(current);
       current = [];
-      // 前一组的中间结果占一项、一张纹理
+      // The intermediate of the previous group takes one item and one texture.
       items = 1;
       textures = 1;
     }
@@ -244,9 +259,12 @@ List<List<MaskComponent>> maskFoldGroups(List<MaskComponent> components) {
   return groups;
 }
 
-/// 绑定折叠的 uniform 和 sampler（`uOutput`、`uMask`、`uCompOp/A/B`、`uColorX/U/V/R`、`uCov0..2`、`uDeveloped`）。
-/// [rect]：这次绘制的矩形（输出层 LOD 像素），[lodScale] = 2^k；[placeholder]：不用的 sampler 绑它（不读）。
-/// 中间结果的 pass 传 `amount: 1, invert: false`
+/// Binds the uniforms and samplers of the fold (`uOutput`, `uMask`, `uCompOp/A/B`, `uColorX/U/V/R`,
+/// `uCov0..2`, `uDeveloped`).
+///
+/// [rect] is the rectangle being drawn, in output layer pixels, and [lodScale] is 2^k.
+/// [placeholder] is bound to unused samplers and never read. Passes for intermediates use `amount:
+/// 1, invert: false`.
 void bindMaskFold(
   NamedUniforms u, {
   required List<MaskFoldItem> items,
@@ -287,7 +305,7 @@ void bindMaskFold(
     colorR.addAll([it.colorR.$1, it.colorR.$2, it.colorR.$3, it.colorR.$4]);
   }
   assert(textures.length <= kMaskFoldTextures, '一个 pass 最多 $kMaskFoldTextures 个带纹理的组件');
-  // 这个矩形左上角的 L0 位置
+  // L0 position of the top-left corner of this rectangle.
   u.vec4('uOutput', rect.left * lodScale, rect.top * lodScale, lodScale, 0);
   u.vec4('uMask', items.length.toDouble(), amount.clamp(0.0, 1.0), invert ? 1 : 0, 0);
   u.vec4Array('uCompOp', ops);

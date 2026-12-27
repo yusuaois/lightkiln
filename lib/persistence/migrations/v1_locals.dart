@@ -3,9 +3,10 @@ import '../../core/models/local_adjustment.dart' as v1;
 import '../../core/models/v1_document_interop.dart';
 import 'v1_to_v2.dart';
 
-/// 还在产出 v1 局部调整的地方（AI 调色建议生成的渐变）用它把新加的 v1 局部调整换到 C：
-/// 与读 v1 sidecar 时同一套迁移规则（按 [doc] 当前的几何，保留 v1 管线渲染出的位置）。
-/// 结果的 id 重新生成，不会与文档里已有的对象冲突
+/// Converts new v1 local adjustments, such as gradients suggested by AI, to canonical space.
+///
+/// Uses the migration rules of v1 sidecars with the current geometry of [doc]. The results get new
+/// ids that do not clash with the document.
 List<LocalAdjustment> convertV1Locals(
   EditDocument doc,
   List<v1.LocalAdjustment> locals,
@@ -37,8 +38,10 @@ List<LocalAdjustment> convertV1Locals(
   ];
 }
 
-/// 迁移的 id 由输入内容派生：同一份建议应用两次会得到同样的组件 id，这里重新生成
-/// （AI 建议只生成渐变；其余类型原样返回）
+/// Migrated ids derive from the content, so applying one suggestion twice would repeat them: make a
+/// new id.
+///
+/// AI suggestions contain only gradients; other types are returned unchanged.
 MaskComponent _rekey(MaskComponent c) {
   final id = NodeId.generate(NodeId.component);
   return switch (c) {

@@ -13,11 +13,15 @@ import 'local_section.dart';
 import 'local_view.dart';
 import 'stroke_edit_controls.dart';
 
-/// 减淡 / 加深 / 海绵 / 恢复历史画面：局部调整的画笔预设（D4、§3.1.5 ③）。
+/// Dodge, burn, sponge and history restore: brush presets of local adjustments.
 ///
-/// LR 式（2026-11-08 决定）：落笔时如果选中的不是同一预设（同一方向）生成的局部调整，就新建一个并选中；
-/// 强度和范围改的是当前这一项（它的所有笔画一起变，多涂只会让蒙版趋近 100%）；「新建」另起一项。
-/// 恢复历史画面新建时用历史面板里设的源，没有源不能画（[presetStrokePlacement]）
+/// When the selected one was not made by the same preset (and direction), a stroke creates a new
+/// local adjustment and selects it. Strength and range belong to the current item and change all
+/// its strokes; painting over them again only brings the mask closer to 100%. "New" starts another
+/// item.
+///
+/// A new history restore uses the source set in the history panel and cannot paint without one
+/// ([presetStrokePlacement]).
 enum PresetBrush { dodge, burn, saturate, desaturate, restore }
 
 extension PresetBrushSpec on PresetBrush {
@@ -28,7 +32,7 @@ extension PresetBrushSpec on PresetBrush {
     PresetBrush.restore => _presetById(BrushToolPreset.historyRestoreId),
   };
 
-  /// 参数的正负：减淡 +EV，加深 −EV；海绵加饱和 +，降饱和 −
+  /// Sign of the parameter: dodge +EV, burn −EV, sponge + to saturate and − to desaturate.
   double get sign => this == PresetBrush.burn || this == PresetBrush.desaturate ? -1 : 1;
 
   bool get isSponge => this == PresetBrush.saturate || this == PresetBrush.desaturate;
@@ -42,7 +46,7 @@ class PresetBrushState {
   final PresetBrush dodgeBurn;
   final PresetBrush sponge;
 
-  /// 新建时的强度（绝对值）：减淡 / 加深的 EV，海绵的饱和度
+  /// Strength of a new item as an absolute value: EV for dodge and burn, saturation for the sponge.
   final double ev;
   final double saturation;
   final LumPreset range;
@@ -79,7 +83,8 @@ class PresetBrushNotifier extends Notifier<PresetBrushState> {
 final presetBrushProvider =
     NotifierProvider<PresetBrushNotifier, PresetBrushState>(PresetBrushNotifier.new);
 
-/// 当前工具对应的预设画笔（减淡 / 加深页、海绵页、恢复历史画面页）；其他工具为 null
+/// Preset brush of the current tool (dodge and burn, sponge, history restore), null for other
+/// tools.
 final activePresetBrushProvider = Provider<PresetBrush?>((ref) {
   final st = ref.watch(presetBrushProvider);
   return switch (ref.watch(developToolProvider)) {
@@ -90,7 +95,7 @@ final activePresetBrushProvider = Provider<PresetBrush?>((ref) {
   };
 });
 
-/// 这一页（减淡 / 加深页或海绵页）的画笔里，生成 [l] 的那一支；不是这一页的项时为 null
+/// The brush of this page (dodge and burn, or sponge) that made [l]. Null when none of them did.
 PresetBrush? presetBrushOf(LocalAdjustment l, {required bool sponge}) {
   final pages = sponge
       ? const [PresetBrush.saturate, PresetBrush.desaturate]
@@ -101,30 +106,32 @@ PresetBrush? presetBrushOf(LocalAdjustment l, {required bool sponge}) {
   return null;
 }
 
-/// [l] 是不是 [b] 这支预设画笔（同一预设、同一方向）生成的。恢复历史画面按效果类型认
+/// Whether [l] was made by the preset brush [b], with the same preset and direction. A history
+/// restore is recognized by its effect type.
 bool isPresetLocal(LocalAdjustment l, PresetBrush b) {
   if (l.isPlaceholder) return false;
   if (b == PresetBrush.restore) return l.effect is HistoryRestoreEffect;
   if (l.presetId != b.preset.id) return false;
   final key = b.preset.paramKey;
   final v = key == null ? 0.0 : (l.paramValues?.valueOf(key) ?? 0);
-  // 海绵：加饱和 / 降饱和是同一个预设，按参数的正负区分
+  // Saturate and desaturate are one preset, told apart by the sign of the parameter.
   return !b.isSponge || v == 0 || v.sign == b.sign;
 }
 
-/// 提交一笔预设画笔：选中的是同一预设生成的局部调整就加到它里面，否则新建一个（带着这一笔，
-/// 同一次编辑）并选中
+/// Commits a stroke of a preset brush: adds it to the selected local adjustment when that was made
+/// by the same preset, otherwise creates and selects a new one in the same edit.
 void commitPresetStroke(WidgetRef ref, PresetBrush b, Stroke stroke) => commitPresetStrokeWith(ref.read, b, stroke);
 
-/// 同 [commitPresetStroke]，不经过控件的 `ref`（[read] 可以是 `ProviderContainer.read`：画到一半 overlay 被卸载时
-/// 用它把这一笔提交进去）
+/// Same as [commitPresetStroke], without the `ref` of a widget. [read] can be
+/// `ProviderContainer.read`, to commit a stroke when the overlay is unmounted during it.
 void commitPresetStrokeWith(ProviderReader read, PresetBrush b, Stroke stroke) {
   final p = presetStrokePlacement(read, b);
   if (p != null) LocalAdjustmentActions.reading(read).commitStroke(p, stroke);
 }
 
-/// 预设画笔 [b] 的一笔能接着画进去的局部调整：选中的那一个（[selected]）是同一预设生成的，恢复历史画面的还要快照能用。
-/// 没有时为 null：这一笔要新建一项
+/// Local adjustment that a stroke of [b] can continue: the one in [selected] when it was made by
+/// the same preset, for a history restore only with a usable snapshot. Null when the stroke must
+/// create a new one.
 LocalAdjustment? presetStrokeLocal(EditDocument doc, NodeId? selected, PresetBrush b) {
   final cur = selected == null ? null : doc.localById(selected);
   if (cur == null || !isPresetLocal(cur, b)) return null;
@@ -134,11 +141,14 @@ LocalAdjustment? presetStrokeLocal(EditDocument doc, NodeId? selected, PresetBru
   };
 }
 
-/// 预设画笔 [b] 现在画一笔会落在哪里：选中的是同一预设生成的局部调整就加到它里面，否则新建一个（带着这一笔，
-/// 同一次编辑）并选中。没有文档时为 null。涂抹中的画面和提交用同一个放法（阶段 7b）。
+/// Where a stroke of [b] would go now: into the selected local adjustment when it was made by the
+/// same preset, otherwise into a new one, created with the stroke in the same edit and then
+/// selected. Null without a document. The live picture and the commit use the same placement.
 ///
-/// 恢复历史画面：选中的那一个的快照能用就画进它，不看现在的源是哪一个；否则用源（[HistoryPanelState.brushSource]）的
-/// 快照新建，快照和它引用的在同一次编辑里写进文档；没有源时为 null，不能画
+/// A history restore paints into the selected item when its snapshot is usable, whatever the
+/// current source is. Otherwise it creates one from the snapshot of the source
+/// ([HistoryPanelState.brushSource]), writing the snapshot and its references into the document in
+/// the same edit. Null without a source.
 BrushStrokePlacement? presetStrokePlacement(ProviderReader read, PresetBrush b) {
   final doc = read(documentProvider).doc;
   if (doc == null) return null;
@@ -157,7 +167,7 @@ BrushStrokePlacement? presetStrokePlacement(ProviderReader read, PresetBrush b) 
   );
 }
 
-/// 减淡 / 加深页和海绵页
+/// The pages for dodge and burn, and for the sponge.
 class PresetBrushSection extends ConsumerWidget {
   final bool sponge;
   const PresetBrushSection({super.key, required this.sponge});
@@ -169,7 +179,7 @@ class PresetBrushSection extends ConsumerWidget {
     final brush = sponge ? st.sponge : st.dodgeBurn;
     final key = brush.preset.paramKey!;
     final selectedId = ref.watch(selectedLocalIdProvider);
-    // 选中的那一项是这支画笔画出来的：它的强度和范围
+    // Strength and range of the selected item, when this brush made it.
     final current = ref.watch(
       documentProvider.select((s) {
         final l = selectedId == null ? null : s.doc?.localById(selectedId);
@@ -182,7 +192,8 @@ class PresetBrushSection extends ConsumerWidget {
       }),
     );
     final value = current?.value ?? (sponge ? st.saturation : st.ev);
-    // 亮着哪一档：选中项的范围是自己定的时候一档都不亮；没有选中项时是新建用的那一档
+    // Which preset is lit: none when the selected item has a custom range, and the one for new
+    // items when nothing is selected.
     final range = switch (current?.curve) {
       LumPresetCurve(:final preset) => preset,
       LumCustomCurve() => null,
@@ -215,8 +226,8 @@ class PresetBrushSection extends ConsumerWidget {
         ? [(PresetBrush.saturate, 'spongeSaturate'), (PresetBrush.desaturate, 'spongeDesaturate')]
         : [(PresetBrush.dodge, 'dodgeBurnDodge'), (PresetBrush.burn, 'dodgeBurnBurn')];
 
-    // 这一页画出来的项（减淡和加深、加饱和和降饱和都列出）：选中哪一项，强度和范围就改哪一项，
-    // 并切到它的方向（之后的笔画加到它里面）
+    // Items made on this page, in both directions. Selecting one makes strength and range edit it,
+    // and switches to its direction, so that later strokes are added to it.
     final items = watchLocalItems(ref, (l) => presetBrushOf(l, sponge: sponge) != null);
     final readOnly = ref.watch(documentProvider.select((s) => s.readOnly));
 

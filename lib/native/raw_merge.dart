@@ -9,16 +9,16 @@ import 'package:ffi/ffi.dart';
 import 'raw_bridge.dart';
 import 'raw_merge_bindings.dart';
 
-/// `E4PIX_ERR_MERGE_*`（native/raw_bridge/include/e4pix_raw.h）
+/// `E4PIX_ERR_MERGE_*` (native/raw_bridge/include/e4pix_raw.h).
 const int kRawErrMergeKind = -1006;
 const int kRawErrMergeMismatch = -1007;
 const int kRawErrMergeIo = -1008;
 const int kRawErrMergeArgument = -1009;
 
-/// 一次最多合几张（`E4PIX_MERGE_MAX_FRAMES`）
+/// Largest number of photos in one merge (`E4PIX_MERGE_MAX_FRAMES`).
 const int kRawMergeMaxFrames = 9;
 
-/// 照片的种类（`E4PIX_MERGE_KIND_*`）：前三种收，后面的不收
+/// Kind of a photo (`E4PIX_MERGE_KIND_*`). Only the first three can be merged.
 enum RawMergeKind {
   mosaic(0),
   mono(1),
@@ -36,7 +36,7 @@ enum RawMergeKind {
   static RawMergeKind of(int code) => values.firstWhere((k) => k.code == code, orElse: () => fourColor);
 }
 
-/// 进度里的各步（`E4PIX_MERGE_STAGE_*`）
+/// Stages of the progress (`E4PIX_MERGE_STAGE_*`).
 const int kRawMergeStageUnpack = 1;
 const int kRawMergeStageDevelop = 2;
 const int kRawMergeStageStore = 3;
@@ -44,10 +44,11 @@ const int kRawMergeStagePrepare = 4;
 const int kRawMergeStageMerge = 5;
 const int kRawMergeStageFinish = 6;
 
-/// 原生那边现在做到哪里：[stage] 是 `kRawMergeStage*`；[total] 是 0 的那几步没有细的进度
+/// Reports the progress of the native merge. [stage] is a `kRawMergeStage*`; stages without finer
+/// progress have a [total] of 0.
 typedef RawMergeStage = void Function(int stage, int done, int total);
 
-/// 一张照片的情况（没有转过的可见区）
+/// Properties of a photo, for its visible area before orientation.
 class RawMergeInfo {
   const RawMergeInfo({
     required this.kind,
@@ -68,16 +69,16 @@ class RawMergeInfo {
   final RawMergeKind kind;
   final int width, height;
 
-  /// LibRaw 的 flip（0 / 3 / 5 / 6）
+  /// LibRaw flip (0 / 3 / 5 / 6).
   final int flip;
 
-  /// 马赛克排列的指纹，只用来比是不是一样
+  /// Fingerprint of the mosaic pattern, only for comparing.
   final int pattern;
   final String make, model, lens;
   final double iso, shutter, aperture, focalLength;
   final int timestamp;
 
-  /// 能不能和 [other] 放在一起合
+  /// Whether this photo can be merged with [other].
   bool matches(RawMergeInfo other) =>
       kind == other.kind &&
       width == other.width &&
@@ -87,7 +88,7 @@ class RawMergeInfo {
       model == other.model;
 }
 
-/// 原生那边报的错。[code] 是 `kRawErrMerge*`、`kRawErr*` 或者 LibRaw 的错误码
+/// Error of the native merge. [code] is a `kRawErrMerge*`, a `kRawErr*` or a LibRaw code.
 class RawMergeException implements Exception {
   const RawMergeException(this.code, this.message);
   final int code;
@@ -96,23 +97,27 @@ class RawMergeException implements Exception {
   String toString() => 'RAW merge failed ($code): $message';
 }
 
-/// 这一种照片不收
+/// Thrown for a kind of photo that cannot be merged.
 class RawMergeUnsupportedException extends RawMergeException {
   const RawMergeUnsupportedException(this.kind, String message, {this.path}) : super(kRawErrMergeKind, message);
   final RawMergeKind kind;
 
-  /// 是哪一张；任务抛出来的才带
+  /// The photo in question, set only when a merge job throws.
   final String? path;
 }
 
-/// 解好的一张：全尺寸的线性值在临时文件里，小图在原生内存里。用完交给 [RawMergeNative.free]
+/// A decoded photo: full-size linear values in a temporary file, reduced levels in native memory.
+///
+/// Give it to [RawMergeNative.free] when done.
 class RawMergeFrame {
   const RawMergeFrame(this.address, this.info);
   final int address;
   final RawMergeInfo info;
 }
 
-/// 谁是参考张、各张相对它的曝光。[measured]：这一张和比它短的那张之间的比是不是用像素量出来的
+/// Reference photo and exposure of each photo relative to it.
+///
+/// [measured] tells whether the ratio to the next shorter photo was measured from pixels.
 class RawMergePlan {
   const RawMergePlan({required this.reference, required this.exposure, required this.measured});
   final int reference;
@@ -120,7 +125,7 @@ class RawMergePlan {
   final List<bool> measured;
 }
 
-/// 对齐用的一级灰度小图：8 位，sRGB 编码，没有转过
+/// A reduced gray level for the alignment: 8 bits, sRGB-encoded, not oriented.
 typedef RawMergeGray = ({Uint8List data, int width, int height});
 
 class RawMergeResult {
@@ -137,35 +142,39 @@ class RawMergeResult {
   final List<double> exposure;
   final List<bool> measured;
 
-  /// 结果亮度的直方图（194 格）：第 0 格是 log2 亮度 < −16 的，之后每档 8 格、共 24 档，最后一格是 ≥ 8 的。
-  /// 亮度 = 白平衡之后的 (R + 2G + B) / 4，参考张的满量程 = 1
+  /// Histogram of the merged luminance in 194 bins.
+  ///
+  /// Bin 0 is log2 luminance < −16, then 24 stops of 8 bins each, and the last bin is ≥ 8.
+  /// Luminance is (R + 2G + B) / 4 after white balance, 1 = full scale of the reference.
   final List<int> histogram;
 
-  /// 判成「动了」的占多少
+  /// Fraction of the photo that counts as moved.
   final double movedShare;
 
-  /// 大半都判成动了（多半是没对齐）：没有去重影，按没动合的
+  /// Whether deghosting was dropped because most of the photo counted as moved, usually from a
+  /// failed alignment.
   final bool deghostDropped;
   final double baselineExposure;
 }
 
-/// 一次合成用的取消令牌
+/// Cancel token of one merge.
 abstract interface class RawMergeCancel {
-  /// 请求取消：正在跑的和之后的调用都以 [RawDecodeCancelled] 结束
+  /// Requests the cancel. Running and later calls throw [RawDecodeCancelled].
   void cancel();
 
-  /// 用它的调用都返回之后才能放
+  /// Frees the token. Call it only after all calls that use it have returned.
   void dispose();
 }
 
-/// 原生层。`RawMergeJob` 只经过它（测试里换成假的）
+/// The native layer. `RawMergeJob` uses only this interface, which tests replace.
 abstract interface class RawMergeNative {
   RawMergeCancel newCancel();
 
-  /// 只读文件头。不收的种类抛 [RawMergeUnsupportedException]
+  /// Reads only the header. Throws [RawMergeUnsupportedException] for kinds that cannot be merged.
   Future<RawMergeInfo> probe(String path);
 
-  /// 解一张，全尺寸的线性值写进 [tempPath]（新建，[free] 时删）
+  /// Decodes a photo and writes its full-size linear values to the new file [tempPath], which
+  /// [free] deletes.
   Future<RawMergeFrame> decode(
     String path,
     String tempPath, {
@@ -175,11 +184,14 @@ abstract interface class RawMergeNative {
 
   Future<RawMergePlan> plan(List<RawMergeFrame> frames);
 
-  /// 两级灰度小图 `[细, 粗]`：线性亮度 × [gain]，削到 1，sRGB 编码
+  /// The reduced gray levels `[fine, coarse]`: linear luminance × [gain], clipped to 1,
+  /// sRGB-encoded.
   Future<List<RawMergeGray>> gray(RawMergeFrame frame, double gain);
 
-  /// 合成，写进 [outputPath]（新建；失败、取消时已经删掉）。[matrices]：每一张 → 参考张的 3×3（行优先，全尺寸、
-  /// 没有转过的像素下标），null 的照原样合。[deghost]：0 关，1–3 低中高
+  /// Merges into the new file [outputPath], which is deleted on failure and cancel.
+  ///
+  /// [matrices] map each photo to the reference: 3×3, row-major, full-size pixel indices before
+  /// orientation; null merges a photo as it is. [deghost]: 0 is off, 1–3 low to high.
   Future<RawMergeResult> run(
     List<RawMergeFrame> frames, {
     required List<List<double>?> matrices,
@@ -190,10 +202,10 @@ abstract interface class RawMergeNative {
     RawMergeStage? onProgress,
   });
 
-  /// 放掉一张，删掉它的临时文件
+  /// Frees a photo and deletes its temporary file.
   void free(RawMergeFrame frame);
 
-  /// [dir] 所在的盘还能写多少字节；量不出来回 null
+  /// Free bytes on the drive of [dir], or null when unknown.
   int? freeSpace(String dir);
 }
 
@@ -217,16 +229,17 @@ class _Cancel implements RawMergeCancel {
   }
 }
 
-/// 真的原生层。耗时的调用各在一个临时的 isolate 里（一次同步的原生调用），进度由这边定时去读
+/// The real native layer. Each long call runs in a temporary isolate, and its progress is polled
+/// from here.
 class RawMergeFfi implements RawMergeNative {
-  /// [libraryPath]：库的路径；null 用应用自己带的那个
+  /// [libraryPath] is the library to open, null for the one of the app.
   const RawMergeFfi({this.libraryPath});
   final String? libraryPath;
 
-  /// 多久读一次进度
+  /// Interval at which the progress is read.
   static const _poll = Duration(milliseconds: 100);
 
-  // 每个 isolate 各有一份
+  // One per isolate.
   static final _loaded = <String?, RawMergeBindings>{};
   static RawMergeBindings _bindings(String? path) =>
       _loaded[path] ??= RawMergeBindings(path == null ? RawBridge.openLibrary() : DynamicLibrary.open(path));
@@ -297,7 +310,7 @@ class RawMergeFfi implements RawMergeNative {
     }
   }
 
-  /// 给 [body] 一块进度结构，跑的时候定时读给 [onProgress]
+  /// Gives [body] a progress struct and reports it to [onProgress] at intervals while it runs.
   static Future<T> _watched<T>(RawMergeStage? onProgress, Future<T> Function(int progress) body) async {
     final progress = calloc<E4pixMergeProgress>();
     final timer = onProgress == null

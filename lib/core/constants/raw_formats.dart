@@ -1,8 +1,8 @@
-/// 图片格式定义（RAW + 标准图片）
+/// Image formats: RAW and standard ones.
 class RawFormats {
   RawFormats._();
 
-  /// 支持的 RAW 扩展名（小写，含点）
+  /// Supported RAW extensions, lowercase and with the dot.
   static const Set<String> extensions = {
     '.arw',
     '.cr2',
@@ -18,7 +18,7 @@ class RawFormats {
     '.rwl',
   };
 
-  /// 标准图片扩展名
+  /// Extensions of standard images.
   static const Set<String> standardExtensions = {
     '.jpg',
     '.jpeg',
@@ -29,16 +29,16 @@ class RawFormats {
     '.tif',
   };
 
-  /// 无损格式扩展名（RAW + PNG + TIFF + BMP）
+  /// Extensions of lossless formats: RAW, PNG, TIFF, BMP.
   static const Set<String> losslessExtensions = {
-    ...extensions, // 所有 RAW
+    ...extensions,
     '.png',
     '.tiff',
     '.tif',
     '.bmp',
   };
 
-  /// 是否为无损格式（RAW/PNG/TIFF/BMP），用于 HDR 等需要保留质量的场景
+  /// Whether [path] has a lossless format. Used where quality must be kept, such as HDR.
   static bool isLossless(String path) =>
       losslessExtensions.contains(_ext(path));
 
@@ -47,7 +47,7 @@ class RawFormats {
     return dot < 0 ? '' : path.substring(dot).toLowerCase();
   }
 
-  /// 给人看的格式名：RAW 不分厂商，一律叫 RAW
+  /// Format name shown to the user. All RAW formats are called RAW.
   static String nameOf(String path) => isRaw(path)
       ? 'RAW'
       : switch (_ext(path)) {
@@ -57,17 +57,17 @@ class RawFormats {
           final ext => ext.replaceFirst('.', '').toUpperCase(),
         };
 
-  /// 是否为支持的 RAW
+  /// Whether [path] is a supported RAW file.
   static bool isRaw(String path) => extensions.contains(_ext(path));
 
-  /// 是否为标准图片（JPG/PNG…）
+  /// Whether [path] is a standard image such as JPG or PNG.
   static bool isStandard(String path) =>
       standardExtensions.contains(_ext(path));
 
-  /// 是否为任何受支持的图片（RAW 或标准）
+  /// Whether [path] is any supported image.
   static bool isSupported(String path) => isRaw(path) || isStandard(path);
 
-  /// 去扩展名的基名（用于 RAW+JPG 同名去重）
+  /// File path without its extension, used to pair RAW and JPG files.
   static String baseKey(String path) {
     final slash = path.lastIndexOf(RegExp(r'[/\\]'));
     final name = slash < 0 ? path : path.substring(slash + 1);
@@ -75,7 +75,9 @@ class RawFormats {
     return (dot < 0 ? name : name.substring(0, dot)).toLowerCase();
   }
 
-  /// 能导入的格式，开始页上滚动的那一行：RAW 按厂商的扩展名列，别的按 [nameOf]
+  /// Importable formats, for the scrolling line on the start page.
+  ///
+  /// RAW formats are listed by extension, the others by [nameOf].
   static String get displayList => {
     for (final ext in extensions) ext.substring(1).toUpperCase(),
     for (final ext in standardExtensions) nameOf(ext),

@@ -2,7 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../stored_setting.dart';
 
-/// 预览质量档位
+/// Preview quality.
 enum PreviewQuality { low, medium, high }
 
 extension PreviewQualitySpec on PreviewQuality {
@@ -22,9 +22,12 @@ final previewQualityProvider = NotifierProvider<StoredSetting<PreviewQuality>, P
   () => StoredSetting.ofEnum('preview_quality', PreviewQuality.values, PreviewQuality.medium),
 );
 
-/// 主预览（基层）渲染用的边长：静止时、拖滑块途中的长边上限（[PreviewQualitySpec.edges]，随横竖屏不同），以及
-/// 要不要按屏幕补（[matchScreen]：基层不低于画面在屏幕上占的物理像素；预览质量设成「低」时不补——那是用户
-/// 明确要的省电档）。由 `preview_area` 在布局时写入，`ViewportRenderNotifier` 读
+/// Longest edges for rendering the base: idle and while dragging ([PreviewQualitySpec.edges], which
+/// depends on the orientation).
+///
+/// [matchScreen]: the base has at least as many pixels as the picture covers on screen. Off with
+/// quality "Low", which is meant to save power. Written by `preview_area` during layout and read by
+/// `ViewportRenderNotifier`.
 typedef PreviewEdges = ({int idle, int dragging, bool matchScreen});
 
 class PreviewEdgesNotifier extends Notifier<PreviewEdges> {
@@ -37,7 +40,7 @@ class PreviewEdgesNotifier extends Notifier<PreviewEdges> {
 
 final previewEdgesProvider = NotifierProvider<PreviewEdgesNotifier, PreviewEdges>(PreviewEdgesNotifier.new);
 
-/// 默认导出 JPEG 质量
+/// Default JPEG quality for exports.
 final exportQualityProvider = NotifierProvider<StoredSetting<int>, int>(
   () => StoredSetting('export_jpeg_quality', 95, normalize: (v) => v.clamp(50, 100)),
 );

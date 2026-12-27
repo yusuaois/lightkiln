@@ -6,16 +6,18 @@ import 'graph/shader_registry.dart';
 import 'graph/v2/named_uniforms.dart';
 import 'tone_curve.dart';
 
-/// develop.frag / local_apply.frag 的 `uTone[32]`、`uToneInfo`（格式见 shader 里的 applyTone）
+/// Binds `uTone[32]` and `uToneInfo` of develop.frag and local_apply.frag. See `applyTone` in the
+/// shaders for the format.
 void bindToneCurve(NamedUniforms u, ToneCurve curve) {
   u.vec4Array('uTone', curve.table);
   u.vec2('uToneInfo', curve.isIdentity ? 0 : 1, curve.tailSlope);
 }
 
-/// 颗粒噪声场的位置（develop.frag 的 uGrainOrigin / uGrainLodScale / uGrainRefHeight）
+/// Placement of the grain noise, which is generated in output L0 coordinates.
 ///
-/// 新管线（阶段 5b）在输出 L0 全局坐标上生成颗粒：[origin] 是这次绘制区域左上角的 L0 位置，
-/// [lodScale] = 2^k（1 个渲染像素 = 几个 L0 像素），[refHeight] 是颗粒尺寸的参考高度（L0 像素）
+/// The origin is the L0 position of the drawn rectangle's top-left corner, [lodScale] = 2^k is the
+/// number of L0 pixels per rendered pixel, and [refHeight] is the reference height for the grain
+/// size in L0 pixels.
 class GrainPlacement {
   final double originX;
   final double originY;
@@ -30,10 +32,11 @@ class GrainPlacement {
   });
 }
 
-/// develop.frag 的 uniform（[DevelopParams]）：按名字绑定（[NamedUniforms]），颗粒按 [placement]
-/// 放在输出 L0 全局坐标上。sampler 按声明顺序（uImage、uLut、uLutB、uCurve）；没有 LUT / 曲线时
-/// 绑 [image] 占位（shader 里由 uHasLut / uHasCurve 跳过，不会读）。
-/// [layerLeft] / [layerTop]：画的这个矩形的左上角在输出层（这一 LOD）里的像素下标（量化的抖动按层的像素下标取）
+/// Binds the uniforms and samplers of develop.frag.
+///
+/// [image] serves as a placeholder for missing LUTs and curves, which the shader does not read
+/// then. [layerLeft] and [layerTop] are the pixel index of the drawn rectangle's top-left corner in
+/// the output layer at this LOD, used by the dither.
 void applyDocDevelopUniforms({
   required NamedUniforms u,
   required ui.Size renderSize,
@@ -56,14 +59,14 @@ void applyDocDevelopUniforms({
 
   u.vec2('uSize', renderSize.width, renderSize.height);
 
-  // 基础调光调色
+  // Light and color
   u.float('uExposure', p.exposure);
   u.float('uTempScale', ((p.temperature - 5500) / 4500).clamp(-1.0, 1.0));
   u.float('uTint', p.tint / 100.0);
   u.float('uSaturation', p.saturation / 100.0);
   u.float('uVibrance', p.vibrance / 100.0);
 
-  // 影调五项合成一条单调曲线（黑色：正 = 提亮，Lightroom 方向）
+  // Positive blacks brighten, as in Lightroom.
   bindToneCurve(
     u,
     ToneCurve.of(
@@ -76,7 +79,7 @@ void applyDocDevelopUniforms({
     ),
   );
 
-  // HSL 8 段 × 3：红 橙 黄 绿 | 青 蓝 紫 品红
+  // HSL, 3 × 8 bands: red, orange, yellow, green | cyan, blue, purple, magenta.
   void bands(String roygName, String cbpmName, List<double> v) {
     u.vec4(roygName, v[0] / 100.0, v[1] / 100.0, v[2] / 100.0, v[3] / 100.0);
     u.vec4(cbpmName, v[4] / 100.0, v[5] / 100.0, v[6] / 100.0, v[7] / 100.0);
@@ -96,10 +99,9 @@ void applyDocDevelopUniforms({
   u.float('uLutSizeB', lutSizeB.toDouble());
   u.float('uHasLutB', hasLutB ? 1.0 : 0.0);
 
-  // 曲线
+  // Curves
   u.float('uHasCurve', curveTexture != null ? 1.0 : 0.0);
 
-  // 颗粒
   u.float('uGrainAmount', g.amount / 100.0);
   u.float('uGrainSize', g.size);
   u.float('uGrainShadowThr', g.shadowThreshold / 255.0);

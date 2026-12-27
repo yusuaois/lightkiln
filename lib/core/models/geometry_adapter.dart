@@ -5,9 +5,8 @@ import 'crop_params.dart';
 import 'lens_correction_params.dart';
 import 'perspective_params.dart';
 
-/// 现有参数模型 → [GeometryParams]。几何模块不依赖 models，转换只放在这里
-///
-/// 阶段 5a 的 `EditDocument.geometry` 取代这些适配器
+/// Converts the v1 parameter models to [GeometryParams]. The geometry code does not depend on the
+/// models.
 
 extension CropParamsGeometry on CropParams {
   OrientGeometry get orientGeometry => OrientGeometry(
@@ -19,7 +18,7 @@ extension CropParamsGeometry on CropParams {
 
   CropBox get cropBox => CropBox(x: x, y: y, width: width, height: height);
 
-  /// 只有方向和裁剪框（不含镜头、透视）的几何参数
+  /// Only orientation and crop box, without lens and perspective.
   GeometryParams get geometry =>
       GeometryParams(orient: orientGeometry, crop: cropBox);
 }
@@ -31,7 +30,8 @@ extension PerspectiveParamsGeometry on PerspectiveParams {
 }
 
 extension LensCorrectionParamsGeometry on LensCorrectionParams {
-  /// 畸变关闭时系数为 0、不缩放（色差 / 暗角不改变 G 通道的几何）
+  /// With distortion off the coefficients are 0 and nothing is scaled. TCA and vignetting do not
+  /// affect the geometry of the G channel.
   LensGeometry get geometry => distortionEnabled
       ? LensGeometry(
           k1: distortionK1,
@@ -54,9 +54,7 @@ extension AdjustmentParamsGeometry on AdjustmentParams {
     crop: crop.cropBox,
   );
 
-  /// 在 [width]×[height] 的 C 网格上构建几何链
-  ///
-  /// 旧管线在渲染分辨率上做几何，「真实渲染器」的链要用渲染尺寸构建
+  /// Builds the geometry chain on a canonical grid of [width]×[height].
   GeometryChain geometryChain(int width, int height) =>
       GeometryChain.of(SourceInfo(width, height), geometry);
 }

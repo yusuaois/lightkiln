@@ -11,41 +11,43 @@ import '../shader_registry.dart';
 import 'named_uniforms.dart';
 import 'passes.dart';
 
-/// geometry_warp.frag 的模式
+/// Modes of geometry_warp.frag.
 enum WarpMode {
-  /// 图像：TCA、暗角、源图外钳边，不透明
+  /// Image: lateral chromatic aberration, vignetting, clamped outside the source, opaque.
   image,
 
-  /// 覆盖率（单通道，读 .a）：没有原像的像素为 0
+  /// Coverage, a single channel read from alpha. Pixels without a preimage are 0.
   coverage,
 
-  /// 调试：输出算出的 C 坐标 x / y（16 位定点），契约测试用
+  /// Debug: outputs the C coordinate x or y as 16-bit fixed point, for contract tests.
   debugX,
   debugY,
 }
 
-/// 调试输出的编码：`v = (coord + offset)·scale`，16 位
+/// Encoding of the debug output: `v = (coord + offset)·scale` in 16 bits.
 const kWarpDebugOffset = 64.0;
 const kWarpDebugScale = 128.0;
 
-/// 一个 warp pass 的输入区域的上限（像素数、边长）：算出来的区域超过它时读整层。
-/// 强透视下远端的一个输出 tile 对应很大的一块规范空间（整层统一用最细处需要的规范层级，远端过采样）
+/// Upper limits for the input region of a warp pass, as pixel count and edge length. Larger regions
+/// fall back to the whole layer. With strong perspective, a distant output tile maps to a large
+/// part of canonical space.
 const kWarpInputMaxPixels = 4096 * 4096;
 const kWarpInputMaxEdge = 8192;
 
-/// 解码 [WarpMode.debugX] / [WarpMode.debugY] 的一个像素（R = 高 8 位、G = 低 8 位）；
-/// 没有原像时返回 null
+/// Decodes a pixel of [WarpMode.debugX] or [WarpMode.debugY], with the high 8 bits in R and the low
+/// 8 bits in G. Returns null without a preimage.
 double? decodeWarpDebug(int r, int g, int b, int a) {
   if (r == 255 && g == 255 && b == 255 && a == 255) return null;
   return (r * 256 + g) / kWarpDebugScale - kWarpDebugOffset;
 }
 
-/// 画输出层（LOD [outputLod]）的像素矩形 [outputRect] 时，geometry_warp 要读输入层 [inputLayer] 的
-/// 哪一块（层的像素矩形）。返回 null = 读整层：矩形里有没有原像的像素、算出的区域超过上限，
-/// 或者区域就是整层。
+/// Returns the pixel rectangle of [inputLayer] that geometry_warp reads to draw [outputRect] of the
+/// output layer at LOD [outputLod].
 ///
-/// 区域由 [WarpGeometry.sampledTexels] 按 shader 同一套算法求出（超采样的足迹、TCA、钳边、双线性的
-/// 一圈、float32 的余量都在内）
+/// Null means the whole layer: a pixel has no preimage, the region exceeds the limits, or it is the
+/// whole layer. [WarpGeometry.sampledTexels] computes the region like the shader, including the
+/// supersampling footprint, lateral chromatic aberration, clamping, bilinear neighbors and a
+/// float32 margin.
 TileRect? warpInputRect({
   required GeometryChain chain,
   required int outputLod,
@@ -76,18 +78,16 @@ TileRect? warpInputRect({
   return rect;
 }
 
-/// 输入层的像素数 ÷ 它在 C 里的边长，每轴一个（`geometry_warp.frag` 的 `uSrcScale`）：shader 用它把 C 坐标换成层的
-/// 像素坐标。
+/// Returns pixels of the input layer per C pixel on each axis (`uSrcScale` of
+/// `geometry_warp.frag`), which converts C coordinates to layer pixels.
 ///
-/// **在这里算，不在 shader 里除**：GPU 上的 `a / b` 不一定是精确舍入的除法（手机的 Adreno、开发机的 Windows GPU 上
-/// 都不是，像 a·rcp(b)）。层宽让 b·(1 / b) ≠ 1 时（约 15% 的宽度：6048、4024、7952……）比例差一个 float 的末位
-/// （2^-24），取样位置差 x·2^-24 个像素；x 过了 1000 左右，双线性权重混进邻居的量超过量化抖动留的 1/64 级，高反差处
-/// 的像素被翻 ±1 级——没编辑过的照片不再逐位等于源图（阶段 6 审查的收尾，第 13 项；`dither_test`「① 补」，在
-/// 设备套件里跑）。
+/// Computed here and **not divided in the shader**, because GPUs need not round a / b correctly. An
+/// error in the last bit of the scale shifts sampling positions by x·2^-24 pixels. For x above
+/// about 1000 the bilinear weights then mix in more of the neighbor than the 1/64 level margin of
+/// the dither, and an unedited photo is no longer bit-identical to its source.
 ///
-/// 返回的是「两个数先舍入成 float32、再做精确舍入的除法」的结果（float32 的两个数在双精度里相除，再舍入成 float32，
-/// 就是它）：与除法精确的后端（主机测试的软件光栅化）原来在 shader 里算的逐位相同，那里的像素一个都不变。
-/// 层是源图金字塔的第 m 层时它正好是 2^-m
+/// Rounds both numbers to float32 and divides them with correct rounding. For level m of the source
+/// pyramid the result is exactly 2^-m.
 (double, double) warpSourceScale(RasterFrame layer) {
   final f = Float32List(5)
     ..[0] = layer.width.toDouble()
@@ -95,7 +95,7 @@ TileRect? warpInputRect({
     ..[2] = layer.extent.width
     ..[3] = layer.extent.height
     ..[4] = 1e-6;
-  // 与 shader 原来的下限相同：尺寸 ≥ 1 个像素，边长 ≥ 1e-6
+  // The same lower limits as in the shader: sizes ≥ 1 pixel, edges ≥ 1e-6.
   final tw = math.max(f[0], 1.0), th = math.max(f[1], 1.0);
   final sw = math.max(f[2], f[4]), sh = math.max(f[3], f[4]);
   f[0] = tw / sw;
@@ -103,19 +103,20 @@ TileRect? warpInputRect({
   return (f[0], f[1]);
 }
 
-/// 一次 geometry_warp（§3.1.3）：把规范空间 C 里的层 [inputLayer] 按 [chain] 采样到输出 LOD
-/// [outputLod] 的像素矩形 [outputRect]（null = 整层）。几何 uniform 全部来自
-/// [GeometryChainWarp.warpGeometry]，这里只做绑定。
+/// Runs geometry_warp once: samples the layer [inputLayer] of canonical space C through [chain] on
+/// the pixel rectangle [outputRect] at LOD [outputLod], or on the whole layer when null. All
+/// geometry uniforms come from [GeometryChainWarp.warpGeometry].
 ///
-/// [input] 是层的整张图，或者层里 [inputRect] 那一块（[warpInputRect] 给出的区域，或任何包住它的
-/// 矩形）。同一个像素的结果与 [outputRect]、[inputRect] 无关：shader 用输出层的像素坐标（画布平移到
-/// [outputRect] 的左上角，矩形仍画在层的坐标上），按层的像素下标取样（见 shader 的说明）。
+/// [input] is the whole layer or its part [inputRect], which must contain the region from
+/// [warpInputRect]. The result of a pixel depends on neither rectangle: the shader uses output
+/// layer coordinates and samples by texel index of the layer.
 ///
-/// [supersample]：层比 [GeometryChain.canonicalLodFor] 细一层时（几何需要插值的文档，
-/// [GeometryChain.warpSourceLodFor]），在每个输出像素的足迹里取 2×2 个点平均（调试模式除外）。
+/// With [supersample], averages 2×2 points in the footprint of each output pixel, for documents
+/// whose geometry interpolates and whose layer is one level finer than
+/// [GeometryChain.canonicalLodFor] ([GeometryChain.warpSourceLodFor]). Debug modes ignore it.
 ///
-/// [debugOutOfBounds]：需要的纹素落在 [inputRect] 之外的像素输出品红 (255, 0, 255, 255)；
-/// 平时这种像素钳到 [input] 的边上
+/// With [debugOutOfBounds], pixels that need texels outside [inputRect] become magenta (255, 0,
+/// 255, 255). Otherwise they clamp to the edge of [input].
 Future<ui.Image> runGeometryWarp({
   required ShaderRegistry shaders,
   required GeometryChain chain,
@@ -178,7 +179,7 @@ Future<ui.Image> runGeometryWarp({
   u.vec2('uSrcScale', scale.$1, scale.$2);
   u.vec4('uDebug', kWarpDebugOffset, kWarpDebugScale, debugOutOfBounds ? 1 : 0, 0);
   u.float('uTaps', supersample && (mode == WarpMode.image || mode == WarpMode.coverage) ? 2 : 1);
-  // 图像模式量化时的抖动（画布平移到层坐标：原点 0）
+  // Dither for image mode. The canvas is translated to layer coordinates, so the origin is 0.
   bindDither(u, DitherSalt.warp);
   u.float('uMode', switch (mode) {
     WarpMode.image => 0,
@@ -186,7 +187,7 @@ Future<ui.Image> runGeometryWarp({
     WarpMode.debugX => 2,
     WarpMode.debugY => 3,
   });
-  // 只按纹素中心取样：双线性插值在 shader 里做
+  // Samples only texel centers; the shader does the bilinear interpolation.
   u.sampler('uInput', input);
   u.debugExpectAll(shaderUniformNames[ShaderId.geometryWarp]!);
 

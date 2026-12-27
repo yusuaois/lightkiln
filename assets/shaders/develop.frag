@@ -1,42 +1,49 @@
-// develop.frag —— 全局调色（§3.1.6 的 Develop 节点；输出空间 O，在 geometry_warp 之后、局部调整之前）
+// Develop: global grading in output space, after geometry_warp and before the local adjustments.
 //
-// 输入（全部按名字绑定，名字表在 named_uniforms.dart 的 shaderUniformNames；sampler 按声明顺序）
-//   uImage       geometry_warp 的输出：sRGB 编码、预乘 alpha = 1，与画布同尺寸；uSize = 画布尺寸（像素）
-//   uExposure    曝光（EV，−5..5），线性光里乘 2^EV
-//   uTempScale   色温：(K − 5500) / 4500，钳到 [−1, 1]；uTint 色调（滑块 / 100）
-//   uTone[32]、uToneInfo  影调曲线（对比度、高光、阴影、白色、黑色五个滑块在 Dart 侧合成的单调 1D
-//                亮度曲线，ToneCurve；格式见 applyTone）
-//   uSaturation、uVibrance：滑块 / 100，[−1, 1]
-//   uHue* / uSat* / uLum*  HSL 8 段（红 橙 黄 绿 | 青 蓝 紫 品红），滑块 / 100
-//   uLut / uLutB 3D LUT，HALD 条带布局（N 个 N×N 的块横排：宽 N²、高 N），存 sRGB 编码值；uLutSize = N，
-//                uHasLut 开关，uLutIntensity 混合量（B 同理）。不用时绑 uImage 占位，开关为 0 时不读
-//   uCurve       曲线表 256×5（8 位，curve_baker.dart）：第 0 行主曲线、1–3 行 R / G / B、4 行明度；
-//                uHasCurve 开关
-//   uGrain*      颗粒参数（见 applyGrain）；uGrainOriginX / Y、uGrainLodScale、uGrainRefHeight：
-//                颗粒噪声场放在输出 L0 全局坐标上（§3.5.10）
-//   uDither      量化的抖动：x, y = 这个矩形左上角在输出层（这一 LOD）里的像素下标；z = 开关；w = 盐（见 quantize8）
-// 输出          (rgb, 1)，sRGB 编码，量化到 8 位（带抖动，见 quantize8Near：变化不到 1/8 级的通道原样输出输入）
+// Inputs
+//   uImage       Output of geometry_warp, sRGB-encoded, premultiplied, alpha = 1. Same size as the
+//                canvas, FilterQuality.none.
+//   uSize        Canvas size in pixels.
+//   uExposure    Exposure in EV, −5..5.
+//   uTempScale   Temperature, (K − 5500) / 4500, clamped to [−1, 1].
+//   uTint        Tint, slider / 100.
+//   uTone[32], uToneInfo
+//                Tone curve composed in Dart from contrast, highlights, shadows, whites and blacks,
+//                see applyTone.
+//   uSaturation, uVibrance
+//                Slider / 100, −1..1.
+//   uHue*, uSat*, uLum*
+//                HSL in eight bands (red, orange, yellow, green | cyan, blue, purple, magenta),
+//                slider / 100.
+//   uLut, uLutB  3D LUTs as HALD strips: N blocks of N×N side by side, sRGB-encoded. uLutSize = N,
+//                uHasLut turns one on, uLutIntensity is the mix ratio. Bind uImage as a placeholder
+//                when unused.
+//   uCurve       Curve table, 256×5, 8 bits (curve_baker.dart). Row 0 master, 1–3 R / G / B, 4
+//                lightness. uHasCurve turns it on.
+//   uGrain*      Grain, see applyGrain.
+//   uDither      x, y = pixel index of the rectangle's top-left corner in the output layer at this
+//                LOD; z = on; w = salt (see quantize8).
 //
-// 坐标约定：像素 (i, j) 覆盖 [i, i+1)；FlutterFragCoord 是画布像素中心（S1），与 uImage 的纹素一一对应
-// （uImage 按最近邻读）。画布是输出层的整层或其中一个矩形（tile），不缩放；颗粒的位置
-// = 像素中心·2^k + 这个矩形左上角的 L0 位置（uGrainOriginX / Y），先把像素中心吸附到 floor(p) + 0.5
-// （Impeller 上 FlutterFragCoord 差几个浮点末位，§3.5.22）：整数 + 0.5 乘 2 的幂再加整数都是精确的，
-// 所以同一个像素在整层和在 tile 里得到同一个位置，颗粒逐位相同。
+// Output: (rgb, 1), sRGB-encoded, 8 bits, dithered. Channels that change by less than 1/8 level
+// return the input exactly.
 //
-// 各步的颜色空间（顺序见 main）：
-//   1 sRGB → 线性；2 白平衡、3 曝光：线性光；4 影调曲线：在感知亮度上查表，按比例作用于线性 RGB；
-//   5 钳到 [0, 1] 后编码；6 曲线、7 HSL（三项都按 HSL 饱和度加权）、8 饱和度 / 自然饱和度（BT.709
-//   亮度）、9 LUT、10 颗粒：sRGB 编码值。
+// The canvas is the whole output layer or one rectangle of it, unscaled, and maps 1:1 to the texels
+// of uImage. The grain position is pixel center · 2^k + the L0 origin of the rectangle. The center
+// is snapped first and all terms are exact in float32, so whole-layer and tiled renders get the
+// same grain.
 //
-// 保护：pow 的底数钳到 ≥ 0；uSize 下限 1；影调曲线的 Y 下限 1e-6；LUT 的 N 下限 2；HSL 的除法分母有下限；曲线的明度比
-// 在 y ≤ 1e-4 时不做；颗粒的格子尺寸下限 0.5、uGrainLodScale / uGrainRefHeight 下限 1、Box-Muller 的
-// u1 下限 1e-4；输出钳到 [0, 1] 再量化。
+// Color space of each step, in order
+//   1. sRGB → linear.
+//   2. White balance, exposure: linear light.
+//   3. Tone curve: looked up on perceptual luminance, scales linear RGB.
+//   4. Clamp to [0, 1] and encode.
+//   5. Curves, HSL, saturation and vibrance, LUTs, grain: sRGB-encoded values.
 
 #include <flutter/runtime_effect.glsl>
 
 precision highp float;
 
-// ---- 基础调整 ----
+// ---- Basic adjustments ----
 uniform vec2  uSize;
 uniform float uExposure;
 uniform float uTempScale;
@@ -44,12 +51,11 @@ uniform float uTint;
 uniform float uSaturation;
 uniform float uVibrance;
 
-// ---- 影调曲线（对比度、高光、阴影、白色、黑色，见 applyTone）----
+// ---- Tone curve inputs, see applyTone ----
 uniform vec4  uTone[32];
 uniform vec2  uToneInfo;
 
-// ---- HSL 8 段 ----
-// 顺序：红(R) 橙(O) 黄(Y) 绿(G) 青(C) 蓝(B) 紫(P) 品红(M)
+// ---- HSL: red, orange, yellow, green, cyan, blue, purple, magenta ----
 uniform vec4  uHueROYG;
 uniform vec4  uHueCBPM;
 uniform vec4  uSatROYG;
@@ -66,31 +72,31 @@ uniform float uLutIntensityB;
 uniform float uLutSizeB;
 uniform float uHasLutB;
 
-// ---- 曲线 ----
-uniform float uHasCurve;         // >0.5 启用
+// ---- Curves ----
+uniform float uHasCurve;         // On when > 0.5
 
-// ---- 颗粒 ----
-uniform float uGrainAmount;      // 强度 0-1
-uniform float uGrainSize;        // 尺寸(相对) 0.1-10
-uniform float uGrainShadowThr;   // 阴影阈值 0-1
-uniform float uGrainHighlightThr;// 高光阈值 0-1
-uniform float uGrainShadowStr;   // 阴影强度比
-uniform float uGrainHighlightStr;// 高光强度比
-uniform float uGrainShadowSize;  // 阴影尺寸比
-uniform float uGrainHighlightSize;// 高光尺寸比
-uniform float uGrainRedRatio;    // 红通道系数
-uniform float uGrainBlueRatio;   // 蓝通道系数
-uniform float uGrainCorrelation; // 通道相关性
-uniform float uGrainColorPreserve;// 色彩保护
+// ---- Grain ----
+uniform float uGrainAmount;      // Strength, 0–1
+uniform float uGrainSize;        // Relative size, 0.1–10
+uniform float uGrainShadowThr;   // Shadow threshold, 0–1
+uniform float uGrainHighlightThr;// Highlight threshold, 0–1
+uniform float uGrainShadowStr;   // Strength ratio in the shadows
+uniform float uGrainHighlightStr;// Strength ratio in the highlights
+uniform float uGrainShadowSize;  // Size ratio in the shadows
+uniform float uGrainHighlightSize;// Size ratio in the highlights
+uniform float uGrainRedRatio;    // Red channel factor
+uniform float uGrainBlueRatio;   // Blue channel factor
+uniform float uGrainCorrelation; // Correlation between channels
+uniform float uGrainColorPreserve;// Color preservation
 
-// ---- 颗粒的全局坐标：在输出 L0 全局坐标上生成噪声，与渲染分辨率、绘制区域的原点无关；
-// LOD k 下取 L0 噪声场在 2^k 足迹内的平均（§3.5.10） ----
-uniform float uGrainOriginX;     // 这次绘制区域左上角的 L0 x
-uniform float uGrainOriginY;     // 这次绘制区域左上角的 L0 y
-uniform float uGrainLodScale;    // 1 个渲染像素 = 几个 L0 像素（2^k）
-uniform float uGrainRefHeight;   // 颗粒尺寸的参考高度（L0 像素）
+// ---- Grain position: the noise lives in output L0 coordinates and does not depend on the LOD ----
+// At LOD k a pixel takes the mean of the L0 noise over its 2^k footprint.
+uniform float uGrainOriginX;     // L0 x of the drawn rectangle's left edge
+uniform float uGrainOriginY;     // L0 y of the drawn rectangle's top edge
+uniform float uGrainLodScale;    // L0 pixels per rendered pixel (2^k)
+uniform float uGrainRefHeight;   // Reference height for the grain size, in L0 pixels
 
-// ---- 量化的抖动（见 quantize8）----
+// ---- Quantization dither, see quantize8 ----
 uniform vec4  uDither;
 
 uniform sampler2D uImage;
@@ -105,19 +111,13 @@ out vec4 fragColor;
 #else
 #define TOP 1.0
 #define LINEAR_TOP 1.0
-// ---- 8 位量化的抖动：denoise / pyramid_down / geometry_warp / develop / local_apply / history_apply 逐字相同（architecture test 核对），
-// Dart 侧是 lib/render/dither.dart ----
-// 图像写进 8 位的渲染目标之前在这里量化：q = floor(v·255 + 0.5 + d) / 255。d 是 ±(0.5 − 1/64) 级里均匀分布的抖动
-// （随机取整）：v 落在两级之间时取上面一级的概率 ≈ 它离下面一级的距离，所以一片像素的均值不随量化变（降噪之后的平滑
-// 渐变被后面的曝光放大时不出台阶），每个像素与四舍五入最多差 1 级；正好在某一级上的值（±1/64 级之内）不动。
-// 三个通道用同一个 d：灰的像素量化之后仍然是灰的（黑白照片的 R = G = B 不被破坏，色度上不多出噪声）。
-// d 只由「层里的像素下标 + 这个 pass 的盐」决定：uDither = (这次绘制的画布原点在层里的像素下标 x, y；开关；盐)，
-// pixel 是画布里的像素下标（floor(FlutterFragCoord)，整数）。下标 + 原点是整数，float32 里精确：同一个像素画整层
-// 还是画一块得到同一个 d。哈希是 Hoskins 的 hash13（只有乘、加、fract，不用 sin）。uDither.z < 0.5 时 d = 0。
-// quantize8Near：这个像素有同一位置的 8 位输入 ref（调色、局部调整、降噪）时用它——变化不到 1/8 级的通道原样输出
-// ref。「这个 pass 没有改动的像素一位都不变」因此不依赖浮点的精度（sRGB → 线性 → sRGB 往返的误差在软件光栅化器上
-// 有 0.03 级，超过抖动留的 1/64 级）。
-// 保护：v 先钳到 [0, 1]；|d| < 0.5，结果在 [0, 255] 级之内。
+// ---- 8-bit dither: the same text in every shader that writes an 8-bit image, and in dither.dart ----
+// q = floor(v · 255 + 0.5 + d) / 255, d uniform in ±(0.5 − 1/64) level: region means survive
+// quantization, and values that are already on a level do not move. d is shared by the three
+// channels, so grays stay neutral. It is a hash of the layer pixel (pixel + uDither.xy) and the
+// pass salt (uDither.w), so whole-layer and tiled renders match. d = 0 when uDither.z < 0.5.
+// quantize8Near returns ref for channels that change by less than 1/8 level: a pass that leaves a
+// pixel alone returns it exactly, whatever the rounding of sRGB → linear → sRGB.
 float ditherNoise(vec2 pixel) {
     vec3 p = fract(vec3(pixel + uDither.xy, uDither.w) * 0.1031);
     p += dot(p, p.zyx + 31.32);
@@ -133,12 +133,10 @@ vec3 quantize8Near(vec3 v, vec3 ref, vec2 pixel) {
     vec3 keep = step(abs(clamp(v, 0.0, 1.0) - ref) * 255.0, vec3(0.125));
     return mix(quantize8(v, pixel), ref, keep);
 }
-// ---- 8 位量化的抖动（结束） ----
+// ---- 8-bit dither (end) ----
 #endif
 
-// ============================================================================
-// 色彩空间
-// ============================================================================
+// ---- Color space ----
 vec3 srgbToLinear(vec3 c) {
     bvec3 cutoff = lessThanEqual(c, vec3(0.04045));
     vec3 lo = c / 12.92;
@@ -154,9 +152,7 @@ vec3 linearToSrgb(vec3 c) {
 }
 float luma(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
 
-// ============================================================================
-// HSL 转换
-// ============================================================================
+// ---- HSL conversion ----
 vec3 rgb2hsl(vec3 c) {
     float maxC = max(max(c.r, c.g), c.b);
     float minC = min(min(c.r, c.g), c.b);
@@ -191,10 +187,7 @@ vec3 hsl2rgb(vec3 hsl) {
                 h2c(p, q, hsl.x - 1.0/3.0));
 }
 
-// ============================================================================
-// HSL 8 段应用
-// ============================================================================
-// 红 橙 黄 绿 青 蓝 紫 品红
+// ---- HSL in eight bands: red, orange, yellow, green, cyan, blue, purple, magenta ----
 const float HC0 = 0.0;     // R   0°
 const float HC1 = 0.0833;  // O   30°
 const float HC2 = 0.1667;  // Y   60°
@@ -204,7 +197,7 @@ const float HC5 = 0.6667;  // B   240°
 const float HC6 = 0.792;   // P   285°
 const float HC7 = 0.903;   // M   325°
 
-// 按索引(0..7)从两个 vec4 取分量:0-3=ROYG, 4-7=CBPM
+// Component i (0..7) of two vec4: 0–3 = red to green, 4–7 = cyan to magenta.
 float pickBand(vec4 a, vec4 b, int i) {
     if (i == 0) return a.x;
     if (i == 1) return a.y;
@@ -230,10 +223,11 @@ vec3 applyHsl8(vec3 rgb) {
     else if (h < HC7) { iA = 6; iB = 7; t = (h - HC6) / (HC7 - HC6); }
     else              { iA = 7; iB = 0; t = (h - HC7) / (1.0  - HC7); }
 
-    // 相邻两段权重 (1-t)、t；三项都乘以饱和度权重 satW：灰色（s = 0）的色相没有意义（rgb2hsl 返回 0，
-    // 落在红–橙段），低饱和像素的色相是噪声。s ≤ 0.02 时不调整，s ≥ 0.20 时全量。
-    // 再乘一个按彩度（最大通道减最小通道）的权重：s 在接近白、接近黑时会冲到 1，差一两级就拿到全部调整，
-    // 浅色天空会出斑、暗部会冒彩点。彩度不小于 0.12（约 31 级）的像素这一项是 1，结果不变
+    // Neighboring bands get weights (1 − t) and t, scaled by satW. The hue of gray is meaningless
+    // and the hue of weakly saturated pixels is noise: no adjustment at s ≤ 0.02, full at s ≥ 0.20.
+    // The second factor uses chroma (max − min channel). s jumps to 1 near white and black, which
+    // would stain bright skies and add colored dots in the shadows. It is 1 from a chroma of 0.12
+    // up.
     float chroma = max(max(rgb.r, rgb.g), rgb.b) - min(min(rgb.r, rgb.g), rgb.b);
     float satW = smoothstep(0.02, 0.20, hsl.y) * smoothstep(0.0, 0.12, chroma);
     float hAdj = satW * mix(pickBand(uHueROYG, uHueCBPM, iA),
@@ -243,16 +237,14 @@ vec3 applyHsl8(vec3 rgb) {
     float lAdj = satW * mix(pickBand(uLumROYG, uLumCBPM, iA),
                             pickBand(uLumROYG, uLumCBPM, iB), t);
 
-    hsl.x = mod(hsl.x + hAdj * 0.083, 1.0);          // 色相 ±~30°
-    hsl.y = clamp(hsl.y * (1.0 + sAdj), 0.0, 1.0);   // 饱和度
-    hsl.z = clamp(hsl.z + lAdj * 0.3,  0.0, 1.0);    // 明度
+    hsl.x = mod(hsl.x + hAdj * 0.083, 1.0);          // Hue, about ±30°
+    hsl.y = clamp(hsl.y * (1.0 + sAdj), 0.0, 1.0);   // Saturation
+    hsl.z = clamp(hsl.z + lAdj * 0.3,  0.0, 1.0);    // Lightness
 
     return hsl2rgb(hsl);
 }
 
-// ============================================================================
-// 基础调整算子
-// ============================================================================
+// ---- Basic adjustments ----
 vec3 applyWB(vec3 c, float t, float tint) {
     return c * vec3(1.0 + t * 0.4, 1.0 - tint * 0.2, 1.0 - t * 0.4);
 }
@@ -267,16 +259,15 @@ vec3 applyVibrance(vec3 c, float v) {
     return mix(vec3(luma(c)), c, 1.0 + amount);
 }
 
-// ============================================================================
-// ---- 影调曲线：develop.frag 与 local_apply.frag 逐字相同（architecture test 核对），
-// Dart 侧是 lib/render/tone_curve.dart 的 ToneCurve ----
-// 表：uTone 的 128 个点是 F(vᵢ)，vᵢ 在 [0, 1.5] 上按 u = ln(1 + v/0.1) 等距（暗部密），v 是感知亮度（sRGB 编码函数作用在线性 BT.709 亮度上，
-// 亮度 > 1 时按同一个幂函数延伸）；F 单调递增、F(0) = 0。v > 1.5 时 F 是直线，斜率 uToneInfo.y。
-// uToneInfo.x > 0.5 时启用（五个滑块全为 0 时整段跳过）。
-// 作用方式：rgb *= P⁻¹(F(P(Y))) / Y（线性光里按比例缩放，保色相）。
-// 保护：Y 下限 1e-6（F(0) = 0 且表在 0 附近是直线，比值有限）；pow 的底数钳到 ≥ 0。
-// 表的索引不能是运行时的值（SkSL 只允许常量 / 循环下标），所以用帽子权重把 128 个点各乘一遍：
-// 分段线性插值，结果与 ToneCurve.lookup 相同。
+// ---- Tone curve: the same text in develop.frag and local_apply.frag, and in tone_curve.dart ----
+// uTone holds 128 points F(vᵢ). vᵢ covers [0, 1.5], evenly spaced in u = ln(1 + v / 0.1), which is
+// denser in the shadows. v is perceptual luminance: the sRGB encoding function applied to linear
+// BT.709 luminance, extended above 1 by the same power function. F is monotone with F(0) = 0. Above
+// v = 1.5, F is a line with slope uToneInfo.y. Skipped unless uToneInfo.x > 0.5. Scales linear RGB,
+// which keeps the hue:
+//   rgb *= P⁻¹(F(P(Y))) / Y
+// SkSL allows only constants and loop indices as array indices, so the lookup sums all 128 points
+// with hat weights. The result equals linear interpolation, as in ToneCurve.lookup.
 const int TONE_VEC4 = 32;
 #ifdef WIDE
 const float TONE_VMAX = TOP;
@@ -311,12 +302,11 @@ vec3 applyTone(vec3 lin) {
     float y2 = toneDecode(toneLookup(toneEncode(y)));
     return lin * (y2 / y);
 }
-// ---- 影调曲线（结束） ----
+// ---- Tone curve (end) ----
 
-// ============================================================================
-// 3D LUT (HALD-strip 布局：N×N tile 横向排列，宽 N², 高 N)
-// 用 NEAREST 行为（手工对齐到 texel 中心）+ 手动 trilinear 插值
-// ============================================================================
+// ---- 3D LUT ----
+// HALD strip: N tiles of N×N side by side, N² wide and N high. Reads texel centers and interpolates
+// trilinearly here.
 vec3 sampleLutCell(float r, float g, float b, float N) {
     vec2 cellPos = vec2(b * N + r, g);
     vec2 texSize = vec2(N * N, N);
@@ -379,22 +369,22 @@ vec3 sampleLut3DB(vec3 c, float N) {
     return mix(c0, c1, f.b);
 }
 
-// 曲线 LUT，输入亮度 v∈[0,1] → 输出
+// Curve lookup, v in [0, 1].
 float sampleCurveRow(float v, float row) {
     return texture(uCurve, vec2(clamp(v, 0.0, 1.0), (row + 0.5) / 5.0)).r;
 }
 vec3 applyCurve(vec3 c) {
-    // 1 R/G/B 各曲线
+    // R, G and B curves
     float r = sampleCurveRow(c.r, 1.0);
     float g = sampleCurveRow(c.g, 2.0);
     float b = sampleCurveRow(c.b, 3.0);
-    // 2 主曲线
+    // Master curve
     vec3 rgb = vec3(
         sampleCurveRow(r, 0.0),
         sampleCurveRow(g, 0.0),
         sampleCurveRow(b, 0.0)
     );
-    // 3 明度曲线
+    // Lightness curve
     float y = luma(rgb);
     if (y > 1e-4) {
         float y2 = sampleCurveRow(y, 4.0);
@@ -403,24 +393,21 @@ vec3 applyCurve(vec3 c) {
     return clamp(rgb, 0.0, 1.0);
 }
 
-// ============================================================================
-// Grain 颗粒噪声
-// Box-Muller 高斯 + 影调分区 + 通道差异 + 色彩保护
-// ============================================================================
-// Lut2Photo 多重哈希随机数
+// ---- Grain: Gaussian noise with tone zones, channel differences and color preservation ----
+// Hash-based random number.
 float grainRandom(vec2 co, float seed) {
     vec2 p = co + seed;
     float h1 = fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
     float h2 = fract(sin(dot(p, vec2(269.5, 183.3))) * 43758.5453123);
     return fract(h1 + h2);
 }
-// Box-Muller 高斯（均值 0，标准差 1）
+// Box–Muller Gaussian, mean 0 and standard deviation 1.
 float grainGauss(vec2 uv, float seed) {
     float u1 = max(grainRandom(uv, seed), 0.0001);
     float u2 = grainRandom(uv, seed + 0.5);
     return sqrt(-2.0 * log(u1)) * cos(6.28318 * u2);
 }
-// 空间高斯值噪声
+// Value noise with Gaussian values.
 float grainNoise(vec2 p, float seed) {
     vec2 i = floor(p);
     vec2 f = fract(p);
@@ -431,7 +418,7 @@ float grainNoise(vec2 p, float seed) {
     float d = grainGauss(i + vec2(1.0, 1.0), seed);
     return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
 }
-// 影调过渡（阴影比 → 中间调 1.0 → 高光比，过渡宽度 0.04）
+// Ratio by tone: shadow ratio → 1.0 in the midtones → highlight ratio, with transitions 0.04 wide.
 float grainToneRatio(float l, float thrLo, float thrHi, float lo, float hi) {
     const float tw = 0.04;
     if (l < thrLo - tw) return lo;
@@ -441,10 +428,11 @@ float grainToneRatio(float l, float thrLo, float thrHi, float lo, float hi) {
     return hi;
 }
 
-// 一个点上的三通道颗粒噪声（p 以格子为单位）
+// Grain noise of the three channels at a point. p is in grain cells.
 vec3 grainAt(vec2 p) {
-    const float SEED = 73.0;    // 固定种子
-    // 基础噪声 + 三通道（按相关性混合独立噪声，绿为基准 1.0）
+    const float SEED = 73.0;    // Fixed seed
+    // Each channel mixes its own noise with the shared noise by the correlation. Green is the
+    // reference (1.0).
     float base = grainNoise(p, SEED);
     float rN = mix(grainNoise(p, SEED + 0.1), base, uGrainCorrelation) * uGrainRedRatio;
     float gN = mix(grainNoise(p, SEED + 0.2), base, uGrainCorrelation);
@@ -452,23 +440,22 @@ vec3 grainAt(vec2 p) {
     return vec3(rN, gN, bN);
 }
 
-// fragCoord：渲染像素中心。噪声场定义在 L0 全局坐标上：pos = fragCoord·2^k + 原点
-// 颜色空间：噪声加在 sRGB 编码的显示值上（与改动前相同）；格子尺寸下限 0.5 L0 像素，uGrainLodScale、
-// uGrainRefHeight 下限 1
+// fragCoord: center of the rendered pixel. The noise is defined in output L0 coordinates and added
+// to sRGB-encoded values.
 vec3 applyGrain(vec3 c, vec2 fragCoord) {
     if (uGrainAmount < 0.001) return c;
-    const float REF  = 1000.0;  // 参考高度（分辨率无关）
-    const float CELL = 1.6;     // grainSize=1 的格子像素：小=细脆 大=粗
-    const float AMP  = 0.15;    // 主幅度：颗粒整体强弱
+    const float REF  = 1000.0;  // Reference height, makes the size independent of the resolution
+    const float CELL = 1.6;     // Cell size in pixels at grain size 1
+    const float AMP  = 0.15;    // Overall amplitude
 
-    // Rec.601 亮度
+    // Rec. 601 luma
     float l = dot(c, vec3(0.299, 0.587, 0.114));
     float strRatio  = grainToneRatio(l, uGrainShadowThr, uGrainHighlightThr,
                                      uGrainShadowStr,  uGrainHighlightStr);
     float sizeRatio = grainToneRatio(l, uGrainShadowThr, uGrainHighlightThr,
                                      uGrainShadowSize, uGrainHighlightSize);
 
-    // 格子大小（L0 像素）随参考高度缩放
+    // Cell size in L0 pixels, scaled with the reference height.
     float cellPx = max(uGrainSize * sizeRatio * CELL * (max(uGrainRefHeight, 1.0) / REF), 0.5);
     float s = max(uGrainLodScale, 1.0);
     vec2 center = fragCoord * s + vec2(uGrainOriginX, uGrainOriginY);
@@ -477,12 +464,13 @@ vec3 applyGrain(vec3 c, vec2 fragCoord) {
     if (s <= 1.0) {
         noise = grainAt(center / cellPx);
     } else {
-        // LOD k：在 2^k × 2^k 的 L0 足迹里取 n×n 个点的平均（n ≤ 4），近似 L0 噪声场的盒式平均。
-        // 点距大于格子时这些点近似独立，平均值的标准差只降到 1/n，而真正的盒式平均降到
-        // ≈ 1.346·cell/2^k（光滑插值的值噪声），所以再乘一个修正系数
+        // LOD k: averages n×n points (n ≤ 4) of the 2^k × 2^k L0 footprint, close to a box average
+        // of the L0 noise. Points farther apart than a cell are nearly independent, so their mean
+        // has a standard deviation of 1/n. A true box average drops to about 1.346·cell/2^k, hence
+        // the correction factor.
         int n = int(min(s, 4.0) + 0.5);
-        // 点的间距 1 / n：n 只可能是 2、3、4（s 是 2 的幂时是 2 或 4），直接写出来，不在这里除——
-        // 两个操作数都只来自 uniform 的除法不放在 shader 里（GPU 的除法不是精确舍入的，见 lib/render/float32.dart）
+        // 1 / n, selected instead of divided: GPU division of two uniform-only values may not round
+        // correctly.
         float tapStep = n == 2 ? 0.5 : (n == 3 ? 1.0 / 3.0 : 0.25);
         vec3 sum = vec3(0.0);
         for (int a = 0; a < 4; a++) {
@@ -497,11 +485,11 @@ vec3 applyGrain(vec3 c, vec2 fragCoord) {
         noise = sum / (fn * fn) * min(1.0, 1.346 * cellPx * fn / s);
     }
 
-    // 饱和度往下调时，颗粒的彩色部分跟着减，亮度部分不变：−100 时三个通道加同一个数，黑白照片的
-    // R = G = B 不被破坏。不小于 0 时不走这一步，结果一位不变
+    // Negative saturation also reduces the color of the grain and keeps its luma. At −100 all
+    // channels get the same noise, so black-and-white photos keep R = G = B.
     if (uSaturation < 0.0) noise = mix(vec3(luma(noise)), noise, 1.0 + uSaturation);
 
-    // 强度 = amount × 影调强度比 × AMP × 色彩保护
+    // Strength = amount × tone ratio × AMP × color preservation.
     float amp = uGrainAmount * strRatio * AMP * uGrainColorPreserve;
     return clamp(c + noise * amp, 0.0, TOP);
 }
@@ -524,7 +512,8 @@ void main() {
 
     vec3 disp = linearToSrgb(c);
 #ifdef WIDE
-    // 曲线、HSL、饱和度、LUT 都定义在 [0, 1] 上：比白亮的先按最亮的通道缩进来，算完再乘回去
+    // Curves, HSL, saturation and LUTs are defined on [0, 1]. Values above white are scaled down by
+    // the brightest channel and scaled back afterwards.
     float over = max(max(max(disp.r, disp.g), disp.b), 1.0);
     disp /= over;
 #endif
@@ -535,7 +524,7 @@ void main() {
     disp = applySaturation(disp, uSaturation);
     disp = applyVibrance(disp, uVibrance);
 
-    // ---- LUT 在 display-referred sRGB 上应用 ----
+    // ---- LUTs, applied to display-referred sRGB ----
     if (uHasLut > 0.5 && uLutIntensity > 0.001) {
         vec3 graded = sampleLut3D(disp, uLutSize);
         disp = mix(disp, graded, uLutIntensity);
@@ -549,12 +538,12 @@ void main() {
     disp *= over;
 #endif
 
-    // 颗粒
     vec2 idx = floor(FlutterFragCoord().xy);
     disp = applyGrain(disp, idx + 0.5);
 
-    // 彩色变成灰的像素三个通道一起量化：按通道看「变了没有」，碰巧和原来一样的那个通道留了原值，就不是灰的了。
-    // 参照给 −1：离哪个值都远，没有通道会留原值
+    // A pixel that turned gray quantizes its three channels together. Per channel, one that happens
+    // to match the input would keep the old value and the pixel would no longer be gray. A
+    // reference of −1 is far from any value, so no channel keeps it.
     bool turnedGray = disp.r == disp.g && disp.g == disp.b && (src.r != src.g || src.g != src.b);
     fragColor = vec4(quantize8Near(disp, turnedGray ? vec3(-1.0) : src, idx), 1.0);
 }

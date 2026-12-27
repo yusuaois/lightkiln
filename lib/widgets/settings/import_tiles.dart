@@ -40,7 +40,8 @@ class ImportModeTiles extends ConsumerWidget {
         if (v != null) notifier.set(v);
       },
     );
-    // 系统字号放大时下拉框放到说明下面：留在右边会把说明挤成一字一行
+    // With a large system font the dropdown goes below the description, which would otherwise get
+    // only a few pixels of width.
     final below = MediaQuery.textScalerOf(context).scale(10) > 13;
     final description = Text(
       desc(mode),

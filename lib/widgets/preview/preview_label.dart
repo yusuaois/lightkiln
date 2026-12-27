@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../core/theme/app_spacing.dart';
 
-/// 叠在照片上的读数的底：半透明的黑色圆角块
+/// Background for readouts on the photo: a translucent black rounded box.
 class PreviewLabel extends StatelessWidget {
   final Widget child;
   const PreviewLabel({super.key, required this.child});

@@ -543,8 +543,8 @@ void main() {
   test('影调曲线：develop.frag 与 local_apply.frag 的实现逐字相同，表的常量与 ToneCurve 一致', () {
     String block(String asset) {
       final src = File(asset).readAsStringSync().replaceAll('\r\n', '\n');
-      final a = src.indexOf('// ---- 影调曲线：');
-      final b = src.indexOf('// ---- 影调曲线（结束） ----');
+      final a = src.indexOf('// ---- Tone curve: ');
+      final b = src.indexOf('// ---- Tone curve (end) ----');
       expect(a, greaterThanOrEqualTo(0), reason: asset);
       expect(b, greaterThan(a), reason: asset);
       return src.substring(a, b);
@@ -574,20 +574,20 @@ void main() {
     ];
     String block(String asset, String name) {
       final src = File(asset).readAsStringSync().replaceAll('\r\n', '\n');
-      final a = src.indexOf('// ---- $name：');
-      final b = src.indexOf('// ---- $name（结束） ----');
+      final a = src.indexOf('// ---- $name: ');
+      final b = src.indexOf('// ---- $name (end) ----');
       expect(a, greaterThanOrEqualTo(0), reason: '$asset $name');
       expect(b, greaterThan(a), reason: '$asset $name');
       return src.substring(a, b);
     }
 
-    for (final name in ['蒙版折叠', '颜色的距离']) {
+    for (final name in ['Mask fold', 'Color distance']) {
       final ref = block(assets.first, name);
       for (final asset in assets.skip(1)) {
         expect(block(asset, name), ref, reason: '$asset $name');
       }
     }
-    final fold = block(assets.first, '蒙版折叠'), distance = block(assets.first, '颜色的距离');
+    final fold = block(assets.first, 'Mask fold'), distance = block(assets.first, 'Color distance');
     expect(fold, contains('const int MASK_COMPONENTS = $kMaskFoldComponents;'));
     // 折叠里用的是那一段里的函数，自己不再写一份
     expect(fold, contains('colorDistance('));
@@ -596,7 +596,7 @@ void main() {
     expect(distance, contains('vec3 colorFeature('));
     for (final asset in assets) {
       final src = File(asset).readAsStringSync();
-      expect(src.indexOf('// ---- 颜色的距离：'), lessThan(src.indexOf('// ---- 蒙版折叠：')), reason: asset);
+      expect(src.indexOf('// ---- Color distance: '), lessThan(src.indexOf('// ---- Mask fold: ')), reason: asset);
       for (final name in ['uCompOp', 'uCompA', 'uCompB', 'uColorX', 'uColorU', 'uColorV', 'uColorR']) {
         expect(src, contains('uniform vec4 $name[$kMaskFoldComponents];'), reason: asset);
       }
@@ -620,8 +620,8 @@ void main() {
       'assets/shaders/core/history_apply.frag',
     ];
     String block(String src, String asset) {
-      final a = src.indexOf('// ---- 8 位量化的抖动：');
-      final b = src.indexOf('// ---- 8 位量化的抖动（结束） ----');
+      final a = src.indexOf('// ---- 8-bit dither: ');
+      final b = src.indexOf('// ---- 8-bit dither (end) ----');
       expect(a, greaterThanOrEqualTo(0), reason: asset);
       expect(b, greaterThan(a), reason: asset);
       return src.substring(a, b);

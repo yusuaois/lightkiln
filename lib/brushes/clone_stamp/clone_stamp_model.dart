@@ -4,26 +4,25 @@ import 'package:flutter/foundation.dart';
 
 import '../shared/stamp/stamp_mark.dart';
 
-/// 污点修复标记（仿制图章）
+/// A mark of the v1 clone stamp.
 ///
-/// 用户在预览图上标记一个污点区域（[target]），并指定采样源区域（[source]）
-/// 渲染时将 [source] 处的像素克隆到 [target] 处，以 [radius] 为半径带柔边混合
-/// 所有坐标均为归一化 [0..1]，相对于源图（非裁剪后）坐标系
+/// Pixels at [source] are copied to [target] within [radius], with a soft edge. Coordinates are
+/// normalized to 0–1 in the uncropped source image.
 @immutable
 class SpotMark implements StampMark {
-  /// 采样源位置（归一化 [0..1]，源图坐标系）
+  /// Source point, normalized to the source image.
   @override
   final Offset source;
 
-  /// 修复目标位置（归一化 [0..1]，源图坐标系）
+  /// Target point, normalized to the source image.
   @override
   final Offset target;
 
-  /// 修复半径（归一化，相对源图宽度），默认 0.02 = 源图宽度的 2%
+  /// Radius as a fraction of the source width. 0.02 is 2% of the width.
   @override
   final double radius;
 
-  /// 边缘硬度 0..1，1=硬边，0=柔边
+  /// Edge hardness 0–1: 1 is a hard edge, 0 a soft one.
   @override
   final double hardness;
 

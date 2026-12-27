@@ -10,7 +10,7 @@ import '../../../../core/theme/app_typography.dart';
 import '../../../../state/providers.dart';
 import '../shared.dart';
 
-/// 竖屏曲线模式选择栏
+/// Channel bar of the curve editor in portrait.
 class CurveMicroBar extends ConsumerWidget {
   final VoidCallback onDone;
 
@@ -130,7 +130,7 @@ class CurveMicroBar extends ConsumerWidget {
       padding: const EdgeInsets.fromLTRB(16, AppSpacing.sm, 16, 10),
       child: Row(
         children: [
-          // 放不下就换行，不把按钮挤出去
+          // Wrap instead of pushing the buttons out.
           Expanded(
             child: Text(
               tr('curveHint'),

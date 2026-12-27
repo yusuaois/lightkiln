@@ -5,7 +5,8 @@ import '../../core/models/crop_ratio.dart';
 import '../../core/models/v1_document_interop.dart';
 import '../providers.dart';
 
-/// 是否处于"裁剪编辑"模式。草稿只属于开始裁剪的那张照片：换了照片就关掉，等于取消
+/// Whether the crop editor is open. The draft belongs to one photo, so switching photos closes it
+/// like cancel.
 class CropEditModeNotifier extends Notifier<bool> {
   @override
   bool build() {
@@ -22,8 +23,8 @@ final cropEditModeProvider = NotifierProvider<CropEditModeNotifier, bool>(
   CropEditModeNotifier.new,
 );
 
-/// 编辑期间的草稿，进入模式时用文档当前的方向 + 裁剪框初始化；
-/// 提交时写回文档（一次可撤销的编辑）；取消时直接丢弃
+/// The draft of the crop editor. Starts with orientation and crop of the document; a commit writes
+/// it back as one undoable edit.
 class CropDraftNotifier extends Notifier<CropParams> {
   @override
   CropParams build() => CropParams.identity;
@@ -36,7 +37,7 @@ final cropDraftProvider = NotifierProvider<CropDraftNotifier, CropParams>(
   CropDraftNotifier.new,
 );
 
-/// 裁剪框锁住的比例，和草稿一起由 [enterCropMode] 摆好
+/// Locked aspect ratio of the crop, set together with the draft by [enterCropMode].
 class CropAspectNotifier extends Notifier<CropAspect> {
   @override
   CropAspect build() => CropAspect.free;
@@ -46,7 +47,7 @@ class CropAspectNotifier extends Notifier<CropAspect> {
 
 final cropAspectProvider = NotifierProvider<CropAspectNotifier, CropAspect>(CropAspectNotifier.new);
 
-/// 进入裁剪模式：把文档的方向 + 裁剪框拷贝到 draft，flag 翻成 true
+/// Opens the crop editor with orientation and crop of the document as draft.
 void enterCropMode(WidgetRef ref) {
   final doc = ref.read(documentProvider).doc;
   if (doc == null || !ref.read(documentProvider.notifier).canEdit) return;
@@ -58,8 +59,10 @@ void enterCropMode(WidgetRef ref) {
   ref.read(cropEditModeProvider.notifier).set(true);
 }
 
-/// 提交：把 draft 写回文档（一次可撤销的编辑），关闭模式。已经关掉时什么都不做：换了照片，面板还在屏幕上的
-/// 那一帧里，草稿是前一张的
+/// Writes the draft to the document as one undoable edit and closes the editor.
+///
+/// Does nothing when already closed: after switching photos the panel is still on screen for a
+/// frame, and the draft belongs to the previous photo.
 void commitCrop(WidgetRef ref) {
   if (!ref.read(cropEditModeProvider)) return;
   final draft = ref.read(cropDraftProvider);
@@ -73,7 +76,7 @@ void commitCrop(WidgetRef ref) {
   ref.read(cropEditModeProvider.notifier).set(false);
 }
 
-/// 取消：直接关闭模式
+/// Closes the editor without a change.
 void cancelCrop(WidgetRef ref) {
   ref.read(cropEditModeProvider.notifier).set(false);
 }

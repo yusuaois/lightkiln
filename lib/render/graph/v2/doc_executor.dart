@@ -50,32 +50,35 @@ import 'warp_pass.dart';
 
 part 'live_session.dart';
 
-/// 规范空间 C 的源图：S0（或代理图）。[image] 覆盖 `[0, W]×[0, H]`
+/// Source image in canonical space, or a proxy of it. [image] covers `[0, W]×[0, H]`.
 @immutable
 final class CanonicalSource {
-  /// 源图的一张图：全尺寸的（标准图），或者金字塔的某一层（RAW：全尺寸的像素在 [pixels] 里）。
-  /// 只有 [pixels] 时为 null（导出）。[wide] 时是 [SourcePixels.level]
+  /// The source as one image: full size for a standard photo, a pyramid level for a RAW, whose
+  /// full-size pixels are in [pixels]. Null when there are only [pixels] (export). When [wide],
+  /// this is [SourcePixels.level].
   ui.Image? get image => wide ? pixels?.level : _image;
   final ui.Image? _image;
 
-  /// [image] 画的像素（宽图的纹理是它的两倍宽）
+  /// Pixels that [image] covers. The texture of a wide image is twice as wide.
   TileRect? get imageRect {
     final img = image;
     return img == null ? null : TileRect(0, 0, wide ? img.width ~/ 2 : img.width, img.height);
   }
 
-  /// 从头到收成 8 位之前都是宽图（[isWide]）。手里有像素时由它们说了算：[info] 是编辑记录里存的，可能是别的解码器写下的
+  /// Whether the source is a wide image ([isWide]). Pixels at hand decide, because [info] comes
+  /// from the edit and may be from another decoder.
   bool get wide => pixels?.wide ?? info.wide;
 
-  /// 网格尺寸、方向约定、解码器（含去马赛克质量）
+  /// Grid size, orientation convention and decoder, including the demosaic quality.
   final SourceInfo info;
 
-  /// 源图身份取自哪张图：[image] 是另一张图的 clone（另一个句柄）、要与它算同一份源图时给原图
+  /// Image that gives the source its identity, when [image] is a clone of it.
   final ui.Image? _identityOf;
 
   final SourcePixels? _pixels;
 
-  /// [pixels] 已经定下来了（[pinned]）：就是 [_pixels]，不再去问 [image] 上现在挂着什么
+  /// Whether [pixels] is fixed ([pinned]) and equals [_pixels], whatever is attached to [image]
+  /// now.
   final bool _pinned;
 
   const CanonicalSource(ui.Image image, this.info, {ui.Image? identityOf, SourcePixels? pixels})
@@ -84,7 +87,7 @@ final class CanonicalSource {
       _pixels = pixels,
       _pinned = false;
 
-  /// 只有全尺寸的像素（内存里），没有现成的缩小图：各个层级都从它算
+  /// Creates a source with full-size pixels only. Every level is computed from them.
   const CanonicalSource.fromPixels(SourcePixels pixels, this.info)
     : _image = null,
       _identityOf = null,
@@ -93,18 +96,19 @@ final class CanonicalSource {
 
   const CanonicalSource._pin(this._image, this.info, this._identityOf, this._pixels) : _pinned = true;
 
-  /// 同一份源图，「有没有全尺寸的像素」定在这一刻（源图身份不变）。
+  /// Returns the same source with [pixels] fixed at this moment.
   ///
-  /// 像素是挂在 [image] 上的（[SourcePixels.attach]），随时可以挂上、取下，而一次渲染里有好几处要问它：执行状态
-  /// 手里的像素、规范层的键、源图各层在缓存里的键、历史快照的子渲染。这几处各问各的话，渲染途中像素挂上（后台解码
-  /// 完成）时键和像素就不是同一个时刻的——按没有像素算出来的层级（把缩小图放大）存到了「有像素」的键下面，之后
-  /// 有像素的渲染一直命中它。所以执行器在一次请求的开头定一次（`DocRenderExecutor._prepare`），这次请求里
-  /// 从头到尾、连同它的子请求都用这一份
+  /// Pixels are attached to [image] ([SourcePixels.attach]) and may come or go during a render,
+  /// while several places ask for them. The executor pins the source once per request
+  /// (`DocRenderExecutor._prepare`) and uses that copy for the state, all keys and sub-requests.
+  /// Otherwise a level upscaled without pixels could be stored under a key that promises them.
   CanonicalSource pinned() => _pinned ? this : CanonicalSource._pin(_image, info, _identityOf, pixels);
 
-  /// 全尺寸的像素（在内存里，阶段 6 子步骤 g「源图分块」）：显式给的，或者挂在 [image] 上的
-  /// （[SourcePixels.attach]）。有它时规范层比 [image] 细的渲染从它取：全尺寸只上传要的那一块，整层的全尺寸纹理
-  /// 不存在（可以超过最大纹理边长）。已经释放的不算
+  /// Full-size pixels in memory, given explicitly or attached to [image] ([SourcePixels.attach]).
+  /// Null once released.
+  ///
+  /// Renders finer than [image] read from them and upload only the region they need, so no
+  /// full-size texture exists.
   SourcePixels? get pixels {
     final img = _identityOf ?? _image;
     final p = _pixels ?? (_pinned || img == null ? null : SourcePixels.of(img));
@@ -114,16 +118,13 @@ final class CanonicalSource {
   static final _serials = Expando<int>('sourceSerial');
   static int _nextSerial = 1;
 
-  /// 源图身份（§3.5.10、§3.1.9）：网格、解码器、**去马赛克质量**、像素数、图本身。PPG 和 AHD 是两份
-  /// 不同的源图；代理图和全尺寸图也不同。所有缓存的键都从它推出（`TileKeyer`）：换了源图，旧的条目不会再命中。
+  /// 64-bit identity of the source: grid, decoder with demosaic quality, pixel count and the image
+  /// itself. Every cache key derives from it.
   ///
-  /// 64 位。「图本身」是进程里给每个图对象发的序号（`identityHashCode` 不保证不重复）
-  ///
-  /// **带不带全尺寸的像素不在里面**（阶段 6 子步骤 h）：[image] 是像素的金字塔的一层，同一个文件、同一种去马赛克
-  /// 再解码一次得到的像素完全相同，所以像素是后来才到的（从解码缓存取回的图，用到全尺寸时才解码）、还是换了一块
-  /// 内存，身份都不变——不比 [image] 细的层级上已经算好的东西照常命中，不用全部重算。比 [image] 细的层级才取决于
-  /// 有没有像素（从全尺寸缩小 / 只能把 [image] 放大），那里的键另加这一项（[DocRenderExecutor.sourceKeyFor]）。
-  /// 只有像素、没有图的源图（导出）靠像素本身区分
+  /// Images are told apart by a serial number, because `identityHashCode` may repeat. Whether
+  /// full-size pixels are available is not included: they decode to the same picture, so pixels
+  /// that arrive later leave existing entries valid. Only levels finer than [image] depend on that,
+  /// and their keys add it ([DocRenderExecutor.sourceKeyFor]).
   int get identity {
     final img = _identityOf ?? _image;
     final px = img == null ? pixels : null;
@@ -138,62 +139,65 @@ final class CanonicalSource {
       image?.height ?? 0,
       img == null ? 0 : (_serials[img] ??= _nextSerial++),
       px == null ? 0 : (_serials[px] ??= _nextSerial++),
-      // 层级怎么缩小（编码值 / 线性光，测试用的开关 debugPyramidLinear）：各层的像素随它变
+      // How levels are reduced (debugPyramidLinear).
       pyramidLinearNow,
-      // 量化时加不加抖动（测试用的开关 debugDisableDither）：层级、降噪的结果随它变
+      // Whether quantization dithers (debugDisableDither).
       ditherNow,
     ]);
   }
 }
 
 @immutable
+/// A request to render a document for one purpose.
 ///
-/// **影响像素的请求属性，要么进键，要么由父请求传给子请求**（阶段 6 审查的收尾，第 4 项；§3.5.30）。
-/// 影响像素的有三样，别的（[isCancelled]、[pause]、[prefetch]、[yielding]）只影响先后和缓存里的去留：
-/// - [transient]：只通过降噪的做法（`_Run.denoiseMode`）影响像素；
-/// - 源图有没有全尺寸的像素（[CanonicalSource.pixels]）：比 [CanonicalSource.image] 细的规范层从像素取还是把
-///   那张图放大（`DocRenderExecutor.sourceKeyFor`），以及降噪的做法；
-/// - 调试开关（`DocRenderExecutor._debugSalt`、[CanonicalSource.identity]）。
-/// 「有没有全尺寸的像素」一次请求里只读一次（`DocRenderExecutor._prepare` 里 [CanonicalSource.pinned]），执行
-/// 状态、各个键、子请求都用那一个答案：像素是挂在图上的，渲染途中可以挂上、取下。
-/// 降噪的做法进底图的键（`TileKeyer.baseKeyOf`，文档带降噪时）和历史快照的键（`_Run._snapshotKey`，快照带降噪
-/// 时）；快照的子渲染继承父请求的 [transient]（整层：`_Run._snapshot`；按区域：同一个 `_Run`）。污点修复选源
-/// 的子渲染不继承（选到的源点不能随用途变），它的备忘按「有没有全尺寸」分开记
+/// Every property that changes pixels must be part of the cache keys or be handed to sub-requests:
+/// - [transient], through the denoise mode (`_Run.denoiseMode`).
+/// - Whether the source has full-size pixels ([CanonicalSource.pixels]), read once per request
+///   ([CanonicalSource.pinned]).
+/// - Debug switches (`DocRenderExecutor._debugSalt`, [CanonicalSource.identity]).
+/// The denoise mode is in the base key and in the snapshot key when the document or the snapshot
+/// denoises. Snapshot sub-renders inherit [transient]. The spot heal search does not, because its
+/// result must not depend on the purpose.
+///
+/// [isCancelled], [pause], [prefetch] and [yielding] only affect order and caching.
 class DocRenderRequest {
-  /// 当前文档；用途可能渲染由它派生的另一份文档（[DocPurposeSpec.document]）
+  /// The current document. Some purposes render another one derived from it
+  /// ([DocPurposeSpec.document]).
   final EditDocument document;
   final DocPurpose purpose;
   final CanonicalSource source;
 
-  /// [OutLodByCaller] 的用途：输出 LOD k（1 个输出像素 = 2^k 个 L0 像素）
+  /// Output LOD k for purposes with [OutLodByCaller]: one output pixel covers 2^k L0 pixels.
   final int? outputLod;
 
-  /// [DocPurpose.maskView]：看哪个局部调整的蒙版
+  /// Local adjustment whose mask [DocPurpose.maskView] shows.
   final NodeId? maskLocal;
 
-  /// [CanonByCaller]：规范空间的 frame
+  /// Canonical frame for purposes with [CanonByCaller].
   final RasterFrame? canonicalFrame;
 
-  /// 测试钩子：给不由调用方决定 LOD 的用途（导出等）指定输出 LOD，做同 LOD 像素对比
+  /// Output LOD for purposes that do not let the caller choose, such as export. For tests that
+  /// compare pixels at the same LOD.
   final int? debugOutputLod;
 
-  /// 返回 true 时尽快放弃这次渲染（在节点之间检查），以 [DocRenderCancelled] 结束。
-  /// 超清（L0 一次要好几秒）在文档又变了时用它让出 GPU，不再画完一份已经过时的结果
+  /// Returns true when the render should stop. Checked between nodes; the render then ends with
+  /// [DocRenderCancelled].
   final bool Function()? isCancelled;
 
-  /// 这次的结果很快就会过时（拖滑块途中）：放进缓存的条目最先被淘汰
+  /// Whether the result will soon be stale, as during a slider drag. Its cache entries are evicted
+  /// first, and denoise runs on the level itself.
   final bool transient;
 
-  /// 检查点上的让路（阶段 6 子步骤 h，`RenderTicket.pause`）：每到一个检查点（节点之间、tile 之间、块之间）问一次，
-  /// 返回 future 时等它结束再继续（有优先级更高的渲染在进行），返回 null 时不停。等的时候手里的中间结果留着；
-  /// 醒来之后再查一次 [isCancelled]
+  /// Asked at every checkpoint (between nodes, tiles and pieces). The render waits for a returned
+  /// future, keeping what it has computed, and then checks [isCancelled] again. Null means go on.
   final Future<void>? Function()? pause;
 
-  /// 预加载（阶段 6 子步骤 h）：算出来的东西放进缓存时按 [CachePriority.prefetch]（还没有人看过，先于看过的淘汰；
-  /// 被正式的渲染取用之后变成普通条目）。不影响像素
+  /// Whether the result is computed ahead of use. Its cache entries have [CachePriority.prefetch]
+  /// until a regular render uses them. Does not affect pixels.
   final bool prefetch;
 
-  /// 没有人在等的工作：每个检查点让出一次事件循环（[prefetch] 的请求总是这样）。不影响像素
+  /// Whether nobody is waiting for the result. The render then yields to the event loop at every
+  /// checkpoint, as [prefetch] always does. Does not affect pixels.
   final bool yielding;
 
   const DocRenderRequest({
@@ -212,40 +216,40 @@ class DocRenderRequest {
   }) : assert(!(transient && prefetch), '预加载不是拖动途中的渲染');
 }
 
-/// [DocRenderExecutor.renderTiles] / `prefetchTiles` 的一批里实际画了多少、用了多久（调用方给一个空的，执行器填）。
-/// 被取消、出错时也填到那一刻为止
+/// What a batch of [DocRenderExecutor.renderTiles] or `prefetchTiles` rendered and how long it
+/// took.
+///
+/// The caller passes an empty object and the executor fills it, also when the batch is cancelled or
+/// fails.
 class TileBatchStats {
-  /// 缓存里有、直接交出去的 tile 数
+  /// Number of tiles taken from the cache.
   int hits = 0;
 
-  /// 画出来的 tile 数（不含缓存里有的）
+  /// Number of tiles rendered.
   int rendered = 0;
 
-  /// 画这些 tile 用的时间：从开始准备（规划、规范层的区域、覆盖率）到最后一个画完、交出去
-  /// （按帧限量开着时含等 GPU 做完；不含在检查点上给更高优先级让路的等待）。在准备阶段、或者画到一半被取消的
-  /// 批也填：到被取消时用掉的时间
+  /// Time from the start of the preparation to the last tile handed out, or to the cancellation.
+  /// Includes waiting for the GPU, but not yielding to higher lanes.
   Duration renderTime = Duration.zero;
 
-  /// 第一个 tile 画完时用掉的时间（同样的口径）；一个都没画完时为 null。一批的准备（规范层的区域、整批合用的
-  /// 画笔覆盖率）都算在第一个 tile 之前，所以它通常比后面每个 tile 的耗时大得多
+  /// Time until the first tile was finished, or null. Includes the preparation of the whole batch,
+  /// so it is usually much longer than for later tiles.
   Duration? firstTileTime;
 
-  /// 最后一个**画完的** tile 画完时用掉的时间（同样的口径）。被打断的批里 [renderTime] 比它多出来的，是被打断时
-  /// 正在画的那个 tile 已经花掉的（它不算在 [rendered] 里）
+  /// Time until the last finished tile. In an interrupted batch, the rest of [renderTime] went into
+  /// a tile that is not counted in [rendered].
   Duration? lastTileTime;
 
-  /// 平均每个 tile 的毫秒数；一个都没画时为 null
+  /// Mean ms per rendered tile, or null when none was rendered.
   double? get msPerTile => rendered == 0 ? null : renderTime.inMicroseconds / 1000 / rendered;
 
-  /// 这一批如果把 [total] 个 tile 都画出来，平均每个 tile 大约多少毫秒（准备的时间摊在 [total] 个上）——给没有
-  /// 把 [total] 个都画出来的批用：中途被打断的（[interrupted]），和只画了一部分就正常结束的（其余的在缓存里、
-  /// 或者缓存不收了）。
-  /// - 画完两个以上：后面每个 tile 的耗时 s 只按**画完的**算（第 2 个到最后一个画完的）。估计 = 已经画完的那一段
-  ///   + 被打断时正在画的那一个（按 max(它已经花掉的, s)）+ 还没画的每个 s，再除以 [total]；
-  /// - 不到两个：分不出准备和单个 tile，按下界（已经用掉的时间摊到 [total] 个上）。
-  /// 两种更省事的算法都偏大，会把视口外那一圈误关掉：「用掉的时间 ÷ 画完的个数」把准备全压在头几个 tile 上；
-  /// 把被打断的那个 tile 已经花掉的时间算进「后面每个的耗时」、个数却不算它（7 个 tile、准备 230 ms、每个 70 ms，
-  /// 画到第 3 个的 65 ms 时被打断：估成 158.6 ms，实际平均 102.9 ms）
+  /// Estimates the mean ms per tile if all [total] tiles had been rendered, for a batch that
+  /// rendered only some of them.
+  ///
+  /// With two or more finished tiles, the time of each later one is taken from the finished ones
+  /// only, and the preparation is spread over [total]. With fewer, the result is a lower bound: the
+  /// time spent divided by [total]. Simpler formulas overestimate and would switch the prefetch
+  /// ring off by mistake.
   double estimatedMsPerTile(int total, {bool interrupted = true}) {
     final t = renderTime.inMicroseconds / 1000, n = math.max(1, total);
     final first = firstTileTime;
@@ -254,13 +258,13 @@ class TileBatchStats {
     final done = (lastTileTime ?? renderTime).inMicroseconds / 1000;
     final steady = math.max(0.0, done - f) / (rendered - 1);
     final left = n - rendered;
-    // 被打断时正在画的那一个至少要它已经花掉的这么久
+    // The tile that was interrupted takes at least the time already spent on it.
     final inFlight = interrupted ? math.max(t - done, steady) : 0.0;
     return (done + inFlight + (interrupted ? left - 1 : left) * steady) / n;
   }
 }
 
-/// 渲染被 [DocRenderRequest.isCancelled] 取消
+/// Thrown when [DocRenderRequest.isCancelled] stops a render.
 class DocRenderCancelled implements Exception {
   const DocRenderCancelled();
 
@@ -268,7 +272,7 @@ class DocRenderCancelled implements Exception {
   String toString() => 'DocRenderCancelled';
 }
 
-/// 清单里的一个节点
+/// A node of a manifest.
 @immutable
 class DocManifestNode {
   final String id;
@@ -287,8 +291,8 @@ class DocManifestNode {
   String toString() => '${kind.name}($id)';
 }
 
-/// 一次渲染实际执行了哪些节点（§3.1.6「清单兜底」）。同一份文档在 viewport / export /
-/// histogram / colorPicker / thumbnail / aiInput 下，除 LOD、区域（以及导出独有的阶段）外完全相同
+/// The nodes that a render executed. For the same document they are the same in every purpose,
+/// apart from LOD, region and the export stages.
 @immutable
 class DocManifest {
   final DocPurpose purpose;
@@ -296,16 +300,16 @@ class DocManifest {
   final List<DocManifestNode> nodes;
   final DocTap tap;
 
-  /// 输出 LOD（规范空间的截断点为 null）
+  /// Output LOD, or null for a tap in canonical space.
   final int? outputLod;
 
-  /// 规范空间的工作分辨率
+  /// Size of the canonical layer.
   final ({int width, int height}) canonical;
 
-  /// 源图身份（含去马赛克质量）
+  /// Identity of the source, including the demosaic quality.
   final int sourceIdentity;
 
-  /// 区域：`whole`（整图），或 `tiles:<这次渲染的个数>/<这一层的 tile 总数>`
+  /// `whole`, or `tiles:<rendered>/<tiles in the layer>`.
   final String region;
   final List<String> outputStages;
 
@@ -321,7 +325,7 @@ class DocManifest {
     this.outputStages = const [],
   });
 
-  /// 加上导出阶段（超分 → 水印 → 编码）
+  /// Adds the export stages: super-resolution, watermark, encoding.
   DocManifest withOutputStages(List<String> stages) => DocManifest(
     purpose: purpose,
     graphFp: graphFp,
@@ -334,7 +338,7 @@ class DocManifest {
     outputStages: List.unmodifiable(stages),
   );
 
-  /// 结构是否一致：只比渲染图、节点和截断点
+  /// Whether graph, nodes and tap are equal.
   bool sameGraphAs(DocManifest other) =>
       graphFp == other.graphFp && tap == other.tap && listEquals(nodes, other.nodes);
 
@@ -348,14 +352,15 @@ class DocRenderResult {
   final ui.Image image;
   final DocManifest manifest;
 
-  /// [image] 所在的空间
+  /// Space of [image].
   final GeoSpace space;
 
-  /// 规范空间的截断点：[image] 覆盖的 frame（SAM / 智能选区的结果栅格就用它，不经过任何裁剪数学）
+  /// Frame that [image] covers for a tap in canonical space. Results of SAM and smart select use it
+  /// directly as their raster frame.
   final RasterFrame? canonicalFrame;
 
-  /// [image] 的内容键（输出空间的截断点、执行器带缓存时；否则 null）：键相同 = 像素逐位相同。实时会话拿它核对
-  /// 「画面上这一张是不是落笔前的文档的内容」（[LiveTarget.key]）
+  /// Content key of [image], or null for a tap in canonical space or without a cache. Equal keys
+  /// mean bit-identical pixels. Live sessions use it to check what is on screen ([LiveTarget.key]).
   final int? contentKey;
 
   const DocRenderResult({
@@ -369,83 +374,79 @@ class DocRenderResult {
   void dispose() => image.dispose();
 }
 
-/// 新管线的执行器
+/// Renders documents.
 ///
-/// 只接受文档 + 用途；渲染图由 [DocGraphBuilder] 只从文档构建，shader 只从 [ShaderRegistry] 取。
-/// 缺 program 时以 [ShaderNotReady] 失败；任何节点出错整次渲染失败，不输出缺了某个 pass 的结果。
+/// Takes only a document and a purpose: [DocGraphBuilder] builds the graph from the document and
+/// [ShaderRegistry] provides the shaders. A missing program throws [ShaderNotReady], and an error
+/// in any node fails the whole render.
 ///
-/// 三个入口：[render] 把整层当作一个矩形画；[renderTiles] 画输出层的若干 tile；[renderRegions] 分批画输出层的
-/// 矩形（导出）。后两个只有 [DocPurposeSpec.tiles] 的用途可以。三者走同一段「画输出空间的一个矩形」的代码，
-/// 同一个像素的结果逐位相同（`test/render/v2/tile_seam_test.dart`、`retouch_region_test.dart`）。规范空间的节点
-/// （源图、降噪、修饰层）：[render] 整层算（修饰层每段一个整层 pass）；另外两个只算要读的那一块，修饰层按笔画
-/// 补丁拼（[RetouchPlan]）。
+/// [render] draws the whole layer, [renderTiles] tiles of it and [renderRegions] batches of
+/// rectangles for export. The last two need [DocPurposeSpec.tiles]. All share the code that draws a
+/// rectangle in output space and match bit for bit. In canonical space, [render] computes the whole
+/// layer; the others compute only what their rectangles read and compose retouch strokes from
+/// patches ([RetouchPlan]).
 ///
-/// **缓存**（[cache]，阶段 6 子步骤 g）：给了 [TileCache] 时，中间结果和最终结果按内容键（[TileKeyer]）存取——
-/// - 最终的 tile / 整层（[CacheKind.finalTile]）：平移回看过的区域、撤销 / 重做、改了又改回来直接命中；
-/// - `warp` 之后（[CacheKind.warped]）：改调色、改局部调整时规范层和几何都不用重算；
-/// - 局部调整里每个带纹理的组件（画笔、栅格）warp 到输出空间的覆盖率（[CacheKind.mask]，按输出矩形）：改调色、
-///   改别的局部调整、改这个局部调整的数量 / 反相 / 渐变 / 明亮度范围时覆盖率不用重画、不用重新 warp；键只含与这个
-///   矩形的输入区域相交的笔画，画一笔只让它碰到的 tile 失效。局部调整的蒙版本身不是一张图（6i：它的组件在
-///   `local_apply` 里当场折叠，`mask_fold.dart`），只有蒙版显示（`Tap.mask`）的结果按蒙版的键存；
-/// - 整层的修饰结果（[CacheKind.retouched]，[render]）、修饰层的笔画补丁和修复的膜（按 [RetouchPlan] 的键）、
-///   降噪后的底图的区域、源图的规范层；
-/// - 画笔覆盖率在规范层的区域（[CacheKind.coverage]）：只当「接着画」的底，画一笔只补画那一笔。
-/// 键相同 ⇒ 像素逐位相同，所以带缓存的渲染与不带缓存的渲染逐位相同（`render_cache_random_test.dart`）。
-/// 缓存由持有者在换源图时清空；同一个缓存可以给几个执行器共用（预览、超清、直方图、蒙版显示……）。
-/// 不给缓存时什么都不留（[renderRegions] 在一次请求里自己留补丁和膜）
+/// With a [cache], results and intermediates are stored by content key ([TileKeyer]): final tiles,
+/// warp results, output-space coverage of textured mask components, the retouched layer, patches
+/// and membranes, denoised regions, source levels and canonical brush coverage. Equal keys mean
+/// bit-identical pixels, so cached and cold renders match. The owner clears the cache when the
+/// source changes. Several executors may share one.
 class DocRenderExecutor {
   final ShaderRegistry shaders;
   late final StrokeRasterizer _raster = StrokeRasterizer(shaders);
 
-  /// 跨次渲染的缓存（可以与别的执行器共用）；null = 不缓存
+  /// Cache shared across renders, and possibly with other executors. Null disables caching.
   final TileCache? cache;
 
-  /// 测试用：geometry_warp 需要的纹素落在给它的输入区域之外时输出品红（平时钳到区域边上）
+  /// Makes geometry_warp output magenta when it needs a texel outside its input region.
   @visibleForTesting
   static bool debugWarpOutOfBounds = false;
 
-  /// 测试用：[renderTiles] 里图像的 warp 只把这个 tile 自己算出的输入区域裁出来交给 shader（平时交的是这次
-  /// 请求的各个 tile 合用的规范层区域，或者只有源图时的整层）
+  /// Makes the image warp of [renderTiles] receive only the region that its own tile reads, instead
+  /// of the region shared by the batch.
   @visibleForTesting
   static bool debugCropWarpInput = false;
 
-  /// 上一次 [renderTiles]：有多少块覆盖率区域画了笔画（缓存里已有、不用画的不算），
-  /// 有多少次退回整幅覆盖率（测试用）
+  /// Coverage regions that the last [renderTiles] painted strokes on, and fallbacks to whole-frame
+  /// coverage.
   @visibleForTesting
   int debugCoverageRegionsDrawn = 0;
 
-  /// 自动蒙版的参照色取的那一层读回了几次（测试用）
+  /// Number of readbacks of the level that Auto Mask references are taken from.
   @visibleForTesting
   int debugRefLevelReads = 0;
 
-  /// 自动蒙版：给笔画的多少个点取过参照色（测试用）
+  /// Number of stroke points that got an Auto Mask reference.
   @visibleForTesting
   int debugRefPoints = 0;
   @visibleForTesting
   int debugCoverageWholeFallbacks = 0;
 
-  /// 覆盖率：往画布上画过多少笔（只增不减；「画一笔只补画这一笔」的计数断言用）
+  /// Number of strokes drawn to coverage canvases. Only increases.
   @visibleForTesting
   int debugStrokesDrawn = 0;
 
-  /// 补丁 / 膜：算了几个、从缓存里取了几个（测试用，只增不减）
+  /// Number of patches and membranes computed and taken from the cache. Only increases.
   @visibleForTesting
   int debugPatchesComputed = 0;
 
-  /// 测试：整层修饰结果由「缓存里的一层 + 一笔刚解析出源点的污点修复的补丁」得到的次数（`_Run._canonWithResolvedSpot`）
+  /// Number of retouched layers made from a cached one plus the patch of a spot heal whose source
+  /// was just found (`_Run._canonWithResolvedSpot`).
   @visibleForTesting
   int debugSpotLayerReused = 0;
 
-  /// 性能脚本：最近几次那样合成的（所有执行器）：补丁是直接在那一层上画的还是按区域现算的、花了多久、算了几个补丁
+  /// Last few reuses of that kind across all executors, for the performance script: how the patch
+  /// was drawn, how long it took and how many patches were computed.
   @visibleForTesting
   static final debugSpotLayerReuses = <Map<String, Object?>>[];
 
-  /// 测试：实时会话画修饰笔画的一帧时现拼了几次规范层的内容（`_Run.liveRetouchRegion`：层不透明度 < 1、与上一段
-  /// 同段而像素矩形相交——别的时候一次都不拼）
+  /// Number of canonical compositions made inside frames of live retouch strokes
+  /// (`_Run.liveRetouchRegion`). Only needed for layer opacity below 1 and for overlapping units of
+  /// the same segment.
   int debugLiveComposes = 0;
 
-  /// 测试 / 性能脚本：实时会话为修复的一笔求了几次膜（一次更新一次，两张；`_Run.liveHealPatch`）。不算在
-  /// [debugMembranesComputed] 里：那个数的是按键进缓存的那条路
+  /// Number of membrane computations of live heal strokes, one per update (`_Run.liveHealPatch`).
+  /// Not counted in [debugMembranesComputed], which counts the cached path.
   int debugLiveMembranes = 0;
   @visibleForTesting
   int debugPatchHits = 0;
@@ -454,12 +455,12 @@ class DocRenderExecutor {
   @visibleForTesting
   int debugMembraneHits = 0;
 
-  /// 每种节点执行过多少次（输出空间的节点按矩形算：一个 tile 一次；测试用，只增不减）。「改了什么只重算什么」
-  /// 的断言按它数，不靠计时
+  /// Runs per node kind; output-space nodes count per rectangle. Only increases. Tests use it to
+  /// check what an edit recomputes.
   @visibleForTesting
   final Map<DocNodeKind, int> debugNodeRuns = {};
 
-  /// [debugNodeRuns] 里 [kind] 的次数
+  /// Runs of [kind] in [debugNodeRuns].
   @visibleForTesting
   int debugRunsOf(DocNodeKind kind) => debugNodeRuns[kind] ?? 0;
 
@@ -468,129 +469,139 @@ class DocRenderExecutor {
     debugStepTrace?.call(Timeline.now, kind.name, null);
   }
 
-  /// 性能脚本用的跟踪钩子（平时为 null）：最外层的执行状态每到一个检查点（[_Run.step]）报一次 `step`，子执行状态
-  /// 的检查点在那之前先报一次 `sub`（[snapshot] 是它的快照 id）；每执行一个节点报一次节点种类的名字。时间是
-  /// `Timeline.now`（微秒）
+  /// Trace hook of the performance script, null otherwise.
+  ///
+  /// Reports `step` at every checkpoint of the outermost run ([_Run.step]), `sub` before it for a
+  /// sub-run with its [snapshot] id, and the kind of every executed node. Times are `Timeline.now`
+  /// in µs.
   static void Function(int us, String what, String? snapshot)? debugStepTrace;
 
-  /// 性能脚本用的跟踪钩子（平时为 null）：带恢复历史画面的请求结束时报一次为快照做准备用了多久——走子文档的图、
-  /// 给子图装调色纹理、算键（各个快照的键的计算器，连同为它建的子执行状态）：[syncUs] 界面线程上同步的部分，
-  /// [totalUs] 连 await 在内（微秒）；[subs] 子执行状态的个数；[used] 这次请求读过快照的画面
+  /// Trace hook of the performance script, null otherwise.
+  ///
+  /// Reports, for each request with history restore, the time spent preparing snapshots: [syncUs]
+  /// on the UI thread, [totalUs] including awaits, the number of sub-runs [subs], and whether a
+  /// snapshot picture was [used].
   static void Function(int syncUs, int totalUs, int subs, bool used)? debugSubRunsTrace;
 
-  /// 恢复历史画面：建过多少个快照的子执行状态（一次渲染里一个快照只建一个；测试用，只增不减）
+  /// Number of sub-runs created for snapshots, one per snapshot and render. Only increases.
   @visibleForTesting
   int debugSnapshotRuns = 0;
 
-  /// 恢复历史画面：快照的子图在多少个矩形上算过它的画面（没有从缓存取到快照的画面，按格子拆开算的每一块算一个；
-  /// 测试用，只增不减）
+  /// Number of rectangles on which a snapshot's sub-graph computed its picture, counting each cell.
+  /// Only increases.
   @visibleForTesting
   int debugSnapshotRects = 0;
 
-  /// 测试：恢复历史画面在大矩形上按多大的格子找蒙版不为 0 的外包（[kHistoryCropCell]）。不改变像素
+  /// Replaces [kHistoryCropCell] in tests. Does not change pixels.
   @visibleForTesting
   static int? debugHistoryCropCell;
 
-  /// 测试：快照的画面按格子拆开算（true）、一次算完（false）；null = 按后端（Skia 上拆，`_Run._snapshotOn`）。
-  /// 不改变像素
+  /// Whether snapshot pictures are computed cell by cell. Null follows the backend: split on Skia
+  /// (`_Run._snapshotOn`). Does not change pixels.
   @visibleForTesting
   static bool? debugSplitSnapshot;
 
-  /// 恢复历史画面：快照的子图有多少个检查点是从最外层的条目裁出来的（`_Run._pinFromHost`；测试用，只增不减）
+  /// Number of snapshot checkpoints cropped from entries of the outermost run
+  /// (`_Run._pinFromHost`). Only increases.
   @visibleForTesting
   int debugSnapshotCrops = 0;
 
-  /// 恢复历史画面：快照的画面按格子拆开算过几次（测试用，只增不减）
+  /// Number of snapshot pictures computed cell by cell. Only increases.
   @visibleForTesting
   int debugSnapshotSplits = 0;
 
-  /// 恢复历史画面：边长超过两格的矩形（整图渲染、导出的块）只在蒙版可能不为 0 的那些格子的外包上算快照的画面
+  /// Cell size for history restore. On rectangles larger than two cells, the snapshot picture is
+  /// computed only on the bounding box of the cells where the mask may be nonzero.
   static const int kHistoryCropCell = kTileEdge;
 
-  /// 降噪画过的规范层矩形（按区域降噪时不是整层；测试用，debug 下记最近 64 个）
+  /// Last 64 canonical rectangles that denoise drew, in debug builds.
   @visibleForTesting
   final List<TileRect> debugDenoiseRects = [];
 
-  /// 上一次 [renderTiles] 的规范层区域（规范层的像素；null = 整层，或者不需要算规范层）（测试用）
+  /// Canonical region of the last [renderTiles]. Null for the whole layer or when none was needed.
   @visibleForTesting
   TileRect? debugLastCanonRegion;
 
   DocRenderExecutor(this.shaders, {this.cache});
 
-  /// 进程里还没有结束的渲染（建了执行状态、还没有释放它的中间结果）。调度的测试用：全部静止之后应当是 0——
-  /// 被取消的渲染也要走到释放那一步。实时会话备好之后留着的执行状态不算（[debugLiveSessions] 另数）
+  /// Number of renders whose intermediates are not released yet. 0 when everything is quiet, also
+  /// after cancellations. Prepared live sessions are counted in [debugLiveSessions].
   @visibleForTesting
   static int debugLiveRuns = 0;
 
-  /// 进程里还没有结束（没有提交、没有放弃）的实时会话（[beginLive]）。测试用：收场之后应当是 0
+  /// Number of live sessions ([beginLive]) neither committed nor cancelled.
   @visibleForTesting
   static int debugLiveSessions = 0;
 
-  /// 测试钩子：每个检查点多等一下。「渲染中途来了新的修改」的用例要一次渲染持续一百多毫秒才落得进去，
-  /// GPU 后端上同样的文档二三十毫秒就画完了（Windows、手机）：在那里用它把渲染拖长。平时为 null
+  /// Extra wait at every checkpoint, so that tests can make edits arrive in the middle of a render
+  /// on fast GPUs.
   @visibleForTesting
   static Future<void> Function()? debugStepDelay;
 
-  /// 测试钩子：[renderTiles] 的一批画完最后一个 tile 之后、交出 tile 之前调用——这一批已经过了最后一个检查点
-  /// （`isCancelled` 不会再被问到），真机上这里是等 GPU 把它们做完的那一段（`GpuPacer.whenDone`）。
-  /// 「状态在这一刻变了」的用例用它把变化落进去。平时为 null
+  /// Called after the last tile of a [renderTiles] batch is drawn and before the tiles are handed
+  /// out, past the last check of `isCancelled`.
   @visibleForTesting
   static Future<void> Function()? debugAfterLastTile;
 
-  /// [renderRegions] 一次请求里留补丁和膜的预算（标称字节；Android 上离屏图实际占 2 倍，给得小）
+  /// Budget for patches and membranes within one [renderRegions] request, in nominal bytes. Lower
+  /// on Android, where images take twice their nominal size.
   static int get batchPatchBudgetBytes =>
       defaultTargetPlatform == TargetPlatform.android ? 80 << 20 : 256 << 20;
 
-  /// 降噪后的底图：不超过这么多像素的区域才留在缓存里
+  /// Maximum size of a denoised region that is kept in the cache, in pixels.
   static const int kDenoisedCacheMaxPixels = 8 << 20;
 
-  /// 比全尺寸粗的规范层上，降噪从全尺寸的结果缩小而来（`_Run.denoiseMode`）。测试、对比图可以关掉
-  /// （它决定底图的键，不用另外进键）
+  /// Whether coarse levels take their denoise from the full-size result (`_Run.denoiseMode`). Part
+  /// of the base key.
   @visibleForTesting
   static bool debugDenoiseFromFull = true;
 
-  /// 全尺寸上降噪了多少块（测试用：参数不变时不应重算）
+  /// Number of blocks denoised at full size.
   int debugFullDenoiseBlocks = 0;
 
-  /// 有多少块不是从全尺寸算起、而是从缓存里更细一层的同一次降噪减半得到的（测试用）
+  /// Number of denoised blocks halved from a finer level in the cache.
   int debugFinerDenoiseBlocks = 0;
 
-  /// 测试用：从全尺寸的像素算更粗的层级时每次上传的块的边长（默认 [kSourceBlock]；要是 2 的幂）
+  /// Block edge for uploads when coarser levels are computed from full-size pixels. A power of 2,
+  /// by default [kSourceBlock].
   @visibleForTesting
   static int? debugSourceBlock;
   static int get sourceBlock => debugSourceBlock ?? kSourceBlock;
 
-  /// 测试：关掉记在文档对象上的计划和键的计算器（[_DocDerived]），每次渲染现建
+  /// Whether plans and key calculators are memoized on the document ([_DocDerived]).
   @visibleForTesting
   static bool debugDocMemo = true;
 
-  /// 测试：从文档对象上取到已有的键的计算器、计划的次数（只增不减，用差值）
+  /// Number of hits in that memo. Only increases.
   @visibleForTesting
   static int debugKeyerMemoHits = 0;
   @visibleForTesting
   static int debugPlanMemoHits = 0;
 
-  /// 影响像素的调试开关（进键，测试里切换它们时不会拿到旧的结果）
+  /// Debug switches that change pixels, as part of the keys.
   static int get _debugSalt =>
       (debugWarpOutOfBounds ? 1 : 0) | (ditherNow ? 0 : 2) | (debugDitherLastPass ? 4 : 0);
 
-  /// 源图 [source] 缩小到 [width]×[height] 的整层在缓存里的键（[CacheKind.sourceLevel]）
+  /// Returns the cache key of [source] reduced to a [width]×[height] layer
+  /// ([CacheKind.sourceLevel]).
   static int _levelKey(CanonicalSource source, int width, int height) =>
       contentKey(['level', sourceKeyFor(source, width, height), width, height]);
 
-  /// [source] 在 [width]×[height] 的规范层上的内容由什么决定：源图身份；这一层比 [CanonicalSource.image] 细时再加上
-  /// 「有没有全尺寸的像素」（有：从全尺寸缩小；没有：把那张图放大，像素不同）。键都从它推出，所以全尺寸的像素
-  /// 到来只让比那张图细的层级重算
+  /// Returns the key of the content of [source] on a [width]×[height] canonical layer.
+  ///
+  /// Consists of the source identity and, for levels finer than [CanonicalSource.image], whether
+  /// full-size pixels are available. When these arrive, only finer levels are recomputed.
   static int sourceKeyFor(CanonicalSource source, int width, int height) {
     final img = source.imageRect;
     if (img == null || (width <= img.width && height <= img.height)) return source.identity;
     return contentKey(['finer', source.identity, source.pixels != null]);
   }
 
-  /// [req] 的结果会不会因为有没有全尺寸的像素而不同：规范层比源图带的那张图细（要重采样的文档读细一层、屏幕
-  /// 要的像素比那张图多），或者带降噪（正式的渲染在全尺寸上降噪再缩小）：文档自己的，以及进图的历史记录画笔、恢复
-  /// 历史画面引用的快照的（连同那些快照的子文档里再用到的）。从解码缓存取回来的 RAW 没有像素，
-  /// 这样的渲染出现时不等空闲、马上把它解码出来（`ImageNotifier.requestFullSource`）
+  /// Whether full-size pixels would change the result of [req].
+  ///
+  /// True when the canonical layer is finer than the source image, or when the document or a
+  /// snapshot it uses denoises. A RAW from the decode cache has no pixels at first; such a render
+  /// makes it decode them at once (`ImageNotifier.requestFullSource`).
   static bool benefitsFromFullSource(DocRenderRequest req) {
     final img = req.source.imageRect;
     final k = req.outputLod;
@@ -600,7 +611,8 @@ class DocRenderExecutor {
     final frame = levelFrame(doc.source, m);
     if (frame.width > img.width || frame.height > img.height) return true;
     if (m < 1) return false;
-    // 看过的快照：历史记录画笔只用快照的规范空间部分，恢复历史画面连局部调整一起用，两种分开记
+    // Visited snapshots. The history brush uses only their canonical part, history restore also
+    // their local adjustments, so the two are tracked separately.
     final retouched = <NodeId>{}, restored = <NodeId>{};
     bool denoises(EditDocument? d, DocTap tap) {
       if (d == null) return false;
@@ -624,17 +636,15 @@ class DocRenderExecutor {
     return denoises(doc, DocTap.full);
   }
 
-  /// 预先算好 [source] 比它带着的缩小图**细一层**的层级，放进缓存（[CachePriority.prefetch]）。
+  /// Computes the level one finer than the reduced image of [source] and stores it with
+  /// [CachePriority.prefetch].
   ///
-  /// RAW 的源图是「缩小图（金字塔的第 m 层）+ 全尺寸的像素」。文档要重采样（旋转、拉直、透视、镜头校正）时，
-  /// 整图预览读的规范层比输出细一层，也就是第 m − 1 层：它要从全尺寸的像素逐块上传、缩小出来（2400 万像素在
-  /// Windows 上约 0.2 秒），第一次旋转 / 拉直就慢这么多。打开图片后空闲时调一次，这一步就不在用户等的时候做。
-  /// 放大到 50% 上下的超清 tile 读的也是这一层。
+  /// A document that resamples reads this level for the fit-to-window preview, as do tiles around
+  /// 50 % zoom. Computing it when idle avoids a delay at the first rotation.
   ///
-  /// 返回 true = 算了并放进了缓存。false = 不用算或者没有放进去：没有缓存、没有全尺寸的像素（标准图）、
-  /// 缩小图不是金字塔的第 2 层或更粗（细一层就是全尺寸：那是按区域上传的，没有整层）、缓存里已经有、
-  /// 这一层比缓存单个条目的上限大（手机上的大图）、内存不够。
-  /// [isCancelled] 在块之间问；取消时抛 [DocRenderCancelled]
+  /// Returns whether the level was stored. It is not when there is no cache or no full-size pixels,
+  /// when the finer level is the full size, when it is already cached, or when it does not fit.
+  /// [isCancelled] is checked between blocks and throws [DocRenderCancelled].
   Future<bool> prewarmFinerLevel(CanonicalSource source, {bool Function()? isCancelled}) async {
     final cache = this.cache;
     final px = source.pixels;
@@ -644,14 +654,14 @@ class DocRenderExecutor {
     while (m < 16) {
       final s = pyramidLevelSize(px.width, px.height, m);
       if (s.width == image.width && s.height == image.height) break;
-      if (s.width <= image.width && s.height <= image.height) return false; // 不是金字塔的某一层
+      if (s.width <= image.width && s.height <= image.height) return false; // Not a pyramid level
       m++;
     }
     if (m < 2 || m >= 16) return false;
     final size = pyramidLevelSize(px.width, px.height, m - 1);
     final key = _levelKey(source, size.width, size.height);
     if (cache.contains(CacheKind.sourceLevel, key)) return false;
-    // 放不下（手机上的大图：这一层超过单个条目的上限）：不白算，用到时按区域取（_Run._sourceOn）
+    // Too large for one cache entry: it is read by region when needed (_Run._sourceOn).
     if (!cache.canHold(source.wide ? size.width * 2 : size.width, size.height)) return false;
     px.retain();
     try {
@@ -670,11 +680,12 @@ class DocRenderExecutor {
     }
   }
 
-  /// [document] 在 [purpose] 下输出 LOD [outputLod] 的层（[renderTiles] 的 tile 属于它）
+  /// Returns the output layer of [document] for [purpose] at [outputLod]. The tiles of
+  /// [renderTiles] belong to it.
   static TileLayer outputLayer(EditDocument document, DocPurpose purpose, int outputLod) =>
       TileLayer.output(purpose.spec.document(document).chain.outputSize, outputLod);
 
-  /// 不执行，只给出这份文档在这个用途下的清单（契约测试用）
+  /// Returns the manifest without rendering.
   static DocManifest plan(
     EditDocument document,
     DocPurpose purpose, {
@@ -707,23 +718,21 @@ class DocRenderExecutor {
     ),
   };
 
-  /// 整图渲染：把整层当作一个矩形画
+  /// Renders the whole layer as one rectangle.
   Future<DocRenderResult> render(DocRenderRequest req) => _render(req, cache: cache);
 
-  /// 画输出层的 [tiles]（[outputLayer] 的 tile），每个 tile 交一次 [onTile]（图归它）。只有
-  /// [DocPurposeSpec.tiles] 的用途可以。每个 tile 与整图渲染在那里的结果逐位相同。
+  /// Renders [tiles] of the [outputLayer] and hands each to [onTile], which takes ownership of the
+  /// image. Needs [DocPurposeSpec.tiles].
   ///
-  /// [want]：每个 tile 先问一次（它的内容键 `key`：键相同 ⇒ 像素相同），返回 false 的不画、不交（调用方已经
-  /// 有这份内容了）。全部问完之后才开始交：缓存里有的 tile 直接交（不动 GPU），其余的按给的顺序画。
-  /// [cacheOnly]：只交缓存里有的，不画（平移时先把看过的地方补上）。
-  /// [together]：全部问完之后问一次；返回 true 时这一批画出来的 tile 留到最后一起交（调用方本来就要等整批到齐
-  /// 才换上去：替换画面上过时的 tile）。按帧限量开着的时候，逐个交要逐个等 GPU 做完（每等一次，栅格线程在读回
-  /// 那里停到 GPU 赶上来，下一个 tile 的 pass 排在它后面——9 个 tile 的一批多 50 ms 上下）；一起交只等最后一个。
+  /// [want] is asked first for every tile, with its content key, and returns false for tiles the
+  /// caller already has. Cached tiles are handed out at once, the others are drawn in the given
+  /// order. [cacheOnly] skips drawing.
   ///
-  /// 规范空间的节点只算要画的 tile 合起来要读的那一块区域（[_Run.prepareCanonRegion]：修饰层按笔画补丁）；
-  /// 输出空间的节点只算这些 tile；画笔组件的覆盖率只光栅化要用的那一块区域、只画与它相交的笔画。有缓存时
-  /// `warp` 之后的结果、各个局部调整的蒙版按 tile 取用（见类的说明），用上的就不再算它前面的东西。
-  /// [DocRenderRequest.isCancelled] 在节点之间检查：取消时已经交出去的 tile 仍然有效
+  /// [together] is asked once afterwards. When it returns true, all drawn tiles are handed out
+  /// after the last one, for callers that swap the batch in as a whole. This waits for the GPU only
+  /// once; handing out tiles one by one waits for each.
+  ///
+  /// Tiles already handed out remain valid when [DocRenderRequest.isCancelled] stops the batch.
   Future<DocManifest> renderTiles(
     DocRenderRequest req,
     Iterable<TileId> tiles,
@@ -734,10 +743,11 @@ class DocRenderExecutor {
     TileBatchStats? stats,
   }) => _renderTiles(req, tiles, onTile, want: want, cacheOnly: cacheOnly, together: together, stats: stats);
 
-  /// 预加载（阶段 6 子步骤 h）：把 [tiles] 里缓存中还没有的画出来、放进缓存，不交出来。已经在缓存里的不动
-  /// （不取用、不刷新：它们还是「没有人看过」）。[req] 要带 `prefetch: true`（放进去的条目按
-  /// [CachePriority.prefetch]，先于看过的淘汰）。返回画了几个；没有缓存时什么都不做。
-  /// 像素与 [renderTiles] 相同：之后显示这些 tile 时直接命中。[stats]：画了几个、用了多久
+  /// Renders those of [tiles] that are not cached and stores them without handing them out. Returns
+  /// how many were rendered.
+  ///
+  /// [req] must have `prefetch: true`. Cached tiles are not touched, so they still count as not
+  /// viewed. Does nothing without a cache. [stats] receives the counts and times.
   Future<int> prefetchTiles(DocRenderRequest req, Iterable<TileId> tiles, {TileBatchStats? stats}) async {
     assert(req.prefetch, '预加载的请求要带 prefetch: true');
     if (cache == null) return 0;
@@ -746,10 +756,12 @@ class DocRenderExecutor {
     return n;
   }
 
-  /// 预加载（阶段 6 子步骤 h）：把输出层里 [outRect]（LOD 像素矩形，不必对齐 tile）要读的那一块源图上传好、留在
-  /// 缓存里。只对全尺寸的像素在内存里的源图（RAW）有用：之后平移到这一块里的新区域时不用现上传。整层的图本来就有、
-  /// 缓存里已经有包住它的一块、算不出输入区域或者区域太大时什么都不做。一小块一小块地传（[_kPrewarmBlock]）、块之间
-  /// 让路，落笔时停在下一块；停下时传过的不留，下一次重来
+  /// Uploads the part of the source that [outRect] reads and keeps it in the cache. [outRect] is in
+  /// LOD pixels of the output layer.
+  ///
+  /// Only for sources with full-size pixels in memory, so that panning into the region needs no
+  /// upload. Does nothing when the region is cached already, too large or unknown. Uploads small
+  /// blocks ([_kPrewarmBlock]) and yields between them; blocks of an interrupted run are not kept.
   Future<void> prewarmSource(DocRenderRequest req, TileRect outRect) async {
     if (cache == null || !req.purpose.spec.tiles || req.source.pixels == null) return;
     final p = await _prepare(req, cache: cache);
@@ -769,29 +781,21 @@ class DocRenderExecutor {
 
   static const int _kPrewarmBlock = 1024;
 
-  /// 把 [tiles] 的**不随调色变的中间结果**备进缓存（阶段 6 子步骤 h 的收尾）：`warp` 之后的图、各个局部调整的
-  /// 蒙版、恢复历史画面读的快照的画面，连同算它们要用的覆盖率、修饰层的补丁、源图的区域。这些已经都在缓存里的
-  /// tile 不动。返回画了几个，和这些 tile 的中间结果在缓存里的键（调用方在别的渲染进行时用 `TileCache.touch` 把
-  /// 它们记成刚用过：它们要等到拖滑块才被取用，这之前每一次修改都往缓存里放东西，不这样它们会慢慢排到最久没用的
-  /// 一头被淘汰）。
-  /// 没有缓存时什么都不做。
+  /// Prepares the intermediates of [tiles] that do not depend on develop: warp results, masks and
+  /// snapshot pictures for history restore, with everything they need.
   ///
-  /// 拖滑块时 tile 改画粗一层（`ViewportRenderNotifier.dragCoarserTiles`）：那一层的这些东西平时没有人算过，
-  /// 第一步拖动要把它们全部现算出来（手机 N = 500：1.2–1.4 s 画面不动）。空闲时用它按拖动途中的请求
-  /// （`transient: true`，键才对得上）备好，拖动的每一步就只剩调色之后的几个 pass。
-  /// 做法是把这些 tile 照常画一遍（中间结果由 [_Run._runRect] 放进缓存），最终的图不要。
+  /// Returns how many tiles were drawn, and the cache keys of their intermediates. The caller must
+  /// keep these fresh with `TileCache.touch`, because they are not read until a slider is dragged.
+  /// Does nothing without a cache.
   ///
-  /// 放进去的条目按**普通条目**存（[req] 是 `transient` 的也一样：这里 `transient` 只决定像素怎么算）。它们是
-  /// 特意备着的，不是「下一步就过时」的东西：按拖动途中的一档存的话，之后任何一次正式的渲染、预加载的一圈 tile
-  /// 放进缓存时都先淘汰它们（手机上量的：备好之后预加载再画一圈，拖动的第一步又要等 1 s）。
+  /// A slider drag renders tiles one level coarser (`ViewportRenderNotifier.dragCoarserTiles`), for
+  /// which nothing is cached. With this, even its first step runs only the passes from develop on.
+  /// [req] must be the request of the drag (`transient: true`), otherwise the keys differ.
   ///
-  /// 但它和预加载一样是**客人**（`_Run.guest`，§3.5.28 第 7 条）：放东西时不淘汰画笔覆盖率（腾不出地方就不存），
-  /// 取用缓存里的东西时不改它们的优先级（预加载的细一层源图还是「没有人看过」）。原来按普通的渲染对待：缓存满的
-  /// 时候它存的十几二十 MB 先挤掉的是不在画的组件的覆盖率，之后在那个组件上画的第一笔要把它的笔画全部重画
-  ///
-  /// 算蒙版要用的**画笔覆盖率不另存**（`_Run.storeCoverage`）：这些 tile 合起来读的区域比视口大（粗一层的 tile
-  /// 是四倍的面积），每个画笔组件一块就是十几 MB，蒙版存下之后它只在这个组件的笔画变了的时候才用得上。缓存满的
-  /// 时候（手机 N = 500 一直是满的）存它等于把屏幕上那几个 tile 的条目挤出去：平移一下再回来 50 → 260–470 ms
+  /// Entries are stored with normal priority; as transient ones they would be evicted first. Like a
+  /// prefetch, the job is a guest (`_Run.guest`): it never evicts brush coverage and does not
+  /// promote what it reads. The coverage it rasterizes for masks is not stored
+  /// (`_Run.storeCoverage`), because it is large and the masks already contain it.
   Future<({int rendered, List<(CacheKind, int)> keys})> prewarmIntermediates(
     DocRenderRequest req,
     Iterable<TileId> tiles,
@@ -806,7 +810,8 @@ class DocRenderExecutor {
       final hasWarp = p.nodes.any((n) => n is GeometryWarpNode);
       final todo = <TileRect>[];
       final keys = <(CacheKind, int)>[];
-      // 恢复历史画面读的快照的画面也与滑块无关：缓存里包住要的范围的那一块
+      // Snapshot pictures do not depend on the slider either: the cached region that contains the
+      // needed range.
       List<int?> snapshotsOn(TileRect rect) => [
         for (final (layerKey, need) in run.snapshotNeeds(p.nodes, rect))
           cache!.regionKeyOf(CacheKind.snapshot, layerKey, need),
@@ -821,7 +826,8 @@ class DocRenderExecutor {
         keys.addAll(mine);
         final snaps = snapshotsOn(rect);
         if (mine.every((k) => cache!.contains(k.$1, k.$2)) && !snaps.contains(null)) {
-          // 已经备好的：算刚用过，下面给别的 tile 放东西时不先挤掉它们
+          // Already prepared: mark as recently used, so that storing other tiles does not evict
+          // them first.
           for (final k in [...mine, for (final s in snaps) (CacheKind.snapshot, s!)]) {
             if (k.$1 == CacheKind.snapshot) keys.add(k);
             cache!.touch(k.$1, k.$2);
@@ -849,18 +855,24 @@ class DocRenderExecutor {
     }
   }
 
-  /// [apply] 把一笔放进 [document] 之后，这一笔开不了实时会话的原因；能开时为 null。这样的一笔涂抹中只出笔迹，
-  /// 松手后照常渲染（[beginLive] 对它抛 [UnsupportedError]）：
-  /// - 画进带边缘感知的画笔组件：新画的地方周围一圈的精修结果都要变，每帧的脏矩形不是这一笔的外包；
-  /// - 修饰笔画，而文档里有带边缘感知的画笔组件：涂抹中导向图在变，它们的覆盖率不能当落笔前备好的检查点。带颜色门的
-  ///   （自动蒙版）要看这一笔画到哪里，由会话逐帧判（[LiveGateTouched]）
+  /// Returns why the stroke that [apply] adds to [document] cannot have a live session, or null
+  /// when it can.
+  ///
+  /// Such a stroke shows only its trace while painting, and [beginLive] throws [UnsupportedError]
+  /// for it:
+  /// - Strokes in a brush component with edge refinement, because the refined result also changes
+  ///   around the painted area.
+  /// - Retouch strokes in a document with such a component, because its coverage depends on the
+  ///   guide image, which changes. For components with a color gate, the session decides per frame
+  ///   ([LiveGateTouched]).
   static String? liveUnsupported(EditDocument document, LiveStrokeApply apply) {
     const probeId = NodeId('s_live_probe');
     final probe = Stroke(id: probeId, radius: 1, points: StrokePoints.fromVecs(const [Vec2(0, 0)]));
     return _liveUnsupportedIn(apply(document, probe), probeId);
   }
 
-  /// [probed]：放进探测笔画 [probeId] 之后的文档（放法把它接在组件 / 修饰层的末尾）
+  /// [probed] is the document with the probe stroke [probeId] added at the end of its component or
+  /// retouch layer.
   static String? _liveUnsupportedIn(EditDocument probed, NodeId probeId) {
     var refined = false;
     for (final l in probed.locals) {
@@ -881,9 +893,12 @@ class DocRenderExecutor {
     return null;
   }
 
-  /// 画笔组件 [c] 的覆盖率在缓存里按它整理（[TileCache.markPainting]、`putCoverage` 的 lineage）
-  /// [snapshot]：这个组件是哪个快照的子文档里的（恢复历史画面）。快照里的组件与当前文档里同 id 的那个笔画数可以
-  /// 不同，各按各的整理。带颜色门的也另外整理
+  /// Returns the lineage of the coverage of [c] in the cache ([TileCache.markPainting],
+  /// `putCoverage`).
+  ///
+  /// [snapshot] names the snapshot whose sub-document contains [c]. A component with the same id in
+  /// the current document may have other strokes and gets its own lineage, as do components with a
+  /// color gate.
   static int coverageLineage(BrushComponent c, {NodeId? snapshot}) => contentKey([
     'covLineage',
     c.id.value,
@@ -891,13 +906,15 @@ class DocRenderExecutor {
     if (DocGraphBuilder.gates(c)) 'gate',
   ]);
 
-  /// 预加载（阶段 6 子步骤 h）：局部调整 [local] 的画笔组件在 [tiles] 合起来要读的那一块区域上的覆盖率，画好放进
-  /// 缓存，并把这些组件记成「正在画的」（它们的覆盖率最后淘汰）。用户选中一个带画笔的局部调整时调用：之后在它
-  /// 上面画的第一笔只补画那一笔，不用先把它已有的笔画重画一遍（缓存紧的时候不在画的组件的覆盖率最先淘汰）。
-  /// [local] 没有画笔组件、没有缓存时什么都不做。
+  /// Prepares the coverage of the brush components of [local] on the region that [tiles] read, and
+  /// marks them as being painted, so that their coverage is evicted last.
   ///
-  /// [holdSlot]：画笔工具指着这个局部调整时给（视口的效果、蒙版提示各一个槽）：这一块的最新一版在缓存里不受
-  /// 「正在画的组件至多四分之一预算」的线限制（[TileCache.holdCoverage]），落笔时它在手上
+  /// Call it when a local adjustment with a brush is selected: the first stroke then draws only
+  /// itself. Does nothing without brush components or a cache.
+  ///
+  /// [holdSlot] is given while the brush tool points at [local], one slot each for the effect and
+  /// the mask hint. The newest version of the region is then held outside the share limit of
+  /// painted components ([TileCache.holdCoverage]).
   Future<void> prewarmCoverage(DocRenderRequest req, Iterable<TileId> tiles, NodeId local, {Object? holdSlot}) async {
     if (cache == null || !req.purpose.spec.tiles) return;
     final p = await _prepare(req, cache: cache);
@@ -924,7 +941,7 @@ class DocRenderExecutor {
       if (region.area > kWarpInputMaxPixels || region.width > kWarpInputMaxEdge || region.height > kWarpInputMaxEdge) {
         region = whole;
       }
-      // 这个局部调整的画笔组件一起记成「正在画的」（一个一个记的话后记的顶掉先记的）
+      // Marks them together; one by one, each would replace the previous.
       cache!.markPainting([for (final c in brushes) coverageLineage(c)]);
       final abs = region.shift(run._covBounds.left, run._covBounds.top);
       if (holdSlot != null) {
@@ -937,7 +954,8 @@ class DocRenderExecutor {
       }
       for (final c in brushes) {
         await run.step();
-        // 上一笔松手之后存回去的覆盖率还在画（多半就是这一块）：等它存完再查，不另画一遍
+        // Coverage of the previous stroke is still being stored, probably for this region. Wait for
+        // it instead of drawing it twice.
         final storing = LiveSession._storing[this];
         if (storing != null) {
           await storing;
@@ -951,22 +969,21 @@ class DocRenderExecutor {
     }
   }
 
-  /// 开一个实时会话（[LiveSession]，阶段 7b）：一笔画笔笔画在涂抹中每帧的画面。
+  /// Opens a [LiveSession], which renders each frame of a brush stroke while painting.
   ///
-  /// [req]：落笔前的文档、用途（视口的效果，或者 `maskView` 的蒙版提示）、输出 LOD——只有 [DocPurposeSpec.tiles] 的
-  /// 用途可以。[apply]：把这一笔放进文档（提交时用的同一个函数）。[targets]：画面上要往上画的图（可见的 tile，或者
-  /// 整层的那一张）。
+  /// [req] describes the document before the stroke, the purpose (viewport or `maskView`) and the
+  /// output LOD, and needs [DocPurposeSpec.tiles]. [apply] adds the stroke to the document, the
+  /// same function the commit uses. [targets] are the images on screen to draw on: the visible
+  /// tiles or the whole layer.
   ///
-  /// 这里把落笔时要准备的都做完：渲染图和键（落笔前的文档、放进一笔探测笔画之后的文档各一份）、各个目标的检查点
-  /// （缓存里没有的现算、放进缓存）、这一笔所在的组件已提交的覆盖率。所以可以在落笔之前调用（选中画笔、文档变了、
-  /// 视口停稳之后），落笔时会话已经备好。[DocRenderRequest.isCancelled] / `pause` 在这一段的检查点上照常起作用；
-  /// 取消时抛 [DocRenderCancelled]，什么都不留。
+  /// Prepares everything a stroke needs, so it can be called before pointer down: graph and keys
+  /// with and without a probe stroke, the checkpoints of the targets and the committed coverage. A
+  /// cancelled request throws [DocRenderCancelled] and leaves nothing behind. The session must end
+  /// with [LiveSession.commit] or [LiveSession.cancel].
   ///
-  /// 返回的会话要以 [LiveSession.commit] 或 [LiveSession.cancel] 结束
-  ///
-  /// [retouchReach]（修复，阶段 7c 第二个会话）：这一笔的覆盖率矩形可以伸到它的点外面多远（C 像素：笔的半径 + 膜的
-  /// 外圈，`healHalo`）。规范空间的检查点备在「各个目标读的那一块」外扩这么多的范围上，画到目标边上的一笔才不用
-  /// 现扩。落笔前只能估（笔的大小到第一个点才定）：估小了不影响结果，那一次更新多等一次现扩
+  /// [retouchReach], for heal, is how far the coverage rectangle may extend beyond the points, in C
+  /// pixels (brush radius + `healHalo`). Checkpoints cover the targets expanded by it. An estimate
+  /// that is too small costs one wait but does not change the result.
   Future<LiveSession> beginLive(
     DocRenderRequest req, {
     required LiveStrokeApply apply,
@@ -976,14 +993,16 @@ class DocRenderExecutor {
     if (!req.purpose.spec.tiles) {
       throw ArgumentError('${req.purpose} 不能开实时会话');
     }
-    // 放进一笔探测用的笔画：看它落进哪个组件、渲染图的结构变不变。位置无所谓（每帧执行时这个组件的覆盖率是现算的）
+    // A probe stroke shows which component the stroke goes to and whether the graph changes. Its
+    // position does not matter.
     const probeId = NodeId('s_live_probe');
     final probe = Stroke(id: probeId, radius: 1, points: StrokePoints.fromVecs(const [Vec2(0, 0)]));
     final probed = apply(req.document, probe);
     final unsupported = _liveUnsupportedIn(probed, probeId);
     if (unsupported != null) throw UnsupportedError(unsupported);
     final base = await _prepare(_liveBaseRequest(req, probed, probeId), cache: cache);
-    // 会话的像素（检查点、每帧的补丁）都按这一刻的请求属性算：松手时核对（[LiveSession.commit]）
+    // All pixels of the session use the request properties of this moment. They are compared at
+    // commit ([LiveSession.commit]).
     final props = base.run.pixelProps;
     _Prepared? live;
     final states = <_LiveTarget>[];
@@ -991,10 +1010,10 @@ class DocRenderExecutor {
     _LiveRetouch? retouch;
     _LiveGate? gate;
     try {
-      // 影响像素的请求属性照传（`DocRenderRequest` 的说明：要么进键，要么由父请求传给子请求）。源图用上面那个
-      // 执行状态定下来的那一份：两个执行状态对「有没有全尺寸的像素」是同一个答案
-      // 污点修复的源点松手之后才搜（S12）：涂抹中没有结果可出，不开会话。这样的一笔没有源点、不在渲染图里
-      // （`RetouchToolRuntime.canRender`），所以在文档里认，不在图里认
+      // Properties that change pixels are passed on. Both states share the pinned source, so they
+      // agree on whether full-size pixels are available. Spot heal searches its source after
+      // pointer up and has nothing to show while painting. Such a stroke is not in the graph, so it
+      // is recognized in the document.
       for (final s in probed.retouchStrokes) {
         if (s.id != probeId) continue;
         final rt = retouchRuntimeFor(s.toolId);
@@ -1029,7 +1048,8 @@ class DocRenderExecutor {
       final baseLocal = liveNode == null ? null : base.graph.doc.localById(liveNode.local);
       final baseAt = liveNode == null ? null : baseLocal?.componentById(liveNode.component.id);
       final baseComp = baseAt is BrushComponent ? baseAt : null;
-      // 修饰笔画（阶段 7c）：探测笔画落在哪个修饰段里——它所在的层开着、不透明度 > 0、这支工具能渲染时才在图里
+      // Segment that contains the probe stroke. It is in the graph only when its layer is enabled
+      // with opacity > 0 and the tool can render.
       RetouchSegmentNode? liveSeg;
       RetouchStroke? liveRetouch;
       if (liveNode == null) {
@@ -1043,15 +1063,16 @@ class DocRenderExecutor {
           }
         }
       }
-      // 蒙版显示又不读图像（没有明亮度范围）时修饰笔画不影响它
+      // Retouch strokes do not affect a mask view that reads no image (no luminance range).
       final retouches = liveSeg != null && LiveSession._needsWarped(live);
       final runtime = retouches ? retouchRuntimeFor(liveRetouch!.toolId) : null;
       if (runtime != null && runtime.hasMembranes && liveRetouch!.data is! OffsetToolData) {
-        // 污点修复的源点松手之后才搜（S12）：涂抹中没有结果可出，不开会话。修复（取样偏移落笔时就定了）开：它的结果
-        // 依赖整笔的边界，会话每次更新把到目前为止的整笔重算一遍（`LiveSession` 的说明）
+        // Spot heal finds its source after pointer up. Heal knows its offset at pointer down and
+        // recomputes the whole stroke on every update.
         throw UnsupportedError('${runtime.toolId} 不走实时会话');
       }
-      // 修饰笔画只改规范空间：`warp` 及之后的节点原样（核对一下），目标上原来的内容照样能当底
+      // A retouch stroke changes only canonical space. If the nodes from the warp on are the same,
+      // the content on the targets can still serve as the base.
       final rebase = liveSeg != null
           ? retouches && !_liveSameSuffix(base, live)
           : !_liveSameStructure(base, live, liveNode?.local, liveNode?.component.id);
@@ -1066,9 +1087,11 @@ class DocRenderExecutor {
         if (!affects) continue;
         final image = lt.image;
         if (!rebase && image != null && (lt.key == null || lt.key == key)) t.underlay = image.clone();
-        // 检查点只从缓存取：缺的由会话在后台现算（7b 第四段，[LiveSession._prepare]）
+        // Take checkpoints from the cache only. The session computes missing ones in the background
+        // ([LiveSession._prepare]).
         await LiveSession._pin(base, live, liveNode, t, cacheOnly: true, liveWarp: retouches);
-        // 这一笔所在的组件落笔前在输出空间的覆盖率（松手时并上这一笔，按提交后的键放进缓存）
+        // Output-space coverage of the stroke's component before the stroke. At commit it is merged
+        // with the stroke and stored under the committed key.
         if (liveNode != null) {
           if (baseComp == null || baseComp.strokes.isEmpty) {
             t.covKnown = true;
@@ -1079,26 +1102,28 @@ class DocRenderExecutor {
           }
         }
       }
-      // 这个组件已提交的覆盖率：缓存里有整块时取出来；没有时不在这里画（手机 N = 500 上整幅要几百毫秒）：落笔后在
-      // 笔尖周围备一块，整块的留给空闲时的备料（7b 后半段 a 的后续，[LiveSession._committedCoverageFor]）
+      // Committed coverage of the component, if it is cached. Rasterizing it here could take too
+      // long: the stroke prepares a block around the tip instead, and the idle job prepares the
+      // whole ([LiveSession._committedCoverageFor]).
       TileRect? region;
       if (liveNode != null && baseComp != null && baseComp.strokes.isNotEmpty && states.isNotEmpty) {
         region = LiveSession._coverageRegion(lrun, states, live.nodes) ?? lrun._covBounds;
         cache?.markPainting([coverageLineage(baseComp)]);
         baseCov = LiveSession._cachedCoverage(brun, baseComp, region);
       }
-      // 这个组件带颜色门：导向图、参照色取的那一层，同样只从缓存取
+      // The component has a color gate: its guide image and reference level also come from the
+      // cache only.
       final tolerance = liveNode == null ? null : lrun.keys.gateOf(liveNode.component as BrushComponent);
       if (tolerance != null && states.isNotEmpty) {
-        // 整层的目标整块重画时读整幅覆盖率
+        // A whole-layer target that is redrawn as a whole reads the coverage of the whole frame.
         final whole = states.any((t) => t.rectH == layer);
         final read = whole ? null : region ?? LiveSession._coverageRegion(lrun, states, live.nodes);
         gate = _LiveGate(brun, tolerance, (read ?? lrun._covBounds).inflate(LiveSession._kReadMargin));
-        // 很宽的照片上各处都看得见时：这一笔只出笔迹
+        // On a very wide photo that is visible as a whole, the stroke shows only its trace.
         if (!brun._canonFits(gate.region)) throw UnsupportedError('颜色门的导向图放不进一张纹理');
         await gate.pinCached();
       }
-      // 修饰笔画在规范空间的检查点：同样只从缓存取，缺的由会话在后台现算
+      // Canonical checkpoints of a retouch stroke, also from the cache only.
       if (retouches && runtime != null && states.isNotEmpty) {
         retouch = _LiveRetouch.create(base, live, liveSeg.layer, liveRetouch!, runtime, states, reach: retouchReach)
           ..pinCached();
@@ -1135,11 +1160,12 @@ class DocRenderExecutor {
     }
   }
 
-  /// 实时会话「落笔前」的那份请求。一般就是 [req]。蒙版显示（`Tap.mask`）的会话，截断点按放进探测笔画之后的文档
-  /// [probed] 定（7d：与效果的会话同一个办法）：落笔前的文档里这个局部调整还没有蒙版——预设画笔这一笔新建的局部
-  /// 调整、还没有组件的局部调整——时，落笔前的内容是「放进这一笔、但这一笔是空的」那一份文档：[probed] 去掉探测
-  /// 笔画。这样建出来的蒙版处处为 0（空的画笔组件），截断点、各个节点与有了这一笔之后的图一一对应；提交时的键仍按
-  /// 真的「落笔前的文档 + 这一笔」算（[LiveSession] 留着的是 [req]）
+  /// Returns the request for the state before the stroke, normally [req].
+  ///
+  /// A mask view may ask for a local adjustment that has no mask before the stroke, because the
+  /// stroke creates it. The state before is then [probed] without the probe stroke, an empty brush
+  /// component whose mask is 0 everywhere, so the graph matches the one with the stroke. Keys at
+  /// commit still use the real document, which [LiveSession] keeps in [req].
   static DocRenderRequest _liveBaseRequest(DocRenderRequest req, EditDocument probed, NodeId probeId) {
     final local = req.maskLocal;
     if (req.purpose.spec.tap != DocTapKind.mask || local == null) return req;
@@ -1191,7 +1217,7 @@ class DocRenderExecutor {
     try {
       final layer = TileLayer.output(run.chain.outputSize, p.k!);
       final keyed = run.checkpoints || want != null;
-      // 蒙版显示的结果就是这个局部调整的蒙版：按蒙版的键存取，不另存一份
+      // The result of a mask view is the mask itself, stored under the mask key.
       final kind = p.tap.kind == DocTapKind.mask ? CacheKind.mask : CacheKind.finalTile;
       var count = 0;
       final wanted = <(TileId, TileRect, int?)>[];
@@ -1199,7 +1225,7 @@ class DocRenderExecutor {
         final rect = layer.rectOf(id);
         final key = keyed ? run.keys.finalKey(p.tap, run.withHalo(p.nodes, rect, layer.bounds), rect) : null;
         if (want != null && !want(id, key!)) {
-          // 调用方手里有这份内容（正显示着）：它和它的来源仍然是「在用的」
+          // The caller is showing this content: it and its sources are still in use.
           if (run.checkpoints) cache!.touch(kind, key, keep: run.priority);
           continue;
         }
@@ -1208,7 +1234,7 @@ class DocRenderExecutor {
       final todo = <(TileId, TileRect, int?)>[];
       for (final w in wanted) {
         if (prefetchOnly) {
-          // 预加载：缓存里有的不动
+          // Prefetch leaves cached tiles alone.
           if (!cache!.contains(kind, w.$3!)) todo.add(w);
           continue;
         }
@@ -1228,8 +1254,8 @@ class DocRenderExecutor {
         final handing = <Future<void>>[];
         final held = <(TileId, ui.Image)>[];
         try {
-          // 准备（规划、规范层的区域、整批合用的覆盖率）也在计时之内：在这一段就被取消的批同样留下用掉的时间
-          // （[TileBatchStats.renderTime]；预加载据此知道「光是准备就这么贵」）
+          // The time includes the preparation, also for a batch that is cancelled during it
+          // ([TileBatchStats.renderTime]).
           final batches = run.canonBatches(p.nodes, todo, (t) => t.$2, layer.bounds);
           bool? atEnd;
           drawing:
@@ -1239,12 +1265,13 @@ class DocRenderExecutor {
             run.planRects(p.nodes, p.tap, rects, layer.bounds);
             await run.prepareCanonRegion(p.nodes, run.rectsNeedingCanon(p.nodes, rects, layer.bounds), layer.bounds);
             debugLastCanonRegion = run._canonRect;
-            // 交出去之前等 GPU 把这个 tile 做完（Impeller 上 pass 返回时命令只是提交了：不等的话，显示它的那一帧要
-            // 替它等）。但不停下来等：接着画下一个，上一个做完时再交（按画的顺序）。[together]：留到最后一起交
+            // A tile is handed out when the GPU has finished it, so that its frame does not wait.
+            // The loop goes on drawing the next one meanwhile. With [together], all are handed out
+            // at the end.
             atEnd ??= !prefetchOnly && GpuPacer.enabled && (together?.call() ?? false);
             for (final (id, rect, key) in batch) {
               await run.step();
-              // tile 要留到这次渲染之后：另存成独立的图（不带着规范层等输入纹理）
+              // The tile outlives the render, so detach it from its inputs.
               final image = await detachImage(await run.renderRect(p.nodes, p.tap, rect, layer.bounds));
               if (run.checkpoints) {
                 run.store(kind, key!, prefetchOnly ? image : image.clone(), at: rect);
@@ -1259,7 +1286,8 @@ class DocRenderExecutor {
                 stats.firstTileTime ??= stats.lastTileTime;
               }
               if (prefetchOnly) {
-                // 预加载：图已经归缓存了，只报一声。缓存没有收（预加载的份额满了、又没有空地方）：后面的也不用画了
+                // Prefetch: the cache owns the image now, so only report it. When the cache refused
+                // it, its share is full and drawing more is pointless.
                 if (!cache!.contains(kind, key!)) break drawing;
                 onTile(id, image);
               } else if (atEnd) {
@@ -1274,9 +1302,9 @@ class DocRenderExecutor {
         } finally {
           final after = debugAfterLastTile;
           if (after != null) await after();
-          // 取消、出错时已经画完的 tile 照常交出去（它们是完整的）
+          // Tiles that are finished are handed out even after a cancellation or an error.
           if (held.isNotEmpty) {
-            // 只等最后一个：它做完时排在它前面的都做完了
+            // When the last one is done, all before it are.
             await GpuPacer.whenDone(held.last.$2);
             for (final (id, image) in held) {
               onTile(id, image);
@@ -1301,7 +1329,7 @@ class DocRenderExecutor {
     }
   }
 
-  /// [tiles] 在 [req] 下的内容键（不渲染）：键相同 ⇒ 像素相同。调用方用它判断手里的 tile 是否还是当前文档的内容
+  /// Returns the content keys of [tiles] for [req] without rendering. Equal keys mean equal pixels.
   Future<Map<TileId, int>> tileKeys(DocRenderRequest req, Iterable<TileId> tiles) async {
     final p = await _prepare(req, cache: cache);
     try {
@@ -1315,19 +1343,17 @@ class DocRenderExecutor {
     }
   }
 
-  /// 画输出层里的若干批矩形（层的像素矩形，不必对齐 tile 网格），每画完一个调用 [onRect] 并等它结束；
-  /// 图在 [onRect] 返回后由这里释放（要留着的话在里面 clone）。只有 [DocPurposeSpec.tiles] 的用途可以。
-  /// 导出逐块渲染用（阶段 6 子步骤 f）：一批一批地请求，任何时候显存里只有一批的中间结果。
+  /// Renders [batches] of output-layer rectangles, which need not align with tiles, and awaits
+  /// [onRect] for each. The image is disposed after [onRect] returns. Needs [DocPurposeSpec.tiles].
   ///
-  /// 每个矩形与整图渲染在那里的结果逐位相同（与矩形怎么分、怎么分批无关）。每一批：
-  /// - 规范空间的节点只算这一批合起来要读的那一块（[_Run.prepareCanonRegion]，修饰层按笔画补丁）；
-  /// - 画笔组件的覆盖率在这一批合用的区域上光栅化一次、只画与它相交的笔画（[_Run.planRects]）；
-  /// - 批与批之间只留修饰层的笔画补丁和修复的膜（按 [RetouchPlan] 的键、受预算约束：每笔只算一次），
-  ///   请求结束时放掉。
-  /// 块不进缓存（每一块只用一次），画笔覆盖率、`warp` 之后的结果、蒙版也不进。
+  /// Used by export: only one batch of intermediates exists at a time. The result is bit-identical
+  /// to a whole-layer render, however the rectangles are split and batched. Each batch computes
+  /// only the canonical region it reads ([_Run.prepareCanonRegion]) and rasterizes brush coverage
+  /// once ([_Run.planRects]). Only retouch patches and heal membranes are kept between batches,
+  /// within a budget, until the request ends.
   ///
-  /// [DocRenderRequest.isCancelled] 在节点之间检查。任何一个矩形失败整次请求失败（异常原样抛出），
-  /// 中间结果都已释放
+  /// [DocRenderRequest.isCancelled] is checked between nodes. An error in any rectangle fails the
+  /// request.
   Future<DocManifest> renderRegions(
     DocRenderRequest req,
     Iterable<List<TileRect>> batches,
@@ -1336,7 +1362,8 @@ class DocRenderExecutor {
     if (!req.purpose.spec.tiles) {
       throw ArgumentError('${req.purpose} 不能按区域渲染');
     }
-    // 这次请求自己的缓存：只放补丁和膜（不看系统的可用内存：导出的内存由导出自己把关）
+    // Cache of this request, for patches and membranes only. It ignores the available memory, which
+    // the export checks itself.
     final local = TileCache(budgetBytes: batchPatchBudgetBytes, availableMemory: () => null);
     final p = await _prepare(req, cache: local, batched: true);
     final run = p.run;
@@ -1350,7 +1377,7 @@ class DocRenderExecutor {
         await run.prepareCanonRegion(p.nodes, batch, layer);
         for (final rect in batch) {
           await run.step();
-          // 另存成独立的图：切断这一块的链（Skia 上是一次读回），栅化失败在这里抛出
+          // Detach the image to cut the chain of this block. A failed rasterization throws here.
           final image = await detachImage(await run.renderRect(p.nodes, p.tap, rect, layer));
           try {
             await onRect(rect, image);
@@ -1377,8 +1404,10 @@ class DocRenderExecutor {
     }
   }
 
-  /// [cache]：用哪个缓存。污点修复选源的子渲染不用（null）：它在自己的 frame 上只画一次。
-  /// [priority]：放进缓存的条目的优先级（默认按 [req]；快照的子渲染用父渲染的）
+  /// Renders the whole layer.
+  ///
+  /// [cache] is null for the spot heal search, which draws its frame only once. [priority] is that
+  /// of the stored entries, by default derived from [req]; snapshot sub-renders use their parent's.
   Future<DocRenderResult> _render(
     DocRenderRequest req, {
     required TileCache? cache,
@@ -1387,7 +1416,8 @@ class DocRenderExecutor {
     final p = await _prepare(req, cache: cache, priority: priority);
     final run = p.run;
     try {
-      // 输出空间的截断点：整层的结果按内容键存取（规范空间的截断点就是 `retouched` 检查点，在 prepareCanon 里）
+      // Taps in output space are stored by content key. The tap in canonical space is the retouched
+      // checkpoint, handled in prepareCanon.
       int? key;
       TileRect? layer;
       DocRenderResult result(ui.Image image) => DocRenderResult(
@@ -1406,7 +1436,7 @@ class DocRenderExecutor {
         contentKey: key,
       );
 
-      // 蒙版显示的结果就是这个局部调整的蒙版：按蒙版的键存取，不另存一份
+      // The result of a mask view is the mask itself, stored under the mask key.
       final kind = p.tap.kind == DocTapKind.mask ? CacheKind.mask : CacheKind.finalTile;
       if (run.checkpoints && !p.tap.canonical) {
         layer = run._outputLayer;
@@ -1414,8 +1444,8 @@ class DocRenderExecutor {
         final hit = cache!.get(kind, key, keep: run.priority);
         if (hit != null) return result(hit);
       }
-      // 交出去的结果是一张独立的图：不带着整条链的中间纹理（rasterizePass 第 3 条），栅化失败时
-      // 在这里抛出、整次渲染失败，不交出一张黑图。交出去之前等 GPU 把它做完（见 renderTiles）
+      // Detach the result from its chain; a failed rasterization throws here instead of returning a
+      // black image. Also wait until the GPU has finished it.
       final image = await GpuPacer.settled(await detachImage(await run.execute(p.nodes, p.tap)));
       if (key != null) {
         run.store(kind, key, image.clone(), at: layer);
@@ -1427,8 +1457,9 @@ class DocRenderExecutor {
     }
   }
 
-  /// 各个入口共用的准备：选文档、建图、检查 shader、定 LOD 和规范层。
-  /// [batched]：[renderRegions]（一次请求分几批画；[cache] 是这次请求自己的，只放补丁和膜）
+  /// Prepares a render for all entry points: document, graph, shaders, LOD and canonical layer.
+  ///
+  /// [batched] is set by [renderRegions], whose [cache] holds only patches and membranes.
   Future<_Prepared> _prepare(
     DocRenderRequest req, {
     required TileCache? cache,
@@ -1440,27 +1471,28 @@ class DocRenderExecutor {
       req.source.info.sameGrid(req.document.source),
       '源图网格 ${req.source.info} 与文档的 ${req.document.source} 不符',
     );
-    // 「有没有全尺寸的像素」在这里读一次，这次请求从头到尾用这一个答案（[CanonicalSource.pinned]）：下面有 await，
-    // 渲染本身更久，像素在这期间挂上 / 取下时，键和像素仍然出自同一个时刻
+    // Read once whether full-size pixels are available and use this answer for the whole request
+    // ([CanonicalSource.pinned]). They may come or go during the awaits below.
     final source = req.source.pinned();
-    // 宽照片的图和像素是一起放手的：这中间换了照片
+    // A wide-range photo releases its image and pixels together, so the photo was switched in
+    // between.
     if (source.wide && source.pixels == null) throw const DocRenderCancelled();
-    // 全尺寸的像素从这里起就留住：调用方在这期间换了源图也不会抽走内存
-    // （[_Run] 建好之后由它自己留着，到 disposeAll）
+    // Hold the full-size pixels from here on, in case the caller switches the source. [_Run] holds
+    // them itself until disposeAll.
     final early = source.pixels?..retain();
     final EditDocument doc;
     final _Prepared p;
     try {
-      // 还没有源点的污点修复不在这里搜（阶段 7c）：它不进渲染图（`RetouchToolRuntime.canRender`），画面上等于没有这一笔，
-      // 搜到之后写回文档才画出来。以前每个渲染都先等搜索
+      // Spot heals without a source are not in the graph (`RetouchToolRuntime.canRender`). They
+      // appear once their source has been found and written to the document.
       doc = spec.document(req.document);
       p = _plan(req, doc, source: source, cache: cache, batched: batched, priority: priority);
     } finally {
       early?.release();
     }
 
-    // 开始前检查图里所有节点的 shader：缺一个整次渲染失败，不跳过任何 pass
-    // 恢复历史画面引用的快照（连同嵌套的）的子图要用的 shader 一起查；子执行状态到要算快照的画面时才建
+    // Check the shaders of all nodes first, including the sub-graphs of snapshots. A missing one
+    // fails the render; no pass is skipped.
     final trace = DocRenderExecutor.debugSubRunsTrace != null;
     final t0 = trace ? Timeline.now : 0;
     final subs = p.run.snapshotGraphs();
@@ -1472,11 +1504,11 @@ class DocRenderExecutor {
     var syncUs = trace ? Timeline.now - t0 : 0;
     try {
       if (source.wide) await shaders.loadWide();
-      // 调色用的纹理先装好：LUT 的装载序号要进键（快照的子文档各有各的调色）
+      // Load develop textures first: the load serials of LUTs are part of the keys.
       final develop = p.nodes.whereType<DocDevelopNode>().firstOrNull;
       if (develop != null) await p.run._developAssets(develop.params);
       final t1 = trace ? Timeline.now : 0;
-      // 快照的调色用了 LUT 文件：装载序号要进键，这样的快照现在就建子执行状态、装好
+      // A snapshot with LUTs needs their serials for its keys, so create its sub-run now.
       for (final e in subs.entries.toList()) {
         final d = e.value.develop;
         if (d == null || !e.value.usesLut) continue;
@@ -1493,8 +1525,11 @@ class DocRenderExecutor {
     return p;
   }
 
-  /// [_prepare] 里不碰 GPU 的那一部分：建图、定 LOD 和规范层、建这次渲染的执行状态。[doc] 是这个用途实际
-  /// 渲染的文档。[source]：[_prepare] 定下来的那一份源图（不给时在这里定）
+  /// Does the part of [_prepare] that does not touch the GPU: builds the graph and the run, and
+  /// chooses the LOD and canonical layer.
+  ///
+  /// [doc] is the document that this purpose renders. [source] is the pinned source of [_prepare];
+  /// without it, it is pinned here.
   _Prepared _plan(
     DocRenderRequest req,
     EditDocument doc, {
@@ -1522,7 +1557,8 @@ class DocRenderExecutor {
       canonFrame = levelFrame(doc.source, chain.warpSourceLodFor(k));
     }
 
-    // 读的规范层比 canonicalLodFor 细一层时，warp 在输出像素足迹里 2×2 超采样
+    // The warp supersamples 2×2 within the output footprint when it reads one level finer than
+    // canonicalLodFor.
     final supersample = k != null && chain.warpSourceLodFor(k) < chain.canonicalLodFor(k);
     final run = _Run(
       this,
@@ -1542,21 +1578,25 @@ class DocRenderExecutor {
       exporting: req.purpose == DocPurpose.export,
       cancelled: req.isCancelled,
       pause: req.pause,
-      // 整张图里的（不是截断点之前的）：蒙版显示、developed 截断点的调色要与出效果时逐位相同
+      // Nodes of the whole graph, not only up to the tap: develop must give the same bits for the
+      // mask and developed taps as for the effect.
       applyNodes: _Run.localChainOf(graph.nodes),
       tap: tap,
     )..yieldAtSteps = req.prefetch || req.yielding;
     return _Prepared(graph, tap, nodes, k, canonFrame, run);
   }
 
-  /// 测试、字段审计用：不渲染、不碰 GPU，给出 [req] 下各个缓存条目的内容键——
-  /// 每个 tile 的最终结果（`final:<tile>`）、`warp` 之后的图（`warped:<tile>`）、各个局部调整的蒙版的内容
-  /// （`mask:<局部调整>:<tile>`：蒙版显示的结果按它存，出效果时它只是最终结果的键的一部分）、带纹理的组件在输出
-  /// 空间的覆盖率（`covO:<局部调整>:<组件>:<tile>`，只列这个 tile 上要用的：蒙版在这里处处为 0 的局部调整不执行）、
-  /// 恢复历史画面读的快照的画面（`snap:<局部调整>:<tile>`，同样只列要用的；`snapLayer:<局部调整>` 是它在这一层上
-  /// 的整体内容，按区域存的条目属于它）；
-  /// 规范空间的截断点只有 `final`。[tiles] 不给时是这一层的全部 tile。
-  /// 还没有源点的污点修复不解析（它不进渲染图），LUT 的装载序号按 0 算
+  /// Returns the content keys of the cache entries for [req], without rendering. For tests.
+  ///
+  /// - `final:<tile>`: the final result; the only key for a tap in canonical space.
+  /// - `warped:<tile>`: the image after the warp.
+  /// - `mask:<local>:<tile>`: the mask content of a local adjustment.
+  /// - `covO:<local>:<component>:<tile>`: output-space coverage of a textured component, only where
+  ///   the adjustment runs.
+  /// - `snap:<local>:<tile>`: the snapshot picture that history restore reads, only where needed.
+  /// - `snapLayer:<local>`: that picture on the whole layer, the key of its stored regions.
+  /// [tiles] defaults to all tiles of the layer. Spot heals without a source are left out and LUT
+  /// serials count as 0.
   @visibleForTesting
   Map<String, int> debugKeys(DocRenderRequest req, {Iterable<TileId>? tiles}) {
     final p = _plan(req, req.purpose.spec.document(req.document), cache: null);
@@ -1608,14 +1648,12 @@ class DocRenderExecutor {
     }
   }
 
-  /// 规范空间 LOD m 的整图 frame（源图金字塔的第 m 层）：`n_w × n_h` 个像素，n = ceil(边长 / 2^m)，
-  /// 范围是 `[0, n_w · 2^m] × [0, n_h · 2^m]`——**一个像素正好是 2^m 个源图像素见方**，第 (i, j) 个像素 ↔ 源图的
-  /// `[i · 2^m, (i + 1) · 2^m)`。边长不是 2^m 的倍数时范围比源图的 `[0, W] × [0, H]` 多出不到一个像素，最后一列 / 行
-  /// 只平均落在源图内的那部分（`pyramid_down.frag`）。
+  /// Returns the frame of canonical level [m]: `n_w × n_h` pixels, n = ceil(side / 2^m), covering
+  /// `[0, n_w · 2^m] × [0, n_h · 2^m]`.
   ///
-  /// 以前范围取 `[0, W] × [0, H]`（像素略小于 2^m），层级由双线性缩放到这个 frame 得到。现在层级是逐级 2×2 平均
-  /// （整层算和分块算要逐位相同，只能按下标取），像素的位置由此定死；frame 不跟着改的话，奇数边长的图上笔画、
-  /// 蒙版与画面在远端会差到将近一个像素（阶段 6 子步骤 g）
+  /// One pixel is exactly 2^m source pixels, because levels are built by averaging 2×2 blocks. When
+  /// a side is not a multiple of 2^m, the frame extends less than one pixel beyond the source. A
+  /// frame of `[0, W] × [0, H]` would shift strokes and masks against the image.
   static RasterFrame levelFrame(SourceInfo src, int m) {
     final s = 1 << m;
     final w = math.max(1, (src.width + s - 1) ~/ s), h = math.max(1, (src.height + s - 1) ~/ s);
@@ -1633,23 +1671,27 @@ class DocRenderExecutor {
     );
   }
 
-  // ── 污点修复的自动选源（resolveOnCommit）──
+  // ---- Spot heal source search (resolveOnCommit) ----
 
-  /// 打分（[searchSpotHealOffset]）放进 isolate（默认）。测试里假时钟的区域（`testWidgets`）等不到真的 isolate：
-  /// 关掉之后在调用的地方同步算，结果相同
+  /// Whether [searchSpotHealOffset] runs in isolates. Widget tests turn it off, because their fake
+  /// clock never gets an isolate's result; the outcome is the same.
   static bool spotScoreInIsolate = true;
 
-  /// 打分用几个 worker（[spotHealScoreInIsolates]；结果与几个无关）。null = 按核数（[spotScoreWorkersFor]）
+  /// Number of scoring workers. Null chooses by the number of cores ([spotScoreWorkersFor]). Does
+  /// not change the result.
   static int? spotScoreWorkers;
 
   static int get _spotWorkersNow => spotScoreWorkers ?? spotScoreWorkersFor(Platform.numberOfProcessors);
 
-  /// 性能脚本、测试：最近几次搜索各段的时间（毫秒）和尺寸
+  /// Times in ms and sizes of the last few searches.
   @visibleForTesting
   static final debugSpotSearches = <Map<String, Object?>>[];
 
-  /// 搜索 [s] 的源点用的 frame：只由笔画半径和源图尺寸决定（各用途、各 LOD 选到同一个偏移）。半径不到 8 个 C 像素
-  /// 时是全尺寸；更大时按「半径缩到 8 个像素」缩小，最小到长边 640
+  /// Returns the frame in which the source of [s] is searched.
+  ///
+  /// Depends only on the stroke radius and the source size, so every purpose and LOD finds the same
+  /// offset. Full size up to a radius of 8 C pixels; larger strokes are reduced to that radius,
+  /// down to a long edge of 640.
   static RasterFrame spotSearchFrame(SourceInfo src, Stroke s) {
     final r = math.max(s.radius, 1.0);
     final scale = math.min(1.0, math.max(8 / r, 640 / math.max(src.width, src.height)));
@@ -1661,8 +1703,9 @@ class DocRenderExecutor {
     );
   }
 
-  /// 搜 [doc] 里 id 为 [strokeId] 的那一笔的源点时渲染的文档——这一笔下面的内容：之前的层 + 本层之前的笔画（本层
-  /// 按不透明处理），不含局部调整——和那一笔。文档里没有这一笔时为 null
+  /// Returns the stroke [strokeId] and the document to search its source in: earlier layers and
+  /// earlier strokes of its layer, taken as opaque, without local adjustments. Null when the stroke
+  /// is not in [doc].
   static ({EditDocument below, RetouchStroke stroke})? spotSearchInput(EditDocument doc, NodeId strokeId) {
     final layers = doc.retouch.layers;
     for (var li = 0; li < layers.length; li++) {
@@ -1686,26 +1729,27 @@ class DocRenderExecutor {
     return null;
   }
 
-  /// 测试：每次搜索读回来的那一块像素、frame、那一块在 frame 里的矩形（打分之前）
+  /// Receives the pixels read back for each search, the frame, and their rectangle in it, before
+  /// scoring.
   @visibleForTesting
   static void Function(Uint8List rgba, RasterFrame frame, TileRect window)? debugSpotInput;
 
-  /// 测试、探针：搜索渲染「这一笔下面的内容」走哪条路。null = 按 [_Run.spotSearchWholeLayer] 定；true = 整层；
-  /// false = 按区域
+  /// Forces the search to render the whole layer (true) or a region (false). Null decides with
+  /// [_Run.spotSearchWholeLayer].
   @visibleForTesting
   static bool? debugSpotWholeLayer;
 
-  /// [doc] 里 id 为 [strokeId] 的那一笔污点修复的源点（§3.1.8 resolveOnCommit）：在这一笔下面的 retouched 图上搜
-  /// （之前的层 + 本层之前的笔画，本层按不透明处理，不含局部调整；它前面还没有源点的污点修复不在图里）。返回取样
-  /// 偏移（C 像素）；找不到合适的候选、文档里没有这一笔时为 null。被取消时抛 [DocRenderCancelled]。
+  /// Searches the source of the spot heal stroke [strokeId] in [doc] and returns its sampling
+  /// offset in C pixels.
   ///
-  /// **只渲染搜索读的那一块**（[spotHealSearchWindow]：笔画周围「搜索半径」那么大的范围），不渲染整层：规范空间
-  /// 按区域算的结果与整层逐位相同（[_Run._canonRegionOf]），所以选到的源点与整层渲染、整幅打分时相同。走这个执行器的
-  /// 缓存（已有修饰笔画的补丁、降噪过的底图、源图的那一块，与预览和 tile 共用），在检查点上让路 / 取消（[pause]、
-  /// [isCancelled]）。
-  /// 按区域要把 frame 上大部分修饰单元都画成补丁时（[_Run.spotSearchWholeLayer]）走整层那条路：每段一个整层 pass，
-  /// 像素同样逐位相同。
-  /// 读回之后的打分在 isolate 里（[spotScoreInIsolate]）
+  /// Returns null when there is no suitable candidate or no such stroke. Throws
+  /// [DocRenderCancelled] when [isCancelled] returns true.
+  ///
+  /// Searches the retouched image below the stroke ([spotSearchInput]) and renders only the window
+  /// that the search reads ([spotHealSearchWindow]). When most retouch units of the frame would
+  /// become patches, it renders the whole layer instead ([_Run.spotSearchWholeLayer]). The result
+  /// is the same either way. Uses the cache of this executor and yields at its checkpoints
+  /// ([pause]). Scoring runs in isolates ([spotScoreInIsolate]).
   Future<Vec2?> searchSpotHeal(
     EditDocument doc,
     NodeId strokeId,
@@ -1744,7 +1788,7 @@ class DocRenderExecutor {
       whole = debugSpotWholeLayer ?? run.spotSearchWholeLayer(window);
       final ({ui.Image image, TileRect rect}) region;
       if (whole) {
-        // 那一块就是整个 frame：每段一个整层 pass（整层修饰结果照常查 / 进缓存），不一个单元一个补丁
+        // The window is the whole frame: one pass per segment instead of one patch per unit.
         await run.prepareCanon(p.nodes);
         region = (image: run._canon!, rect: TileRect(0, 0, frame.width, frame.height));
         run._canon = null;
@@ -1792,13 +1836,15 @@ class DocRenderExecutor {
       'radius': double.parse(stroke.radius.toStringAsFixed(2)),
       'points': stroke.points.length,
       'strokesBelow': below.retouchStrokes.length,
-      // 渲染走的是整层那条路（[_Run.spotSearchWholeLayer]），还是按区域
+      // Whether the whole layer was rendered.
       'wholeLayer': whole,
       'renderMs': renderMs,
-      // 渲染里源图那一层（上传、缩小、缩放）的时间；其余是计划 / 键、修饰笔画的补丁、降噪
+      // Time for the source level (upload, reduce, scale). The rest is plan, keys, retouch patches
+      // and denoise.
       'sourceMs': sourceMs,
       'patchesComputed': debugPatchesComputed - patches0,
-      // 源图那一层的整层：单个条目放不放得下、搜之前 / 之后在不在缓存里
+      // Whether the whole source level fits in a cache entry, and whether it was cached before and
+      // after the search.
       'levelFits': cache?.canHold(frame.width, frame.height),
       'levelCachedBefore': levelCachedBefore,
       'levelCachedAfter': cache?.contains(CacheKind.sourceLevel, levelKey),
@@ -1812,19 +1858,21 @@ class DocRenderExecutor {
     return offset;
   }
 
-  /// 在别的 isolate 里打分（[spotHealScoreInIsolates]）。单独一个静态函数：调用的地方的局部变量（图、执行状态）不能
-  /// 连带发给别的 isolate
+  /// Scores in isolates ([spotHealScoreInIsolates]). A static function, so that the closure does
+  /// not capture images or the run of its caller.
   static Future<SpotHealScore> _scoreInIsolate(Uint8List rgba, RasterFrame frame, Stroke stroke, TileRect window, int workers) =>
       spotHealScoreInIsolates(rgba: rgba, frame: frame, stroke: stroke, window: window, workers: workers);
 
-  /// [doc] 里还没有源点（pending）的污点修复笔画（v1 迁移来的、搜索回来之前存盘的）逐笔搜出来：先是当前修饰层里的
-  /// （文档顺序），再是只在历史快照里的（[SpotHealEdits.pendingSpotHeals]；在那个快照那一刻的内容上搜）；后面的一笔
-  /// 在前面的结果之上搜（[searchSpotHeal]）。同一笔（同一个 id）的结果写进它出现的每一处（当前修饰层和每个快照）；
-  /// 别处已经有源点的直接用它。返回填上了源点的文档，和搜不到合适源点的那些笔画的 id——它们在返回的文档里仍是
-  /// pending（渲染时跳过）。
+  /// Searches the source of every spot heal in [doc] that has none, one after the other.
   ///
-  /// 渲染不调用它（没有源点的笔画在渲染图里是跳过的）：界面那一侧由 `SpotHealResolver` 一笔一笔地搜、写回文档；
-  /// 导出在渲染之前调用（导出不经过界面，不能指望那一侧已经写回）；测试里要「解析之后的文档」时调用
+  /// First the strokes of the current retouch layers in document order, then those that exist only
+  /// in history snapshots ([SpotHealEdits.pendingSpotHeals]), which are searched on the content of
+  /// their snapshot. Each search sees the results before it ([searchSpotHeal]). A result is written
+  /// to every occurrence of the stroke, and an occurrence that already has a source provides it.
+  /// Strokes without a suitable source stay pending.
+  ///
+  /// Renders do not call this: they skip pending strokes. In the UI, `SpotHealResolver` searches
+  /// them one by one; export calls this before rendering.
   Future<SpotHealResolution> resolvePendingSpotHeals(
     EditDocument doc,
     CanonicalSource source, {
@@ -1852,24 +1900,24 @@ class DocRenderExecutor {
   }
 }
 
-/// [DocRenderExecutor.resolvePendingSpotHeals] 的结果
+/// Result of [DocRenderExecutor.resolvePendingSpotHeals].
 class SpotHealResolution {
-  /// 搜到源点的笔画都填上了；搜不到的仍是 pending
+  /// The document with all sources that were found. The other strokes are still pending.
   final EditDocument document;
 
-  /// 搜不到合适源点的笔画
+  /// Strokes without a suitable source.
   final List<NodeId> notFound;
 
   const SpotHealResolution(this.document, this.notFound);
 }
 
-/// [DocRenderExecutor._prepare] 的结果
+/// Result of [DocRenderExecutor._prepare].
 class _Prepared {
   final DocGraph graph;
   final DocTap tap;
   final List<DocNode> nodes;
 
-  /// 输出 LOD（规范空间的截断点为 null）
+  /// Output LOD, or null for a tap in canonical space.
   final int? k;
   final RasterFrame canonFrame;
   final _Run run;
@@ -1877,7 +1925,8 @@ class _Prepared {
   const _Prepared(this.graph, this.tap, this.nodes, this.k, this.canonFrame, this.run);
 }
 
-/// develop pass 用的纹理（LUT、曲线表）：一次渲染准备一次，各个 tile 共用
+/// Textures of the develop pass (LUTs, curve table), prepared once per render and shared by its
+/// tiles.
 class _DevelopAssets {
   final ui.Image? lutA;
   final int lutSizeA;
@@ -1885,7 +1934,7 @@ class _DevelopAssets {
   final int lutSizeB;
   final ui.Image? curve;
 
-  /// LUT 的装载序号（没有装上时为 0）：进缓存的键
+  /// Load serials of the LUTs for the cache keys, or 0 when not loaded.
   final int lutSerialA, lutSerialB;
 
   const _DevelopAssets(
@@ -1905,12 +1954,13 @@ class _DevelopAssets {
   }
 }
 
-/// 输出层的一个矩形开始画之前从缓存里取出来的检查点（取出来就在这次渲染里钉住了）
+/// Checkpoints of an output rectangle, taken from the cache before drawing. This pins them for the
+/// render.
 class _RectCheckpoints {
-  /// `warp` 之后的图（没有命中时为 null）
+  /// Image after the warp, or null on a miss.
   ui.Image? warped;
 
-  /// 命中的组件覆盖率（输出空间，按 `CoverageWarp` 节点）
+  /// Output-space coverage of the components that hit.
   final covO = <CoverageWarpNode, ui.Image>{};
 
   void dispose() {
@@ -1923,8 +1973,9 @@ class _RectCheckpoints {
   }
 }
 
-/// 恢复历史画面：一个快照的子文档的图里与哪一次渲染无关的部分——截到局部调整之后的节点、其中局部调整的效果
-/// 节点、要用的 shader、降噪和调色的节点、有没有带颜色门的画笔组件、它里面的恢复历史画面引用的快照
+/// The parts of a snapshot's sub-graph for history restore that do not depend on a render: nodes up
+/// to the local adjustments, their effect nodes, shaders, denoise and develop nodes, whether a
+/// brush component has a color gate, and the snapshots referenced inside.
 final class _SnapshotGraph {
   final List<DocNode> nodes;
   final List<DocNode> applyNodes;
@@ -1953,14 +2004,15 @@ final class _SnapshotGraph {
     );
   }
 
-  /// 快照的调色用了 LUT 文件（它的装载序号进键）
+  /// Whether develop of the snapshot uses a LUT file, whose load serial is part of the keys.
   bool get usesLut {
     final p = develop?.params;
     return p != null && (p.lutNameA.isNotEmpty || p.lutNameB.isNotEmpty);
   }
 }
 
-/// 一笔的参照色（自动蒙版；`strokeRefColors`），按参照色的键（`TileKeyer.refKey`）记在笔画对象上：最近的几份
+/// Auto Mask reference colors of a stroke (`strokeRefColors`), memoized on the stroke by
+/// `TileKeyer.refKey`. Keeps the last few.
 abstract final class _StrokeRefs {
   static const _kEach = 4;
   static final _memo = Expando<List<(int, Uint8List)>>('autoMaskRefs');
@@ -1979,10 +2031,12 @@ abstract final class _StrokeRefs {
   }
 }
 
-/// 记在文档（或它的修饰层）对象上的派生结果（它们不可变）：键的计算器记在文档上，修饰层的计划记在修饰层上。
-/// 只由那个对象和取它时给的那一组值决定，不带任何一次渲染的状态。
+/// Results derived from an immutable document: key calculators are memoized on the document,
+/// retouch plans on its retouch layers.
 ///
-/// 只有最近用过的几个对象的留着（历史里的每一份文档都活着，都留的话各带一份按矩形记的表）；每个对象留最近的几组
+/// They depend only on that object and the values passed when asking, never on the state of a
+/// render. Only the most recently used objects keep theirs, because history keeps every document
+/// alive.
 final class _DocDerived {
   static final _memo = Expando<_DocDerived>('docDerived');
   static final _recent = <_DocDerived>[];
@@ -2032,7 +2086,8 @@ final class _DocDerived {
     return v;
   }
 
-  /// 快照的子文档的图（[_SnapshotGraph]）。[sig]：文档之外决定它的东西
+  /// Returns the sub-graph of a snapshot. [sig] covers everything it depends on besides the
+  /// document.
   _SnapshotGraph snapshotGraph(Object sig, _SnapshotGraph Function() build) {
     final hit = _take(_graphs, sig);
     if (hit != null) return hit;
@@ -2041,7 +2096,7 @@ final class _DocDerived {
     return v;
   }
 
-  /// 记着的键的计算器；没有记着时为 null（不建）
+  /// Returns the memoized key calculator, or null without creating one.
   TileKeyer? peekKeyer(Object sig) => _take(_keyers, sig);
 
   TileKeyer keyer(Object sig, TileKeyer Function() build) {
@@ -2101,89 +2156,91 @@ final class _DocDerived {
   }
 }
 
-/// 一次渲染的执行状态。图像的所有权：每个字段持有自己那张图，换掉时释放旧的。
+/// State of one render. Each image field owns its image and disposes the old one when replaced.
 ///
-/// 规范空间的节点（源图、降噪、修饰层）在这里执行：整层（[prepareCanon]），或者只算要读的那一块
-/// （[prepareCanonRegion]）；输出空间的节点在 [_RectRun] 里对一个矩形执行：整图渲染（[execute]）的矩形是整层，
-/// [renderRect] 的矩形是一个 tile（带锐化时外扩 halo）
+/// Canonical-space nodes (source, denoise, retouch) run here, on the whole layer ([prepareCanon])
+/// or on the region that is read ([prepareCanonRegion]). Output-space nodes run in [_RectRun] on
+/// one rectangle: the whole layer in [execute], a tile with its sharpen halo in [renderRect].
 class _Run {
   final DocRenderExecutor ex;
   final EditDocument doc;
   final GeometryChain chain;
 
-  /// 这次请求定下来的那一份源图（[CanonicalSource.pinned]）：它的 `pixels` 与这里的 [pixels] 是同一个答案，
-  /// 从它推出的键（[sourceKey]、源图各层的键）、交给子请求的源图都跟着一致
+  /// The pinned source of this request ([CanonicalSource.pinned]). Its `pixels` agree with
+  /// [pixels], and so do all keys and sub-requests derived from it.
   final CanonicalSource source;
   final RasterFrame canonFrame;
   final int k;
   final bool supersample;
 
-  /// 这次渲染执行的节点（截断点之前，含）
+  /// Nodes that this render executes, up to and including the tap.
   final List<DocNode> nodes;
 
-  /// 这次渲染用的缓存：执行器的（跨次、可能与别的执行器共用），或者 [batched] 时这次请求自己的；null = 不缓存
+  /// The executor's cache, or the request's own when [batched]. Null disables caching.
   final TileCache? cache;
 
-  /// 一次请求分几批画（[DocRenderExecutor.renderRegions]）：[cache] 只放修饰层的补丁和膜，批与批之间还留着
-  /// 源图的规范层
+  /// Whether one request draws several batches ([DocRenderExecutor.renderRegions]). [cache] then
+  /// holds only patches and membranes; the canonical source level is also kept between batches.
   final bool batched;
 
-  /// 这次渲染放进缓存的条目的优先级
+  /// Priority of the cache entries that this render stores.
   final CachePriority priority;
   final bool Function()? cancelled;
 
-  /// 检查点上的让路（`DocRenderRequest.pause`）
+  /// Yields at checkpoints, see `DocRenderRequest.pause`.
   final Future<void>? Function()? pause;
 
-  /// 每个检查点让出一次事件循环（预加载的请求，见 [step]）
+  /// Whether to yield to the event loop at every checkpoint, see [step].
   bool yieldAtSteps = false;
 
-  /// 中间结果（`warp` 之后的图、蒙版、画笔覆盖率的区域）要不要放进缓存。预加载视口外的 tile 时不放
-  /// （`DocRenderExecutor.prefetchTiles`）：只留最终的 tile（1 MB；连中间结果是它的五六倍，一圈 tile 就把看过的
-  /// 内容挤出缓存了）。平移过去直接显示；之后在那里改参数时中间结果照常现算
+  /// Whether to store warp results, masks and coverage regions in the cache.
+  ///
+  /// Off when prefetching tiles outside the viewport (`DocRenderExecutor.prefetchTiles`):
+  /// intermediates are several times larger than final tiles and would push out what has been
+  /// viewed.
   bool get storeIntermediates => (_outer ?? this)._storeIntermediates;
   set storeIntermediates(bool v) => _storeIntermediates = v;
   bool _storeIntermediates = true;
 
-  /// 这次渲染光栅化出来的画笔覆盖率区域要不要放进缓存（[storeIntermediates] 关着时本来就不放）。
-  /// `DocRenderExecutor.prewarmIntermediates` 关掉它
+  /// Whether to store the brush coverage this render rasterizes.
+  /// `DocRenderExecutor.prewarmIntermediates` turns it off.
   bool get storeCoverage => (_outer ?? this)._storeCoverage;
   set storeCoverage(bool v) => _storeCoverage = v;
   bool _storeCoverage = true;
 
-  /// 这次渲染是预先备料（`DocRenderExecutor.prewarmIntermediates`）：往缓存里放、从缓存里取都按客人的规矩
-  /// （`TileCache.put` / `get` 的 `guest`）
+  /// Whether this render prepares ahead (`DocRenderExecutor.prewarmIntermediates`) and uses the
+  /// cache as a guest (`TileCache.put`, `get`).
   bool get guest => (_outer ?? this)._guest;
   set guest(bool v) => _guest = v;
   bool _guest = false;
 
-  /// 光栅化出来的画笔覆盖率等 GPU 做完才放进缓存（`DocRenderExecutor.prewarmCoverage`：落笔之前的备料）。
-  /// Impeller 上 pass 返回时命令只是提交了；实时会话按「缓存里有没有」判断备没备好，不等的话「备好」成立的那一刻
-  /// 几百笔的光栅化还在 GPU 上，落笔的第一帧排在它后面（手机 N = 1000 适应窗口量到过 84.6 ms）。等的是备料自己，
-  /// 没有人在等它。
+  /// Whether rasterized coverage is stored only after the GPU has finished it
+  /// (`DocRenderExecutor.prewarmCoverage`).
   ///
-  /// **只在这一次自己画了不少笔（[kSettleMinStrokes]）时等**。等一次是一次读回，一帧上下、GPU 上还有别的活时更久；
-  /// 连着画时每一笔之后的备料只补画那一笔，每次都等的话下一笔落下之前它做不完（手机上间隔 150 ms 连着画：落笔时
-  /// 备好的笔 10 笔里 3 笔 → 0 笔）。按「GPU 上积压多不多」定也不行：刚松手时晋升、补齐的活本来就积着
+  /// Live sessions count coverage as ready once it is cached. On Impeller a pass returns when it is
+  /// submitted, so without the wait the first frame of a stroke could queue behind hundreds of
+  /// strokes. Waits only after [kSettleMinStrokes] strokes: a wait after every quick stroke would
+  /// not finish before the next one begins.
   bool get settleStored => (_outer ?? this)._settleStored;
   set settleStored(bool v) => _settleStored = v;
   bool _settleStored = false;
 
-  /// [settleStored]：上一次等过之后这个执行状态光栅化了多少笔；达到这么多才等
+  /// Strokes rasterized since the last wait of [settleStored].
   int _drawnSinceSettle = 0;
   static const int kSettleMinStrokes = 32;
 
-  /// [_patched]：差的笔画（旧的、新的都算）不超过这么多才用；每次能少画的超过这么多才另存垫在下面的那一块
+  /// [_patched] applies when at most this many strokes differ, old and new ones counted. It stores
+  /// the region below a stroke only when that saves more than this many strokes per update.
   static const int kPatchStrokes = 4;
 
-  /// 输出空间的 pass 不等提交（`rasterizePass` 的 `deferred`）：实时会话每帧执行节点用的那个执行状态
-  /// （[LiveSession]）。这样的执行状态不往缓存里放东西（[storeIntermediates] 关着）
+  /// Whether output-space passes are `deferred` ([rasterizePass]). Set for the run that renders the
+  /// frames of a [LiveSession], which stores nothing in the cache.
   bool get deferPasses => (_outer ?? this)._deferPasses;
   set deferPasses(bool v) => _deferPasses = v;
   bool _deferPasses = false;
 
-  /// 整张渲染图里局部调整的效果节点（`LocalApply`、`HistoryApply`），按顺序。一个节点的下标是它量化时抖动的盐；
-  /// 调色和它们这一串里最后一个 pass 不抖动（`dither.dart`）
+  /// Effect nodes (`LocalApply`, `HistoryApply`) of the whole graph, in order. The index of a node
+  /// gives its dither salt; the last pass of develop and these nodes does not dither.
   final List<DocNode> applyNodes;
 
   static List<DocNode> localChainOf(List<DocNode> nodes) => [
@@ -2191,38 +2248,43 @@ class _Run {
       if (n is LocalApplyNode || n is HistoryApplyNode) n,
   ];
 
-  /// 实时会话每帧执行节点用的执行状态：这一笔画进去的局部调整。它的蒙版每帧在变，这份文档里的不是它现在的
+  /// Local adjustment that the live stroke paints into, in the run that renders live frames. Its
+  /// mask changes every frame, so the document does not describe it.
   NodeId? liveLocal;
 
-  /// 实时会话每帧执行节点用的执行状态：恢复历史画面要的快照的画面由会话从它拿着的检查点里裁（[need]：输出层里
-  /// 要的范围；图归调用方）
+  /// Provides the snapshot picture in live frames, cropped from the checkpoints of the session.
+  /// `need` is the range in the output layer. The caller owns the image.
   Future<ui.Image> Function(HistoryApplyNode n, TileRect need)? liveSnapshot;
 
-  /// 恢复历史画面：这个执行状态算的是哪个快照的子文档（在 [_outer] 那次渲染里）；一次渲染自己的执行状态为 null
+  /// Snapshot whose sub-document this run renders within [_outer], or null for a render's own run.
   final NodeId? snapshotOf;
 
-  /// 这次渲染最外层的执行状态；自己就是时为 null。子执行状态与它是同一次请求：源图、规范层、输出层、缓存、档、
-  /// 取消、让路都是它的，检查点也在它那里（[step]）
+  /// Outermost run of this render, or null when this is it. A sub-run belongs to the same request
+  /// and shares its source, layers, cache, priority, cancellation and checkpoints ([step]).
   final _Run? _outer;
 
-  /// 这次渲染是导出（[DocPurpose.export]）：用到的 LUT 装不上时报错，别的用途当没有
+  /// Whether this is an export ([DocPurpose.export]), which fails on a LUT that does not load.
+  /// Other purposes ignore the LUT.
   final bool _exporting;
 
-  /// 各个快照的子执行状态（按快照 id；嵌套的也记在最外层上，一个快照只建一个）。要算快照的画面时才建（[subRun]）
+  /// Sub-runs by snapshot, nested ones included, stored on the outermost run. Created when a
+  /// snapshot picture must be computed ([subRun]).
   final _subs = <NodeId, _Run>{};
 
-  /// 各个快照的子文档的图（按快照 id；记在最外层上）
+  /// Sub-graphs by snapshot, stored on the outermost run.
   final _subGraphs = <NodeId, _SnapshotGraph>{};
 
-  /// [DocRenderExecutor.debugSubRunsTrace]：准备子执行状态用的（同步的、全部的）微秒；这次请求读过快照的画面
+  /// Time in µs spent preparing sub-runs (synchronous, total), and whether the request read a
+  /// snapshot picture. For [DocRenderExecutor.debugSubRunsTrace].
   (int, int)? _subPrepUs;
   bool _snapUsed = false;
 
-  /// [DocRenderExecutor.debugSubRunsTrace]：为快照算键同步用的微秒（[_timedForSnapshots]，记在最外层上）
+  /// Synchronous time in µs spent on snapshot keys ([_timedForSnapshots]), stored on the outermost
+  /// run.
   int _subKeysUs = 0;
   bool _timingSubKeys = false;
 
-  /// 把 [body]（为快照算键的一段）用的时间记进 [_subKeysUs]；套在里面的不另记。只在钩子装着时调
+  /// Adds the time of [body] to [_subKeysUs]. Nested calls are not counted twice.
   T _timedForSnapshots<T>(T Function() body) {
     final root = _outer ?? this;
     if (root._timingSubKeys) return body();
@@ -2236,13 +2298,14 @@ class _Run {
     }
   }
 
-  /// [nodes] 是这份文档的图在哪个截断点之前的节点（不给时 [keys] 不与别的渲染共用）
+  /// Tap up to which [nodes] were taken from the graph. When null, [keys] is not shared with other
+  /// renders.
   final DocTap? tap;
 
-  /// 调色的输出量化时带不带抖动：后面有局部调整时带
+  /// Whether develop dithers: only when a local adjustment follows.
   bool get developDithers => debugDitherLastPass || applyNodes.isNotEmpty;
 
-  /// 第 [index] 个局部调整的输出量化时带不带抖动：后面还有局部调整时带
+  /// Whether the local adjustment at [index] dithers: only when another one follows.
   bool applyDithers(int index) => debugDitherLastPass || index != applyNodes.length - 1;
 
   _Run(
@@ -2274,11 +2337,11 @@ class _Run {
 
   bool _disposed = false;
 
-  /// 归一个实时会话留着（[heldBySession]）
+  /// Whether a live session holds this run ([heldBySession]).
   bool _held = false;
 
-  /// 这个执行状态由一个实时会话留到它结束：不再算「还没有结束的渲染」（`DocRenderExecutor.debugLiveRuns`）——
-  /// 备好了等落笔的会话可以留很久，它不是一次在进行的渲染
+  /// Marks this run as held by a live session until its end. It no longer counts as an unfinished
+  /// render in `DocRenderExecutor.debugLiveRuns`.
   void heldBySession() {
     if (_disposed || _held) return;
     _held = true;
@@ -2288,25 +2351,29 @@ class _Run {
     }
   }
 
-  /// 拖滑块途中的渲染（`DocRenderRequest.transient`）
+  /// Whether this renders a step of a slider drag (`DocRenderRequest.transient`).
   final bool transient;
 
-  /// 源图全尺寸的像素（[CanonicalSource.pixels]）：这次渲染期间留着它（换源图时旧的像素等用着它的渲染结束才释放）
+  /// Full-size pixels of the source ([CanonicalSource.pixels]), retained for the duration of the
+  /// render.
   final SourcePixels? pixels;
   bool _pixelsReleased = false;
 
-  /// 检查点（最终结果、`warp` 之后、蒙版、整层的修饰结果、覆盖率、降噪后的底图、源图的规范层）经过缓存
+  /// Whether checkpoints go through the cache: final and warp results, masks, the retouched layer,
+  /// coverage, denoised regions and source levels.
   bool get checkpoints => cache != null && !batched;
 
-  /// 修饰层的补丁、修复的膜经过缓存（按 [RetouchUnit.key]）
+  /// Whether retouch patches and heal membranes go through the cache (by [RetouchUnit.key]).
   bool get patchCache => cache != null;
 
   void checkCancelled() {
     if (cancelled?.call() ?? false) throw const DocRenderCancelled();
   }
 
-  /// 检查点（节点之间、tile 之间、块之间）：取消了就抛；有优先级更高的渲染在进行时在这里等它们结束
-  /// （`DocRenderRequest.pause`），醒来再查一次取消
+  /// Checkpoint between nodes, tiles and pieces.
+  ///
+  /// Throws when cancelled, and waits here while a higher lane is active
+  /// (`DocRenderRequest.pause`).
   Future<void> step() async {
     final outer = _outer;
     if (outer != null) {
@@ -2314,9 +2381,8 @@ class _Run {
       return outer.step();
     }
     DocRenderExecutor.debugStepTrace?.call(Timeline.now, 'step', null);
-    // 预加载：每个检查点让出一次事件循环（不只是微任务）——等着的输入、帧、可见的渲染的回调先走，再看自己是不是
-    // 已经过时。不让的话，从一个 pass 返回到提交下一个 pass 之间的准备工作（规划、算键、录笔画）接连占着界面线程，
-    // 这时平移回看过的地方，本来 20 ms 能补上的 tile 要多等一两帧
+    // Prefetch yields a full event loop turn, not a microtask, so that pending input, frames and
+    // visible renders run first. Preparation between passes would otherwise block the UI thread.
     if (yieldAtSteps) await Future<void>.delayed(Duration.zero);
     final delay = DocRenderExecutor.debugStepDelay;
     if (delay != null) await delay();
@@ -2330,16 +2396,17 @@ class _Run {
     }
   }
 
-  /// 在检查点上给更高优先级的渲染让路一共等了多久（微秒）：量「画一个 tile 要多久」时扣掉
+  /// Time in µs spent waiting for higher lanes at checkpoints. Subtracted from tile timings.
   int pausedUs = 0;
   final _pauseClock = Stopwatch()..start();
 
-  // ── 缓存条目的来源（[TileCache.link]）──
+  // ---- Sources of cache entries (TileCache.link) ----
   //
-  // 命中一个条目时，它是从哪些条目算出来的也记为刚用过：最终结果 ← 同一个矩形的 `warp` 结果和蒙版；
-  // `warp` 的结果、整层的修饰结果 ← 这次渲染在规范空间里取用、放进去的东西（补丁、膜、降噪后的底图、源图的层）。
-  // 它们是下一次编辑要用的，却不会被一直命中的 tile 取用。画笔覆盖率不算蒙版的来源：它只在那个组件的笔画变了的
-  // 时候才用得上，去留由 `TileCache.putCoverage` 按「是不是正在画的组件」定
+  // A hit also refreshes the entries it was computed from. A final result links to the warp result
+  // and masks of its rectangle; warp results and the retouched layer link to the canonical entries
+  // this render used. The next edit needs those, but tiles that keep hitting never read them. Brush
+  // coverage is not a source of a mask: it is needed again only when its strokes change, and
+  // TileCache.putCoverage decides about it.
 
   static const _canonKinds = {
     CacheKind.patch,
@@ -2349,32 +2416,33 @@ class _Run {
     CacheKind.retouched,
   };
 
-  /// 这次渲染在规范空间里取用、放进缓存的条目，和从它们算出来的条目（`warp` 的结果、整层的修饰结果）
+  /// Canonical entries that this render read or stored, and the entries computed from them.
   final _canonUsed = <(CacheKind, int)>{};
   final _canonDerived = <(CacheKind, int)>[];
 
-  /// 从缓存取（命中时返回一份 clone）
+  /// Returns a clone of a cache entry, or null.
   ui.Image? fetch(CacheKind kind, int key) {
     final hit = cache!.get(kind, key, keep: priority, guest: guest);
     if (hit != null && _canonKinds.contains(kind)) _canonUsed.add((kind, key));
     return hit;
   }
 
-  /// 渲染结束时：把规范空间里用过的条目记成这次算出来的 `warp` 结果的来源
+  /// Links the canonical entries used to the warp results computed from them. Called at the end of
+  /// a render.
   void linkStored() {
     if (cache == null || _canonDerived.isEmpty || _canonUsed.isEmpty) return;
     cache!.link(_canonDerived, _canonUsed.toList(growable: false));
     _canonDerived.clear();
   }
 
-  /// 最终结果 [key] 的来源：同一个矩形的 `warp` 结果、各个带纹理的组件在输出空间的覆盖率、恢复历史画面读的
-  /// 快照的画面（[_snapRead]）
+  /// Links the final result [key] to its sources: the warp result, component coverage and snapshot
+  /// pictures ([_snapRead]) of the same rectangle.
   void linkOutput(CacheKind kind, int key, List<DocNode> nodes, DocTap tap, TileRect tile, TileRect layer) {
     final rect = withHalo(nodes, tile, layer);
     cache!.link(
       [(kind, key)],
       [
-        // 蒙版显示不读图像的 warp 结果（除非有明亮度范围；那时它也不是这个条目的直接来源）
+        // A mask view does not read the warp result directly.
         if (kind == CacheKind.finalTile && nodes.any((n) => n is GeometryWarpNode))
           (CacheKind.warped, keys.warpedKey(rect)),
         ...coverageKeysOn(nodes, tap, rect),
@@ -2384,19 +2452,19 @@ class _Run {
     _snapRead.clear();
   }
 
-  // ── 局部调整在一个矩形上要不要算（6i：覆盖率处处为 0 的不算）──
+  // ---- Whether a local adjustment runs on a rectangle ----
 
   final _zeroMemo = <(NodeId, TileRect), bool>{};
 
-  /// 局部调整 [local] 的蒙版在输出矩形 [rect] 上是不是处处为 0：是的话这个矩形上它的节点全部不执行（组件的
-  /// 覆盖率不光栅化、不 warp，`local_apply` 不跑）。
+  /// Whether the mask of [local] is 0 everywhere on the output rectangle [rect]. Its nodes are then
+  /// skipped there.
   ///
-  /// **只许保守**：答 true 时 shader 在这个矩形的每个像素上折叠出来的必须恰好是 0——`local_apply` 对覆盖率为 0 的
-  /// 像素原样输出输入，所以跳过这个 pass 与跑它逐位相同，按 tile 渲染（跳过）与整层渲染（那里通常跳不过）也就相同。
-  /// 判断：折叠从 0 开始，相减、相交不会把 0 变成非 0，所以只要每个「相加」的组件在这里处处为 0，且不反相——
-  /// - 画笔：没有笔画的外包碰到这个矩形读的覆盖率区域（那里的覆盖率恰好是 0，6g；warp 只读那一块）；
-  /// - 线性 / 径向渐变：[MaskFoldItem.isZeroOn]（留了余量）；
-  /// - 栅格、明亮度范围：不判断（算作不为 0）
+  /// Must be conservative: true only when the shader would fold to exactly 0 for every pixel, so
+  /// that tiled renders, which skip, match whole-layer renders. Subtract and intersect keep 0, so
+  /// it is enough that the mask is not inverted and every add component is 0 on [rect]:
+  /// - Brush: no stroke's bounds touch the coverage region that the rectangle reads.
+  /// - Gradients: [MaskFoldItem.isZeroOn], with a margin.
+  /// - Raster components and ranges are never assumed to be 0.
   bool maskIsZeroOn(NodeId local, TileRect rect) => _zeroMemo[(local, rect)] ??= () {
     final n = keys.composeOf(local);
     if (n.local.invert) return false;
@@ -2416,8 +2484,8 @@ class _Run {
     return true;
   }();
 
-  /// 这次渲染在 [rect] 上要用的组件覆盖率（输出空间）的键：蒙版显示时只有那一个局部调整的，出效果时去掉处处为 0
-  /// 的局部调整的
+  /// Returns the keys of the output-space coverage that this render uses on [rect]. A mask view
+  /// uses only its own local adjustment; the effect leaves out those with a zero mask.
   List<(CacheKind, int)> coverageKeysOn(List<DocNode> nodes, DocTap tap, TileRect rect) {
     final maskTap = tap.kind == DocTapKind.mask ? tap.local : null;
     return [
@@ -2428,7 +2496,8 @@ class _Run {
     ];
   }
 
-  /// 放进缓存（[image] 归缓存）。[at]：输出层（LOD [k]）里的矩形，tile 类的条目给（淘汰时按离视口的远近）
+  /// Stores [image] in the cache, which takes ownership. [at] is its rectangle in the output layer,
+  /// used to evict by distance from the viewport.
   void store(CacheKind kind, int key, ui.Image image, {TileRect? at, CachePriority? priority}) {
     if (_canonKinds.contains(kind)) _canonUsed.add((kind, key));
     if (kind == CacheKind.warped || kind == CacheKind.retouched) _canonDerived.add((kind, key));
@@ -2436,7 +2505,7 @@ class _Run {
     cache!.put(kind, key, image, priority: _tier(priority ?? this.priority), at: _atL0(at), guest: guest);
   }
 
-  /// 按区域放进缓存（[image] 归缓存，见 `TileCache.putRegion`）
+  /// Stores the region [image] in the cache, which takes ownership (`TileCache.putRegion`).
   void storeRegion(CacheKind kind, int key, int layerKey, TileRect rect, ui.Image image) {
     if (_subKeepsOut(kind, key, image)) return;
     cache!.putRegion(
@@ -2451,20 +2520,21 @@ class _Run {
     );
   }
 
-  /// 输出层（LOD [k]）里的矩形 [at] 在输出 L0 像素里的位置
+  /// Converts [at] from output pixels at LOD [k] to L0.
   ui.Rect? _atL0(TileRect? at) {
     if (at == null) return null;
     final s = lodScale;
     return ui.Rect.fromLTRB(at.left * s, at.top * s, at.right * s, at.bottom * s);
   }
 
-  /// 放进缓存的档。子执行状态（恢复历史画面的快照子图）新放的中间结果在正式的渲染里按 [CachePriority.bulk]：
-  /// 要留的是快照的画面那一层，子图的中间结果只在那一层不在缓存里时才用得上。拖动途中的照旧
+  /// Returns the priority for storing. New intermediates of a sub-run are [CachePriority.bulk] in a
+  /// normal render: they are needed only when the snapshot picture itself is not cached.
   CachePriority _tier(CachePriority p) => _outer != null && p == CachePriority.normal ? CachePriority.bulk : p;
 
-  /// 子执行状态不放这个条目（放掉 [image]，返回 true）：预加载时什么都不放（最外层在预加载里仍然存源图的
-  /// 区域、降噪块、补丁、膜，不存 `warp` 之后的图、蒙版、覆盖率）；缓存里已经有同一个键（与当前文档共用的条目）——
-  /// 只记为刚用过，不改它的档，也不改覆盖率区域记在哪个组件下
+  /// Disposes [image] and returns true when a sub-run must not store it.
+  ///
+  /// In a prefetch nothing is stored. An entry already present, shared with the current document,
+  /// is only marked as used; its priority and coverage lineage stay.
   bool _subKeepsOut(CacheKind kind, int key, ui.Image image) {
     if (_outer == null) return false;
     final shared = cache!.contains(kind, key);
@@ -2474,18 +2544,18 @@ class _Run {
     return true;
   }
 
-  // ── 键 ──
+  // ---- Keys ----
 
   late final List<DocNode> _prefixNodes = nodes.sublist(0, _retouchPrefix(nodes));
   late final DocDenoiseNode? _denoiseNode = _prefixNodes.whereType<DocDenoiseNode>().firstOrNull;
 
-  /// 底图（源图在规范层上的像素，或它降噪之后）的键
+  /// Key of the base: the source on the canonical layer, or its denoised result.
   late final int baseKey = TileKeyer.baseKeyOf(sourceKey, canonFrame, _denoiseNode, denoiseMode: denoiseMode);
 
-  /// 这次渲染的规范层的内容由什么决定（[DocRenderExecutor.sourceKeyFor]）
+  /// Key of the source content on the canonical layer ([DocRenderExecutor.sourceKeyFor]).
   late final int sourceKey = DocRenderExecutor.sourceKeyFor(source, canonFrame.width, canonFrame.height);
 
-  /// 规范层是源图金字塔的第几层（[canonFrame] 正好是某一层的 frame 时），否则 null
+  /// Pyramid level of the canonical layer, or null when [canonFrame] is not a level frame.
   late final int? _canonLevel = _levelOf(canonFrame);
 
   int? _levelOf(RasterFrame frame) {
@@ -2499,37 +2569,38 @@ class _Run {
     return null;
   }
 
-  /// 源图的全尺寸在手里：内存里的像素，或者 [CanonicalSource.image] 本来就是全尺寸
+  /// Whether the full-size source is at hand, as pixels in memory or as [CanonicalSource.image].
   bool get _hasFullSource {
     if (pixels != null) return true;
     final img = source.imageRect;
     return img != null && img.width == doc.source.width && img.height == doc.source.height;
   }
 
-  /// 规范层、warp、调色、局部调整的图都是宽图（[isWide]）；收成 8 位之后（[_RectRun.narrow]）与普通照片一样
+  /// Whether images are wide ([isWide]) from the canonical layer to the local adjustments. After
+  /// [_RectRun.narrow] they are 8-bit.
   bool get wide => source.wide;
 
-  /// 降噪的做法（进底图的键，[TileKeyer.baseKeyOf]）：
-  /// - 1：规范层比全尺寸粗时，在**全尺寸**上降噪、再逐级 2×2 缩小到这一层（[_denoisedFromFull]）。预览、
-  ///   缩小的超清与导出看到的是同一次降噪的结果，只差缩小；参数不变时全尺寸降噪对每块区域只算一次，留在缓存里。
-  /// - 0：在这一层上直接降噪（参数按层换算，§3.5.10）。拖滑块途中的渲染用它（快）；规范层就是全尺寸、不是金字塔
-  ///   的某一层（规范空间的截断点）、手里没有全尺寸的源图时也是它。
+  /// How denoise runs; part of the base key ([TileKeyer.baseKeyOf]).
+  /// - 1: denoises at full size and halves the result down to this level ([_denoisedFromFull]).
+  ///   Previews and export then show the same denoise.
+  /// - 0: denoises on this level with parameters matched to the LOD. Used while dragging a slider,
+  ///   at full size, for frames that are not a pyramid level and without a full-size source.
   ///
-  /// 为什么要有 1：明度降噪是双边滤波（非线性），低反差的纹理（河面的波纹）在全尺寸和粗的层上是否被抹平，取决于
-  /// 它的反差和那一层噪声的相对大小；盒式缩小把噪声降下来而波纹不变，所以「先降噪再缩小」和「先缩小再降噪」
-  /// 对这类内容不相等，调参数只能在不同内容之间取舍（6e 的结果）。
+  /// Mode 1 exists because luma denoising is not linear: whether faint texture survives depends on
+  /// its contrast relative to the noise of the level, so denoising before and after downsampling
+  /// differ.
   ///
-  /// 只由请求决定（是不是拖动途中、哪一层、有没有全尺寸），不看缓存里有什么：带缓存的渲染与冷渲染逐位相同
+  /// Depends only on the request, never on the content of the cache.
   late final int denoiseMode = _denoiseModeOn(_canonLevel);
 
-  /// 规范层是源图金字塔的第 [level] 层时降噪的做法
+  /// Returns the denoise mode for a canonical layer at pyramid level [level].
   int _denoiseModeOn(int? level) =>
       DocRenderExecutor.debugDenoiseFromFull && !transient && (level ?? 0) >= 1 && _hasFullSource ? 1 : 0;
 
-  /// 请求里影响像素、又不在文档里的那几样（[DocRenderRequest] 的说明）在这次渲染里的取值：源图在规范层上的内容
-  /// 由什么决定、手里有没有全尺寸、降噪的做法、是不是拖动途中、输出 LOD、调试开关。两次渲染的这一项相同，它们与
-  /// 文档无关的差别就只剩文档本身。实时会话用它核对「晋升用的请求属性 = 开会话时的」（[LiveSession.commit]）：
-  /// 会话的像素出自开会话时建的执行状态，松手时另建的那一个只用来算键，两者的这一项不同就不能把像素放到那些键下面
+  /// Properties of the request that change pixels and are not part of the document.
+  ///
+  /// Two renders with equal values differ only by their documents. [LiveSession.commit] compares
+  /// them before storing the pixels of the session under keys from another run.
   late final ({int sourceKey, bool fullSource, int denoiseMode, bool transient, int k, int salt}) pixelProps = (
     sourceKey: sourceKey,
     fullSource: _hasFullSource,
@@ -2539,12 +2610,12 @@ class _Run {
     salt: DocRenderExecutor._debugSalt,
   );
 
-  /// 这份文档的修饰层在规范 frame 上的计划（没有修饰段时为 null）。整层渲染和按区域渲染共用：补丁、膜的键，
-  /// 规范层内容的键，层不透明度 < 1 时混合作用的矩形
+  /// Retouch plan on the canonical frame, or null without retouch segments. Provides the keys of
+  /// patches, membranes and canonical content for whole-layer and region renders.
   late final RetouchPlan? plan = _prefixNodes.any((n) => n is RetouchSegmentNode) ? _planFor(doc, _prefixNodes) : null;
 
-  /// 键的计算器。它按矩形记着算过的键、输入区域和与矩形相交的笔画；同一份文档在同一个截断点、层、底图上的渲染
-  /// 共用一个（[_DocDerived]）：平移时每个视口事件、一次修改引出的几次渲染不各算一遍
+  /// Key calculator. It memoizes keys, input regions and strokes per rectangle, and is shared by
+  /// renders of the same document at the same tap, layer and base ([_DocDerived]).
   late final TileKeyer keys = () {
     final lutA = _devAssets?.lutSerialA ?? 0, lutB = _devAssets?.lutSerialB ?? 0;
     final salt = DocRenderExecutor._debugSalt;
@@ -2563,7 +2634,7 @@ class _Run {
         outputLayer: _outputLayer,
         covBounds: bounds,
         covFrame: _covFrame,
-        // 不带着这次渲染的执行状态：这个计算器留得比它久
+        // Must not capture this run: the calculator outlives it.
         strokesIn: (c, abs) => _strokesOn(frame, c, abs ?? bounds),
         lutSerialA: lutA,
         lutSerialB: lutB,
@@ -2580,8 +2651,9 @@ class _Run {
 
     final t = tap;
     if (t == null || !DocRenderExecutor.debugDocMemo) return build();
-    // 文档之外决定这个计算器的东西都在这里：截断点、规范层、输出层、底图（源图身份、降噪的做法）、LUT 的装载
-    // 序号、影响像素的调试开关、节点数（边缘感知开着时图里多出节点）、修饰补丁切块的门槛、参照色取的那一层的底图
+    // Everything this calculator depends on besides the document: tap, canonical and output layer,
+    // base key, LUT serials, debug switches, node count (edge refinement adds nodes), the size
+    // limit for splitting patches and the base of the reference level.
     return _DocDerived.of(doc).keyer(
       _keyerSig(
         t,
@@ -2597,8 +2669,9 @@ class _Run {
     );
   }();
 
-  /// [_DocDerived.keyer] 的签名。子执行状态的规范层、输出层、源图、降噪的做法都是最外层的，所以它的签名在
-  /// 最外层或任何一个子执行状态上算都一样（[_subKeys]）
+  /// Returns the signature for [_DocDerived.keyer]. Layers, source and denoise mode of a sub-run
+  /// are those of the outermost run, so the signature is the same when computed on either
+  /// ([_subKeys]).
   Object _keyerSig(
     DocTap t, {
     required int baseKey,
@@ -2627,10 +2700,10 @@ class _Run {
     refSig,
   );
 
-  // ── 恢复历史画面：快照的子执行状态 ──
+  // ---- History restore: sub-runs for snapshots ----
 
-  /// 这次渲染执行、算键时会碰到的快照（[nodes] 里的 `HistoryApply`）。截断点在局部调整之前（调色之后的图、
-  /// 蒙版显示）时不碰
+  /// Snapshots that this render meets (`HistoryApply` in [nodes]). None for taps before the local
+  /// adjustments.
   late final Set<NodeId> _snapshotIds = () {
     final t = tap?.kind;
     if (t != null && t != DocTapKind.localsApplied && t != DocTapKind.full) return const <NodeId>{};
@@ -2640,7 +2713,8 @@ class _Run {
     };
   }();
 
-  /// 文档之外决定各个子执行状态的键的东西（它们的 LUT 装载序号、节点数、参照色取的那一层的底图，连同嵌套的）
+  /// Everything the keys of sub-runs depend on besides the document: LUT serials, node counts and
+  /// the base of the reference level, nested ones included.
   late final int _subsKey = DocRenderExecutor.debugSubRunsTrace == null
       ? _subsKeyOf(_snapshotIds)
       : _timedForSnapshots(() => _subsKeyOf(_snapshotIds));
@@ -2652,7 +2726,8 @@ class _Run {
       for (final id in ids)
         () {
           final g = _subGraph(id);
-          // 调色用了 LUT 文件的快照，子执行状态在渲染开始前就建好、装好了；别的快照序号是 0
+          // A snapshot with LUTs has its sub-run created and loaded before the render starts. For
+          // others the serial is 0.
           final assets = root._subs[id]?._devAssets;
           return [
             id.value,
@@ -2666,8 +2741,8 @@ class _Run {
     ]);
   }
 
-  /// 这个执行状态只用来算键：调色用的纹理不装，LUT 的装载序号照 [from] 的（同一份调色、同一批快照；连同它建好
-  /// 的子执行状态的）
+  /// Takes the LUT serials of [from] and its sub-runs. For a run that only computes keys and loads
+  /// no textures.
   void adoptLutSerials(_Run from) {
     _DevelopAssets like(_DevelopAssets? a) =>
         _DevelopAssets(null, 0, null, 0, null, lutSerialA: a?.lutSerialA ?? 0, lutSerialB: a?.lutSerialB ?? 0);
@@ -2678,19 +2753,21 @@ class _Run {
     }
   }
 
-  /// 快照 [id] 的子文档（`snapshotDocumentWithLocals`，在最外层渲染的那份文档上取）
+  /// Returns the sub-document of the snapshot [id], taken from the document of the outermost run.
   EditDocument _subDoc(NodeId id) =>
       (_outer ?? this).doc.snapshotDocumentWithLocals(id) ?? (throw StateError('快照 ${id.value} 不能渲染'));
 
-  /// 快照 [id] 的子文档的图。记在子文档对象上：同一个快照在各次渲染里只建一次
+  /// Returns the sub-graph of the snapshot [id], memoized on the sub-document, so that it is built
+  /// once across renders.
   _SnapshotGraph _subGraph(NodeId id) => (_outer ?? this)._subGraphs[id] ??= () {
     final sub = _subDoc(id);
     if (!DocRenderExecutor.debugDocMemo) return _SnapshotGraph.of(sub);
     return _DocDerived.of(sub).snapshotGraph(DocGraphBuilder.structureSig, () => _SnapshotGraph.of(sub));
   }();
 
-  /// 快照 [id] 的子执行状态：它的子文档的图截到局部调整之后，别的都与这次渲染相同。要算快照的画面时才建；
-  /// 记在最外层上，这次渲染里一个快照只建一个
+  /// Returns the sub-run of the snapshot [id], which renders its sub-document up to the local
+  /// adjustments with the settings of this render. Created on first use, once per snapshot and
+  /// render.
   _Run subRun(NodeId id) {
     final root = _outer ?? this;
     final hit = root._subs[id];
@@ -2722,8 +2799,8 @@ class _Run {
     return sub;
   }
 
-  /// 快照 [id] 的子执行状态的键的计算器。子执行状态建了就是它的；没建时取记在子文档上的那一个（算键不必建
-  /// 子执行状态），没有记着才建
+  /// Returns the key calculator of the snapshot [id]: that of its sub-run if there is one,
+  /// otherwise the memoized one. Computing keys does not need a sub-run.
   TileKeyer _subKeys(NodeId id) {
     final root = _outer ?? this;
     final built = root._subs[id];
@@ -2744,7 +2821,8 @@ class _Run {
     return hit ?? subRun(id).keys;
   }
 
-  /// 这次渲染会碰到的快照的子文档的图（连同嵌套的），按快照 id。在最外层上调
+  /// Sub-graphs of all snapshots that this render meets, nested ones included. Call on the
+  /// outermost run.
   Map<NodeId, _SnapshotGraph> snapshotGraphs() {
     assert(_outer == null);
     final seen = <NodeId>{};
@@ -2758,8 +2836,8 @@ class _Run {
     return _subGraphs;
   }
 
-  /// 这个子执行状态在输出矩形 [rect] 上的结果（快照的画面在那里的内容），与整层渲染在那里的像素逐位相同。
-  /// 与按 tile 渲染一个矩形是同一条路，用完就放掉只属于这个矩形的中间结果
+  /// Renders the snapshot picture on the output rectangle [rect], bit-identical to a whole-layer
+  /// render. Then drops the intermediates of the rectangle.
   Future<ui.Image> renderOwnRect(TileRect rect) async {
     assert(_outer != null);
     ex.debugSnapshotRects++;
@@ -2774,19 +2852,22 @@ class _Run {
     }
   }
 
-  /// 最外层正在执行恢复历史画面的矩形（外扩 halo 之后）；不在执行时为 null。记在最外层上
+  /// Rectangle, with halo, on which the outermost run is executing history restore, or null. Stored
+  /// on the outermost run.
   TileRect? _hostRect;
 
-  /// 这次渲染的图里各个组件的 `CoverageWarp` 节点（按组件 id）
+  /// `CoverageWarp` nodes of the graph by component.
   late final Map<NodeId, CoverageWarpNode> _covWarps = {
     for (final n in nodes)
       if (n is CoverageWarpNode) n.component.id: n,
   };
 
-  /// 子执行状态在 [tile] 上的检查点：`warp` 的结果、组件覆盖率按自己的键没有命中，而它在这个矩形上的键与最外层
-  /// 在同一个矩形上的键相同时，从最外层正在画的矩形（[_hostRect]，包住它）上的那一条裁出来——tile 与整层逐位相同。
-  /// 裁出来的只当这个矩形的检查点，不另存。比键时各用各自图里的组件（计算器按组件 id 记着与矩形相交的笔画），
-  /// 最外层的图里没有的组件不比
+  /// Takes the checkpoints of a sub-run on [tile] from the outermost run where possible.
+  ///
+  /// When a warp result or component coverage misses but has the same key as the outermost run on
+  /// the same rectangle, it is cropped from the entry on the enclosing [_hostRect]. The crop is not
+  /// stored. The two keys are computed with each graph's own component, because the calculators
+  /// memoize strokes by component id.
   Future<void> _pinFromHost(List<DocNode> nodes, DocTap tap, TileRect tile, TileRect layer) async {
     final root = _outer!, host = root._hostRect;
     final rect = _pin(nodes, tap, tile, layer: layer);
@@ -2819,10 +2900,12 @@ class _Run {
     }
   }
 
-  /// 快照 [id] 的画面在输出矩形 [need] 上的图（归调用方）：先在缓存里找这一层包住它的一块（[CacheKind.snapshot]，
-  /// 按区域存，条目属于哪一层由子图在这一层上的整体内容定），没有就让子执行状态在这个矩形上算，再按区域存。
-  /// 取用拖动途中存的一块时照这次请求的档提上来；存的时候带位置（视口外的先让），档照这次请求（子执行状态里的
-  /// 照 [_tier]）。取用、存下的那一块记进 [_snapRead]
+  /// Returns the picture of the snapshot [id] on the output rectangle [need]. The caller owns the
+  /// image.
+  ///
+  /// Looks for a cached region of the layer that contains it ([CacheKind.snapshot]), otherwise
+  /// renders it with the sub-run and stores it. The region is recorded in [_snapRead], and one
+  /// stored during a drag is promoted to the priority of this request.
   Future<ui.Image> _snapshotLayer(NodeId id, TileRect need) async {
     (_outer ?? this)._snapUsed = true;
     final layerKey = checkpoints ? keys.snapshotLayerKey(id) : 0;
@@ -2854,7 +2937,7 @@ class _Run {
         guest: guest,
       );
       if (stored) {
-        // 这一块是从子执行状态这次读的更早的快照的画面算出来的（嵌套）
+        // This region was computed from the earlier snapshots that the sub-run read (nesting).
         if (sub._snapRead.isNotEmpty) cache!.link([(CacheKind.snapshot, key)], [...sub._snapRead]);
         _snapRead.add((CacheKind.snapshot, key));
       }
@@ -2863,21 +2946,26 @@ class _Run {
     return img;
   }
 
-  /// 层 [layerKey]（[TileKeyer.snapshotLayerKey]）的快照的画面在 [need] 上现算之后按区域存进缓存的那一条的键
+  /// Returns the key under which the snapshot picture of layer [layerKey]
+  /// ([TileKeyer.snapshotLayerKey]) on [need] is stored.
   static int snapshotRegionKey(int layerKey, TileRect need) =>
       contentKey(['snapshotRegion', layerKey, need.left, need.top, need.right, need.bottom]);
 
-  /// 实时会话的检查点：缓存里快照 [id] 的画面包住 [need] 的那一条——图（归调用方）、它在输出层里的矩形、键。
-  /// 没有时为 null。在最外层上调
+  /// Returns the cached picture of the snapshot [id] that contains [need], with its rectangle in
+  /// the output layer and its key, or null. For checkpoints of live sessions; call on the outermost
+  /// run. The caller owns the image.
   ({ui.Image image, TileRect rect, int key})? cachedSnapshotRegion(NodeId id, TileRect need) {
     assert(_outer == null);
     if (!checkpoints) return null;
     return cache!.findRegion(CacheKind.snapshot, keys.snapshotLayerKey(id), need, keep: priority, guest: guest);
   }
 
-  /// 实时会话的检查点：现算快照 [id] 的画面在 [need] 上的那一块（照常存进缓存；存不进去时键为 null），图是独立的、
-  /// 归调用方。[host]：最外层在这个矩形上备着 `warp` 的结果和组件覆盖率，子图键相同的从那里裁（[_pinFromHost]）。
-  /// 在最外层上调
+  /// Computes and stores the picture of the snapshot [id] on [need]. For checkpoints of live
+  /// sessions; call on the outermost run.
+  ///
+  /// The key is null when the cache did not take the entry. The caller owns the image. [host] is a
+  /// rectangle for which the outermost run holds a warp result and coverage to crop from
+  /// ([_pinFromHost]).
   Future<({ui.Image image, TileRect rect, int? key})> computeSnapshotRegion(
     NodeId id,
     TileRect need, {
@@ -2899,9 +2987,11 @@ class _Run {
     return (image: img, rect: need, key: cache!.contains(CacheKind.snapshot, key) ? key : null);
   }
 
-  /// 子执行状态 [sub] 在 [need] 上现算快照的画面。Skia 上（[GpuPacer.enabled] 为假：交给栅格线程的活停不下来）
-  /// 比一个 tile 加上它的 halo 大的矩形按格子（[DocRenderExecutor.kHistoryCropCell] 对齐）逐块算、块之间让路
-  /// （[step]），再拼成一张；每一块与整个矩形上算的在那里逐位相同。Impeller 上一次算完
+  /// Computes the snapshot picture on [need] with [sub].
+  ///
+  /// On Skia, work handed to the raster thread cannot be stopped, so a rectangle larger than a tile
+  /// and its halo is computed in cells of [DocRenderExecutor.kHistoryCropCell] with a [step]
+  /// between them. The result is bit-identical.
   Future<ui.Image> _snapshotOn(_Run sub, TileRect need) async {
     final cell = DocRenderExecutor.debugHistoryCropCell ?? DocRenderExecutor.kHistoryCropCell;
     final unit = cell + 2 * haloOf(nodes);
@@ -2930,24 +3020,30 @@ class _Run {
     }
   }
 
-  /// 这次渲染在当前的矩形上取用、存下的快照的画面（[_snapshotLayer]），还没有记成哪个条目的来源：最外层的记给
-  /// 这个矩形的最终结果（[linkOutput]），子执行状态的记给它算出来的那一块快照的画面。每个矩形开始时清空（[_runRect]）
+  /// Snapshot pictures read or stored on the current rectangle and not linked yet. [linkOutput]
+  /// links them to the final result, a sub-run to its own picture. Cleared for each rectangle
+  /// ([_runRect]).
   final _snapRead = <(CacheKind, int)>[];
 
-  /// 恢复历史画面在输出矩形 [rect]（外扩 halo 之后）上要读的快照的画面：（快照那一层的键，要的范围）。蒙版在那里
-  /// 处处为 0 的不读（与 [_runRect]、[_historyApply] 同一个判断）
+  /// Returns the snapshot pictures that history restore reads on [rect], with halo: the layer key
+  /// and the range. Leaves out adjustments whose mask is 0 there, by the same test as [_runRect]
+  /// and [_historyApply].
   List<(int, TileRect)> snapshotNeeds(List<DocNode> nodes, TileRect rect) => [
     for (final n in nodes)
       if (n is HistoryApplyNode && _snapshotIds.contains(n.snapshotId) && !maskIsZeroOn(n.local.id, rect))
         if (_historyBounds(n.local.id, rect) case final need?) (keys.snapshotLayerKey(n.snapshotId), need),
   ];
 
-  /// 局部调整 [local] 的蒙版在 [rect] 上可能不为 0 的范围（[rect] 之内）：边长不超过两格的矩形就是它自己；更大的
-  /// （整图渲染、导出的块）按格子问 [maskIsZeroOn]，取不为 0 的格子的外包。每一格都处处为 0 时为 null
+  /// Returns the range of [rect] where the mask of [local] may be nonzero, or null when it is 0
+  /// everywhere.
+  ///
+  /// A rectangle of up to two cells per side is returned as is. Larger ones ask [maskIsZeroOn] per
+  /// cell and return the bounding box of the others.
   TileRect? _historyBounds(NodeId local, TileRect rect) {
     final cell = DocRenderExecutor.debugHistoryCropCell ?? DocRenderExecutor.kHistoryCropCell;
     if (rect.width <= 2 * cell && rect.height <= 2 * cell) return rect;
-    // 涂抹中这一笔画进去的局部调整：蒙版问不得，整个矩形都要
+    // The mask of the live stroke's own adjustment is unknown here, so the whole rectangle is
+    // needed.
     if (_outer == null && local == liveLocal) return rect;
     TileRect? bounds;
     for (var y = rect.top - rect.top % cell; y < rect.bottom; y += cell) {
@@ -2960,10 +3056,12 @@ class _Run {
     return bounds;
   }
 
-  /// 恢复历史画面：`history_apply` 一个 pass，蒙版 [mask] 的组件当场折叠（与 [_apply] 相同）。快照的画面只在蒙版
-  /// 可能不为 0 的范围上取（[_historyBounds]）：范围之外蒙版恰好是 0，shader 在那里原样输出输入、不读快照。
-  /// 实时会话的帧（[liveSnapshot]）要整个 [rect]：会话的检查点已经盖住蒙版可能不为 0 的地方，只裁一次；按格子问的话，
-  /// 格子跟着每帧的矩形变，按矩形记的备忘会越攒越多。[index]、[dither] 同 [_apply]
+  /// Runs `history_apply`, which folds the components of [mask] in the same pass, like [_apply].
+  ///
+  /// The snapshot picture is fetched only where the mask may be nonzero ([_historyBounds]);
+  /// elsewhere the shader returns its input without reading the picture. Live frames
+  /// ([liveSnapshot]) ask for the whole [rect]: their cells would differ in every frame and the
+  /// memo per rectangle would grow. For [index] and [dither] see [_apply].
   Future<ui.Image> _historyApply(
     HistoryApplyNode n,
     MaskComposeNode mask,
@@ -3024,42 +3122,44 @@ class _Run {
     }
   }
 
-  /// 规范空间的结果：整层（[prepareCanon]），或者层里 [_canonRect] 那一块（[prepareCanonRegion]）
+  /// Canonical result: the whole layer ([prepareCanon]) or its part [_canonRect]
+  /// ([prepareCanonRegion]).
   ui.Image? _canon;
   TileRect? _canonRect;
   ui.Image? _layerInput;
   final _snapshots = <NodeId, ui.Image?>{};
 
-  /// 按区域渲染时要留到这次渲染结束的图（快照的区域等）
+  /// Images of a region render that must live until its end, such as snapshot regions.
   final _regionKeep = <ui.Image>[];
 
-  // ── 输出空间的各个矩形共用，一次渲染里只准备一次 ──
+  // ---- Shared by all output rectangles, prepared once per render ----
   _DevelopAssets? _devAssets;
 
-  /// 栅格组件的资产图（按组件 id）
+  /// Asset images of the raster components, by component id.
   final _rasterImages = <String, ui.Image>{};
 
-  /// 这次渲染里算过的覆盖率（按组件 id 和它在规范层像素网格上的矩形）：几个矩形读同一块时只算一次
+  /// Coverage computed in this render, by component id and rectangle on the canonical pixel grid.
   final _covMemo = <(String, TileRect), ({ui.Image image, TileRect rect})>{};
 
-  /// 画笔组件的空间索引（按组件 id）
+  /// Spatial index of each brush component.
   final _strokeIndex = <String, StrokeIndex>{};
 
-  /// 按 tile 渲染时一个局部调整的画笔组件合用的覆盖率区域（[_covFrame] 的像素矩形，[planRects]）；
-  /// 没有这一项 = 没有合并（各个矩形用各自的区域）
+  /// Coverage region shared by the brush components of a local adjustment in a tiled render, in
+  /// pixels of [_covFrame] ([planRects]). Without an entry, each rectangle uses its own region.
   final _covGroup = <NodeId, TileRect>{};
 
-  /// 各个矩形（外扩 halo 之后）从缓存里取出来的检查点（[planRects]）
+  /// Checkpoints taken from the cache, by rectangle with halo ([planRects]).
   final _ck = <TileRect, _RectCheckpoints>{};
 
-  /// 画笔覆盖率的层：规范层的像素网格上的矩形（可以比源图大），和它的 frame
+  /// Brush coverage layer: a rectangle on the canonical pixel grid, possibly larger than the
+  /// source, and its frame.
   late final TileRect _covBounds = coverageBoundsFor(chain, canonFrame);
   late final RasterFrame _covFrame = coverageFrameOf(_covBounds, chain, canonFrame);
 
   ShaderRegistry get shaders => ex.shaders;
   double get lodScale => (1 << k).toDouble();
 
-  /// 输出层（LOD k）的像素范围
+  /// Pixel range of the output layer at LOD k.
   late final TileRect _outputLayer = () {
     final size = chain.warpGeometry(outputLod: k).outputSize;
     return TileRect(0, 0, size.width, size.height);
@@ -3071,7 +3171,8 @@ class _Run {
     _canon = v;
   }
 
-  /// 节点 [n] 是哪个局部调整的蒙版节点（覆盖率、渐变、明亮度范围、组合）；不是蒙版节点时为 null
+  /// Returns the local adjustment that the mask node [n] belongs to, or null when it is not a mask
+  /// node.
   static NodeId? _maskLocalOf(DocNode n) => switch (n) {
     CoverageRasterNode(:final local) ||
     EdgeRefineNode(:final local) ||
@@ -3082,13 +3183,13 @@ class _Run {
     _ => null,
   };
 
-  /// [n] 属于哪个局部调整（蒙版的节点和它的 `LocalApply` / `HistoryApply`）；别的节点为 null
+  /// Returns the local adjustment that [n] belongs to, as a mask or effect node, or null.
   static NodeId? _localOf(DocNode n) => switch (n) {
     LocalApplyNode(:final local) || HistoryApplyNode(:final local) => local.id,
     _ => _maskLocalOf(n),
   };
 
-  /// 修饰层及之前的节点（源图、降噪、修饰段）的个数
+  /// Returns the number of nodes up to the last retouch segment (source, denoise, retouch).
   static int _retouchPrefix(List<DocNode> nodes) {
     var i = 0;
     while (i < nodes.length &&
@@ -3098,16 +3199,13 @@ class _Run {
     return i;
   }
 
-  /// 污点修复的搜索（`DocRenderExecutor.searchSpotHeal`）渲染「这一笔下面的内容」时，读的那一块 [window] 走不走整层
-  /// 那条路（[prepareCanon]：每一笔一次覆盖率、每个修饰段一个整层 pass，再裁出那一块），而不是按区域（[_canonRegionOf]：
-  /// 那一块要用的单元一个一个画成补丁、存进缓存）。两条路读回的像素逐位相同，只差快慢。手机上量的（适应窗口，24 MP，
-  /// 下面 100 笔仿制）：一个补丁约 3.5 ms，整层约每笔 1.5 ms 加上 frame 那么大的每段一个 pass——那一块就是整个 frame 时
-  /// 整层 156–185 ms、按区域 336–354 ms；点一下只盖住 frame 的 35%，按区域却要现算 70–82 个单元（笔画大、散在整张图上），
-  /// 整层 203 ms、按区域 241–294 ms；盖住 8% 时按区域只算 32–34 个，126–136 ms，整层 237–239 ms。所以：
-  /// - 这一 frame 的整层修饰结果已经在缓存里：整层（直接取）；
-  /// - 那一块至少占 frame 的四分之一（1:1 时 frame 是全尺寸的八成、那一块只占一成：整层画的大部分用不上），而且按区域要
-  ///   现算的单元（缓存里没有补丁的）不少于全部单元的一半：整层；
-  /// - 别的（没有修饰段：两条路一样，只有源图和降噪）：按区域
+  /// Whether the spot heal search (`DocRenderExecutor.searchSpotHeal`) should render the whole
+  /// layer instead of the region [window]. The pixels are the same.
+  ///
+  /// A patch per retouch unit costs more than a stroke in a whole-layer pass, but a region leaves
+  /// out strokes elsewhere. The whole layer wins when its retouched result is cached, or when
+  /// [window] covers at least a quarter of the frame and at least half of all units would need a
+  /// new patch.
   bool spotSearchWholeLayer(TileRect window) {
     final plan = this.plan;
     if (plan == null || plan.units.isEmpty || !checkpoints) return false;
@@ -3117,10 +3215,11 @@ class _Run {
     return need.length * 2 >= plan.units.length;
   }
 
-  /// 规范空间的节点（[nodes] 开头的源图、降噪、修饰段）：整层执行，结果在 [_canon]。
-  /// 检查点（[CacheKind.retouched]）：键 = 规范层整层的内容键（底图 + 全部修饰单元），命中时直接取用。只有
-  /// 源图一个节点时不做检查点：结果就是源图的那一层（[_sourceLevel] 自己记着），再另存一份只是多一次读回
-  /// 和一张同样大的图（全尺寸时 96 MB）
+  /// Runs the canonical-space nodes at the start of [nodes] on the whole layer and stores the
+  /// result in [_canon].
+  ///
+  /// The checkpoint is [CacheKind.retouched], with the key of the base and all retouch units. With
+  /// only a source node there is none: [_sourceLevel] already keeps that image.
   Future<void> prepareCanon(List<DocNode> nodes) async {
     final prefix = _retouchPrefix(nodes);
     final key = checkpoints && prefix > 1 ? keys.canonKey(null) : null;
@@ -3138,7 +3237,8 @@ class _Run {
       }
     }
     if (wide && nodes.take(prefix).any((n) => n is RetouchSegmentNode)) {
-      // 宽图不能在整层的画布上一笔接一笔地混：和按区域渲染一样，一笔一个补丁
+      // Wide images cannot be blended stroke by stroke on the canvas, so each stroke is a patch, as
+      // in a region render.
       final whole = await _canonRegionOf(doc, nodes.take(prefix).toList(), _canonLayer);
       _setCanon(whole.image);
       if (key != null) store(CacheKind.retouched, key, whole.image.clone());
@@ -3149,7 +3249,7 @@ class _Run {
       ex._ran(nodes[i].kind);
       switch (nodes[i]) {
         case DocSourceNode():
-          // 下一个节点是「从全尺寸降噪再缩小」时不需要这一层的源图
+          // Denoise from full size does not need the source on this level.
           if (denoiseMode == 1 && i + 1 < prefix && nodes[i + 1] is DocDenoiseNode) break;
           _setCanon(await _sourceLevel());
         case final DocDenoiseNode n:
@@ -3164,23 +3264,23 @@ class _Run {
           throw StateError('不是规范空间的节点：${nodes[i]}');
       }
     }
-    // 检查点要留到以后的渲染：另存成独立的图（rasterizePass 第 3 条）
+    // The checkpoint outlives the render, so detach it from its inputs.
     if (key != null) {
       _canon = await detachImage(_canon!);
       store(CacheKind.retouched, key, _canon!.clone());
     }
   }
 
-  /// 整层修饰结果没有命中时：它是不是「缓存里的一层 + 一笔刚解析出源点的污点修复」。污点修复的一笔先以没有源点的
-  /// 样子进文档（渲染里等于不在），源点写回之后整层的键变了：整图渲染（适应窗口的基层）原来要把全部修饰段重画一遍。
-  /// 这里找计划里的一个单元 U（从后往前，最多看两个）：
-  /// - 是有源点的污点修复、整笔一个单元、所在层不透明度为 1，后面的单元不画在它上面、不从它那里读；
-  /// - 「底图 + 其余单元」的整层在缓存里（键用其余单元现在的键）；把 U 改回没有源点的文档（= 写回之前的文档）的
-  ///   计划，单元的键与它们逐个相同（键里有它们读的、画在下面的单元：后面有单元压在 U 上、从 U 那里取样、分段因为
-  ///   U 而变了的，键就不同，不做）。
-  /// 这时新的整层 = 那一层，U 的矩形里换成 U 的补丁：U 外面各单元的补丁键相同（像素相同）；U 的矩形里没有更后的
-  /// 单元，到 U 为止的合成结果就是 U 的补丁（按区域渲染 ≡ 整层渲染）。U 的补丁照常按区域算（[_canonRegionOf]，
-  /// 进缓存），贴是逐字节的拷贝。条件不满足时返回 null，照常整层现算
+  /// Builds the retouched layer from a cached one plus the patch of a spot heal whose source was
+  /// just found, or returns null.
+  ///
+  /// A spot heal enters the document without a source and is not rendered. Once its source is
+  /// known, the key of the whole layer changes and every segment would be redrawn. Instead, look at
+  /// the last two units for a unit U such that:
+  /// - U is a spot heal with a source, not split, in a layer with opacity 1.
+  /// - The layer of the base and the other units is cached. No later unit then draws over U or
+  ///   reads from it, because its key would contain U.
+  /// The new layer is that one with U's rectangle replaced by its patch.
   Future<ui.Image?> _canonWithResolvedSpot() async {
     final plan = this.plan;
     if (plan == null || !checkpoints) return null;
@@ -3195,13 +3295,12 @@ class _Run {
       final opacity = doc.retouch.layers.where((l) => l.id == u.layer).firstOrNull?.opacity;
       if (opacity == null || opacity < 1) continue;
       if (plan.units.skip(i + 1).any((v) => v.dst.contains(i) || v.src.contains(i))) continue;
-      // 「其余单元」的整层：键 = 底图 + 其余单元现在的键。命中就是一份计划恰好是这些单元的文档的整层（键相同像素
-      // 相同）；后面的单元压在 U 上、从 U 取样时它们的键里有 U，这样的一层不存在
+      // Whole layer of the other units, under their current keys.
       final rest = [for (final v in plan.units) if (v.index != i) v.key];
       final old = fetch(CacheKind.retouched, contentKey(['canon', plan.baseKey, rest]));
       if (old == null) continue;
       try {
-        // 再核对一遍：写回之前的文档（U 没有源点）的计划就是这些单元
+        // Check again that the document before, with U unresolved, has exactly these units.
         final before = doc.replaceRetouchStroke(
           rs.id,
           RetouchStroke(stroke: rs.stroke, toolId: rs.toolId, toolVersion: rs.toolVersion, data: SpotHealData.pending),
@@ -3213,14 +3312,11 @@ class _Run {
         await step();
         final sw = Stopwatch()..start();
         final patches0 = ex.debugPatchesComputed;
-        // U 的补丁。后面的单元都不碰 U 写的和读的那一块、U 读到的更早的单元都在更早的段里时，那一层在这两块上就是
-        // U 的两样输入：画之前的内容（底图 + 下标更小、与 U 相交的单元）和段输入（底图 + 段更早、与它读的那一块
-        // 相交的单元）——直接拿它当底图画 U（只算 U 自己的膜和补丁）。否则按区域现算（要先算它下面那些单元的补丁）。
-        // 第二个条件靠的是修复（污点修复用同一个运行时）的 `readPixels` 包住自己写的矩形（目标那一块也在读的范围里）：
-        // 「没有同段、更早的单元碰 `read`」才推得出也不碰 `rect`，那一层在 `rect` 上才是 U 画之前的内容。放宽到别的
-        // 工具时要改：仿制的 `readPixels` 只有平移到源的那一块。同段的单元的矩形碰到 `read` 只在比全尺寸粗的 frame 上
-        // （分段按 C 里的足迹判断，像素矩形向外取整、各加几个像素），它画的像素真被 U 读到要更粗的 frame（用例在第 3 层：
-        // `spot_heal_layer_reuse_test` ⑦）
+        // Patch of U. The cached layer can serve as both inputs of U, the content below it and its
+        // segment input, when no later unit touches what U writes or reads and every earlier unit
+        // that U reads is in an earlier segment. Otherwise it is computed by region, which first
+        // needs the patches below. This relies on `readPixels` of heal containing the rectangle it
+        // writes. For clone it does not, so the test would have to change.
         final touched = u.read == null ? u.rect : u.rect.expandToInclude(u.read!);
         final direct =
             !plan.units.skip(i + 1).any((v) => v.rect.overlaps(touched)) &&
@@ -3273,7 +3369,7 @@ class _Run {
     return null;
   }
 
-  /// 整图渲染：输出空间的矩形 = 整层
+  /// Renders the whole output layer as one rectangle.
   Future<ui.Image> execute(List<DocNode> nodes, DocTap tap) async {
     final prefix = _retouchPrefix(nodes);
     if (tap.canonical) {
@@ -3288,33 +3384,33 @@ class _Run {
     return _runRect(nodes, tap, layer, layer, wholeRender: true);
   }
 
-  /// 输出层里的一个矩形（[tile]，层的像素矩形；[layer] 是整层的范围）。之前要先 [planRects]、
-  /// [prepareCanonRegion]。
+  /// Renders the rectangle [tile] of the output layer; [layer] is the range of the whole layer.
+  /// Needs [planRects] and [prepareCanonRegion] first.
   ///
-  /// 带锐化时锐化之前的节点在「tile ⊕ halo」的矩形上执行（裁到层内），锐化读这一块、只画 [tile]：
-  /// 锐化之前的节点都是逐像素的，在这个矩形上画出来就是整层在那里的内容，锐化按层的像素下标取样
-  /// （层的边上钳边），所以结果与整层渲染逐位相同
+  /// With sharpen, the nodes before it run on the tile expanded by the halo, and sharpen draws only
+  /// [tile]. The result is bit-identical to a whole-layer render.
   Future<ui.Image> renderRect(List<DocNode> nodes, DocTap tap, TileRect tile, TileRect layer) =>
       _runRect(nodes, tap, tile, layer);
 
-  /// 截断点是蒙版显示时，节点 [n] 要不要执行：只有这个局部调整自己的蒙版节点、warp、以及它有明亮度、颜色范围
-  /// 组件时的调色。别的局部调整不影响它的蒙版，不用算
+  /// Whether [n] must run for a mask view of [local]: the warp, its own mask nodes, and develop
+  /// when it has a luminance or color range.
   bool _neededForMask(DocNode n, NodeId local, bool hasRange) => switch (n) {
     GeometryWarpNode() => true,
     DocDevelopNode() => hasRange,
     _ => _maskLocalOf(n) == local,
   };
 
-  /// 局部调整 [local] 的蒙版要不要读画面：明亮度、颜色范围读调色之后的图，精修读规范层当导向图
+  /// Whether the mask of [local] reads the image: ranges read the developed image, edge refinement
+  /// the canonical layer.
   static bool _maskReadsPicture(List<DocNode> nodes, NodeId local) =>
       nodes.any((n) => (n is RangeMaskNode || n is EdgeRefineNode) && _maskLocalOf(n) == local);
 
-  /// 在输出层的矩形 [tile] 上执行输出空间的节点。用上取出来的检查点（[_ck]）：`warp` 之后的图命中时不需要
-  /// 规范层；一个组件在输出空间的覆盖率命中时不光栅化、不 warp。算出来的 `warp` 结果和组件覆盖率放进缓存。
-  /// 蒙版在这个矩形上处处为 0 的局部调整整个不执行（[maskIsZeroOn]；蒙版显示除外）
+  /// Runs the output-space nodes on [tile] with the checkpoints from [_ck], and stores new warp
+  /// results and component coverage.
   ///
-  /// [wholeRender]：整图渲染（[execute]）——规范层到这里才算（`warp` 之后的图命中时、看一个不读画面的蒙版时不用算），
-  /// warp 之后就放掉
+  /// Local adjustments with a zero mask are skipped ([maskIsZeroOn]), except in a mask view. With
+  /// [wholeRender] the canonical layer is computed only when the warp needs it, and dropped
+  /// afterwards.
   Future<ui.Image> _runRect(
     List<DocNode> nodes,
     DocTap tap,
@@ -3342,7 +3438,7 @@ class _Run {
       final warped = ck?.warped;
       if (warped != null || (wholeRender && maskTap != null && !_maskReadsPicture(nodes, maskTap))) {
         ck?.warped = null;
-        // 不读画面的蒙版：一个像素的空图，只用来占住不用的 sampler
+        // A mask that reads no image: one empty pixel to bind to unused samplers.
         rr.image = warped ?? await drawToImage(1, 1, (_) {});
         start = nodes.indexWhere((n) => n is GeometryWarpNode) + 1;
         assert(start > 0);
@@ -3354,19 +3450,17 @@ class _Run {
         await step();
         if (maskTap != null && !_neededForMask(n, maskTap, maskHasRange)) continue;
         final local = _localOf(n);
-        // 这个局部调整在这个矩形上处处为 0：它的节点都不用执行
         if (local != null && maskTap == null && maskIsZeroOn(local, rect)) continue;
         if (n is CoverageWarpNode) {
           final hit = ck?.covO.remove(n);
           if (hit != null) {
-            // 这个组件在输出空间的覆盖率已经有了：不光栅化、不 warp
             rr.putCoverage(n, hit);
             continue;
           }
         }
         await rr.exec(n);
         if (checkpoints && storeIntermediates) {
-          // 检查点要留到以后的渲染：另存成独立的图（rasterizePass 第 3 条）
+          // The checkpoint outlives the render, so detach it from its inputs.
           if (n is GeometryWarpNode) {
             rr.image = await detachImage(rr.image!);
             store(CacheKind.warped, keys.warpedKey(rect), rr.image!.clone(), at: rect);
@@ -3376,7 +3470,8 @@ class _Run {
             store(CacheKind.mask, keys.covOKey(n.component, rect), img.clone(), at: rect);
           }
         }
-        // 整图：几何之后不再需要规范空间的图——后面还有要精修的组件时留一份当导向图
+        // The canonical layer is not needed after the warp, except as the guide image of components
+        // still to be refined.
         if (wholeRender && n is GeometryWarpNode) {
           final canon = _canon;
           if (canon != null &&
@@ -3392,10 +3487,10 @@ class _Run {
           _setCanon(null);
         }
       }
-      // 快照的画面还要画进最外层的宽图里
+      // The snapshot picture is drawn into the wide image of the outermost run.
       if (maskTap == null && _outer == null) await rr.narrow();
       final out = rr.take(tap);
-      // 有 halo 就一定有锐化，它是最后一个节点、只画了 tile
+      // With a halo there is a sharpen node; it is the last one and draws only the tile.
       assert(isWide(out, tile.width) == (wide && _outer != null) && out.height == tile.height, '$tap 的结果不是 $tile 那么大');
       return out;
     } finally {
@@ -3404,12 +3499,11 @@ class _Run {
     }
   }
 
-  /// [tile] 外扩锐化的 halo（[sharpenHalo]：模糊核的半宽、蒙版梯度的 ±r 再多 1 个纹素；没有锐化时为 0），
-  /// 裁到层内
+  /// Returns [tile] expanded by the sharpen halo ([sharpenHalo]) and clipped to the layer.
   TileRect withHalo(List<DocNode> nodes, TileRect tile, TileRect layer) =>
       tile.inflate(haloOf(nodes)).intersect(layer);
 
-  /// [nodes] 里锐化的 halo（像素；没有锐化时为 0）
+  /// Returns the sharpen halo of [nodes] in pixels, 0 without sharpen.
   int haloOf(List<DocNode> nodes) {
     var halo = 0;
     for (final n in nodes) {
@@ -3418,7 +3512,8 @@ class _Run {
     return halo;
   }
 
-  /// 从缓存里取出矩形 [tile] 用得上的检查点（钉在这次渲染里），返回它外扩 halo 之后的矩形
+  /// Takes the checkpoints for [tile] from the cache, which pins them for this render, and returns
+  /// the rectangle with halo.
   TileRect _pin(List<DocNode> nodes, DocTap tap, TileRect tile, {TileRect? layer}) {
     final rect = withHalo(nodes, tile, layer ?? _outputLayer);
     if (_ck.containsKey(rect)) return rect;
@@ -3436,20 +3531,15 @@ class _Run {
     return rect;
   }
 
-  /// 按 tile / 按批渲染之前调用：对这次要画的矩形（[tiles]，输出层的像素矩形）
-  /// - 有缓存时取出各自用得上的检查点；
-  /// - 把还要算画笔覆盖率的矩形（这个局部调整在那里不是处处为 0、它的画笔组件在输出空间的覆盖率又没有命中）
-  ///   需要的覆盖率区域按局部调整合成一块（[_covGroup]），这个局部调整的每个画笔组件在这一块上只光栅化一次，
-  ///   各个矩形的 warp 都读它。
+  /// Plans a batch of [tiles], rectangles of the output layer. Call it before rendering them.
   ///
-  /// 为什么不按规范空间的 512 网格光栅化再拼（6c 的第一版是这样）：几何需要插值的文档读细一层的规范图，
-  /// 一个输出 tile 的原像跨 12–16 个规范 tile；每一笔在它碰到的每个规范 tile 里各画一次。
-  /// 2304FPN6DC 上 4 个可见 tile 是 90 次光栅化、约 1400 次 draw，比整幅画一次（约 500 次 draw）还慢；格子还把
-  /// 要画的面积凑整了（6g 的选型探针：冷的时候慢 1.5–3.7 倍、多占 2–6 倍）。合成一块之后每一笔只画一次，
-  /// 与区域不相交的笔画不画。
+  /// Takes their checkpoints from the cache. For each local adjustment, joins the coverage regions
+  /// of the rectangles that still need its brush coverage into one ([_covGroup]), so that each
+  /// component is rasterized once and a stroke is drawn once. A fixed canonical grid would draw
+  /// each stroke in every cell it touches and round up the area.
   ///
-  /// 合起来的区域超过 [kWarpInputMaxPixels] 时不合并（各个矩形用各自的区域）；算不出保守区域的矩形不参加合并
-  /// （它读整幅）
+  /// Regions that exceed [kWarpInputMaxPixels] together are not joined. A rectangle without a
+  /// conservative region reads the whole frame.
   void planRects(List<DocNode> nodes, DocTap tap, List<TileRect> tiles, TileRect layer) {
     _covGroup.clear();
     final rects = [
@@ -3468,11 +3558,11 @@ class _Run {
       TileRect? union;
       var whole = false;
       for (final rect in rects) {
-        if (maskTap == null && maskIsZeroOn(local, rect)) continue; // 这个矩形上处处为 0：不算
+        if (maskTap == null && maskIsZeroOn(local, rect)) continue;
         final hits = _ck[rect]?.covO;
-        if (hits != null && brushes.every(hits.containsKey)) continue; // 输出空间的覆盖率都有了，不需要规范空间的
+        if (hits != null && brushes.every(hits.containsKey)) continue; // Output-space coverage is complete
         if (rect == layer) {
-          whole = true; // 整层：读整幅
+          whole = true; // Reads the whole frame
           break;
         }
         final r = keys.coverageInput(rect);
@@ -3490,10 +3580,12 @@ class _Run {
     }
   }
 
-  /// [rects]（输出层的矩形，已经外扩 halo）都还要局部调整 [local] 的画笔覆盖率：它们要读的区域合成一块
-  /// （[planRects] 对一批 tile 做的事，同样的上限），这个局部调整的每个画笔组件在这一块上只光栅化一次。
-  /// 实时会话一次备几个目标的检查点时用（`LiveSession._pinMissing`）：一个目标一块的话，一笔在它碰到的每个目标的
-  /// 区域里各画一次。有矩形读整幅、合起来太大时不合（各用各的区域）
+  /// Joins the coverage regions that [rects] read for [local] into one, like [planRects] does for a
+  /// batch.
+  ///
+  /// [rects] are rectangles of the output layer with halo. Live sessions use this to prepare the
+  /// checkpoints of several targets at once (`LiveSession._pinMissing`). Regions that are too large
+  /// together are not joined.
   void groupCoverage(NodeId local, Iterable<TileRect> rects) {
     _covGroup.remove(local);
     TileRect? union;
@@ -3512,14 +3604,15 @@ class _Run {
     _covGroup[local] = union;
   }
 
-  /// [tiles] 里还需要规范层的那些（`warp` 之后的图没有命中的）
+  /// Returns those of [tiles] that have no cached warp result and need the canonical layer.
   List<TileRect> rectsNeedingCanon(List<DocNode> nodes, List<TileRect> tiles, TileRect layer) => [
     for (final t in tiles)
       if (_ck[withHalo(nodes, t, layer)]?.warped == null) t,
   ];
 
-  /// 一批矩形画完（[DocRenderExecutor.renderRegions]）：放掉只属于这一批的中间结果——规范层的那一块、
-  /// 覆盖率、快照的区域。develop 的纹理、栅格组件的资产图、笔画的空间索引留给下一批
+  /// Drops what belongs to one batch ([DocRenderExecutor.renderRegions]): the canonical region,
+  /// coverage and snapshot regions. Develop textures, raster assets and stroke indexes stay for the
+  /// next batch.
   void endBatch() {
     _setCanon(null);
     _canonRect = null;
@@ -3590,27 +3683,25 @@ class _Run {
     _devAssets?.dispose();
   }
 
-  // ── 规范空间 C ──
+  // ---- Canonical space C ----
 
-  /// 源图在 [canonFrame] 上的像素：逐级减半（每次正好是 2×2 盒式平均），最后一步缩放到目标尺寸。
-  /// 有缓存时按（源图身份, 尺寸）记住（[CacheKind.sourceLevel]），下次直接取用（改降噪、画修饰笔画时不再从
-  /// 全尺寸的源图缩小一遍；完整的金字塔在源图金字塔那一步）。
+  /// Returns the source on [canonFrame], halved level by level and scaled in a last step if needed.
+  /// Cached by source identity and size ([CacheKind.sourceLevel]).
   ///
-  /// 记住的图**不**另存（[detachImage]）：Skia 上它带着的只有源图（本来就活着）和中间的几级
-  /// （加起来不到源图的 1 / 3），链不会再变长；另存要把它读回 CPU（约 6.7 ms / MP），比重新缩小一遍
-  /// 还贵。换源图时缓存清空，它们随之放掉
+  /// The cached image is not detached ([detachImage]): on Skia it keeps only the source, which is
+  /// alive anyway, and the levels in between, while detaching costs more than downsampling again.
   Future<ui.Image> _sourceLevel() async {
     final tw = canonFrame.width, th = canonFrame.height;
     final whole = source.imageRect;
     if (whole != null && whole.width == tw && whole.height == th) return source.image!.clone();
     if (batched) {
-      // 分批画：这次请求里只缩小一次（同样不另存，理由同上）
+      // Batched: reduced once per request, not detached either.
       return (_levelMemo ??= await _makeSourceLevel()).clone();
     }
     return _makeSourceLevel();
   }
 
-  /// [batched] 时这次请求里记住的源图规范层
+  /// Canonical source level kept for this request when [batched].
   ui.Image? _levelMemo;
 
   Future<ui.Image> _makeSourceLevel() async {
@@ -3623,7 +3714,7 @@ class _Run {
     var layer = source.imageRect;
     final px = pixels;
     if (px != null && (layer == null || layer.width < tw || layer.height < th)) {
-      // 要的层比手里的图细：从全尺寸的像素算
+      // Finer than the image at hand: compute it from the full-size pixels.
       final level = await _levelFromPixels(px, tw, th);
       if (checkpoints) store(CacheKind.sourceLevel, key, level.clone(), priority: CachePriority.normal);
       return level;
@@ -3632,7 +3723,8 @@ class _Run {
     var img = source.image!;
     var owned = false;
     for (var i = pyramidLevelAbove(layer.width, layer.height, tw, th); i > 0; i--) {
-      // 逐级减半：2×2 平均，按下标取纹素（与从全尺寸的像素分块算出来的同一层逐位相同）
+      // 2×2 averages by texel index, bit-identical to the same level built in blocks from full-size
+      // pixels.
       final next = await pyramidDown(shaders, img, layer: layer);
       if (owned) img.dispose();
       img = next;
@@ -3650,13 +3742,14 @@ class _Run {
     return img;
   }
 
-  /// 全尺寸的像素 [px] 缩小到 [tw]×[th] 的整层图（[pyramidLevelFromPixels]：逐块上传、逐级减半、拼起来；
-  /// 整层画和分块画逐位相同）。要的是全尺寸那一层时也分块上传（Skia 上整张上传，见那里；超过最大纹理边长时抛
-  /// `TextureTooLarge`：整层的全尺寸只有整图渲染要，按 tile / 按批渲染走 [_sourceOn]）。不是金字塔某一层的尺寸时
-  /// （规范空间的截断点按长边定 frame，例如污点修复搜索用的 frame）最后一步缩放（[scaleLevel]），与从图逐级缩小相同。
-  /// [yieldingBlock]（污点修复的搜索）时块之间、缩放之前都是检查点（[step]：更高的一档在算时这里等，不和它抢
-  /// 界面线程和 GPU），全尺寸那一层也分块上传（见 [pyramidLevelFromPixels] 的 `blockLevel0`）。别的渲染照原来的样子：
-  /// 视口、局部画笔的会话在块之间多停几次、源图区域多拼一次，量到「松手 → 下一笔能备好」和连画的帧时间都变差了
+  /// Reduces [px] to a whole [tw]×[th] layer ([pyramidLevelFromPixels]), uploading block by block.
+  ///
+  /// A size that is not a pyramid level is scaled in a last step ([scaleLevel]). The whole layer at
+  /// full size is needed only by whole-layer renders and throws `TextureTooLarge` when it does not
+  /// fit; tiled renders use [_sourceOn].
+  ///
+  /// With [yieldingBlock], there is a [step] between blocks and before scaling. Other renders must
+  /// not yield more often: it slows down painting.
   Future<ui.Image> _levelFromPixels(SourcePixels px, int tw, int th) async {
     final m = pyramidLevelAbove(px.width, px.height, tw, th);
     final from = pyramidLevelSize(px.width, px.height, m);
@@ -3683,14 +3776,12 @@ class _Run {
     }
   }
 
-  /// 源图在规范层里包住 [need] 的一块：图（调用方释放）和它在层里的矩形。
+  /// Returns a part of the source on the canonical layer that contains [need], and its rectangle.
+  /// The caller disposes the image.
   ///
-  /// 规范层的整张图本来就有、或者能从手里的图缩小出来（标准图；不比 [CanonicalSource.image] 细的层级）时给整层。
-  /// 规范层比手里的图细（全尺寸，或者全尺寸与缩小图之间的层级）、要从内存里的像素（[CanonicalSource.pixels]）
-  /// 取时，只取要的那一块：向外对齐到 [_kSourceRegionAlign]，上传它对应的那部分像素（中间的层级再逐级减半；
-  /// 规范层不是金字塔的一层时，最后从不小于它的最粗一层缩放出来），
-  /// 按区域留在缓存里（平移一点、接着改几何、在这里加一笔修饰时不用再上传）。这一层整层已经在缓存里时
-  /// （[DocRenderExecutor.prewarmFinerLevel]、整图预览算过）直接用整层
+  /// Returns the whole layer when it exists or can be reduced from the image at hand. A finer layer
+  /// is computed from [CanonicalSource.pixels]: only the region, aligned outward to
+  /// [_kSourceRegionAlign], is uploaded and reduced, and it is cached by region.
   Future<({ui.Image image, TileRect rect})> _sourceOn(TileRect need) async {
     final sw = Stopwatch()..start();
     try {
@@ -3700,11 +3791,12 @@ class _Run {
     }
   }
 
-  /// 测试 / 性能脚本：这个执行状态在 [_sourceOn]（源图那一层：上传、逐级缩小、缩放）里花的时间
+  /// Time in µs that this run spent in [_sourceOn].
   int debugSourceUs = 0;
 
-  /// 从全尺寸的像素取源图时按这么大的块上传、块之间让路，全尺寸那一层也分块（[pyramidLevelFromPixels]）；null = 不
-  /// 让路。污点修复的搜索和源图的预加载打开：它们与可见的 tile、实时会话同时跑
+  /// Block size for uploads from full-size pixels, with a yield between blocks, or null for no
+  /// yielding. Set for the spot heal search and source prefetch, which run alongside visible tiles
+  /// and live sessions.
   int? yieldingBlock;
 
   Future<({ui.Image image, TileRect rect})> _sourceOnTimed(TileRect need) async {
@@ -3719,7 +3811,8 @@ class _Run {
     final m = _canonLevel;
     return _levelRegion(layer, need, (r) async {
       if (m != null) return _pixelRegion(px, m, r);
-      // 不是金字塔的一层：从不小于它的最粗一层缩放，只取那一层里要读的一块
+      // Not a pyramid level: scale from the coarsest level that is not smaller, using only the part
+      // that is read.
       final from = pyramidLevelAbove(px.width, px.height, layer.width, layer.height);
       final size = pyramidLevelSize(px.width, px.height, from);
       final level = TileRect(0, 0, size.width, size.height);
@@ -3747,8 +3840,9 @@ class _Run {
     region: r,
   );
 
-  /// 源图缩小成 [layer] 那么大的一层里包住 [need] 的一块：整层、那一块在缓存里就用它，没有时向外对齐到
-  /// [_kSourceRegionAlign] 用 [make] 算，留在缓存里
+  /// Returns a part of the reduced source of size [layer] that contains [need]: the whole layer or
+  /// a region from the cache, otherwise a region aligned outward to [_kSourceRegionAlign], computed
+  /// by [make] and cached.
   Future<({ui.Image image, TileRect rect})> _levelRegion(
     TileRect layer,
     TileRect need,
@@ -3777,16 +3871,16 @@ class _Run {
   static const int _kSourceRegionAlign = 512;
   static const int _kDenoisedAlign = 256;
 
-  /// 规范层（金字塔的第 m ≥ 1 层）里 [out] 那一块的「全尺寸上降噪、再缩小到这一层」（[denoiseMode] = 1）。
+  /// Returns [out] of the canonical layer, denoised at full size and halved down to this level
+  /// ([denoiseMode] 1, level m ≥ 1).
   ///
-  /// [out] 对应全尺寸上的矩形 `out · 2^m`，按 [DocRenderExecutor.sourceBlock] 的网格分块：每块取源图的那一块
-  /// ⊕ 降噪的 halo（像素在内存里时只上传这一块），用 L0 的参数降噪，逐级减半 m 次，拼成 [out]。整层算和分块算
-  /// 逐位相同（降噪、减半都按层的像素下标取样）。
+  /// Works in blocks on the [DocRenderExecutor.sourceBlock] grid. Each block uploads its part of
+  /// the source plus the denoise halo, denoises with L0 parameters and is halved m times. The
+  /// result is bit-identical however it is split.
   ///
-  /// 每一块算完就留在缓存里（`CacheKind.denoised`，按「包住」查）：全尺寸降噪是这里最贵的一步（2400 万像素
-  /// 6 块、6100 万像素 20 块），整图预览算到一半被新的修改打断时，下一次从算好的块接着来；参数不变时之后的
-  /// 渲染（改调色、画笔、平移、同一层的 tile）都从缓存取。缓存里没有这一层、但有更细一层的同一次降噪时，
-  /// 这一块从它减半（[_denoisedFromFiner]）
+  /// Each finished block is cached (`CacheKind.denoised`), so an interrupted preview continues
+  /// where it stopped. A block that is cached on a finer level is halved from that one
+  /// ([_denoisedFromFiner]).
   Future<ui.Image> _denoisedFromFull(DocDenoiseNode n, TileRect out) async {
     final m = _canonLevel!;
     assert(m >= 1);
@@ -3814,7 +3908,8 @@ class _Run {
       for (var by = r0.top - r0.top % block; by < r0.bottom; by += block) {
         for (var bx = r0.left - r0.left % block; bx < r0.right; bx += block) {
           await step();
-          // 这一块里要的部分：边是 2^m 的倍数（或者图的边），缩小之后正好是 [out] 里的一块整像素矩形
+          // Needed part of this block. Its edges are multiples of 2^m or image edges, so it reduces
+          // to whole pixels of [out].
           final b = TileRect(
             math.max(bx, r0.left),
             math.max(by, r0.top),
@@ -3845,7 +3940,8 @@ class _Run {
               continue;
             }
           }
-          // 全尺寸上这一块降噪：输入是源图在这一块 ⊕ halo 上的像素
+          // Input of the full-size denoise of this block: the source pixels on the block expanded
+          // by the halo.
           final inR = b.inflate(halo).intersect(full);
           final whole = source.image;
           final px = pixels;
@@ -3901,7 +3997,8 @@ class _Run {
         return only.$1;
       }
       var result = await assembleRegion(out, parts);
-      // 整块也留着（被它包住的小块随之去掉）：之后要这一层的任何一块都直接命中
+      // Also store the whole range, which evicts the blocks it contains. Later requests for any
+      // part of this level then hit.
       if (checkpoints && out.area <= DocRenderExecutor.kDenoisedCacheMaxPixels) {
         result = await detachImage(result);
         final key = contentKey(['denoised', layerKey, out.left, out.top, out.right, out.bottom]);
@@ -3916,14 +4013,17 @@ class _Run {
     }
   }
 
-  /// 规范层（第 m 层）里的 [part] 从缓存里**更细一层**的同一次降噪得到（没有时为 null）：第 j 层（1 ≤ j < m）的
-  /// 「全尺寸上降噪、再减半 j 次」再减半 m − j 次，就是这一层的「减半 m 次」——同一条减半链的后一段，减半按层的
-  /// 像素下标取样、抖动也只看下标，所以与从全尺寸算起逐位相同（`denoise_from_full_test` ⑥ ⑦）。
+  /// Returns [part] of the canonical layer (level m) from a cached **finer level** of the same
+  /// denoise, or null.
   ///
-  /// 为的是整图预览之后的直方图、取色：它们的层更粗，键不同，原来各自再做一遍全尺寸降噪（手机上 2400 万像素
-  /// 改一次降噪之后，直方图第一次渲染 0.5–0.8 s，其中全是这一遍；阶段 6 审查的收尾）。第 j 层的键按这次请求
-  /// 自己的属性算（正式的渲染、手里有全尺寸：[denoiseMode] = 1），拖动途中在那一层上直接降噪的结果是另一个键，
-  /// 不会被借用。只是换了一条算出同样像素的路，[denoiseMode] 仍然只由请求决定
+  /// Level j (1 ≤ j < m) is the full-size denoise halved j times, so halving it m − j more times
+  /// gives level m. Reduction and dither depend only on texel indices, so the result is
+  /// bit-identical to computing it from full size.
+  ///
+  /// This serves the histogram and the color picker, whose coarser layers would otherwise repeat
+  /// the full-size denoise. The key of level j is that of a non-transient render with a full-size
+  /// source ([denoiseMode] 1). A result denoised directly on that level during a drag has another
+  /// key and is not used.
   Future<ui.Image?> _denoisedFromFiner(DocDenoiseNode n, TileRect part) async {
     final m = _canonLevel!;
     for (var j = m - 1; j >= 1; j--) {
@@ -3935,7 +4035,7 @@ class _Run {
         denoiseMode: 1,
       );
       if (!cache!.hasRegionOf(CacheKind.denoised, layerKey)) continue;
-      // 第 m − s 层里 [part] 对应的那一块
+      // Range of [part] on level m − s.
       TileRect at(int s, int w, int h) =>
           TileRect(part.left << s, part.top << s, math.min(part.right << s, w), math.min(part.bottom << s, h));
       var lw = frame.width, lh = frame.height;
@@ -3966,7 +4066,8 @@ class _Run {
 
   static int _ceilShift(int v, int m) => (v + (1 << m) - 1) >> m;
 
-  /// 规范层里 [out] 那一块降噪之后的结果：输入是源图在 [out] ⊕ halo 上的一块（[_sourceOn]）
+  /// Returns [out] of the canonical layer after denoise. The input is the source on [out] expanded
+  /// by the halo ([_sourceOn]).
   Future<ui.Image> _denoiseOn(DocDenoiseNode n, TileRect out) async {
     if (denoiseMode == 1) return _denoisedFromFull(n, out);
     final layer = TileRect(0, 0, canonFrame.width, canonFrame.height);
@@ -3979,15 +4080,22 @@ class _Run {
     }
   }
 
-  /// 降噪：[input] 是规范层里 [inRect] 那一块（null = 整层），输出层里 [outRect] 那一块（null = 整层）。
-  /// [inRect] 要包住 [outRect] ⊕ [denoiseHalo]（裁到层内）；邻域取样按层的像素下标、钳到层内，所以结果与
-  /// 整层降噪在那里的像素逐位相同。
+  /// Runs denoise. [input] covers [inRect] of the canonical layer and the output covers [outRect];
+  /// null means the whole layer.
   ///
-  /// 颜色降噪在低分辨率上求（[DenoisePlan]，因子 f）：A `denoise_chroma_down` 把每 f×f 块的色度平均（f = 1 时省掉）→
-  /// B `denoise_chroma` 低分辨率上的双边 → C `denoise` 明度双边 + 色度按亮度引导上采样。低分辨率网格锚在层的原点，
-  /// A、B 只画 [outRect] 用到的那些块（按 f 向外取整、上采样再扩 1 块、A 再扩 B 的核半宽），同样逐位相同
+  /// [inRect] must contain [outRect] expanded by [denoiseHalo], clipped to the layer. Neighbors are
+  /// read by texel index of the layer and clamped to it, so the result is bit-identical to a
+  /// whole-layer denoise.
   ///
-  /// [fullSize]：不在规范层上、而是在全尺寸（L0）那一层上降噪（[_denoisedFromFull]）——层是源图的网格，参数按 L0
+  /// Chroma is denoised at low resolution ([DenoisePlan], factor f):
+  /// - `denoise_chroma_down` averages the chroma of each f×f block. Skipped when f = 1.
+  /// - `denoise_chroma` runs the bilateral filter at low resolution.
+  /// - `denoise` filters luma and upsamples the chroma guided by it.
+  /// The low-resolution grid is anchored at the layer origin, and the first two passes draw only
+  /// the blocks that [outRect] needs.
+  ///
+  /// With [fullSize], runs on the full-size grid of the source with L0 parameters
+  /// ([_denoisedFromFull]) instead of on the canonical layer.
   Future<ui.Image> _denoise(
     DocDenoiseNode n,
     ui.Image input, {
@@ -4001,7 +4109,8 @@ class _Run {
     final inR = inRect ?? layer;
     final out = outRect ?? layer;
     assert(isWide(input, inR.width) == wide && input.height == inR.height);
-    // 规范层的缩放：1 个规范像素 = 几个 C 的 L0 像素（空间核、值域 σ、颜色的低分辨率因子按它定，§3.5.10）
+    // L0 pixels of C per canonical pixel. Determines the spatial kernels, range sigmas and the
+    // low-resolution factor.
     final plan = DenoisePlan.of(n, fullSize ? 1.0 : denoiseLodScale);
     assert(inR.contains(out.inflate(plan.halo).intersect(layer)), '降噪的输入 $inR 没有包住 $out ⊕ ${plan.halo}');
     assert(() {
@@ -4015,7 +4124,8 @@ class _Run {
     var chromaRect = const TileRect(0, 0, 1, 1);
     try {
       if (plan.hasColor) {
-        // C 读 [out] 的像素在低分辨率上的双线性邻居：按 f 向外取整再扩 1 块
+        // The last pass reads bilinear neighbors at low resolution: align [out] outward to f and
+        // expand by one block.
         chromaRect = TileRect(
           out.left ~/ f - 1,
           out.top ~/ f - 1,
@@ -4030,7 +4140,8 @@ class _Run {
           a.float('uFactor', f.toDouble());
           a.sampler('uImage', input);
           a.debugExpectAll(shaderUniformNames[ShaderId.denoiseChromaDown]!);
-          // 两倍宽：低分辨率像素 (I, J) 的色度在纹素 (2I, J)、亮度在 (2I + 1, J)
+          // Twice as wide: low-resolution pixel (I, J) stores chroma in texel (2I, J) and luma in
+          // (2I + 1, J).
           final down = await passToRect(
             a,
             TileRect(2 * downRect.left, downRect.top, 2 * downRect.right, downRect.bottom),
@@ -4050,7 +4161,8 @@ class _Run {
       u.vec4('uValidRect', 0, 0, layer.width.toDouble(), layer.height.toDouble());
       u.vec4Array('uLumaKernel', plan.lumaKernel);
       u.float('uLumaTaps', plan.lumaTaps.toDouble());
-      // 1 / (2σ²) 在这里算：只依赖 uniform 的除法不放在 shader 里（float32.dart）
+      // 1 / (2σ²) depends only on uniforms, so it is computed here and not in the shader
+      // (float32.dart).
       u.float('uLumaInv2s2', f32Inv2Sigma2(plan.lumaSigma));
       u.float('uLuma', plan.lumaMix);
       u.vec4(
@@ -4074,9 +4186,12 @@ class _Run {
     }
   }
 
-  /// 降噪的 B：低分辨率层（[low]）上 [rect] 那一块的色度双边（按亮度交叉引导）。[input] 覆盖低分辨率层里 [inRect]
-  /// 那一块：A 的两倍宽的输出（色度 + 亮度，[direct] = false），或 f = 1 时规范层的 RGB（[direct] = true，
-  /// 低分辨率层就是规范层）
+  /// Runs the chroma bilateral filter of denoise, cross-guided by luma, on [rect] of the
+  /// low-resolution layer [low].
+  ///
+  /// [input] covers [inRect] of that layer. It is the double-width output of the downsampling pass
+  /// (chroma and luma), or with [direct] the RGB of the canonical layer, which is the
+  /// low-resolution layer when f = 1.
   Future<ui.Image> _denoiseChroma(
     DenoisePlan plan,
     ui.Image input,
@@ -4097,10 +4212,10 @@ class _Run {
     return passToRect(u, rect, wide: false);
   }
 
-  /// 降噪的 uLodScale：1 个规范像素 = 几个 C 的 L0 像素
+  /// L0 pixels of C per canonical pixel (`uLodScale` of denoise).
   double get denoiseLodScale => canonFrame.extent.width / canonFrame.width;
 
-  /// 源图 [0, W]×[0, H] 在规范画布上的像素范围
+  /// Pixel range of the source [0, W]×[0, H] on the canonical canvas.
   ui.Rect get _sourcePixels => ui.Rect.fromLTRB(
     canonFrame.toPixelX(0),
     canonFrame.toPixelY(0),
@@ -4153,9 +4268,9 @@ class _Run {
     _setCanon(out);
     final layerInput = _layerInput;
     if (n.lastOfLayer && layerInput != null) {
-      // 层的不透明度：mix(层输入, 层结果, opacity)，只在这一层的笔画写过的矩形里（与按区域渲染的混合补丁
-      // 相同）。别处层结果就是层输入，但 Impeller 上 x·α + x·(1 − α) 不一定取整回 x，整层混合会让没有笔画的
-      // 地方差 1 级
+      // Layer opacity: mix(layer input, layer result, opacity), only inside the rectangles that
+      // strokes of this layer wrote, as the mix patches of region renders do. Elsewhere both are
+      // equal, but on Impeller x·α + x·(1 − α) does not always round back to x.
       final result = _canon!;
       final clip = ui.Path();
       for (final u in plan!.units) {
@@ -4178,21 +4293,23 @@ class _Run {
     }
   }
 
-  /// H1：快照在同一个 frame 上的 retouched 图。快照子图只含降噪和修饰层；快照里的历史画笔只能
-  /// 引用更早的快照（其余视为缺失），所以递归一定终止。
+  /// Returns the retouched image of a snapshot on the same frame, for the history brush.
   ///
-  /// 子渲染**继承这次渲染的请求**（是不是拖动途中、取消、让路、缓存和优先级）：
-  /// - 降噪的做法因此与这次渲染相同（同一个 frame、同一份源图、同一个 [transient]），与按区域渲染时
-  ///   （[_snapshotRegion]，本来就在同一个 `_Run` 里算）一致，也与 [_snapshotKey] 里记的一致。以前这里总是
-  ///   正式的请求：拖动途中的整层渲染里快照仍在全尺寸上降噪，与同一个请求按 tile 画出来的不同；
-  /// - 走缓存：快照的 retouched 层、它在全尺寸上降噪的各块都留着，不再每次整层渲染各算一遍，也能被取消
+  /// The sub-graph of the snapshot contains only denoise and retouch layers. A history brush inside
+  /// a snapshot can only refer to earlier snapshots (others count as missing), so the recursion
+  /// ends.
+  ///
+  /// The nested render inherits this request, including [transient], cancellation, yielding, cache
+  /// and priority. Its denoise mode then matches this render, region renders ([_snapshotRegion])
+  /// and [_snapshotKey], and its results are cached.
   Future<ui.Image?> _snapshot(NodeId id) async {
     if (_snapshots.containsKey(id)) return _snapshots[id];
     final sub = doc.snapshotDocument(id);
     ui.Image? img;
     if (sub != null) {
       final r = await ex._render(
-        // 分批画（导出）时不会到这里（按区域走 [_snapshotRegion]）；那里的 cache 只放补丁和膜
+        // Batched renders (export) never get here: they go by region ([_snapshotRegion]). Their
+        // cache holds only patches and membranes.
         cache: batched ? null : cache,
         priority: priority,
         DocRenderRequest(
@@ -4212,14 +4329,15 @@ class _Run {
     return img;
   }
 
-  // ── 规范空间按区域（[renderTiles]，阶段 6 子步骤 d）──
+  // ---- Canonical space by region ([renderTiles]) ----
 
   static bool _hasMembranes(DocNode n) =>
       n is RetouchSegmentNode &&
       n.strokes.any((s) => retouchRuntimeFor(s.toolId)?.hasMembranes ?? false);
 
-  /// [doc] 的修饰层（[prefix] 里的修饰段：[doc] 的图开头的一段）在规范 frame 上的计划。同一份修饰层在同一个 frame、
-  /// 底图上的计划只建一次（[_DocDerived]，记在修饰层对象上：只改调色、局部调整的文档带着同一个修饰层）
+  /// Returns the plan of the retouch segments of [doc] on the canonical frame. [prefix] is a
+  /// leading part of the graph of [doc]. Memoized on the retouch layers ([_DocDerived]), so
+  /// documents that differ only in develop or local adjustments share it.
   RetouchPlan _planFor(EditDocument doc, Iterable<DocNode> prefix) {
     final denoise = prefix.whereType<DocDenoiseNode>().firstOrNull;
     final segments = prefix.whereType<RetouchSegmentNode>().toList();
@@ -4231,7 +4349,8 @@ class _Run {
       snapshotKey: (id) => _snapshotKey(doc, id),
     );
     if (!DocRenderExecutor.debugDocMemo) return build();
-    // 段由修饰层和快照表定，取的是开头的几段：个数定下是哪几段。快照的键随降噪的做法变
+    // The segments follow from the retouch layers and the snapshot table, and only a leading part
+    // is used, so their count identifies them. Snapshot keys change with the denoise mode.
     return _DocDerived.of(doc.retouch).plan((
       doc.snapshots,
       canonFrame,
@@ -4242,11 +4361,14 @@ class _Run {
     ), build);
   }
 
-  /// 历史画笔引用的快照的内容键：快照本身和比它早的快照（快照子文档里的历史画笔只能引用更早的），以及
-  /// **降噪的做法**（[denoiseMode]）——快照（或它能引用的更早的快照）带降噪时，它在这一层上的像素随做法变
-  /// （拖动途中在这一层上直接降噪，正式的渲染从全尺寸缩小；全尺寸的像素没到时也只能在这一层上）。
-  /// 当前文档自己不带降噪时底图的键里没有做法（[TileKeyer.baseKeyOf]），所以要记在这里：不然拖动途中 / 备料
-  /// （`prewarmIntermediates`）/ 像素到来之前算出的历史画笔补丁，会被之后正式的渲染按同一个键取走
+  /// Returns the content key of a snapshot that a history brush refers to. Covers the snapshot, all
+  /// earlier ones (it can only refer to those) and the denoise mode.
+  ///
+  /// When a snapshot or an earlier one has denoise, its pixels on this layer depend on
+  /// [denoiseMode]. The base key of a document without denoise does not contain the mode
+  /// ([TileKeyer.baseKeyOf]), so it is added here. Otherwise a normal render could reuse history
+  /// brush patches computed during a drag, by `prewarmIntermediates`, or before the full-size
+  /// pixels arrived.
   int _snapshotKey(EditDocument doc, NodeId id) {
     final snap = doc.snapshots[id];
     if (snap is! HistorySnapshot) return 0;
@@ -4263,7 +4385,8 @@ class _Run {
     ]);
   }
 
-  /// 修复的膜：按 [key] 查缓存（[patchCache] 时），缺的时候 [compute]。返回的图归调用方
+  /// Returns the heal membranes for [key] from the cache when [patchCache] is set, otherwise from
+  /// [compute]. The caller owns the images.
   Future<List<ui.Image>> _membranesFor(int? key, Future<List<ui.Image>> Function() compute) async {
     if (!patchCache || key == null) {
       ex.debugMembranesComputed++;
@@ -4279,15 +4402,19 @@ class _Run {
     a?.dispose();
     b?.dispose();
     ex.debugMembranesComputed++;
-    // 膜要留到以后的渲染：另存成独立的图（rasterizePass 第 3 条）
+    // Membranes outlive this render, so detach them.
     final pair = [for (final img in await compute()) await detachImage(img)];
     store(CacheKind.membrane, k0, pair[0].clone(), priority: CachePriority.normal);
     store(CacheKind.membrane, k1, pair[1].clone(), priority: CachePriority.normal);
     return pair;
   }
 
-  /// 规范层的一块 [r] 放不放得进一张纹理：宽图一个像素占两个纹素；源图的区域要向外对齐（[_levelRegion]），降噪的先
-  /// 对齐一次、再多读一圈（[_canonRegionOf]；[denoise]：快照的降噪）。整层放得下时哪一块都放得下
+  /// Whether part [r] of the canonical layer fits in a texture. If the whole layer fits, every part
+  /// does.
+  ///
+  /// A pixel of a wide image takes two texels. Source regions are aligned outward ([_levelRegion]);
+  /// denoised ones are aligned and then expanded by the halo ([_canonRegionOf]). [denoise] is the
+  /// denoise node of a snapshot.
   bool _canonFits(TileRect r, [DocDenoiseNode? denoise]) {
     final n = denoise ?? _denoiseNode;
     final read = n == null ? r : _snapOut(r, _kDenoisedAlign).inflate(DenoisePlan.of(n, denoiseLodScale).halo);
@@ -4295,13 +4422,19 @@ class _Run {
     return GpuLimits.fits(wide ? up.width * 2 : up.width, up.height);
   }
 
-  /// 几个矩形合起来读的 [r] 太大：不合着备这一块（[prepareCanonRegion] 改读整层）
+  /// Whether [r], joined from several rectangles, is too large to prepare at once.
+  /// [prepareCanonRegion] then reads the whole layer.
   static bool _canonTooLarge(TileRect r) =>
       r.area > kWarpInputMaxPixels || r.width > kWarpInputMaxEdge || r.height > kWarpInputMaxEdge;
 
-  /// 要画的 [items]（[rectOf]：输出层的矩形）分成几批，每批各备一次规范层的区域（[prepareCanonRegion]），批与批之间
-  /// [endBatch]。整层放得进一张纹理时就是一批：合起来太大时它读整层。放不下时（很宽的照片；宽图一个像素占两个纹素，
-  /// 早一半就放不下）读不了整层，每批合起来的区域不超过 [kWarpInputMaxPixels] 个纹素。批里、批与批之间照给的顺序
+  /// Splits [items] to draw into batches, each with its own canonical region
+  /// ([prepareCanonRegion]). [rectOf] gives the rectangle in the output layer. Call [endBatch]
+  /// between batches.
+  ///
+  /// A single batch is enough when the whole layer fits in a texture, since a region that is too
+  /// large then falls back to it. Otherwise (very wide photos, and wide images at two texels per
+  /// pixel) the joined region of each batch stays within [kWarpInputMaxPixels] texels. Keeps the
+  /// given order.
   List<List<T>> canonBatches<T>(
     List<DocNode> nodes,
     List<T> items,
@@ -4332,22 +4465,25 @@ class _Run {
     return batches;
   }
 
-  /// 按 tile 渲染之前调用：规范空间的节点只算这次请求的各个 tile（[outRects]，输出层的像素矩形；[outLayer]
-  /// 是整层）要读的那一块区域 R0（warp 输入区域的并），结果在 [_canon]、[_canonRect]。
+  /// Runs the canonical-space nodes only on region R0, the union of what [outRects] read through
+  /// the warp, and stores the result in [_canon] and [_canonRect]. Call it before rendering tiles.
+  /// [outRects] are pixel rectangles of the output layer [outLayer].
   ///
-  /// - 只有源图：直接用源图的那一层（整层，执行器记着），不另拼；
-  /// - 有降噪 / 修饰层：底图（源图层级，或它在要用的区域上降噪的结果）+ 与 R0 相交的笔画补丁拼成 R0
-  ///   （[_canonRegionOf]）。补丁 = 一笔（或长笔画的一块）在它的覆盖率矩形上的完整合成结果，按
-  ///   [RetouchUnit.key] 缓存，所以平移、改调色、在别处加一笔都不用重算已有的笔画；不保留整层。
+  /// - With only a source, uses its level directly.
+  /// - With denoise or retouch, composites R0 from the base (the source level, denoised on the
+  ///   needed region if any) and the stroke patches that touch it ([_canonRegionOf]). A patch is
+  ///   the full result of a stroke, or a piece of a long one, on its coverage rectangle. It is
+  ///   cached by [RetouchUnit.key], so panning, develop edits and new strokes elsewhere reuse it.
   ///
-  /// 有 tile 算不出保守的输入区域、或者 R0 超过上限时 R0 是整层
+  /// R0 is the whole layer when a tile has no conservative input region or R0 exceeds the limit.
   Future<void> prepareCanonRegion(List<DocNode> nodes, List<TileRect> outRects, TileRect outLayer) async {
     final prefix = _retouchPrefix(nodes);
     final layer = TileRect(0, 0, canonFrame.width, canonFrame.height);
-    // 这一批要精修的覆盖率区域读的导向图：并进 R0 一起备（一批只拼、只降噪一次）
+    // Guide image needed by coverage regions of this batch that are still to be refined. Join it
+    // with R0, so that the batch composites and denoises once.
     final guide = _guideUnion(nodes);
     if (outRects.isEmpty && guide == null) {
-      // `warp` 之后的图都从缓存里取到了：这次不需要规范层
+      // All images after the `warp` came from the cache, so no canonical layer is needed.
       _setCanon(null);
       _canonRect = null;
       return;
@@ -4361,21 +4497,23 @@ class _Run {
       }
       r0 = r0 == null ? r : r0.expandToInclude(r);
     }
-    // 整层放不进一张纹理时读不了它，还是只读这一块
+    // When the whole layer does not fit in a texture, keep reading only this region.
     if (outRects.isNotEmpty && (r0 == null || _canonTooLarge(r0) && _canonFits(layer))) r0 = layer;
     if (guide != null && r0 != layer) {
       final u = r0 == null ? guide : r0.expandToInclude(guide);
       if (!_canonTooLarge(u) && _canonFits(u)) r0 = u;
     }
     if (r0 == null) {
-      // 只有导向图要、合起来又太大：这里不备，精修时单独取（[_guideOn]）
+      // Needed only as a guide and too large when joined: skip it here and fetch it during
+      // refinement ([_guideOn]).
       _setCanon(null);
       _canonRect = null;
       return;
     }
     ex._ran(DocNodeKind.source);
     if (prefix <= 1) {
-      // 只有源图：整层的图本来就有时直接用它（不另拼）；全尺寸只在内存里时只上传 R0
+      // Only a source: use the image of the whole layer directly when it exists. If the full size
+      // is only in memory, upload R0 alone.
       final s = await _sourceOn(r0.intersect(layer));
       _setCanon(s.image);
       _canonRect = s.rect == layer ? null : s.rect;
@@ -4386,14 +4524,17 @@ class _Run {
     _canonRect = region.rect == layer ? null : region.rect;
   }
 
-  /// [doc] 的规范空间节点（[prefix]：源图、降噪、修饰段）在层里 [r0] 上的结果：图和它在层里的矩形（包住 [r0]；
-  /// 没有修饰笔画碰到 [r0] 时直接是底图，可能更大）。图归调用方。
+  /// Computes the canonical-space nodes of [doc] (source, denoise, retouch segments in [prefix]) on
+  /// [r0]. Returns the image and its rectangle, which contains [r0] and may be larger when no
+  /// retouch stroke touches it. The caller owns the image.
   ///
-  /// 与整层渲染逐位相同：补丁里一笔的画法、取样与整层时相同（shader 按层的像素下标取样，画布平移），读的段输入
-  /// 由段号更小的补丁拼成、写在下标更小的补丁之上（[RetouchPlan]）
+  /// Bit-identical to a whole-layer render: a patch draws its stroke the same way, on a shifted
+  /// canvas with sampling by texel index. The segment input it reads consists of patches from
+  /// earlier segments, and it is drawn on top of patches with a lower index ([RetouchPlan]).
   ///
-  /// [only]：只拼它选中的单元（别的当作不存在；选中的单元自己的依赖照常）。实时会话的检查点用（`LiveSession`）：
-  /// 一笔修饰落笔前的内容不含它所在的层末尾的混合补丁，等等。[knownPlan]：[doc] 的计划已经建好了时给
+  /// [only] selects the units to composite. Others are ignored, but dependencies of selected units
+  /// still apply. Live sessions use it for their checkpoints (`LiveSession`). Pass [knownPlan] when
+  /// the plan of [doc] already exists.
   Future<({ui.Image image, TileRect rect})> _canonRegionOf(
     EditDocument doc,
     List<DocNode> prefix,
@@ -4403,12 +4544,14 @@ class _Run {
   }) async {
     final layer = TileRect(0, 0, canonFrame.width, canonFrame.height);
     final denoise = prefix.whereType<DocDenoiseNode>().firstOrNull;
-    // 主文档的计划一次渲染里只建一次；快照子文档各建各的
+    // The plan of the main document is built once per render; each snapshot sub-document has its
+    // own.
     final plan =
         knownPlan ?? (identical(doc, this.doc) ? (this.plan ?? _planFor(doc, prefix)) : _planFor(doc, prefix));
     final units = plan.units;
 
-    // 要用的补丁：缓存里有的先取出来（这一批里钉住），其余的按下标顺序算
+    // Take the cached patches first, which pins them for this batch, then compute the others in
+    // index order.
     final patches = <int, ui.Image>{};
     try {
       final toCompute = <int>[];
@@ -4427,12 +4570,13 @@ class _Run {
         }
       }
 
-      // 底图：源图的那一层；有降噪时是它降噪之后的一块（输入是整层的源图层级）。
-      // - 平时：在这次要拼的所有矩形（R0、要算的单元的写 / 读矩形）的外包上降噪一次；
-      // - 分批画（导出）：只在 R0 上降噪；写 / 读矩形不在 R0 里的单元各自在它的外包上降噪一小块、用完就放
-      //   （[pieceLevel]）。仿制 / 修复的源可以离目标很远，外包会接近整层：导出每一批都这样的话，降噪的像素数
-      //   是整层的好几倍，显存里还多一张整层那么大的图
-      // 源图也只取要的那一块（[_sourceOn]：整层的图本来就有时给的就是整层）
+      // The base: the source level, or its denoised result on a region.
+      // - Usually denoise runs once on the bounds of all rectangles involved: R0 and what the units
+      //   to compute write and read.
+      // - Batched renders (export) denoise only R0. Units that write or read outside it get a small
+      //   denoised piece of their own, dropped after use ([pieceLevel]). A clone or heal source can
+      //   be far away, and the joined bounds would then approach the whole layer in every batch.
+      // The source is also fetched only where needed ([_sourceOn]).
       final ui.Image base;
       final TileRect baseRect;
       var d = r0;
@@ -4444,15 +4588,16 @@ class _Run {
         }
       }
       d = d.intersect(layer);
-      // 外包放不进一张纹理：和分批画时一样只取 R0，够不着的单元各取一小块
+      // The bounds do not fit in a texture: as in batches, take only R0 and separate pieces for
+      // units out of reach.
       if (!_canonFits(d, denoise)) d = r0;
       if (denoise == null) {
         final s = await _sourceOn(d);
         base = s.image;
         baseRect = s.rect;
       } else {
-        // 降噪后的底图是整层上逐像素的确定函数：按区域留在缓存里，包住要的区域的一块直接用
-        // （加一笔修饰、平移一点时不再重新降噪）
+        // The denoised base is a deterministic function of the pixel on the whole layer, so a
+        // cached region that contains [d] can be used directly.
         final cacheable = checkpoints && d.area <= DocRenderExecutor.kDenoisedCacheMaxPixels;
         final found = cacheable ? cache!.findRegion(CacheKind.denoised, plan.baseKey, d, guest: guest) : null;
         if (found != null) {
@@ -4460,11 +4605,11 @@ class _Run {
           base = found.image;
           baseRect = found.rect;
         } else {
-          // 向外对齐：下一次要的区域稍有不同时也能包住
+          // Align outward, so that the next, slightly different region is still contained.
           final dr = cacheable ? _snapOut(d, _kDenoisedAlign).intersect(layer) : d;
           ex._ran(DocNodeKind.denoise);
           var img = await _denoiseOn(denoise, dr);
-          // 「全尺寸降噪再缩小」的结果在 _denoisedFromFull 里已经留进缓存了
+          // _denoisedFromFull has already cached the result of denoising at full size.
           if (cacheable && denoiseMode != 1) {
             img = await detachImage(img);
             final regionKey = contentKey(['denoised', plan.baseKey, dr.left, dr.top, dr.right, dr.bottom]);
@@ -4481,11 +4626,13 @@ class _Run {
         for (final i in toCompute) {
           await step();
           final u = units[i];
-          // 这个单元要的底图：写的矩形和读的矩形。离得太远、一张纹理放不下两个的外包时分开取
+          // Base for what this unit writes and reads. Fetched separately when one texture cannot
+          // hold the bounds of both.
           final pieces = <ui.Image>[];
           Future<({ui.Image image, TileRect rect})> baseOn(TileRect need) async {
             if (baseRect.contains(need)) return (image: base, rect: baseRect);
-            // 分批画时底图只盖住 R0：这个单元单独取一小块（降噪过的，或者源图的），用完就放
+            // In batches the base covers only R0. This unit takes its own small piece, denoised if
+            // needed, dropped after use.
             final s = denoise == null ? await _sourceOn(need) : (image: await _denoiseOn(denoise, need), rect: need);
             pieces.add(s.image);
             return s;
@@ -4515,7 +4662,7 @@ class _Run {
           }
           ex.debugPatchesComputed++;
           if (patchCache) {
-            // 补丁要留到以后的渲染：另存成独立的图（rasterizePass 第 3 条）
+            // Patches outlive this render, so detach them.
             img = await detachImage(img);
             store(CacheKind.patch, u.key, img.clone(), priority: CachePriority.normal);
           }
@@ -4525,7 +4672,7 @@ class _Run {
             ? plan.overlapping(r0)
             : [for (final i in plan.overlapping(r0)) if (only(units[i])) i];
         if (over.isEmpty && baseRect.contains(r0)) {
-          // 没有补丁碰到 R0：就是底图
+          // No patch touches R0, so the result is the base.
           baseOwned = false;
           return (image: base, rect: baseRect);
         }
@@ -4540,14 +4687,15 @@ class _Run {
     }
   }
 
-  /// [r] 向外对齐到 [grid] 的整倍数
+  /// Returns [r] aligned outward to multiples of [grid].
   static TileRect _snapOut(TileRect r, int grid) {
-    int down(int v) => v - v % grid; // Dart 的 % 对正除数总是非负
+    int down(int v) => v - v % grid; // % is never negative in Dart for a positive divisor
     int up(int v) => down(v + grid - 1);
     return TileRect(down(r.left), down(r.top), up(r.right), up(r.bottom));
   }
 
-  /// 层里 [rect] 上「底图 + [deps] 的补丁（按下标顺序，后面的盖住前面的）」的合成结果
+  /// Composites the base and the patches [deps] on [rect] of the layer. Later patches cover earlier
+  /// ones.
   Future<ui.Image> _composite(
     TileRect rect,
     List<int> deps,
@@ -4557,7 +4705,8 @@ class _Run {
     TileRect baseRect,
   ) => drawToRect(rect, (c) => _drawUnder(c, deps, units, patches, base, baseRect), wide: wide);
 
-  /// 在层的坐标上画底图和 [deps] 的补丁（逐字节复制：整数位置、最近邻、src）
+  /// Draws the base and the patches [deps] in layer coordinates. Copies bytes exactly: integer
+  /// positions, nearest neighbor, src.
   static void _drawUnder(
     ui.Canvas c,
     List<int> deps,
@@ -4572,7 +4721,8 @@ class _Run {
     }
   }
 
-  /// 层里 [rect] 上先画 [under]（这一笔之前的内容），再画 [s] 这一笔（裁到 [clip]）；别的参数见 [RetouchPaintContext]
+  /// Draws [under], the content before the stroke, and then stroke [s] clipped to [clip], on [rect]
+  /// of the layer. For the other parameters see [RetouchPaintContext].
   Future<ui.Image> _paintStroke(
     TileRect rect,
     RetouchStroke s, {
@@ -4614,8 +4764,8 @@ class _Run {
     }
   }
 
-  /// 层里 [rect] 上：[under] 之上按 [opacity] 混进 [over]（[rect] 那么大）。给了 [on]、[around] 时结果是 [on] 那么大，
-  /// [rect] 之外是 [around]
+  /// Mixes [over], of the size of [rect], into [under] with [opacity] on [rect] of the layer. With
+  /// [on] and [around] the result has the size of [on], and shows [around] outside [rect].
   Future<ui.Image> _mixOver(
     TileRect rect,
     void Function(ui.Canvas c) under,
@@ -4653,9 +4803,12 @@ class _Run {
     }
   }
 
-  /// 一笔（或它的一块）的补丁：[RetouchUnit.rect] 上先画这一笔之前的状态（底图 + [RetouchUnit.dst]），再按整层
-  /// 时同样的画法画这一笔；它读的段输入是底图 + [RetouchUnit.src] 拼在 [RetouchUnit.read] 上（没有更早的段
-  /// 碰到读取区域时直接读底图）。[readFrom]：读的那一块底图是单独取的（包住 [RetouchUnit.read]）
+  /// Computes the patch of a stroke or a piece of one.
+  ///
+  /// Draws the content before the stroke (the base and [RetouchUnit.dst]) on [RetouchUnit.rect],
+  /// then the stroke as a whole-layer render would. The segment input it reads is the base and
+  /// [RetouchUnit.src] on [RetouchUnit.read], or the base alone when no earlier segment touches
+  /// that range. [readFrom] is a base piece fetched separately that contains [RetouchUnit.read].
   Future<ui.Image> _strokePatch(
     EditDocument doc,
     RetouchPlan plan,
@@ -4688,7 +4841,8 @@ class _Run {
     }
   }
 
-  /// 层不透明度的混合补丁：mix(层输入, 层结果, opacity)，与整层时同一种画法（层输入上画半透明的层结果）
+  /// Computes the patch for a layer's opacity: mix(layer input, layer result, opacity). Draws it as
+  /// a whole-layer render does, with the translucent layer result over the layer input.
   Future<ui.Image> _mixPatch(
     RetouchUnit u,
     List<RetouchUnit> units,
@@ -4709,7 +4863,8 @@ class _Run {
     }
   }
 
-  /// H1（按区域）：快照在同一个 frame 上的 retouched 图里包住 [rect] 的一块，同样按区域算（快照子文档的补丁）
+  /// Returns the part of the retouched image of a snapshot that contains [rect], on the same frame,
+  /// for the history brush. Computed by region from the patches of the snapshot's sub-document.
   Future<RetouchSnapshotImage?> _snapshotRegion(EditDocument doc, NodeId id, TileRect rect) async {
     final s = _snapshotDoc(doc, id);
     if (s == null) return null;
@@ -4718,21 +4873,24 @@ class _Run {
     return (image: r.image, rect: r.rect);
   }
 
-  /// 快照 [id] 的子文档（只有降噪和修饰层；它里面的历史画笔只能引用更早的快照）和它的规范空间节点；快照缺失、
-  /// 读不懂时为 null
+  /// Returns the sub-document of snapshot [id], which has only denoise and retouch layers, and its
+  /// canonical-space nodes. Null when the snapshot is missing or unreadable.
   ({EditDocument doc, List<DocNode> prefix})? _snapshotDoc(EditDocument doc, NodeId id) {
     final sub = doc.snapshotDocument(id);
     if (sub == null) return null;
     return (doc: sub, prefix: DocGraphBuilder.build(sub).nodesFor(DocTap.retouched));
   }
 
-  // ── 实时会话：修饰笔画在规范空间的检查点和每帧的内容（阶段 7c，`LiveSession`）──
+  // ---- Live sessions: canonical checkpoints and frames of retouch strokes (`LiveSession`) ----
 
   TileRect get _canonLayer => TileRect(0, 0, canonFrame.width, canonFrame.height);
 
-  /// 「[plan] 的底图 + [only] 选中的单元」在层里 [region] 上的合成图的内容键（底图的键、区域、选中的单元的键）。
-  /// 整层、全部单元时就是整图渲染存整层修饰结果的那个键（`TileKeyer.canonKey(null)`）：适应窗口时基层渲染放好的
-  /// 那一张直接能用，会话晋升时按它存回去的也就是下一次整图渲染要的
+  /// Returns the content key of the base of [plan] composited with the units selected by [only] on
+  /// [region] of the layer.
+  ///
+  /// For the whole layer and all units this equals the key under which a whole-layer render stores
+  /// its retouched layer (`TileKeyer.canonKey(null)`). At fit the live session can then use that
+  /// image directly, and what it stores on promotion serves the next whole-layer render.
   int canonImageKey(RetouchPlan plan, TileRect region, bool Function(RetouchUnit u)? only) {
     final sel = [
       for (final i in plan.overlapping(region))
@@ -4742,8 +4900,8 @@ class _Run {
     return contentKey(['canonImage', plan.baseKey, region.left, region.top, region.right, region.bottom, sel]);
   }
 
-  /// 底图（源图的规范层，或它降噪之后）包住 [d] 的一块：**只从缓存取**（不碰 GPU）；没有时为 null。
-  /// 与 [_canonRegionOf] 取底图的那一段查的是同样的条目
+  /// Returns a **cached** part of the base (the canonical source level, denoised if any) that
+  /// contains [d], or null. Does no GPU work. Looks for the same entries as [_canonRegionOf].
   _CanonImage? _baseRegionCached(DocDenoiseNode? denoise, int baseKey, TileRect d) {
     if (!checkpoints) return null;
     final layer = _canonLayer;
@@ -4763,8 +4921,9 @@ class _Run {
     return _CanonImage(found.image, found.rect, (CacheKind.sourceLevel, found.key));
   }
 
-  /// [plan] 的「底图 + [only] 选中的单元」在层里包住 [region] 的一块：**只从缓存取**（不碰 GPU、不等）；没有时为
-  /// null。没有选中的单元碰到 [region] 时就是底图的一块（可以更大）
+  /// Returns a **cached** part of the base of [plan] with the units selected by [only] that
+  /// contains [region], or null. Does no GPU work and does not wait. When no selected unit touches
+  /// [region], it is a part of the base and may be larger.
   _CanonImage? canonImageCached(
     RetouchPlan plan,
     DocDenoiseNode? denoise,
@@ -4779,10 +4938,14 @@ class _Run {
     return hit == null ? null : _CanonImage(hit, region, (CacheKind.retouched, key));
   }
 
-  /// [canonImageCached] 的现算版：缺的补丁、底图照常算、照常进缓存；合成出来的图另存成独立的图，按内容键放进
-  /// 缓存（`CacheKind.retouched`）。[doc] / [prefix]：[plan] 是哪份文档的（主文档，或者快照的子文档）。
-  /// [wholeLayer]：[region] 是整层、选中的是全部单元时怎么算——整层那条路（每段一个整层 pass）比一个单元一个补丁
-  /// 便宜得多，它自己按同一个键进缓存；返回的图归调用方
+  /// Returns the image of [canonImageCached] and computes what is missing. Missing patches and
+  /// bases are computed and cached as usual; the composite is detached and cached by content key
+  /// (`CacheKind.retouched`).
+  ///
+  /// [doc] and [prefix] belong to the document of [plan]: the main one or a snapshot's
+  /// sub-document. [wholeLayer] computes the case of the whole layer with all units. Its one
+  /// whole-layer pass per segment is much cheaper than a patch per unit, and it caches its result
+  /// under the same key. The caller owns the returned image.
   Future<_CanonImage> canonImage(
     EditDocument doc,
     List<DocNode> prefix,
@@ -4800,7 +4963,8 @@ class _Run {
       return _CanonImage(img, region, checkpoints ? (CacheKind.retouched, canonImageKey(plan, region, only)) : null);
     }
     final r = await _canonRegionOf(doc, prefix, region, only: only, knownPlan: plan);
-    // 没有选中的单元碰到这一块：就是底图（它自己按区域在缓存里；这里不知道是哪一个条目）
+    // No selected unit touches this region, so this is the base. It is cached by region itself,
+    // under a key not known here.
     if (selected == 0) return _CanonImage(r.image, r.rect, null);
     assert(r.rect == region);
     final img = await detachImage(r.image);
@@ -4810,17 +4974,20 @@ class _Run {
     return _CanonImage(img, region, (CacheKind.retouched, key));
   }
 
-  /// 整层的修饰结果（[prepareCanon]：照常查、照常进缓存），交给调用方（独立的图）
+  /// Returns the retouched whole layer from [prepareCanon], with its usual caching, as a detached
+  /// image owned by the caller.
   Future<ui.Image> wholeCanon() async {
     await prepareCanon(nodes);
     final img = _canon!;
     _canon = null;
-    // 有检查点时 [prepareCanon] 已经另存过；只有源图一个节点时是源图那一层的一份（不用另存）
+    // With checkpoints, [prepareCanon] has already detached it. With only a source node it is a
+    // clone of the source level, which needs no detaching.
     return checkpoints || _retouchPrefix(nodes) <= 1 ? img : await detachImage(img);
   }
 
-  /// 整层渲染留在这个执行状态里的图（快照的整层结果、层的输入）放掉：实时会话在落笔前的文档的那个执行状态上
-  /// 备过整层的检查点之后调用（那个执行状态留到会话结束）
+  /// Disposes images that a whole-layer render left in this run, such as whole-layer snapshots and
+  /// layer inputs. Live sessions call it on the run of the document before the stroke, which lives
+  /// until the session ends, after preparing whole-layer checkpoints.
   void dropWholeLayerLeftovers() {
     for (final img in _snapshots.values) {
       img?.dispose();
@@ -4830,15 +4997,19 @@ class _Run {
     _layerInput = null;
   }
 
-  /// [liveRetouchRegion] 能不能只靠 [lr] 里备好的图把 [q] 画出来：不用现拼（层不透明度 < 1 而这一层原来就有单元；
-  /// 与上一段同段而上一段的单元碰到它读的那一块），它读的那一块也在备好的范围里。松手之后在后台把规范空间那一侧
-  /// 存回去时先问（那时落笔前的文档的执行状态已经放掉，现拼不了）
+  /// Whether [liveRetouchRegion] can draw [q] from the images prepared in [lr] alone.
+  ///
+  /// False when something would have to be composited on the fly (layer opacity below 1 with
+  /// existing units in the layer, or a unit of the previous stroke in the same segment within the
+  /// range read) or the range read is not covered. Ask this before storing canonical results in the
+  /// background after pointer up: the run of the document before the stroke is gone by then.
   bool liveRetouchReady(_LiveRetouch lr, TileRect q, RetouchStroke rs) {
     final before = lr.before;
     if (before == null || !before.rect.contains(q)) return false;
     if (lr.opacity < 1 && (lr.hasMixUnits || lr.hasLayerUnits)) return false;
     final cov = retouchCoverageRect(rs.stroke, canonFrame, halo: lr.rt.coverageHalo(rs.stroke));
-    // 修复：整笔在它的整个覆盖率矩形上画（膜是整笔求的，不能裁）
+    // Heal draws the whole stroke on its whole coverage rectangle: the membrane is solved for the
+    // whole stroke and cannot be clipped.
     if (lr.rt.hasMembranes && cov != null && !q.contains(cov)) return false;
     final w = cov?.intersect(q);
     if (w == null || w.isEmpty) return true;
@@ -4848,26 +5019,29 @@ class _Run {
     return (lr.src ?? before).rect.contains(read);
   }
 
-  /// 层里 [q] 上「[lr] 记着的落笔前的内容 + [rs]（涂抹中的这一笔，到目前为止的整笔）」：把「落笔前的文档 + 这一笔」
-  /// 的规范空间节点在 [q] 上的结果，与整层渲染、按区域渲染在这一块上的像素逐位相同。图是 [q] 那么大，归调用方。
+  /// Returns [q] of the layer with the content before pointer down recorded in [lr] and the stroke
+  /// so far, [rs]. Bit-identical to the canonical nodes of the document with this stroke, in both
+  /// whole-layer and region renders. The image has the size of [q] and belongs to the caller.
   ///
-  /// 做法与 [_strokePatch] / [_mixPatch] 相同，只是画布是 [q]、这一笔裁到 [q]（等于它的一块，`RetouchUnit.piece`），
-  /// 这一笔之前的内容、它读的段输入都从 [lr] 里合成好的图取：
-  /// - 画布上先是这一笔之前的内容（[_LiveRetouch.before]：底图 + 除了这一层末尾的混合补丁之外的全部单元），再照
-  ///   工具自己的画法画这一笔；
-  /// - 它读的段输入：这一帧它与这一层的上一段同段（[retouchStartsNewSegment] 为 false）、而上一段的单元的像素矩形
-  ///   又碰到它读的那一块时，段输入不含上一段的单元，在它读的那一块上现拼（粗的层上才有：C 里不相交而像素矩形
-  ///   相交）；别的时候「全部单元」在它读的那一块上与段输入是同样的内容，直接用合成好的图；
-  /// - 这一层的不透明度 < 1：再按层的不透明度与层输入混合（只在这一笔的覆盖率矩形里；别处是落笔前的内容，含这一层
-  ///   原有的混合补丁）。这一层原来就有单元时，层输入和落笔前的最终内容每帧现拼（没有界面能把修饰层调成半透明，
-  ///   只会从文件里来）。
+  /// Works like [_strokePatch] and [_mixPatch], with the stroke clipped to [q] like a piece of it
+  /// (`RetouchUnit.piece`):
+  /// - Draws the content before the stroke ([_LiveRetouch.before]: the base and all units except
+  ///   the trailing mix patches of this layer), then the stroke as its tool does.
+  /// - Reads the segment input from the prepared images. If the stroke shares its segment with the
+  ///   previous stroke of the layer ([retouchStartsNewSegment] is false) and a unit of that one
+  ///   touches the range read, the segment input is composited on the fly without it. This only
+  ///   happens on coarse levels.
+  /// - With layer opacity below 1, mixes with the layer input inside the coverage rectangle. If the
+  ///   layer already had units, the layer input and the final content before the stroke are
+  ///   composited in every frame.
   ///
-  /// [deferred]：pass 不等提交（涂抹中的帧）。现拼的那几种情形照常等。[fold]：这一笔已经定下来的那些块折好的结果
-  /// （逐帧画的仿制、历史画笔；存回去的那一份从头画，不给）
+  /// With [deferred], passes do not wait for submission, except for what is composited on the fly.
+  /// [fold] is the folded result of the chunks that are already final, for clone and history brush
+  /// frames; do not pass it for results that are stored.
   ///
-  /// **修复类的工具**（膜是整笔求的）：[q] 要包住这一笔的整个覆盖率矩形——这一笔不能裁。每次更新在覆盖率矩形上算
-  /// 一次（[liveHealPatch]），各块的内容从那一张拼（[liveHealRegion]）。[membranes]：交给工具的膜的回调
-  /// （`RetouchPaintContext.membranes`）
+  /// For heal tools, [q] must contain the whole coverage rectangle. [liveHealPatch] computes the
+  /// patch once per update and [liveHealRegion] composites regions from it. [membranes] is the
+  /// callback passed to the tool (`RetouchPaintContext.membranes`).
   Future<ui.Image> liveRetouchRegion(
     _LiveRetouch lr,
     TileRect q,
@@ -4888,7 +5062,7 @@ class _Run {
     }
     final w = cov?.intersect(q);
     final mixed = lr.opacity < 1;
-    // 这一笔之外的地方：落笔前的文档的内容
+    // Outside the stroke: the content of the document before it.
     final ownFinal = mixed && lr.hasMixUnits ? await brun._canonRegionOf(brun.doc, brun._prefixNodes, q) : null;
     if (ownFinal != null) ex.debugLiveComposes++;
     final finalImage = ownFinal?.image ?? before.image;
@@ -4914,7 +5088,7 @@ class _Run {
           throw StateError('实时会话：这一笔读的 $read 不在备好的 $inputRect 之内');
         }
       }
-      // 层里 [r] 上：这一笔之前的内容，再画这一笔（裁到 [r]）
+      // Draws the content before the stroke and the stroke, clipped to [r], on [r] of the layer.
       final snap = lr.snap;
       Future<ui.Image> strokeOn(TileRect r) => _paintStroke(
         r,
@@ -4930,7 +5104,8 @@ class _Run {
       );
 
       if (!mixed) return await strokeOn(q);
-      // 层的不透明度：mix(层输入, 层结果, opacity)，只在这一笔的覆盖率矩形里（与 [_mixPatch] 同一种画法）
+      // Layer opacity: mix(layer input, layer result, opacity), only inside the coverage rectangle
+      // of the stroke, drawn as in [_mixPatch].
       final result = await strokeOn(w);
       try {
         if (lr.hasLayerUnits) {
@@ -4958,15 +5133,18 @@ class _Run {
     }
   }
 
-  /// 修复类的一笔 [rs]（到目前为止的整笔）在它的**整个覆盖率矩形**上的补丁：「[lr] 记着的落笔前的内容 + 这一笔」，
-  /// 连同求出来的两张膜。这一笔的覆盖率矩形与规范层不相交时为 null。图归调用方（[_HealPatch.dispose]）。
+  /// Computes the patch of the heal stroke so far, [rs], on its **whole coverage rectangle**: the
+  /// content before pointer down recorded in [lr] with the stroke, and its two membranes. Null when
+  /// the rectangle does not touch the canonical layer. The caller owns the images
+  /// ([_HealPatch.dispose]).
   ///
-  /// 就是 [liveRetouchRegion] 在覆盖率矩形上的结果——与冷渲染里这一笔的补丁（[_strokePatch]）逐位相同：同一个矩形、
-  /// 同样的画法，它读的段输入与那里是同样的内容（[liveRetouchRegion] 的说明）。备好的范围要包住覆盖率矩形和它读的
-  /// 那一块（`_LiveRetouch.cover`）。
+  /// This is the result of [liveRetouchRegion] on the coverage rectangle, bit-identical to the
+  /// patch in a cold render ([_strokePatch]). The prepared range must contain the coverage
+  /// rectangle and what it reads (`_LiveRetouch.cover`).
   ///
-  /// [deferred]：膜和补丁的 pass 都不等提交（「每一帧都算」的那种节奏）；默认照常等——一次更新几十个 pass，等着做
-  /// 帧才插得进去（`rasterizePass`）
+  /// With [deferred], the passes do not wait for submission, for when every frame computes one. By
+  /// default they wait, so that frames can get in between the dozens of passes of an update
+  /// (`rasterizePass`).
   Future<_HealPatch?> liveHealPatch(_LiveRetouch lr, RetouchStroke rs, {bool deferred = false}) async {
     final cov = retouchCoverageRect(rs.stroke, canonFrame, halo: lr.rt.coverageHalo(rs.stroke));
     if (cov == null) return null;
@@ -4990,7 +5168,8 @@ class _Run {
         cov,
         image,
         kept,
-        // 层不透明度 < 1（这一张是混合之后的内容）、现拼过段输入 / 层输入：不是这一笔的单元的补丁
+        // Not the patch of the unit if the layer opacity is below 1, which makes it mixed content,
+        // or if a segment or layer input was composited on the fly.
         asUnit: lr.opacity >= 1 && ex.debugLiveComposes == composes,
       );
     } catch (_) {
@@ -5001,8 +5180,9 @@ class _Run {
     }
   }
 
-  /// 层里 [q] 上「[lr] 记着的落笔前的内容 + 修复的这一笔」：落笔前的内容盖上这一笔的补丁（[_LiveRetouch.heal]，
-  /// 这一次更新算好的；逐字节拷贝，与冷渲染把补丁拼进区域是同一种画法）。图是 [q] 那么大，归调用方
+  /// Returns [q] of the layer: the content before pointer down recorded in [lr], covered by the
+  /// current heal patch ([_LiveRetouch.heal]). Copies bytes exactly, as a cold render does with
+  /// patches. The image has the size of [q] and belongs to the caller.
   Future<ui.Image> liveHealRegion(_LiveRetouch lr, TileRect q, {required bool deferred}) async {
     final before = lr.before!;
     if (!before.rect.contains(q)) {
@@ -5010,7 +5190,8 @@ class _Run {
     }
     final brun = lr.base.run;
     final patch = lr.heal;
-    // 补丁之外的地方：落笔前的文档的内容（这一层原来就有混合补丁时现拼，见 [liveRetouchRegion]）
+    // Outside the patch: the content of the document before the stroke. Composited on the fly when
+    // the layer already had mix patches, see [liveRetouchRegion].
     final ownFinal = lr.opacity < 1 && lr.hasMixUnits ? await brun._canonRegionOf(brun.doc, brun._prefixNodes, q) : null;
     if (ownFinal != null) ex.debugLiveComposes++;
     final finalImage = ownFinal?.image ?? before.image;
@@ -5026,11 +5207,12 @@ class _Run {
     }
   }
 
-  // ── 输出空间 O（[rect]：输出层里要画的像素矩形）──
+  // ---- Output space O; [rect] is the pixel rectangle of the output layer to draw ----
 
   Future<ui.Image> _warpImage(GeometryWarpNode n, TileRect rect, {required bool whole}) async {
     final canon = _canon!;
-    // 规范层是整层，或者这次请求用到的那一块（[prepareCanonRegion]，包住每个 tile 要读的区域）
+    // The canonical layer: whole, or the region that this request uses ([prepareCanonRegion]),
+    // which contains what each tile reads.
     TileRect? inRect = _canonRect;
     ui.Image? cropped;
     if (!whole && DocRenderExecutor.debugCropWarpInput) {
@@ -5107,7 +5289,8 @@ class _Run {
       u: u,
       renderSize: ui.Size(rect.width.toDouble(), rect.height.toDouble()),
       params: n.params,
-      // 颗粒在输出 L0 全局坐标上：这个矩形左上角的 L0 位置
+      // Grain lives in global output L0 coordinates: the L0 position of the top-left corner of this
+      // rectangle.
       placement: GrainPlacement(
         originX: rect.left * lodScale,
         originY: rect.top * lodScale,
@@ -5127,7 +5310,8 @@ class _Run {
     return passToImage(u, rect.width, rect.height, deferred: deferPasses);
   }
 
-  /// C 里的覆盖率（画笔组件：光栅化；栅格组件：资产图）经 geometry_warp 的覆盖率模式到 [rect]
+  /// Warps coverage from C, either rasterized brush strokes or a raster asset, to [rect] with the
+  /// coverage mode of geometry_warp.
   Future<ui.Image> _coverageWarp(CoverageWarpNode n, TileRect rect, {required bool whole}) async {
     final ui.Image input;
     final RasterFrame layer;
@@ -5141,7 +5325,7 @@ class _Run {
         layer = _covFrame;
         owned = true;
       case final RasterComponent r:
-        // 资产最大 1280 px：整张当输入，不取子区域
+        // Assets are small enough to use whole, without a sub-region.
         input = _rasterImages[r.id.value] ??=
             await maskToImage(r.asset.pixels, r.asset.width, r.asset.height);
         layer = r.frame;
@@ -5167,12 +5351,14 @@ class _Run {
     }
   }
 
-  /// 画笔组件 [c]（局部调整 [local]）给输出矩形 [rect] 用的覆盖率：图（调用方释放）和它在覆盖率层
-  /// （[_covFrame]）里的像素矩形（null = 整幅）。
+  /// Returns the coverage of brush component [c] in [local] for the output rectangle [rect]: the
+  /// image, which the caller disposes, and its pixel rectangle in the coverage layer ([_covFrame]),
+  /// or null for the whole layer.
   ///
-  /// 整图渲染、或算不出保守的输入区域（[warpInputRect] 为 null）时是整幅。按 tile 渲染时只光栅化
-  /// 用到的区域、只画外包与区域相交的笔画（空间索引）：区域是这个局部调整这次合用的那一块（[planRects]），
-  /// 这个矩形不在那一块里时是它自己需要的区域
+  /// It is the whole layer in whole-layer renders and when there is no conservative input region
+  /// ([warpInputRect] is null). Tiled renders rasterize only the region needed and only the strokes
+  /// that touch it. The region is the one shared by the local adjustment ([planRects]), or the
+  /// rectangle's own when that does not contain it.
   Future<({ui.Image image, TileRect? rect})> _brushCoverage(
     NodeId local,
     BrushComponent c,
@@ -5180,7 +5366,7 @@ class _Run {
     required bool whole,
   }) async {
     final input = whole ? null : keys.coverageInput(rect);
-    final TileRect region; // 覆盖率层的像素
+    final TileRect region; // pixels of the coverage layer
     if (input == null) {
       if (!whole) ex.debugCoverageWholeFallbacks++;
       region = TileRect(0, 0, _covBounds.width, _covBounds.height);
@@ -5188,7 +5374,8 @@ class _Run {
       final group = _covGroup[local];
       region = group != null && group.contains(input) ? group : input;
     }
-    // 覆盖率层的像素（原点在 _covBounds 的左上角）→ 规范层的像素网格
+    // Convert coverage layer pixels, whose origin is the top-left corner of _covBounds, to the
+    // canonical pixel grid.
     final abs = region.shift(_covBounds.left, _covBounds.top);
     final refine = keys.refineOf(c);
     final cov = refine == null ? await _coverageOn(c, abs) : await _refinedOn(refine, abs);
@@ -5197,20 +5384,21 @@ class _Run {
     return (image: cov.image, rect: all ? null : r);
   }
 
-  /// 与规范层像素网格上的矩形 [abs] 相交的笔画（文档顺序）：外包与它相交，外扩抗锯齿边再加 1 个像素
-  /// （只要求保守：多给的笔画在这个矩形里的贡献恰好是 0）
+  /// Returns the strokes whose bounds touch [abs] on the canonical pixel grid, in document order.
+  /// Bounds include the antialiased edge and one more pixel. Extra strokes are harmless, because
+  /// they contribute exactly 0 there.
   List<Stroke> _strokesIn(BrushComponent c, TileRect abs) {
     final index = _strokeIndex[c.id.value] ??= StrokeIndex.of(c, c.strokes);
     return index.query(_strokeQueryRect(abs));
   }
 
-  /// [_strokesIn]，不经过执行状态（规范层的 frame 是 [frame]）
+  /// Returns the strokes like [_strokesIn], but without a run. [frame] is the canonical frame.
   static List<Stroke> _strokesOn(RasterFrame frame, BrushComponent c, TileRect abs) =>
       StrokeIndex.of(c, c.strokes).query(_queryRectOn(frame, abs));
 
   ui.Rect _strokeQueryRect(TileRect abs) => _queryRectOn(canonFrame, abs);
 
-  /// 一笔碰不碰得到规范层像素网格上的矩形 [abs]
+  /// Returns a test for whether a stroke touches [abs] on the canonical pixel grid.
   bool Function(Stroke) _touching(TileRect abs) {
     final q = _strokeQueryRect(abs);
     return (s) {
@@ -5219,7 +5407,8 @@ class _Run {
     };
   }
 
-  /// 一笔的外包之外还算碰得到的像素：抗锯齿边再加 1 个
+  /// Pixels beyond the bounding box of a stroke that still count as touched: the antialiased edge
+  /// and one more.
   static const _kStrokeReach = kStrokeAaPx + 1;
 
   static ui.Rect _queryRectOn(RasterFrame frame, TileRect abs) {
@@ -5229,32 +5418,36 @@ class _Run {
     return ui.Rect.fromLTRB(lo.x, lo.y, hi.x, hi.y);
   }
 
-  /// 画笔组件 [c] 在规范层像素网格上的矩形 [need] 上的覆盖率：图（调用方释放）和它实际盖住的矩形（包住
-  /// [need]）。这次渲染里同一块只算一次。
+  /// Returns the coverage of brush component [c] on [need], a rectangle on the canonical pixel
+  /// grid: the image, which the caller disposes, and the rectangle it covers, which contains
+  /// [need]. Computed once per render for the same rectangle.
   ///
-  /// 有缓存时（[CacheKind.coverage]，按区域存、按内容查，阶段 6 子步骤 g）先从缓存的区域拼：一块缓存的区域
-  /// 与 [need] 相交的部分，只要它画过的笔画（限制在相交的那一块里）是现在这一块里的笔画的前缀就能用；
-  /// 拼不满的地方单独光栅化；各块都还缺的末尾几笔在拼好的图上接着画。画一笔因此只补画那一笔，平移之后跨着
-  /// 新旧两块区域画一笔也只补画两块之间的条带。改的是已经画好的一笔时见 [_patched]。
+  /// Composites from cached regions first ([CacheKind.coverage]). The part of a region inside
+  /// [need] is usable when the strokes it has drawn there are a prefix of the current ones. Gaps
+  /// are rasterized separately, and the last strokes that the pieces miss are drawn on top. A new
+  /// stroke then costs only itself, also when it crosses cached regions after a pan. For a change
+  /// to an earlier stroke, see [_patched].
   ///
-  /// 为什么逐位等于从头画：光栅化器按文档顺序把笔画合成进 8 位画布，从前 p 笔的结果接着画后面的笔与从头画
-  /// 相同（[StrokeRasterizer.rasterize] 的 `base`）；外包不与一块区域相交的笔画在那里的贡献恰好是 0，
-  /// 合成一笔贡献为 0 的笔画不改变像素。所以每一块的内容只由与它相交的笔画（按顺序）决定
+  /// The result is bit-identical to drawing from the start: strokes are composited in document
+  /// order into an 8-bit canvas, so continuing from the first p strokes
+  /// ([StrokeRasterizer.rasterize] with `base`) is the same. Strokes whose bounds do not touch a
+  /// region contribute exactly 0 there.
   Future<({ui.Image image, TileRect rect})> _coverageOn(BrushComponent c, TileRect need) async {
     final memoKey = (c.id.value, need);
     final kept = _covMemo[memoKey];
     if (kept != null) return (image: kept.image.clone(), rect: kept.rect);
     final now = _strokesIn(c, need);
-    // 缓存按组件整理覆盖率的块（版本数、被包住的小块、是不是正在画的组件）：组件的身份和它现在的笔画数，
-    // 都不进内容键
+    // The cache groups coverage regions by component: its lineage and current stroke count, neither
+    // of which is in the content key.
     final who = (lineage: DocRenderExecutor.coverageLineage(c, snapshot: snapshotOf), total: c.strokes.length);
     final out = await _coverageOf(now, need, who, gate: keys.gateOf(c));
     _covMemo[memoKey] = (image: out.image.clone(), rect: out.rect);
     return out;
   }
 
-  /// 笔画 [now]（与 [need] 相交的，文档顺序）在 [need] 上的覆盖率：从缓存拼（见 [_coverageOn]），拼不出来时从头画。
-  /// [under]：见 [CoverageRegion.under]
+  /// Returns the coverage of the strokes [now], those that touch [need] in document order.
+  /// Composites it from the cache if possible, see [_coverageOn], and otherwise draws it from
+  /// scratch. For [under], see [CoverageRegion.under].
   Future<({ui.Image image, TileRect rect})> _coverageOf(
     List<Stroke> now,
     TileRect need,
@@ -5268,29 +5461,33 @@ class _Run {
     return (image: _storing ? await _keepCoverage(now, need, img, who, gate: gate, under: under) : img, rect: need);
   }
 
-  /// 光栅化出来的覆盖率放不放进缓存
+  /// Whether rasterized coverage goes into the cache.
   bool get _storing => checkpoints && storeIntermediates && storeCoverage;
 
-  /// [_coverageOn] 为（[c]，[need]）留在备忘里的那一份放掉。执行状态留得很久的调用方（实时会话）拿到图之后调用：
-  /// 备忘是给一次渲染里读同一块的几个矩形用的，留到会话结束就是一份不在缓存预算里的纹理
+  /// Drops the memoized result of [_coverageOn] for [c] on [need].
+  ///
+  /// For long-lived runs (live sessions), after taking the image. The memo serves rectangles of one
+  /// render that read the same region; kept until the session ends, it would be a texture outside
+  /// the cache budget.
   void forgetCoverage(BrushComponent c, TileRect need) {
     _covMemo.remove((c.id.value, need))?.image.dispose();
   }
 
-  // ── 颜色门（自动蒙版；`raster/stroke_gate.dart`）──
+  // ---- Color gate (Auto Mask, `raster/stroke_gate.dart`) ----
 
-  /// 这次渲染的图里有没有带颜色门的画笔组件
+  /// Whether the graph of this render has a brush component with a color gate.
   late final bool _gated = _gatedIn(nodes);
 
   static bool _gatedIn(List<DocNode> nodes) => nodes.any((n) => n is CoverageRasterNode && n.gate != null);
 
-  /// 参照色取的那一层的 frame
+  /// Frame of the level that reference colors are read from.
   late final RasterFrame _refFrame = DocRenderExecutor.levelFrame(
     doc.source,
     autoMaskRefLevel(doc.source.width, doc.source.height),
   );
 
-  /// 那一层的底图的键（[denoise]：文档的降噪节点）：文档之外决定 [_refKeyer] 的东西（[_keyerSig]）
+  /// Returns the base key of that level, with the denoise node of the document. This is what
+  /// [_refKeyer] depends on besides the document ([_keyerSig]).
   int _refSig(DocDenoiseNode? denoise) => TileKeyer.baseKeyOf(
     DocRenderExecutor.sourceKeyFor(source, _refFrame.width, _refFrame.height),
     _refFrame,
@@ -5298,8 +5495,9 @@ class _Run {
     denoiseMode: _denoiseModeOn(_levelOf(_refFrame)),
   );
 
-  /// 渲染那一层的请求：这份文档修饰层之后的规范层。继承这次请求（是不是拖动途中、取消、让路），
-  /// 降噪的做法因此按同一条规则定
+  /// Request that renders that level: the canonical layer after the retouch layers. Inherits
+  /// transient, cancellation and yielding from this request, so the same rule picks the denoise
+  /// mode.
   DocRenderRequest get _refRequest => DocRenderRequest(
     document: doc,
     purpose: DocPurpose.historySnapshot,
@@ -5311,7 +5509,7 @@ class _Run {
     yielding: (_outer ?? this).yieldAtSteps,
   );
 
-  /// 那一层的键的计算器
+  /// Key calculator of that level.
   late final TileKeyer _refKeyer = () {
     final p = ex._plan(_refRequest, doc, source: source, cache: null);
     try {
@@ -5321,16 +5519,17 @@ class _Run {
     }
   }();
 
-  /// 那一层的内容键
+  /// Content key of that level.
   late final int _refLevelKey = (keys.refLevel ?? _refKeyer).canonKey(null);
 
   Uint8List? _refBytes;
 
-  /// [_refLevelBytes]，只从缓存取
+  /// The result of [_refLevelBytes] from the cache, or null.
   Uint8List? get _cachedRefLevelBytes => _refBytes ??= cache?.refLevelBytes(_refLevelKey);
 
-  /// 那一层的 RGBA8（宽照片的收成 8 位：比白亮的都当白）。按整层的内容键留在缓存里；没有时这次渲染自己渲染那一层、
-  /// 读回（不等别的渲染）
+  /// Returns that level as RGBA8. Wide images are narrowed to 8 bits, with everything brighter than
+  /// white as white. Cached by the content key of the whole layer; on a miss, this render computes
+  /// and reads it back without waiting for other renders.
   Future<Uint8List> _refLevelBytes() async {
     final hit = _cachedRefLevelBytes;
     if (hit != null) return hit;
@@ -5349,7 +5548,9 @@ class _Run {
     return _refBytes = bytes;
   }
 
-  /// [strokes] 的参照色（记在笔画对象上）。有缺的才取那一层的字节，取到之后图里带门的组件的笔画一起算
+  /// Returns the reference colors of [strokes], memoized on the strokes. The level is fetched only
+  /// when some are missing, and then those of all gated components in the graph are computed
+  /// together.
   Future<Map<Stroke, Uint8List>> _refsOf(List<Stroke> strokes) async {
     final out = Map<Stroke, Uint8List>.identity();
     bool all() => strokes.every((s) {
@@ -5372,7 +5573,7 @@ class _Run {
     return out;
   }
 
-  /// 宽图收成 8 位；[image] 放掉
+  /// Narrows a wide image to 8 bits and disposes [image].
   Future<ui.Image> _to8Bit(ui.Image image) async {
     try {
       return await narrowImage(shaders, image);
@@ -5381,7 +5582,7 @@ class _Run {
     }
   }
 
-  /// 颜色门用的导向图，这次渲染里留着（[_gateGuideOn]）
+  /// Guide image of the color gate, kept for this render ([_gateGuideOn]).
   ({ui.Image image, TileRect rect})? _gateGuide;
 
   void keepGateGuide(ui.Image image, TileRect rect) {
@@ -5389,8 +5590,8 @@ class _Run {
     _gateGuide = (image: image, rect: rect);
   }
 
-  /// 颜色门的导向图：规范层在层里 [need] 上的内容（[_guideOn]），宽照片的收成 8 位（比白亮的都当白）。图归调用方，
-  /// 可以比 [need] 大
+  /// Returns the guide image of the color gate: the canonical layer on [need] ([_guideOn]), with
+  /// wide images narrowed to 8 bits. The caller owns the image, which can be larger than [need].
   Future<({ui.Image image, TileRect rect})> _gateGuideOn(TileRect need) async {
     final kept = _gateGuide;
     if (kept != null && kept.rect.contains(need)) return (image: kept.image.clone(), rect: kept.rect);
@@ -5401,14 +5602,16 @@ class _Run {
     return (image: image, rect: g.rect);
   }
 
-  /// 带门的覆盖率区域还依赖的内容：容差、规范层在 [rect]（钳进层内）上的内容
+  /// Returns the key for what gated coverage also depends on: the tolerance and the canonical
+  /// content on [rect], clamped to the layer.
   int _gateKey(double gate, TileRect rect) => contentKey([
     'covGate',
     gate,
     keys.canonKey(TileKeyer.gateGuideOn(rect, canonFrame.width, canonFrame.height)),
   ]);
 
-  /// 带颜色门地光栅化 [strokes] 在 [rect] 上的覆盖率（容差 [tolerance]；[base] 的左上角在 [baseOrigin]）
+  /// Rasterizes the coverage of [strokes] on [rect] with a color gate of the given [tolerance]. The
+  /// top left corner of [base] is at [baseOrigin].
   Future<ui.Image> _drawGated(
     List<Stroke> strokes,
     TileRect rect,
@@ -5441,16 +5644,19 @@ class _Run {
     }
   }
 
-  // ── 边缘感知（`edge_refine.dart`）──
+  // ---- Edge refinement (`edge_refine.dart`) ----
 
-  /// 这次渲染里算过的精修后的覆盖率（按组件 id 和它在规范层像素网格上的矩形）
+  /// Refined coverage computed in this render, by component id and rectangle on the canonical pixel
+  /// grid.
   final _refineMemo = <(String, TileRect), ui.Image>{};
 
-  /// 导向图里不出自手头的规范层的那一块（[_guideOn]），这次渲染里留着
+  /// Part of the guide image that does not come from the current canonical layer ([_guideOn]), kept
+  /// for this render.
   ({ui.Image image, TileRect rect})? _guideMemo;
 
-  /// 带边缘感知的画笔组件（[n]）在规范层像素网格上的矩形 [need] 上精修后的覆盖率（图归调用方）。覆盖率和导向图各取
-  /// 外扩支撑范围之后的那一块（[EdgeRefinePlan]）；这次渲染里同一块只算一次
+  /// Returns the refined coverage of the brush component of [n] on [need], a rectangle on the
+  /// canonical pixel grid. The caller owns the image. Coverage and guide image are read on [need]
+  /// expanded by their support ([EdgeRefinePlan]). Computed once per render for the same rectangle.
   Future<({ui.Image image, TileRect rect})> _refinedOn(EdgeRefineNode n, TileRect need) async {
     assert(!deferPasses, '边缘感知不在实时会话每帧的执行状态里跑');
     final c = n.component;
@@ -5488,8 +5694,11 @@ class _Run {
     }
   }
 
-  /// 规范层（源图 → 降噪 → 修饰层）在层里 [need] 上的内容，给边缘感知当导向图：图（归调用方）和它在层里的矩形
-  /// （包住 [need]）。手头的规范层（整层，或者这一批合起来的那一块）盖得住时就是它；否则单独取，这次渲染里留着
+  /// Returns the canonical layer (source, denoise, retouch) on [need] as guide image for edge
+  /// refinement, and its rectangle, which contains [need]. The caller owns the image.
+  ///
+  /// Uses the current canonical layer when it covers [need]; otherwise computes it separately and
+  /// keeps it for this render.
   Future<({ui.Image image, TileRect rect})> _guideOn(TileRect need) async {
     final layer = TileRect(0, 0, canonFrame.width, canonFrame.height);
     final have = _canon;
@@ -5501,7 +5710,8 @@ class _Run {
     if (memo != null && memo.rect.contains(need)) return (image: memo.image.clone(), rect: memo.rect);
     final ({ui.Image image, TileRect rect}) g;
     if (need == layer) {
-      // 整层：照整图渲染的办法算（经过整层的检查点），手头的那一块不动
+      // Whole layer: compute it like a whole-layer render, through its checkpoints. The current
+      // region stays as it is.
       final keepCanon = _canon, keepRect = _canonRect;
       _canon = null;
       _canonRect = null;
@@ -5515,7 +5725,7 @@ class _Run {
         _canonRect = keepRect;
       }
     } else {
-      // 这一块读到的补丁、底图不记成这次算出的 `warp` 结果的来源
+      // Patches and bases read here are not sources of the `warp` result of this render.
       final used = _canonUsed.toSet();
       try {
         g = _prefixNodes.length <= 1 ? await _sourceOn(need) : await _canonRegionOf(doc, _prefixNodes, need);
@@ -5528,7 +5738,8 @@ class _Run {
     return g;
   }
 
-  /// 这一批合用的覆盖率区域（[_covGroup]）里，带边缘感知、带颜色门的组件要读的导向图矩形的并；没有时为 null
+  /// Returns the union of the guide rectangles that components with edge refinement or a color gate
+  /// read in the coverage regions of this batch ([_covGroup]), or null without any.
   TileRect? _guideUnion(List<DocNode> nodes) {
     TileRect? u;
     for (final n in nodes) {
@@ -5557,10 +5768,12 @@ class _Run {
     return u;
   }
 
-  /// 在 [base]（`now[0, from)` 在 [rect] 上的结果；从头画时为 null）上接着画 `now[from, …)`。
+  /// Draws `now[from, …)` on top of [base], which holds `now[0, from)` on [rect] and is null when
+  /// starting from scratch.
   ///
-  /// 整幅的覆盖率（整图预览：每画一笔都在同一个矩形上接着画）途中经过锚点——笔画数是
-  /// [TileCache.coverageAnchorStep] 的倍数——时先画到锚点存一份：撤销到没有渲染过的状态时从它接着画
+  /// Whole coverage, which the preview extends with every stroke on the same rectangle, also stores
+  /// a copy at each anchor, a stroke count that is a multiple of [TileCache.coverageAnchorStep].
+  /// Undo to a state that was never rendered continues from there.
   Future<ui.Image> _drawTail(
     List<Stroke> now,
     int from,
@@ -5584,8 +5797,8 @@ class _Run {
     return _drawCoverage(now.sublist(from), rect, base: base, gate: gate);
   }
 
-  /// 光栅化 [strokes] 在 [rect] 上的覆盖率（[base]：前面那些笔画的结果，接着画，它占 [baseRect]，不给时就是 [rect]；
-  /// [gate]：带颜色门时的容差）
+  /// Rasterizes the coverage of [strokes] on [rect]. [base] holds the result of the strokes before
+  /// them on [baseRect], by default [rect]; [gate] is the tolerance of the color gate, if any.
   Future<ui.Image> _drawCoverage(
     List<Stroke> strokes,
     TileRect rect, {
@@ -5600,14 +5813,16 @@ class _Run {
     }
     final origin = baseRect?.toRect().topLeft;
     if (gate != null && strokes.isNotEmpty) return _drawGated(strokes, rect, gate, base, origin);
-    // 几百笔的覆盖率按帧限量切成几段提交：段与段之间可以让路、取消
+    // Coverage of hundreds of strokes is submitted in several parts, with a chance to yield or
+    // cancel in between.
     return ex._raster.rasterize(
       canonFrame, strokes, //
       base: base, baseOrigin: origin, region: rect.toRect(), checkpoint: step,
     );
   }
 
-  /// 把 [rect] 上画了 [strokes] 的覆盖率放进缓存；返回接着用的图（另存过的）
+  /// Stores the coverage of [strokes] on [rect] in the cache. Returns the detached image to
+  /// continue with.
   Future<ui.Image> _keepCoverage(
     List<Stroke> strokes,
     TileRect rect,
@@ -5616,9 +5831,11 @@ class _Run {
     double? gate,
     bool under = false,
   }) async {
-    // 缓存的覆盖率要留到以后的渲染：另存成独立的图，否则每次「接着画」都把之前的图一张张串在后面
+    // Cached coverage outlives this render. Without detaching, every continued drawing would keep
+    // the chain of all earlier images alive.
     final img = await detachImage(image);
-    // 落笔前的备料：这一次自己光栅化了不少笔时，等 GPU 做完才放进缓存（见 [settleStored]）
+    // Preparing for pointer down: after rasterizing many strokes, wait for the GPU before storing
+    // (see [settleStored]).
     if (settleStored && _drawnSinceSettle >= kSettleMinStrokes) {
       _drawnSinceSettle = 0;
       await GpuPacer.whenDone(img);
@@ -5646,11 +5863,13 @@ class _Run {
     return img;
   }
 
-  /// 缓存的一块 [e] 画的第 [i] 笔是不是现在的 [s]（带颜色门的：参照色也要相同）
+  /// Whether stroke [i] of the cached region [e] is the current stroke [s]. With a color gate, the
+  /// reference colors must be equal too.
   bool _isStroke(CoverageRegion e, int i, Stroke s) =>
       (identical(e.strokes[i], s) || e.strokes[i].fp == s.fp) && (e.refs == null || e.refs![i] == keys.refKey(s));
 
-  /// 缓存的一块 [e] 画过的、[touches] 碰得到的笔画是 [strokes] 的前几笔；不是它的前缀时为 null
+  /// Returns how many of the first [strokes] are the strokes of the cached region [e] that pass
+  /// [touches], or null when those are not a prefix.
   int? _prefixOf(CoverageRegion e, bool Function(Stroke) touches, List<Stroke> strokes) {
     var n = 0;
     for (var i = 0; i < e.strokes.length; i++) {
@@ -5661,8 +5880,9 @@ class _Run {
     return n;
   }
 
-  /// 从缓存的覆盖率区域拼出 [need]（见 [_coverageOn]）。[now]：现在与 [need] 相交的笔画。拼不出来（没有可用的
-  /// 块，或者要重画的面积超过一半）时返回 null，由调用方从头画
+  /// Composites [need] from cached coverage regions, see [_coverageOn]. [now] holds the current
+  /// strokes that touch [need]. Returns null when no region is usable or more than half of the area
+  /// would have to be drawn; the caller then draws from scratch.
   Future<({ui.Image image, TileRect rect})?> _coverageFromCache(
     List<Stroke> now,
     TileRect need,
@@ -5675,13 +5895,14 @@ class _Run {
     for (var i = 0; i < now.length; i++) {
       order[now[i]] = i;
     }
-    // 带颜色门：容差、这一块规范层的内容要与画它的时候相同
+    // With a color gate, the tolerance and the canonical content must be the same as when it was
+    // drawn.
     final regions = [
       for (final e in cache!.coverageRegions(frameKey, who.lineage))
         if (e.rect.overlaps(need) && (gate == null || e.gate == _gateKey(gate, e.rect))) e,
     ];
 
-    // 可用的块（下标都是 now 里的）
+    // Usable pieces. Indices refer to now.
     final pieces = <_CoveragePiece>[];
     for (final e in regions) {
       final sub = e.rect.intersect(need);
@@ -5697,7 +5918,8 @@ class _Run {
       ));
     }
 
-    // 一块就够、而且什么都不缺：直接用缓存的图（可以比 need 大，warp 按它的矩形读）
+    // One piece covers everything and misses nothing: use the cached image directly. It can be
+    // larger than need, because the warp reads by its rectangle.
     for (final pc in pieces) {
       if (pc.sub == need && pc.firstMissing == now.length) {
         final img = cache!.get(CacheKind.coverage, pc.e.key);
@@ -5705,9 +5927,13 @@ class _Run {
       }
     }
 
-    /// 照 [pieces] 现在的次序选块。选定的各块共同的前缀是 now[0, cut)，cut = 它们各自缺的第一笔里最靠前的那个；
-    /// 已经画了 cut 之后的笔画的块不能当底（那几笔会被再画一遍），所以会把 cut 拉到已选的块画过的笔画之前的候选
-    /// 不要。没盖住的条带 [strips] 从头画，它们超过一半时返回 null。[drawn]：一共要画几笔
+    /// Chooses pieces in the current order of [pieces].
+    ///
+    /// The chosen pieces share the prefix now[0, cut), where cut is the smallest first missing
+    /// stroke among them. A piece that has drawn strokes after cut cannot be used, since those
+    /// would be drawn twice; candidates that would pull cut below what a chosen piece has drawn are
+    /// skipped. The uncovered [strips] are drawn from scratch; returns null when they exceed half
+    /// of the area. [drawn] is the total number of strokes to draw.
     ({List<_CoveragePiece> chosen, int cut, List<(TileRect, List<Stroke>)> strips, int drawn})? choose() {
       var remainder = [need];
       var cut = now.length;
@@ -5729,8 +5955,9 @@ class _Run {
       return (chosen: chosen, cut: cut, strips: strips, drawn: drawn);
     }
 
-    // 两种次序，用画得少的那一种：先选缺得少的；先选面积大的——又新又小的一块会把盖得住整块的旧版本挡在外面
-    // （它画过旧版本缺的笔画），剩下的都要从头画
+    // Try two orders and use the one that draws less: fewest missing strokes first, or largest area
+    // first. A small new piece can otherwise block an older version that covers everything, because
+    // it has drawn strokes that the older one misses.
     int less(_CoveragePiece x, _CoveragePiece y) => y.firstMissing.compareTo(x.firstMissing);
     int larger(_CoveragePiece x, _CoveragePiece y) => y.sub.area.compareTo(x.sub.area);
     pieces.sort((x, y) => less(x, y) != 0 ? less(x, y) : larger(x, y));
@@ -5746,14 +5973,15 @@ class _Run {
     try {
       for (final pc in chosen) {
         final img = cache!.get(CacheKind.coverage, pc.e.key);
-        if (img == null) return null; // 刚被淘汰：从头画
+        if (img == null) return null; // just evicted: draw from scratch
         parts.add((img, pc.e.rect));
       }
       for (final (r, strokes) in strips) {
         parts.add((await _drawCoverage(strokes, r, gate: gate), r));
       }
-      // 先画的在下面：没盖住的条带先画，缓存的块按面积从小到大盖上去（重叠的地方内容相同）。只有一块、它的矩形
-      // 就是 need（画完一笔之后在同一块上补画这一笔）：不用另拼一张，直接拿它当底
+      // Paint order: uncovered strips first, then cached pieces from small to large; overlaps have
+      // equal content. A single piece whose rectangle is need, as after each stroke in the same
+      // place, serves as the base directly.
       final whole = parts.length == 1 && parts.single.$2 == need;
       ui.Image img = whole ? parts.single.$1.clone() : await assembleRegion(need, parts.reversed);
       if (cut < now.length) {
@@ -5769,12 +5997,18 @@ class _Run {
     }
   }
 
-  /// 改了已经画好的一笔（拖它的大小、撤销这样的修改）：[regions] 里盖得住 [need] 的一块画过的笔画与 [now] 只差中间
-  /// 几笔时，这几笔够得到的矩形（脏矩形）之外两者逐位相同——照抄，只在矩形里重画碰到它的笔画。要画的不比 [limit]
-  /// 笔（接着前缀画时要画的）少时返回 null。
+  /// Handles a change to a stroke that is not the last one, such as dragging its size or undoing
+  /// that.
   ///
-  /// 拖动途中同一笔要改很多次：它前面的笔画在脏矩形一带的结果另存一块（[CoverageRegion.under]），之后每次只画它和它
-  /// 后面碰到脏矩形的几笔
+  /// When a region in [regions] contains [need] and its strokes differ from [now] in only a few,
+  /// the two are bit-identical outside the rectangle that these few reach, the dirty rectangle.
+  /// Copies the region and redraws only that rectangle, with the strokes that touch it. Returns
+  /// null when this takes no fewer strokes than [limit], the number needed to continue from a
+  /// prefix.
+  ///
+  /// A drag changes the same stroke many times. The strokes before it are therefore stored as a
+  /// region of their own around the dirty rectangle ([CoverageRegion.under]), and each update draws
+  /// only the stroke and the later ones that touch the rectangle.
   Future<({ui.Image image, TileRect rect})?> _patched(
     List<CoverageRegion> regions,
     List<Stroke> now,
@@ -5785,7 +6019,8 @@ class _Run {
     bool under = false,
   }) async {
     if (limit < 2) return null;
-    // 差的几笔够得到的矩形最小的那一块；两者相同的开头有 same 笔
+    // The region whose differing strokes reach the smallest rectangle. It shares the first `same`
+    // strokes with the current ones.
     ({CoverageRegion e, TileRect dirty, int same})? old;
     final touches = _touching(need);
     for (final e in regions) {
@@ -5811,7 +6046,8 @@ class _Run {
     if (old == null) return null;
     final (:e, :dirty, :same) = old;
 
-    // 脏矩形里从哪一块接着画，它已经画了 redo 的几笔；redo 的前 below 笔没有改过
+    // The region to continue from in the dirty rectangle, and how many strokes of `redo` it has
+    // drawn. The first `below` strokes of `redo` are unchanged.
     final inDirty = _touching(dirty);
     final redo = [for (final s in now) if (inDirty(s)) s];
     final below = now.take(same).where(inDirty).length;
@@ -5825,7 +6061,7 @@ class _Run {
     final parts = <ui.Image>[];
     try {
       final kept = cache!.get(CacheKind.coverage, e.key);
-      if (kept == null) return null; // 刚被淘汰
+      if (kept == null) return null; // evicted just now
       parts.add(kept);
       ui.Image? base;
       TileRect? baseRect;
@@ -5854,7 +6090,8 @@ class _Run {
     }
   }
 
-  /// [strokes] 在规范层的像素网格上够得到的矩形（外扩与 [_touching] 相同）
+  /// Returns the rectangle that [strokes] reach on the canonical pixel grid, expanded as in
+  /// [_touching].
   TileRect _reachOf(List<Stroke> strokes) {
     final b = [for (final s in strokes) ?s.bounds];
     if (b.isEmpty) return const TileRect(0, 0, 0, 0);
@@ -5863,7 +6100,7 @@ class _Run {
     return TileRect.enclosing(ui.Rect.fromLTRB(lo.x, lo.y, hi.x, hi.y).inflate(_kStrokeReach));
   }
 
-  /// [a] 去掉 [b] 之后剩下的部分，拆成最多 4 个互不重叠的矩形
+  /// Returns what remains of [a] without [b] as up to 4 disjoint rectangles.
   static List<TileRect> _subtract(TileRect a, TileRect b) {
     final c = a.intersect(b);
     if (c.isEmpty) return [a];
@@ -5875,10 +6112,13 @@ class _Run {
     ];
   }
 
-  /// 局部调整 [n] 的组件折叠成的各项（`mask_fold.dart`）。带纹理的组件从 [covO] 里取（取走，归返回的
-  /// `owned`）。组件超过一个 pass 的容量时，前面几组先各用一个 `mask_compose` 的 pass 折叠成中间结果（8 位），
-  /// 作为下一组的第一项。返回最后一组的项——由调用方的 pass 折叠，连同反相和数量——和这个 pass 画完之后要
-  /// 释放的图。[placeholder]：不用的 sampler 绑它
+  /// Returns the items that the components of local adjustment [n] fold into (`mask_fold.dart`).
+  /// Components with a texture take it out of [covO], and it moves to the returned `owned`.
+  ///
+  /// When there are more components than one pass can hold, the leading groups are folded by
+  /// `mask_compose` passes into 8-bit intermediates, each the first item of the next group. Returns
+  /// the items of the last group, which the caller's pass folds together with inversion and amount,
+  /// and the images to dispose after that pass. [placeholder] is bound to unused samplers.
   Future<({List<MaskFoldItem> items, List<ui.Image> owned})> _foldItems(
     MaskComposeNode n,
     TileRect rect,
@@ -5906,7 +6146,7 @@ class _Run {
             case ColorRangeComponent():
               items.add(MaskFoldItem.color(c));
             case UnknownComponent():
-              break; // 不进图
+              break; // not part of the graph
           }
         }
         if (g == groups.length - 1) {
@@ -5915,7 +6155,7 @@ class _Run {
           partial = null;
           return out;
         }
-        // 中间结果：这一组折叠成一张图，不反相、不乘数量
+        // Intermediate: folds this group into an image, without inversion or amount.
         ex._ran(DocNodeKind.maskCompose);
         final u = NamedUniforms.of(shaders, ShaderId.maskCompose);
         bindMaskFold(
@@ -5945,7 +6185,8 @@ class _Run {
     }
   }
 
-  /// 蒙版显示（`Tap.mask`）：局部调整 [n] 的蒙版画成一张图（`mask_compose.frag`，与出效果时同一段折叠）
+  /// Draws the mask of local adjustment [n] as an image for the mask view (`Tap.mask`), with the
+  /// same fold as in the effect (`mask_compose.frag`).
   Future<ui.Image> _composeMask(
     MaskComposeNode n,
     TileRect rect,
@@ -5976,10 +6217,13 @@ class _Run {
     }
   }
 
-  /// 一个局部调整的效果：蒙版 [mask] 的组件在 `local_apply` 里当场折叠（一个 pass；组件多到一个 pass 放不下时
-  /// 前面几组先折叠成中间结果，[_foldItems]）。[rect]：画的矩形（输出层的像素）。
-  /// [index]：这是渲染图里第几个 `LocalApply`（量化时抖动的盐，每个局部调整不同：同一个像素接连两次量化用同一个
-  /// 抖动值的话均值会偏）；[dither]：这个 pass 的输出量化时带不带抖动（`_Run.applyDithers`）
+  /// Applies a local adjustment on [rect] of the output layer. `local_apply` folds the components
+  /// of [mask] in the same pass; when there are too many, the leading groups are folded first
+  /// ([_foldItems]).
+  ///
+  /// [index] is the position of this node among the effect nodes and serves as dither salt:
+  /// quantizing a pixel twice with the same dither value would bias its mean. [dither] is whether
+  /// the output of this pass is dithered (`_Run.applyDithers`).
   Future<ui.Image> _apply(
     LocalApplyNode n,
     MaskComposeNode mask,
@@ -6000,11 +6244,12 @@ class _Run {
       }
 
       for (final d in localParamDefs) {
-        // 要除的（饱和度、自然饱和度是滑块 ÷ 100）在这里除：只依赖 uniform 的商不放在 shader 里（float32.dart）。
-        // 除数在 shader 里原来是字面常量：按「乘以倒数」算（f32DivByConst），与主机原来的结果逐位相同
+        // Quotients that depend only on uniforms are computed here and not in the shader
+        // (float32.dart). f32DivByConst multiplies by the reciprocal, as hosts do for a literal
+        // divisor, so results are bit-identical.
         if (d.uniformName case final name?) u.float(name, f32DivByConst(param(d.key), d.uniformDivisor));
       }
-      // 影调五项：与全局同一个函数（ToneCurve）
+      // The five tone sliders use the same function as global develop (ToneCurve).
       bindToneCurve(
         u,
         ToneCurve.of(
@@ -6037,13 +6282,18 @@ class _Run {
     }
   }
 
-  /// 锐化（shader 审计 Q7）：σ = 半径 / 2^k 的离散高斯（§3.5.10 的 LOD 缩放；小 σ 时细节量 ∝ σ²，与旧的 3×3 核
-  /// 相同），可分离成两个 pass：`sharpen_blur` 对亮度做水平模糊（16 位存）、`sharpen` 做竖直模糊并只锐化亮度、
-  /// 按 3×3 邻域的亮度范围软限制过冲（[kSharpenHaloLimit]）。
+  /// Runs sharpen: a discrete Gaussian with σ = radius / 2^k, separated into two passes. For small
+  /// σ the amount of detail is proportional to σ².
   ///
-  /// [input] 是输出层里 [inRect] 那一块，结果是 [outRect] 那一块：整图渲染两者都是整层；画 tile 时
-  /// [inRect] = tile ⊕ halo（[_withHalo]），[outRect] = tile，图像边上钳边、tile 边上读 halo 里的邻居。水平模糊画
-  /// [outRect] 上下各扩核的半宽（裁到层内）
+  /// `sharpen_blur` blurs luminance horizontally and stores 16 bits. `sharpen` blurs vertically,
+  /// sharpens luminance only and softly limits overshoot by the luminance range of the 3×3
+  /// neighborhood ([kSharpenHaloLimit]).
+  ///
+  /// [input] covers [inRect] of the output layer and the result covers [outRect]. Both are the
+  /// whole layer in whole-layer renders. For a tile, [inRect] is the tile with its halo
+  /// ([_withHalo]) and [outRect] the tile: edges of the image clamp, edges of the tile read the
+  /// halo. The horizontal pass draws [outRect] extended up and down by the kernel radius, clipped
+  /// to the layer.
   Future<ui.Image> _sharpen(DocSharpenNode n, ui.Image input, TileRect inRect, TileRect outRect) async {
     assert(input.width == inRect.width && input.height == inRect.height);
     final layer = _outputLayer;
@@ -6097,39 +6347,41 @@ class _Run {
   }
 }
 
-/// 缓存里能用的一块画笔覆盖率：缓存的区域 [e] 与要的矩形相交的那一块 [sub]，画过的是现在与 [sub] 相交的笔画的前缀。
-/// [firstMissing]：它缺的第一笔的下标；[last]：它有的最后一笔的下标
+/// A usable piece of cached brush coverage: [sub], the part of region [e] inside the needed
+/// rectangle. What it has drawn is a prefix of the current strokes that touch [sub]. [firstMissing]
+/// is the index of the first stroke it misses, [last] that of the last one it has.
 typedef _CoveragePiece = ({CoverageRegion e, TileRect sub, int firstMissing, int last});
 
-/// 输出空间的一个矩形上的执行状态：整层（整图渲染），或一个 tile（带锐化时外扩了 halo）。
-/// 图像的所有权：每个字段持有自己那张图，换掉时释放旧的
+/// State of the output-space nodes on one rectangle: the whole layer, or a tile, expanded by the
+/// halo with sharpen. Each image field owns its image and disposes the old one when replaced.
 class _RectRun {
   final _Run run;
 
-  /// 输出层（LOD k）里的像素矩形：锐化之前的节点都画这一块
+  /// Pixel rectangle in the output layer at LOD k that all nodes before sharpen draw.
   final TileRect rect;
 
-  /// 锐化画的矩形（[rect] 去掉 halo 的那一块；没有 halo 时就是 [rect]）
+  /// Rectangle that sharpen draws: [rect] without the halo.
   final TileRect outRect;
 
-  /// [rect] 就是整层
+  /// Whether [rect] is the whole layer.
   final bool whole;
 
-  /// 图里有明亮度范围组件：调色之后的图要留一份
+  /// Whether to keep the developed image, for luminance range components.
   final bool needDeveloped;
 
-  /// 蒙版显示（`Tap.mask`）看的局部调整：它的 `MaskCompose` 把蒙版画成一张图。出效果时为 null——蒙版不单独画，
-  /// 到 `LocalApply` 时当场折叠
+  /// Local adjustment shown by a mask view (`Tap.mask`), whose `MaskCompose` draws the mask as an
+  /// image. Null when rendering the effect, where `LocalApply` folds the mask in its own pass.
   final NodeId? maskTap;
 
   ui.Image? image;
   ui.Image? developed;
   ui.Image? composed;
 
-  /// 已经在输出空间的组件覆盖率（按 `CoverageWarp` 节点），等着折叠
+  /// Component coverage already in output space, by `CoverageWarp` node, waiting to be folded.
   final covO = <CoverageWarpNode, ui.Image>{};
 
-  /// 各个局部调整的 `MaskCompose` 节点（它的组件列表）：走到 `LocalApply` 时折叠要用
+  /// `MaskCompose` nodes of the local adjustments, which list the components to fold in
+  /// `LocalApply`.
   final _compose = <NodeId, MaskComposeNode>{};
 
   _RectRun(
@@ -6154,9 +6406,12 @@ class _RectRun {
     image = v;
   }
 
-  /// 执行输出空间的一个节点（穷尽的 switch：新增节点种类不处理就编译不过）。
-  /// `debugNodeRuns` 只数真正跑了 pass 的节点：解析蒙版、明亮度范围、覆盖率光栅化没有自己的 pass（在折叠里、在
-  /// `CoverageWarp` 里做），`MaskCompose` 只在把蒙版画成图时算（蒙版显示；组件多到要先折叠中间结果）
+  /// Executes one output-space node. The switch is exhaustive, so a new node kind that is not
+  /// handled fails to compile.
+  ///
+  /// `debugNodeRuns` counts only nodes that run a pass. Analytic masks, luminance ranges and
+  /// coverage rasterization have none of their own (they run in the fold or in `CoverageWarp`), and
+  /// `MaskCompose` counts only when it draws an image.
   Future<void> exec(DocNode n) async {
     switch (n) {
       case DocSourceNode() || DocDenoiseNode() || RetouchSegmentNode():
@@ -6165,7 +6420,8 @@ class _RectRun {
         run.ex._ran(n.kind);
         _setImage(await run._warpImage(n, rect, whole: whole));
       case DocDevelopNode():
-        // 参数全部中性时这个 pass 什么都不做：不跑，输入原样往下走（见 DocDevelopNode.isNeutral）
+        // With only neutral parameters this pass does nothing: skip it and pass the input on (see
+        // DocDevelopNode.isNeutral).
         if (!n.isNeutral) {
           run.ex._ran(n.kind);
           _setImage(await run._develop(n, image!, rect, dither: run.developDithers));
@@ -6175,23 +6431,23 @@ class _RectRun {
           developed = _wide ? await _narrowed() : image!.clone();
         }
       case CoverageRasterNode() || EdgeRefineNode():
-        break; // 在它的 CoverageWarp 里按这个矩形需要的区域光栅化、精修（_Run._brushCoverage）
+        break; // rasterized and refined in its CoverageWarp, on the region this rectangle needs (_Run._brushCoverage)
       case CoverageWarpNode():
         run.ex._ran(n.kind);
         putCoverage(n, await run._coverageWarp(n, rect, whole: whole));
       case AnalyticMaskNode() || RangeMaskNode():
-        break; // 在折叠里求值（mask_fold.dart：渐变按位置，明亮度范围读调色之后的图）
+        break; // evaluated in the fold (mask_fold.dart): gradients by position, luminance ranges from the developed image
       case MaskComposeNode():
         _compose[n.local.id] = n;
         if (n.local.id == maskTap) {
-          // 蒙版显示：把蒙版画成一张图
+          // Mask view: draw the mask as an image.
           run.ex._ran(n.kind);
           final out = await run._composeMask(n, rect, image!, developed, covO);
           composed?.dispose();
           composed = out;
         }
       case LocalApplyNode():
-        // 蒙版的组件在这个 pass 里当场折叠
+        // This pass also folds the components of the mask.
         run.ex._ran(n.kind);
         final index = run.applyNodes.indexOf(n);
         _setImage(
@@ -6207,7 +6463,8 @@ class _RectRun {
           ),
         );
       case HistoryApplyNode():
-        // 蒙版的组件在这个 pass 里当场折叠；快照的画面由它的子执行状态在这个矩形上算，或从缓存取
+        // This pass also folds the components of the mask. The snapshot picture comes from its
+        // sub-run on this rectangle or from the cache.
         final index = run.applyNodes.indexOf(n);
         _setImage(
           await run._historyApply(
@@ -6223,25 +6480,26 @@ class _RectRun {
         );
       case DocSharpenNode():
         await narrow();
-        // 读 [rect]（带 halo），只画 [outRect]
+        // Reads [rect], which includes the halo, and draws only [outRect].
         run.ex._ran(n.kind);
         _setImage(await run._sharpen(n, image!, rect, outRect));
     }
   }
 
-  /// [image] 是宽图
+  /// Whether [image] is a wide image.
   late bool _wide = run.wide;
 
   Future<ui.Image> _narrowed() => narrowImage(run.shaders, image!, deferred: run.deferPasses);
 
-  /// [image] 还是宽图时收成 8 位：锐化之前，没有锐化时在交出去之前
+  /// Narrows [image] to 8 bits if it is still wide. Runs before sharpen, or before the result is
+  /// handed out when there is no sharpen.
   Future<void> narrow() async {
     if (!_wide) return;
     _setImage(await _narrowed());
     _wide = false;
   }
 
-  /// 截断点的结果（交给调用方）
+  /// Returns the result at [tap] and transfers its ownership to the caller.
   ui.Image take(DocTap tap) {
     switch (tap.kind) {
       case DocTapKind.retouched:
@@ -6265,9 +6523,12 @@ class _RectRun {
   }
 }
 
-/// 局部调整画笔组件在规范空间的覆盖率范围：[level]（规范层）的像素网格上的整数矩形。
-/// = 源图矩形 ∪ 输出画面在 C 里的原像（伸出源图的笔画在钳边区域照常生效），向外取整到像素；
-/// 原像限制在源图的 3 倍范围内。左上角可以是负的
+/// Returns the range that brush coverage of local adjustments takes in canonical space, as an
+/// integer rectangle on the pixel grid of [level], the canonical layer.
+///
+/// It is the source rectangle joined with the preimage of the output in C, aligned outward to
+/// pixels, because strokes outside the source still act on the clamped border. The preimage is
+/// limited to 3 times the source size. The top-left corner can be negative.
 TileRect coverageBoundsFor(GeometryChain chain, RasterFrame level) {
   final w = chain.source.width.toDouble(), h = chain.source.height.toDouble();
   var ext = ui.Rect.fromLTWH(0, 0, w, h);
@@ -6284,7 +6545,7 @@ TileRect coverageBoundsFor(GeometryChain chain, RasterFrame level) {
   return TileRect(x0, y0, math.max(x0 + 1, x1), math.max(y0 + 1, y1));
 }
 
-/// [bounds]（[coverageBoundsFor]）对应的 frame：像素 (0, 0) 是 [bounds] 的左上角
+/// Returns the frame of [bounds] ([coverageBoundsFor]), with pixel (0, 0) at its top-left corner.
 RasterFrame coverageFrameOf(TileRect bounds, GeometryChain chain, RasterFrame level) {
   final sx = level.width / chain.source.width, sy = level.height / chain.source.height;
   return RasterFrame(
@@ -6294,9 +6555,11 @@ RasterFrame coverageFrameOf(TileRect bounds, GeometryChain chain, RasterFrame le
   );
 }
 
-/// 局部调整画笔组件在规范空间的覆盖率 frame（见 [coverageBoundsFor]）
+/// Returns the canonical coverage frame of the brush components of local adjustments (see
+/// [coverageBoundsFor]).
 RasterFrame coverageFrameFor(GeometryChain chain, RasterFrame level) =>
     coverageFrameOf(coverageBoundsFor(chain, level), chain, level);
 
-/// 降噪读到的邻域半径（规范层的像素，[DenoisePlan.halo]）。按区域降噪、输入不是整层时，输入要包住输出 ⊕ 它
+/// Returns the radius in canonical pixels that denoise reads around a pixel ([DenoisePlan.halo]).
+/// When denoising a region, the input must contain the output expanded by it.
 int denoiseHalo(DocDenoiseNode n, double lodScale) => DenoisePlan.of(n, lodScale).halo;

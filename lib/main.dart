@@ -21,14 +21,14 @@ void main() async {
   debugPrint = (String? message, {int? wrapWidth}) {
     DebugLogService.instance.add(message ?? '');
   };
-  // 没人接的异步错误引擎只打到控制台，这里也记进日志
+  // Uncaught async errors go only to the console by default. Log them here too.
   WidgetsBinding.instance.platformDispatcher.onError = (error, stack) {
     debugPrint('[Uncaught] $error\n$stack');
     return false;
   };
 
   registerThirdPartyLicenses();
-  // 界面语言也存在设置里：先于它
+  // Before the localization, which reads the language from the settings.
   await PreferencesFile.repair();
   await EasyLocalization.ensureInitialized();
   await DebugLogService.instance.ensureLoaded();
@@ -51,7 +51,7 @@ void main() async {
       ),
     ),
   );
-  // 上次合成时应用被杀掉留下的文件：画面出来了再收拾
+  // Files left behind when the app was killed during a merge. Clean up after the first frame.
   unawaited(WidgetsBinding.instance.waitUntilFirstFrameRasterized.then((_) => RawMergeJob.clearLeftovers()));
 }
 
@@ -60,7 +60,7 @@ class E4pixApp extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    // shader 预热
+    // Warm up the shaders.
     ref.watch(shaderWarmupProvider);
 
     final dynamicEnabled = ref.watch(dynamicColorEnabledProvider);

@@ -4,17 +4,18 @@ import 'dart:io';
 import 'package:ffi/ffi.dart';
 import 'package:flutter/foundation.dart';
 
-/// 在 [body] 里发的请求跟着系统的代理走。只有 Windows 要管：别的平台看环境变量，Dart 自己会看
+/// Runs [body] with the proxy of the system. Needed only on Windows; elsewhere Dart reads the
+/// environment.
 T withSystemProxy<T>(T Function() body) {
   final proxy = Platform.isWindows ? _windowsProxy() : null;
   if (proxy == null) return body();
   return HttpOverrides.runZoned(body, findProxyFromEnvironment: (url, _) => proxyFor(url, proxy.servers, proxy.bypass));
 }
 
-/// 系统设置里的代理 → [HttpClient.findProxy] 要的写法。
+/// Converts the proxy settings of the system to the format of [HttpClient.findProxy].
 ///
-/// [servers]：`host:port`，或者按协议分开的 `http=host:port;https=host:port`；[bypass]：不走代理的地址，
-/// `*` 是通配，`<local>` 是不带点的主机名
+/// [servers] is `host:port`, or `http=host:port;https=host:port` per protocol. [bypass] lists
+/// addresses without a proxy: `*` is a wildcard, `<local>` means host names without a dot.
 @visibleForTesting
 String proxyFor(Uri url, String servers, String bypass) {
   final host = url.host.toLowerCase();
@@ -43,7 +44,7 @@ final class _ProxyConfig extends Struct {
   external Pointer<Utf16> bypass;
 }
 
-/// 系统设置里手动填的代理；没有填、读不到时返回 null
+/// Proxy entered in the system settings, null when there is none or it cannot be read.
 ({String servers, String bypass})? _windowsProxy() {
   final config = calloc<_ProxyConfig>();
   try {

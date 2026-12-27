@@ -5,9 +5,7 @@ import 'package:flutter/services.dart';
 
 import '../../services/watermark/watermark_asset_manager.dart';
 
-/// 共享图片解码工具：bytes → ui.Image
-///
-/// instantiateImageCodec → getNextFrame
+/// Decodes an image, null on failure.
 Future<ui.Image?> decodeImageFromBytes(Uint8List bytes) async {
   try {
     final codec = await ui.instantiateImageCodec(bytes);
@@ -19,7 +17,7 @@ Future<ui.Image?> decodeImageFromBytes(Uint8List bytes) async {
   }
 }
 
-/// 从 Asset 路径加载图片
+/// Loads an image from the assets.
 Future<ui.Image?> loadAssetImage(String assetPath) async {
   try {
     final data = await rootBundle.load(assetPath);
@@ -30,7 +28,7 @@ Future<ui.Image?> loadAssetImage(String assetPath) async {
   }
 }
 
-/// 从水印资产目录加载文件图片
+/// Loads an image from the watermark folder.
 Future<ui.Image?> loadWatermarkFileImage(String filePath) async {
   try {
     final bytes = await WatermarkAssetManager.readImageBytes(filePath);

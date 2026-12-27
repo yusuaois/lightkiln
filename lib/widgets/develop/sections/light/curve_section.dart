@@ -21,10 +21,10 @@ class CurveSection extends ConsumerStatefulWidget {
 }
 
 class _CurveSectionState extends ConsumerState<CurveSection> {
-  int _channel = 0; // 0主 1R 2G 3B
+  int _channel = 0; // 0 = RGB, 1 = R, 2 = G, 3 = B
   late final DocumentNotifier _docs = ref.read(documentProvider.notifier);
 
-  /// dispose 里不能再 ref.read：先取好
+  /// ref.read is not allowed in dispose, so read it here
   late final CurvePointDrag _drag;
 
   @override
@@ -33,7 +33,7 @@ class _CurveSectionState extends ConsumerState<CurveSection> {
     _drag = CurvePointDrag(_docs, ref.read(renderSchedulerProvider));
   }
 
-  // 控制点外溢
+  // How far control points extend beyond the grid.
   static const double _pointOverflow = 6.0;
 
   Color _channelColor(BuildContext ctx) => switch (_channel) {
@@ -73,7 +73,8 @@ class _CurveSectionState extends ConsumerState<CurveSection> {
   }
 
   Widget _buildHeader(BuildContext context) {
-    // 横向布局里曲线替换了光照的滑块：标题右边是「完成」（主要操作，强调色）
+    // In landscape the curve replaces the light sliders: "Done" on the right of the title, in the
+    // accent color as the main action.
     final done = widget.onDone;
     return SectionLabel(
       title: SectionTags.curves,
@@ -184,7 +185,7 @@ class _CurveSectionState extends ConsumerState<CurveSection> {
       padding: const EdgeInsets.fromLTRB(4, AppSpacing.xs, 4, 10),
       child: Row(
         children: [
-          // 放不下就换行，不把按钮挤出去
+          // Wrap instead of pushing the buttons out.
           Expanded(
             child: Text(
               tr("curveHint"),
@@ -210,7 +211,7 @@ class _CurveSectionState extends ConsumerState<CurveSection> {
   Widget _chTab(String label, int ch, Color color) {
     final sel = _channel == ch;
     return Expanded(
-      // 透明的 canvas 型 Material：只给按下 / 悬停的墨水一层底，不画边框
+      // A transparent canvas Material: a base for the ink of press and hover, without a border.
       child: Material(
         color: Colors.transparent,
         child: InkWell(
@@ -265,10 +266,10 @@ class CurvePainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final w = size.width, h = size.height;
-    final vw = w - 2 * overflow; // 可视区域宽
-    final vh = h - 2 * overflow; // 可视区域高
+    final vw = w - 2 * overflow; // visible width
+    final vh = h - 2 * overflow; // visible height
 
-    // 背景和网格绘制在可视区域
+    // Background and grid fill the visible area.
     if (drawBackground) {
       final bg = Paint()..color = AppColors.surround;
       canvas.drawRRect(
@@ -280,7 +281,7 @@ class CurvePainter extends CustomPainter {
       );
     }
 
-    // 网格线（浮层模式下用半透明白色，面板模式下用 dividerLine）
+    // Grid lines: translucent white in the overlay, a color of the theme in the panel.
     final grid = Paint()
       ..color = drawBackground
           ? AppColors.hairline
@@ -303,7 +304,7 @@ class CurvePainter extends CustomPainter {
       diag,
     );
 
-    // 曲线和 LUT 在可视区域内
+    // Curve inside the visible area.
     final lut = curve.toLut(count: 128);
     final path = Path();
     for (int i = 0; i < lut.length; i++) {
@@ -324,7 +325,7 @@ class CurvePainter extends CustomPainter {
         ..strokeCap = StrokeCap.round,
     );
 
-    // 控制点使用 overflow 偏移
+    // Control points, offset by the overflow.
     final pointFill = drawBackground
         ? AppColors.surround
         : Colors.transparent;

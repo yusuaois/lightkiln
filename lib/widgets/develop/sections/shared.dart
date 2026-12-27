@@ -8,15 +8,15 @@ import '../../../core/theme/neutral_slider.dart';
 import '../../../utils/signed_text.dart';
 import '../tracked_slider.dart';
 
-// 通用滑块
+// ---- Slider ----
 class DevelopSliderTile extends StatelessWidget {
   final String label;
   final double value, min, max;
   final ValueChanged<double> onChanged;
   final String suffix;
   final int fractionDigits;
-  final String? valueText; // 数值不按 [fractionDigits] 和 [suffix] 写时，写成什么
-  final double? resetValue; // 双击数值回到此值，数值等于它时变灰。双向的不给是 0，单向的不给就没有
+  final String? valueText; // Text for the value, instead of formatting it with [fractionDigits] and [suffix].
+  final double? resetValue; // Double-click on the value goes back to this one, and the text is dimmed when equal. Defaults to 0 for two-sided sliders and to none for others.
   final EdgeInsets? padding;
 
   const DevelopSliderTile({
@@ -38,13 +38,16 @@ class DevelopSliderTile extends StatelessWidget {
     final neutralValue = resetValue ?? (min < 0 && max > 0 ? 0.0 : null);
     final isNeutral = neutralValue != null && (value - neutralValue).abs() < kParamEpsilon;
     final span = max - min;
-    // 填充的起点：中性点在两端之间就从它起，否则从最小值那一端
+    // Fill from the neutral value when it is between the ends, otherwise from the minimum.
     final fillFrom = neutralValue != null && neutralValue < max ? neutralValue : min;
     final neutralAt = span > 0 ? ((fillFrom - min) / span).clamp(0.0, 1.0) : 0.0;
     final hit = AppSpacing.hitFor(Theme.of(context).platform);
 
-    // 两行：标签和数值在上，轨道在下，行高由上面一行的字决定（上 4 + 字 + 下 28）。滑块的触控区高 [hit]、贴着行底，
-    // 触屏上往上盖住标签那一截；标签的字和数值那一块叠在它上面：点字不改数值，数值双击回中性、不带动滑块
+    // Two lines: label and value above, track below. The text sets the row height (4 + text + 28).
+    //
+    // The touch area of the slider is [hit] high from the bottom of the row and reaches over the
+    // label on touch screens. Label and value lie on top of it: a tap on the label does not change
+    // the value, and a double-click on the value resets it without moving the slider.
     return Padding(
       padding: padding ?? EdgeInsets.zero,
       child: Stack(
@@ -116,11 +119,11 @@ class DevelopSliderTile extends StatelessWidget {
     );
   }
 
-  /// 轨道中心离行底的距离：和原来「字 + 24 高的滑块 + 下边距 4」一样
+  /// Distance of the track center from the bottom of the row.
   static const _trackFromBottom = 16.0;
 }
 
-/// 删 [name] 之前先问一句
+/// Asks before deleting [name].
 Future<bool> confirmDelete(BuildContext context, {required String title, required String name}) async =>
     await showDialog<bool>(
       context: context,
@@ -142,7 +145,8 @@ Future<bool> confirmDelete(BuildContext context, {required String title, require
     ) ??
     false;
 
-/// 编辑面板的分区标识：固定的英文大写，故意不翻译，也不进翻译文件（中文界面也显示这些）
+/// Section tags of the edit panels: fixed English capitals, deliberately not translated and not in
+/// the translation files.
 class SectionTags {
   SectionTags._();
 
@@ -177,7 +181,7 @@ class SectionTags {
   static const watermarkExifText = 'EXIF & TEXT';
 }
 
-/// 分区标识那一行：[title] 用 [SectionTags] 里的常量
+/// Row with a section tag. [title] is a constant from [SectionTags].
 class SectionLabel extends StatelessWidget {
   final String title;
   final Widget? trailing;
@@ -185,7 +189,8 @@ class SectionLabel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // 一行 32 高；右边的按钮不撑高这一行（见 [SectionAction]）
+    // The row is 32 high, and the button on the right does not make it higher (see
+    // [SectionAction]).
     return Padding(
       padding: const EdgeInsets.only(left: AppSpacing.inset, right: 4),
       child: SizedBox(
@@ -208,7 +213,8 @@ class SectionLabel extends StatelessWidget {
   }
 }
 
-/// 分区标题右边的小图标按钮：看得见的是 [size] 的图标，可点的区域填满标题那一行的高（触屏上不到 48）
+/// Icon button on the right of a section title. The icon has [size], and the tap target fills the
+/// height of the title row (less than 48 on touch screens).
 class SectionAction extends StatelessWidget {
   final IconData icon;
   final String tooltip;
@@ -229,7 +235,8 @@ class SectionAction extends StatelessWidget {
   }
 }
 
-/// 分区标题右边的文字按钮（自动、重置）：可点的区域填满标题那一行的高；[busy] 时转圈、不能点
+/// Text button on the right of a section title, such as "Auto" or "Reset". The tap target fills the
+/// height of the title row. While [busy] it shows a spinner and is disabled.
 class SectionTextAction extends StatelessWidget {
   final String label;
   final VoidCallback? onPressed;
@@ -255,15 +262,16 @@ class SectionTextAction extends StatelessWidget {
   }
 }
 
-/// 开关行：标签和滑块行的标签一个样子，开没开只看开关
+/// Row with a switch. The label looks like that of a slider row, and only the switch shows the
+/// state.
 ///
-/// - [SwitchTile.tile] — 默认行式
-/// - [SwitchTile.header] — 上边距 8 的行（镜头页的各个校正）
+/// - [SwitchTile.tile]: the default row
+/// - [SwitchTile.header]: a row with a top margin of 8, for the corrections on the lens page
 class SwitchTile extends StatelessWidget {
   final String label;
   final bool value;
 
-  /// 不给就是禁用的
+  /// Null disables the switch.
   final ValueChanged<bool>? onChanged;
   final EdgeInsetsGeometry padding;
 
@@ -275,7 +283,7 @@ class SwitchTile extends StatelessWidget {
     this.padding = const EdgeInsets.symmetric(horizontal: AppSpacing.inset, vertical: 2),
   });
 
-  /// 默认行式开关（原 `_SwitchTile`）
+  /// Default row.
   factory SwitchTile.tile({
     Key? key,
     required String label,
@@ -290,7 +298,7 @@ class SwitchTile extends StatelessWidget {
     );
   }
 
-  /// 上边距 8 的开关行
+  /// Row with a top margin of 8.
   factory SwitchTile.header({
     Key? key,
     required String label,
@@ -309,7 +317,7 @@ class SwitchTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final onChanged = this.onChanged;
-    // 行高和原来一样（开关 40）；点这一行的任何地方都切换
+    // The switch sets the row height (40), and a tap anywhere in the row toggles it.
     return Material(
       type: MaterialType.transparency,
       child: InkWell(
@@ -328,10 +336,11 @@ class SwitchTile extends StatelessWidget {
   }
 }
 
-/// 面板里标签、数值的格宽：[width] 是系统字号 1 倍时的，跟着系统字号放大
+/// Width of label and value cells in the panels: [width] at font scale 1, growing with the system
+/// font size.
 double textCellWidth(BuildContext context, double width) => width * MediaQuery.textScalerOf(context).scale(12) / 12;
 
-/// 分段按钮里的字：一段放不下时缩小，不换行、不截断
+/// Text in a segmented button. Shrinks when it does not fit, without wrapping or truncating.
 class SegmentLabel extends StatelessWidget {
   final String text;
   final TextStyle style;
@@ -344,7 +353,8 @@ class SegmentLabel extends StatelessWidget {
   );
 }
 
-/// 首帧延迟构建：首帧渲染空占位，下一帧真正构建，减少 TabBarView 或列表初始开销
+/// Shows an empty placeholder in the first frame and builds the content in the next, to make
+/// TabBarView and lists open faster.
 class LazyBuild extends StatefulWidget {
   final WidgetBuilder builder;
   const LazyBuild({super.key, required this.builder});
@@ -371,16 +381,13 @@ class _LazyBuildState extends State<LazyBuild> {
   }
 }
 
-/// 激活/非激活切换胶囊按钮
-///
-/// 用于二选一 / 多选一的互斥模式切换
-/// 激活/非激活总开关请使用 [SwitchTile]
+/// Pill button for one of several exclusive modes. For on and off use [SwitchTile].
 class PillChip extends StatelessWidget {
   final IconData icon;
   final String label;
   final bool isActive;
 
-  /// null：现在用不了，变淡、点不动，位置还占着
+  /// Null when not available now: dimmed and disabled, but still takes its place.
   final VoidCallback? onTap;
 
   const PillChip({

@@ -1,42 +1,40 @@
-// local_apply.frag —— 一个局部调整的参数效果（§3.1.6 LocalApply，由 develop_mask.frag 改写）
+// Applies one local adjustment with parameters: out = mix(in, adjust(in), c).
 //
-// out = mix(in, adjust(in), c)，c = 这个局部调整的蒙版：它的组件在这里**当场折叠**（foldMask，与 mask_compose.frag
-// 逐字相同的一段，architecture test 核对；折叠的定义、uMask / uCompOp / uCompA / uCompB / uOutput 的格式见那个文件），
-// 含 amount、invert。没有「组合好的蒙版」这张中间图：线性 / 径向渐变按位置求值，明亮度范围读调色之后的图，
-// 画笔 / 栅格组件读各自 warp 到输出空间的覆盖率（阶段 6 子步骤 i，shader 审计 P2）。一个局部调整因此是一个 pass；
-// 组件超过一个 pass 的容量（8 个、其中 3 个带纹理）时，前面几组先由 mask_compose.frag 折叠成一张中间结果，
-// 当作第一个带纹理的组件进来。
+// c is the mask of this adjustment, amount and invert included. Its components are folded here
+// (foldMask, see mask_compose.frag), without an intermediate mask image: gradients are evaluated
+// from the position, ranges from the developed image, and brush and raster components from their
+// coverage in output space. When the components exceed the capacity of one pass (8, of which 3
+// textured), mask_compose.frag folds the leading groups into one intermediate, which enters as the
+// first textured component.
 //
-// 输入
-//   uInput     上一个节点的图（sRGB 编码，预乘 alpha = 1）
-//   uCov0..2   带纹理的组件的覆盖率（预乘白色，读 .a），与 uInput 同尺寸；FilterQuality.none。不用的绑任意图
-//   uDeveloped 调色之后的图（Tap.developed）：sRGB 编码，预乘 alpha = 1（不透明），与 uInput 同尺寸；
-//              FilterQuality.none。明亮度范围、颜色范围组件读它（见下「颜色空间」）。没有这两种组件时绑任意图（不读）
-//   uMask、uCompOp[8]、uCompA[8]、uCompB[8]、uColorX[8]、uColorU[8]、uColorV[8]、uColorR[8]、uOutput
-//              蒙版的折叠（见 mask_compose.frag）
-//   uDither    量化的抖动：x, y = 这个矩形左上角在输出层（这一 LOD）里的像素下标；z = 开关；w = 盐（每个局部调整
-//              不同，见 quantize8）
-//   uSize      画布尺寸
-//   uExposure、uTemperatureShift、uTint、uSaturation、uVibrance  局部参数（按名字绑定，名字来自
-//              lib/core/registry/local_params.dart 的 LocalParamDef.uniformName；新增参数 = 在那里加一项 +
-//              在这里加同名 uniform）。uSaturation、uVibrance 是滑块 ÷ 100（−1..1）：商由 Dart 算好
-//              （LocalParamDef.uniformDivisor，f32DivByConst），只依赖 uniform 的除法不在这里做——GPU 的除法
-//              不是精确舍入的
-//   uTone[32]、uToneInfo  这个局部调整的影调曲线：对比度、高光、阴影、白色、黑色五个局部参数在 Dart 侧
-//              合成（ToneCurve，与全局 develop.frag 同一个函数），格式见 applyTone
-// 输出      (rgb, 1)
+// Inputs
+//   uInput      Output of the previous node. sRGB-encoded, premultiplied, alpha = 1.
+//   uCov0..2    Coverage of the textured components: premultiplied white, .a is read. Same size as
+//               uInput, FilterQuality.none. Bind any image when unused.
+//   uDeveloped  The image after develop (Tap.developed), same encoding and size as uInput,
+//               FilterQuality.none. Read only by luminance and color ranges; bind any image without
+//               them.
+//   uMask, uCompOp, uCompA, uCompB, uColorX, uColorU, uColorV, uColorR, uOutput
+//               The mask fold, see mask_compose.frag.
+//   uDither     x, y = pixel index of the rectangle's top-left corner in the output layer at this
+//               LOD; z = on; w = salt, different for each adjustment (see quantize8).
+//   uSize       Canvas size in pixels.
+//   uExposure, uTemperatureShift, uTint, uSaturation, uVibrance
+//               Local parameters, named by LocalParamDef.uniformName. Saturation and vibrance are
+//               slider / 100, divided in Dart because GPU division may not round correctly.
+//   uTone[32], uToneInfo
+//               Tone curve composed in Dart from local contrast, highlights, shadows, whites and
+//               blacks, see applyTone.
 //
-// 颜色空间：调整在**线性**光里做（sRGB → 线性 → 调整 → 钳到 [0, 1] → sRGB），影调曲线在感知亮度上查表、
-// 按比例作用于线性 RGB；最后在 **sRGB 编码值**上按覆盖率混合。曝光、白平衡、饱和度、自然饱和度与 v1 的
-// develop_mask.frag 相同；影调五项从 shader 审计 E2 / E3 起改用与全局相同的单调曲线。
-// 明亮度范围（rangeMask）的亮度是 uDeveloped 的 **sRGB 编码值**的加权和（Rec. 709 的系数直接乘编码值，
-// 不转线性光）：预设的分界（0.25 / 0.5 / 0.75）、自定义范围的 lo / hi / 羽化都是编码值上的数，与界面上的
-// 明亮度范围滑块同一个刻度。颜色范围比的也是 uDeveloped 的 sRGB 编码值（见 colorFeature）。
-// 坐标约定：画布像素中心 = FlutterFragCoord（S1），与各个输入的纹素一一对应（都按最近邻读）。画布是输出层的整层
-// 或其中一个矩形（tile），不缩放；解析蒙版用的 L0 位置 p = 像素中心·2^k + 原点，像素中心先吸附到 floor(p) + 0.5
-// （Impeller 上 FlutterFragCoord 差几个浮点末位，§3.5.22），同一个像素在整层和在 tile 里得到同一个 p。
-// 保护：pow 的底数先钳到 ≥ 0；影调曲线的 Y 下限 1e-6；饱和度的分母 + 1e-4；覆盖率钳到 [0, 1]；输出钳到 [0, 1]；
-// 蒙版折叠的保护见 mask_compose.frag；输出量化到 8 位（带抖动，见 quantize8Near），覆盖率为 0 的像素原样输出输入。
+// Output: (rgb, 1), 8 bits, dithered. Pixels with zero coverage return the input exactly.
+//
+// The canvas is the whole output layer or one rectangle of it, unscaled. Canvas pixels map 1:1 to
+// the texels of every input. Analytic masks use the L0 position (pixel center · 2^k + origin), with
+// the center snapped first, so whole-layer and tiled renders match.
+//
+// The adjustment runs in linear light; the tone curve is looked up on perceptual luminance and
+// scales linear RGB. Blending by coverage, luminance ranges and color ranges use sRGB-encoded
+// values, so range limits have the same scale as the sliders in the panel.
 
 #include <flutter/runtime_effect.glsl>
 
@@ -76,19 +74,13 @@ out vec4 fragColor;
 #define LINEAR_TOP 1.0
 #define TEXEL(tex, t, tsz) texture(tex, uv).rgb
 #define STORE(v) (v)
-// ---- 8 位量化的抖动：denoise / pyramid_down / geometry_warp / develop / local_apply / history_apply 逐字相同（architecture test 核对），
-// Dart 侧是 lib/render/dither.dart ----
-// 图像写进 8 位的渲染目标之前在这里量化：q = floor(v·255 + 0.5 + d) / 255。d 是 ±(0.5 − 1/64) 级里均匀分布的抖动
-// （随机取整）：v 落在两级之间时取上面一级的概率 ≈ 它离下面一级的距离，所以一片像素的均值不随量化变（降噪之后的平滑
-// 渐变被后面的曝光放大时不出台阶），每个像素与四舍五入最多差 1 级；正好在某一级上的值（±1/64 级之内）不动。
-// 三个通道用同一个 d：灰的像素量化之后仍然是灰的（黑白照片的 R = G = B 不被破坏，色度上不多出噪声）。
-// d 只由「层里的像素下标 + 这个 pass 的盐」决定：uDither = (这次绘制的画布原点在层里的像素下标 x, y；开关；盐)，
-// pixel 是画布里的像素下标（floor(FlutterFragCoord)，整数）。下标 + 原点是整数，float32 里精确：同一个像素画整层
-// 还是画一块得到同一个 d。哈希是 Hoskins 的 hash13（只有乘、加、fract，不用 sin）。uDither.z < 0.5 时 d = 0。
-// quantize8Near：这个像素有同一位置的 8 位输入 ref（调色、局部调整、降噪）时用它——变化不到 1/8 级的通道原样输出
-// ref。「这个 pass 没有改动的像素一位都不变」因此不依赖浮点的精度（sRGB → 线性 → sRGB 往返的误差在软件光栅化器上
-// 有 0.03 级，超过抖动留的 1/64 级）。
-// 保护：v 先钳到 [0, 1]；|d| < 0.5，结果在 [0, 255] 级之内。
+// ---- 8-bit dither: the same text in every shader that writes an 8-bit image, and in dither.dart ----
+// q = floor(v · 255 + 0.5 + d) / 255, d uniform in ±(0.5 − 1/64) level: region means survive
+// quantization, and values that are already on a level do not move. d is shared by the three
+// channels, so grays stay neutral. It is a hash of the layer pixel (pixel + uDither.xy) and the
+// pass salt (uDither.w), so whole-layer and tiled renders match. d = 0 when uDither.z < 0.5.
+// quantize8Near returns ref for channels that change by less than 1/8 level: a pass that leaves a
+// pixel alone returns it exactly, whatever the rounding of sRGB → linear → sRGB.
 float ditherNoise(vec2 pixel) {
     vec3 p = fract(vec3(pixel + uDither.xy, uDither.w) * 0.1031);
     p += dot(p, p.zyx + 31.32);
@@ -104,15 +96,16 @@ vec3 quantize8Near(vec3 v, vec3 ref, vec2 pixel) {
     vec3 keep = step(abs(clamp(v, 0.0, 1.0) - ref) * 255.0, vec3(0.125));
     return mix(quantize8(v, pixel), ref, keep);
 }
-// ---- 8 位量化的抖动（结束） ----
+// ---- 8-bit dither (end) ----
 #endif
 
-// ---- 颜色的距离：mask_compose.frag、local_apply.frag 与 history_apply.frag 逐字相同（architecture test 核对），
-// Dart 侧是 lib/core/color/color_distance.dart ----
-// 颜色范围：像素和取的颜色都换成明暗 X 和颜色 (u, v)，再比。metric < 0.5（srgb）：X、u、v = R、G、B 各除以 √3；
-// 否则（ycc）：X = BT.709 的亮度，u = (B − X) / 1.8556，v = (R − X) / 1.5748，都在 sRGB 编码值上算。
-// 一次比四个颜色（一个 vec4 是四个颜色的同一个分量），取最近的；r = 1 / max(X, 0.02)，在 Dart 里算好：
-//   g = 1 + λ·(Xp·r − 1)，d² = w·(Xp − X)² + (up − g·u)² + (vp − g·v)²
+// ---- Color distance: the same text in every shader that folds a mask, and in color_distance.dart ----
+// Compares the pixel with up to four picked colors, one vec4 per component, and keeps the nearest.
+// Each color is split into lightness X and chroma (u, v), on sRGB-encoded values:
+//   metric < 0.5 (srgb)  X, u, v = R, G, B divided by √3
+//   otherwise (ycc)      X = BT.709 luma, u = (B − X) / 1.8556, v = (R − X) / 1.5748
+// With r = 1 / max(X, 0.02) from Dart:
+//   g = 1 + λ·(Xp·r − 1), d² = w·(Xp − X)² + (up − g·u)² + (vp − g·v)²
 vec3 colorFeature(vec3 srgb, float metric) {
     vec3 c = clamp(srgb, 0.0, 1.0);
     if (metric < 0.5) return c * 0.57735026918962576;
@@ -128,10 +121,9 @@ float colorDistance(vec3 p, vec4 x, vec4 u, vec4 v, vec4 r, float w, float lambd
     vec4 d2 = w * dx * dx + du * du + dv * dv;
     return sqrt(max(min(min(d2.x, d2.y), min(d2.z, d2.w)), 0.0));
 }
-// ---- 颜色的距离（结束） ----
+// ---- Color distance (end) ----
 
-// ---- 蒙版折叠：mask_compose.frag、local_apply.frag 与 history_apply.frag 逐字相同（architecture test 核对），
-// Dart 侧是 lib/render/graph/v2/mask_fold.dart ----
+// ---- Mask fold: the same text in every shader that folds a mask, and in mask_fold.dart ----
 const int MASK_COMPONENTS = 8;
 
 float linearMask(vec2 p, vec4 a) {
@@ -166,10 +158,10 @@ float rangeMask(vec3 developed, vec4 r) {
     return rangeEdgeUp(r.y - f, r.y, lum) * (1.0 - rangeEdgeUp(r.z, r.z + f, lum));
 }
 
-// p：这个像素的 L0 输出位置；uv：这个像素在各张输入纹理里的坐标（都与画布同尺寸）。
-// 纹理只在用到的那一项里读：一个画笔组件的局部调整每个像素只读一张覆盖率（它的大部分像素覆盖率是 0，
-// local_apply 在那里提前返回——三张覆盖率和调色之后的图都先读出来的话，这条最常走的路要多读三四次纹理，
-// 手机上 1:1 改一次曝光 115 → 160 ms）。都按最近邻读、只有一级 mip，在分支里读没有导数的问题
+// p: L0 output position of the pixel. uv: its coordinate in the input textures, which all have the
+// canvas size. Each texture is read only in the branch that uses it. Most pixels of a brush
+// adjustment have zero coverage and return early, so reads up front would slow down the most common
+// path. Derivatives do not matter here: sampling is nearest-neighbor with a single mip level.
 float foldMask(vec2 p, vec2 uv) {
     float c = 0.0;
     for (int i = 0; i < MASK_COMPONENTS; i++) {
@@ -209,7 +201,7 @@ float foldMask(vec2 p, vec2 uv) {
     if (uMask.z > 0.5) c = 1.0 - c;
     return clamp(c * clamp(uMask.y, 0.0, 1.0), 0.0, 1.0);
 }
-// ---- 蒙版折叠（结束） ----
+// ---- Mask fold (end) ----
 
 vec3 srgbToLinear(vec3 c) {
     return mix(c / 12.92,
@@ -223,15 +215,15 @@ vec3 linearToSrgb(vec3 c) {
                step(0.0031308, c));
 }
 
-// ---- 影调曲线：develop.frag 与 local_apply.frag 逐字相同（architecture test 核对），
-// Dart 侧是 lib/render/tone_curve.dart 的 ToneCurve ----
-// 表：uTone 的 128 个点是 F(vᵢ)，vᵢ 在 [0, 1.5] 上按 u = ln(1 + v/0.1) 等距（暗部密），v 是感知亮度（sRGB 编码函数作用在线性 BT.709 亮度上，
-// 亮度 > 1 时按同一个幂函数延伸）；F 单调递增、F(0) = 0。v > 1.5 时 F 是直线，斜率 uToneInfo.y。
-// uToneInfo.x > 0.5 时启用（五个滑块全为 0 时整段跳过）。
-// 作用方式：rgb *= P⁻¹(F(P(Y))) / Y（线性光里按比例缩放，保色相）。
-// 保护：Y 下限 1e-6（F(0) = 0 且表在 0 附近是直线，比值有限）；pow 的底数钳到 ≥ 0。
-// 表的索引不能是运行时的值（SkSL 只允许常量 / 循环下标），所以用帽子权重把 128 个点各乘一遍：
-// 分段线性插值，结果与 ToneCurve.lookup 相同。
+// ---- Tone curve: the same text in develop.frag and local_apply.frag, and in tone_curve.dart ----
+// uTone holds 128 points F(vᵢ). vᵢ covers [0, 1.5], evenly spaced in u = ln(1 + v / 0.1), which is
+// denser in the shadows. v is perceptual luminance: the sRGB encoding function applied to linear
+// BT.709 luminance, extended above 1 by the same power function. F is monotone with F(0) = 0. Above
+// v = 1.5, F is a line with slope uToneInfo.y. Skipped unless uToneInfo.x > 0.5. Scales linear RGB,
+// which keeps the hue:
+//   rgb *= P⁻¹(F(P(Y))) / Y
+// SkSL allows only constants and loop indices as array indices, so the lookup sums all 128 points
+// with hat weights. The result equals linear interpolation, as in ToneCurve.lookup.
 const int TONE_VEC4 = 32;
 #ifdef WIDE
 const float TONE_VMAX = TOP;
@@ -266,9 +258,9 @@ vec3 applyTone(vec3 lin) {
     float y2 = toneDecode(toneLookup(toneEncode(y)));
     return lin * (y2 / y);
 }
-// ---- 影调曲线（结束） ----
+// ---- Tone curve (end) ----
 
-// 线性光：曝光 → 白平衡 → 影调曲线 → 饱和度 → 自然饱和度
+// Linear light: exposure → white balance → tone curve → saturation → vibrance.
 vec3 applyLocalParams(vec3 lin) {
     lin *= pow(2.0, uExposure);
 
@@ -303,6 +295,5 @@ void main() {
         return;
     }
     vec3 adjusted = linearToSrgb(clamp(applyLocalParams(srgbToLinear(src)), 0.0, LINEAR_TOP));
-    // 量化到 8 位（带抖动；变化不到 1/8 级的通道原样输出输入）。fc − 0.5 = 画布里的像素下标
     fragColor = vec4(quantize8Near(mix(src, adjusted, c), src, fc - 0.5), 1.0);
 }

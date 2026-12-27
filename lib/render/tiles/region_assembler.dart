@@ -3,12 +3,14 @@ import 'dart:ui' as ui;
 import '../graph/v2/passes.dart';
 import 'tile_id.dart';
 
-/// 把同一层的若干块图拼成 [region]（层的像素矩形）那么大的一张图。各块是宽图（[isWide]）时拼出来的也是。
+/// Assembles images of the same layer into one of the size of [region], a pixel rectangle of the
+/// layer. The result is a wide image if the parts are ([isWide]). The caller owns it; [parts] are
+/// not disposed.
 ///
-/// [parts]：每块图和它在层里的像素矩形（图的尺寸 = 矩形的尺寸）。按 1:1、整数位置、`BlendMode.src`、
-/// 最近邻画进去，所以拼出来的每个像素就是那块图的像素（逐字节）；[region] 里没有被任何一块盖住的地方
-/// 是透明的。块之间不应重叠（重叠时后面的盖住前面的）。结果由调用方持有，[parts] 的图不在这里释放。
-/// [deferred]：不等提交（见 `drawToImage`）
+/// [parts] holds each image with its pixel rectangle in the layer. They are drawn 1:1 at integer
+/// positions with `BlendMode.src` and nearest neighbor, so every pixel is copied exactly. Uncovered
+/// parts of [region] are transparent. Parts should not overlap; later ones cover earlier ones. With
+/// [deferred], does not wait until the pass is submitted (see `drawToImage`).
 Future<ui.Image> assembleRegion(
   TileRect region,
   Iterable<(ui.Image, TileRect)> parts, {
@@ -16,7 +18,7 @@ Future<ui.Image> assembleRegion(
 }) {
   assert(!region.isEmpty);
   final wide = parts.any((p) => isWide(p.$1, p.$2.width));
-  // 一个像素几个纹素：按 1:1 拷纹素
+  // Texels per pixel; texels are copied 1:1.
   final sx = wide ? 2 : 1;
   ui.Rect texels(TileRect r) => TileRect(r.left * sx, r.top, r.right * sx, r.bottom).toRect();
   return drawToImage(region.width * sx, region.height, deferred: deferred, (canvas) {
@@ -37,7 +39,8 @@ Future<ui.Image> assembleRegion(
   });
 }
 
-/// [image]（在层里占 [rect]）里 [part] 那一块，单独一张图（逐字节）。[part] 必须在 [rect] 之内
+/// Returns [part] of [image], which covers [rect] of the layer, as an exact copy. [part] must lie
+/// inside [rect].
 Future<ui.Image> cropRegion(ui.Image image, TileRect rect, TileRect part, {bool deferred = false}) {
   assert(rect.contains(part));
   return assembleRegion(part, [(image, rect)], deferred: deferred);

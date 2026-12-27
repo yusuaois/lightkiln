@@ -11,14 +11,18 @@ import '../../render/graph/v2/doc_executor.dart';
 import '../../render/graph/v2/doc_purposes.dart';
 import '../../state/providers.dart';
 
-/// SAM / 智能选区的 guide（§3.1.10）：渲染图的 `retouched` 截断点（develop 之前、修饰层之后，
-/// 规范空间 C），读回一次。结果栅格的 frame 就是 guide 的 frame，不经过任何裁剪数学
+/// Guide for the subject mask (SAM) and smart select: the `retouched` tap of the render graph,
+/// after the retouch layer and before develop, in canonical space, read back once.
+///
+/// A resulting raster has the frame of the guide, without any crop arithmetic.
 class CanonicalGuide {
   final Uint8List rgba;
   final RasterFrame frame;
 
-  /// guide 内容的身份：截断点之前执行的节点（源图、降噪、修饰段）的指纹 + 源图身份。
-  /// 改几何、调色、局部调整都不变，SAM 的 embedding 不必重算（§3.1.10）
+  /// Identity of the content: fingerprint of the nodes before the tap (source, denoise, retouch
+  /// segments) and of the source.
+  ///
+  /// Geometry, develop and local adjustments do not change it, so the SAM embedding stays valid.
   final int signature;
 
   const CanonicalGuide(this.rgba, this.frame, this.signature);
@@ -26,7 +30,8 @@ class CanonicalGuide {
   int get width => frame.width;
   int get height => frame.height;
 
-  /// 屏幕点（输出空间归一化 0..1）→ guide 像素（连续坐标）。落在几何定义域外时为 null
+  /// Screen point (output space, 0–1) → guide pixels (continuous). Null outside the domain of the
+  /// geometry.
   static Vec2? seedToGuide(EditDocument doc, RasterFrame frame, ui.Offset outNorm) {
     final chain = doc.chain;
     final out = chain.outputSize;
@@ -37,13 +42,13 @@ class CanonicalGuide {
     return frame.toPixel(c);
   }
 
-  /// guide 像素 → C（写进 provenance 的种子）
+  /// Guide pixels → canonical space, for the seeds recorded in the provenance.
   Vec2 toCanonical(Vec2 px) => Vec2(
     frame.extent.left + px.x * frame.extent.width / frame.width,
     frame.extent.top + px.y * frame.extent.height / frame.height,
   );
 
-  /// 当前文档、当前图片的 guide。没有图片 / 文档 / shader 时为 null
+  /// The guide of the current document and photo. Null without photo, document or shaders.
   static Future<CanonicalGuide?> render(
     WidgetRef ref,
     EditDocument doc,
@@ -52,7 +57,8 @@ class CanonicalGuide {
     final shaders = ref.read(shaderRegistryProvider).value;
     final image = ref.read(imageNotifierProvider).value;
     if (shaders == null || image == null) return null;
-    // 换照片时文档先换、图后到：不是同一张，就当还没有图
+    // When switching photos the document changes first and the image follows: a mismatch counts as
+    // no image yet.
     if (image.path != ref.read(documentProvider).path) return null;
     final result = await DocRenderExecutor(shaders).render(
       DocRenderRequest(
@@ -79,7 +85,7 @@ class CanonicalGuide {
     }
   }
 
-  /// 0..1 的软蒙版 → 栅格组件（资产按内容寻址）
+  /// Soft mask (0–1) → raster component. The asset is addressed by content.
   RasterComponent toRaster(
     Float32List mask, {
     required RasterProvenance provenance,

@@ -6,21 +6,20 @@ import 'dodge_burn/dodge_burn_model.dart';
 import 'sponge/sponge_model.dart';
 import 'history_brush/history_brush_model.dart';
 
-/// v1 像素画笔 marks 的 JSON 解析表：读 v1 编辑文件（`SidecarService`）时按画笔 id 找解析函数。
+/// Parses the marks of one v1 pixel brush.
 ///
-/// 5c 起仿制 / 修复 / 污点修复 / 历史画笔是 `lib/retouch` 的修饰工具，减淡 / 加深 / 海绵是局部调整的
-/// 预设；旧渲染器（图层工厂、shader、合成顺序）在 5c 收尾时删除（§3.5.17），这里只剩 v1 读取要的部分。
-/// v1 格式是冻结的：不再增加画笔
+/// `SidecarService` looks up the parser by brush id when it reads v1 edit files. The v1 format is
+/// frozen: do not add brushes.
 class BrushManifest {
   final String id;
 
-  /// 从 JSON 列表反序列化 marks
+  /// Deserializes the marks from a JSON list.
   final List<StampMark> Function(List<Map<String, dynamic>> json) marksFromJson;
 
   const BrushManifest({required this.id, required this.marksFromJson});
 }
 
-/// 所有 v1 画笔
+/// All v1 brushes.
 final brushManifests = <BrushManifest>[
   BrushManifest(
     id: 'spot_removal',
@@ -48,7 +47,7 @@ final brushManifests = <BrushManifest>[
   ),
 ];
 
-/// 按 brush ID 字符串查找 [BrushManifest]
+/// Finds a [BrushManifest] by brush id.
 BrushManifest? manifestForId(String id) {
   for (final m in brushManifests) {
     if (m.id == id) return m;

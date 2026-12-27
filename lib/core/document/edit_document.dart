@@ -16,7 +16,7 @@ import 'retouch.dart';
 import 'snapshot.dart';
 import 'stroke.dart';
 
-/// 导出阶段的参数
+/// Parameters of the export stage.
 @immutable
 final class OutputParams {
   final bool srEnabled;
@@ -47,46 +47,47 @@ final class OutputParams {
   int get hashCode => Object.hash(srEnabled, srScale, extras);
 }
 
-/// 快照引用的状态（§3.5.2「环与嵌套」）
+/// Whether a snapshot reference can be used.
 enum SnapshotRefStatus {
   ok,
 
-  /// 快照不存在
+  /// The snapshot does not exist.
   missing,
 
-  /// 快照读不懂（[UnknownSnapshot]）
+  /// The snapshot is an [UnknownSnapshot].
   unreadable,
 
-  /// 在快照 h 里引用了不早于 h 的快照（可能成环）
+  /// A snapshot refers to one that is not earlier, which could form a cycle.
   notEarlier,
 }
 
-/// 文档模型 v2（§3.1.4）：纯数据，不依赖 Riverpod、不持有 dart:ui 对象。
-/// 所有空间数据（笔画、渐变锚点、栅格 extent、修饰笔画、仿制偏移）都在规范空间 C
-/// （[source] 的网格，单位是 S0 像素）里。
+/// Document model v2: pure data, without Riverpod or dart:ui objects.
 ///
-/// 内容指纹 `fp` 由编解码器派生（`lib/persistence/codec_v2/`），不在这里手写
+/// All spatial data (strokes, gradient anchors, raster extents, retouch strokes, clone offsets) is
+/// in canonical space, in full-size pixels of [source]. The content fingerprint `fp` is derived by
+/// the codec in `lib/persistence/codec_v2/`.
 @immutable
 final class EditDocument {
   final SourceInfo source;
   final DevelopParams develop;
   final DocumentGeometry geometry;
 
-  /// 有序修饰层（develop 之前）
+  /// Ordered retouch layers, applied before develop.
   final RetouchStack retouch;
 
-  /// 有序局部调整（develop 之后）
+  /// Ordered local adjustments, applied after develop.
   final List<LocalAdjustment> locals;
 
-  /// H1 和 H2 共用的快照：develop + retouch + locals，不含几何
+  /// Snapshots of the history brush and of history restores: develop, retouch and locals, no
+  /// geometry.
   final Map<NodeId, Snapshot> snapshots;
   final OutputParams output;
 
-  /// 读不懂的键，以及迁移时放进来的 v1 数据（`v1UnknownBrushMarks`、`v1UnknownParams`）
+  /// Unknown keys, and v1 data kept by the migration (`v1UnknownBrushMarks`, `v1UnknownParams`).
   JsonExtras get extras => _extras ?? JsonExtras.empty;
   final JsonExtras? _extras;
 
-  /// 每次提交 +1，持久化，用于诊断
+  /// Incremented by every commit and saved, for diagnosis.
   final int revision;
 
   const EditDocument({
@@ -101,11 +102,11 @@ final class EditDocument {
     this.revision = 0,
   }) : _extras = extras;
 
-  /// 没有任何编辑的文档（对比原图）
+  /// A document without edits, used to compare with the original.
   factory EditDocument.original(SourceInfo source) =>
       EditDocument(source: source);
 
-  /// 当前几何下的几何链
+  /// Geometry chain of the current geometry.
   GeometryChain get chain => geometry.chainFor(source);
 
   EditDocument copyWith({
@@ -129,7 +130,8 @@ final class EditDocument {
     revision: revision ?? this.revision,
   );
 
-  /// 快照 [id] 能不能被引用。[within] 是引用方所在的快照（H2 嵌套），引用的快照必须早于它
+  /// Whether snapshot [id] can be used. When the reference is inside snapshot [within], it must be
+  /// earlier than that.
   SnapshotRefStatus snapshotRefStatus(NodeId id, {HistorySnapshot? within}) {
     final s = snapshots[id];
     if (s == null) return SnapshotRefStatus.missing;
@@ -140,9 +142,11 @@ final class EditDocument {
     return SnapshotRefStatus.ok;
   }
 
-  /// 预设、同步、联机拍摄沿用参数时，把空间数据换到另一张源图上（§3.1.4、Q8 的「按比例重映射」）：
-  /// 坐标按 `(W'/W, H'/H)` 缩放，半径按 `√(sx·sy)` 缩放。develop、几何参数（都是归一化的）不变。
-  /// 纵横比不同时椭圆、笔尖不能精确保持（调用方负责提示）
+  /// Moves the spatial data to another source image, for presets, sync and tethered shots.
+  ///
+  /// Coordinates scale by `(W'/W, H'/H)`, radii by `√(sx·sy)`. Develop and geometry parameters are
+  /// normalized and stay. With a different aspect ratio ellipses and brush tips are not kept
+  /// exactly; the caller tells the user.
   EditDocument retarget(SourceInfo other) {
     final sx = other.width / source.width, sy = other.height / source.height;
     final r = _Retarget(sx, sy);
@@ -173,7 +177,7 @@ final class EditDocument {
     );
   }
 
-  /// 只差 [revision] 的算同一份
+  /// Whether the documents differ at most in [revision].
   bool sameContent(EditDocument other) => identical(this, other) || this == other.copyWith(revision: revision);
 
   @override
@@ -204,7 +208,7 @@ final class EditDocument {
   );
 }
 
-/// 可以被 retarget 缩放的工具数据（仿制偏移等）
+/// Tool data that `retarget` can scale, such as a clone offset.
 abstract interface class ScalableToolData {
   ToolData scaled(double sx, double sy);
 }

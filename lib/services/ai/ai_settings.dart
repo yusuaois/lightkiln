@@ -11,17 +11,16 @@ class AISettings {
   static String _endpointOfId(String id) => 'ai_endpoint_$id';
 
   static const defaultMaxEdge = 1568;
-  // 须与 AIProviderPreset.all 第一项匹配
+  // Must match the first entry of AIProviderPreset.all.
   static const _defaultProviderId = 'anthropic';
 
-  // ── 提供商 ──
+  // ---- Provider ----
 
   static Future<String> getProvider() async {
     final p = await SharedPreferences.getInstance();
     final raw = p.getString(_kProvider);
     if (raw == null) return _defaultProviderId;
 
-    // 已是有效预设 id？
     if (AIProviderPreset.safeById(raw) != null) return raw;
 
     return _defaultProviderId;
@@ -34,7 +33,7 @@ class AISettings {
 
   // API Key
 
-  /// 不指定 id 时使用当前选中 provider 的 key
+  /// Key of provider [pid], or of the selected one.
   static Future<String?> getApiKey([String? pid]) async {
     final id = pid ?? await getProvider();
     final p = await SharedPreferences.getInstance();
@@ -82,7 +81,7 @@ class AISettings {
     }
   }
 
-  /// 存着的全部密钥，和自己填的服务地址：不能出现在带出去的日志里
+  /// Every stored key and custom endpoint. None may appear in an exported log.
   static Future<({List<String> keys, List<String> endpoints})> secrets() async {
     final p = await SharedPreferences.getInstance();
     final defaults = {for (final preset in AIProviderPreset.all) preset.defaultEndpoint};

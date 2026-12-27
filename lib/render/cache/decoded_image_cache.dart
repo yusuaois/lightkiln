@@ -2,10 +2,9 @@ import 'dart:ui' as ui;
 
 import '../../native/raw_bridge.dart';
 
-/// 缓存的解码结果：preview 级 ui.Image + 元数据 + 尺寸信息
+/// A cached decode: preview-sized image, metadata and dimensions.
 ///
-/// image 的生命周期由 [DecodedImageCache] 接管——淘汰时 dispose
-/// 调用方拿到后只读不 dispose
+/// [DecodedImageCache] owns [image] and disposes it on eviction. Callers must not dispose it.
 class CachedDecode {
   final ui.Image image;
   final RawMetadata metadata;
@@ -13,7 +12,8 @@ class CachedDecode {
   final int height;
   final int bitsPerChannel;
 
-  /// RAW：这张缩小图是哪种去马赛克的结果（`Demosaic.ppg` / `Demosaic.ahd`）；标准图为 null
+  /// Demosaic behind this image of a RAW (`Demosaic.ppg` or `Demosaic.ahd`), or null for a standard
+  /// photo.
   final String? demosaic;
 
   const CachedDecode({
@@ -26,16 +26,13 @@ class CachedDecode {
   });
 }
 
-/// 解码后 preview 的 LRU 缓存（按图片路径）
+/// LRU cache of preview-sized source images, by file path.
 ///
-/// 缓存 develop 之前的源图。
-///
-/// **一张图要么归缓存，要么归 `ImageNotifier`，恰好释放一次**（阶段 6 审查的收尾，第 5 项）：
-/// - 在缓存里的（[put] 返回 true、[ownsImage]）归缓存：淘汰 / 失效时由缓存释放，调用方不要 dispose；
-/// - 不在缓存里的（容量为 0 时 [put] 不接管；被淘汰时正在显示）归 `ImageNotifier`：它换图时释放；
-/// - **正在显示的那一张（[setInUse]）缓存不释放**：淘汰、清空、被同一路径的新图替换时，只是把它从缓存里拿掉、
-///   交还给 `ImageNotifier`。原来容量为 0 时 `put` 把传进来的图 100 ms 后释放（它正显示着），运行中把容量
-///   调到 0 时缓存清空也把它一起释放
+/// An image belongs either to this cache or to `ImageNotifier`, and is released exactly once:
+/// - [put] returned true: the cache owns it ([ownsImage]) and disposes it on eviction.
+/// - Otherwise `ImageNotifier` owns it and disposes it when it switches images.
+/// - The image on screen ([setInUse]) is never disposed here. Removing it from the cache hands it
+///   back to `ImageNotifier`.
 class DecodedImageCache {
   DecodedImageCache._();
   static final instance = DecodedImageCache._();
@@ -45,19 +42,19 @@ class DecodedImageCache {
 
   int get capacity => _capacity;
 
-  /// `ImageNotifier` 手里正拿着、屏幕上正显示的那张图（没有时为 null）
+  /// Image that `ImageNotifier` holds and shows, or null.
   ui.Image? _inUse;
 
-  /// `ImageNotifier` 换了手里的图时告诉缓存
+  /// Tells the cache which image `ImageNotifier` holds now.
   void setInUse(ui.Image? image) => _inUse = image;
 
-  /// 设置容量 变小立即淘汰多余项；0 = 禁用并清空
+  /// Sets the capacity and evicts what no longer fits. 0 disables and clears the cache.
   void setCapacity(int n) {
     _capacity = n < 0 ? 0 : n;
     _evictToCapacity();
   }
 
-  /// 取缓存，命中则提升为最近使用
+  /// Returns the entry for [path] and marks it as most recently used.
   CachedDecode? get(String path) {
     final hit = _map.remove(path);
     if (hit != null) _map[path] = hit;
@@ -66,12 +63,14 @@ class DecodedImageCache {
 
   bool containsPath(String path) => _map.containsKey(path);
 
-  /// 该 image 是否由缓存持有
+  /// Whether the cache owns [image].
   bool ownsImage(ui.Image image) =>
       _map.values.any((c) => identical(c.image, image));
 
-  /// 存入缓存，返回**缓存有没有接管这张图**。接管了（true）：淘汰时由缓存释放。没接管（false，容量为 0）：
-  /// 图仍归调用方，缓存不碰它。已有同 path 的旧项且 image 不同时，旧 image 由缓存释放
+  /// Stores [entry] and returns whether the cache took ownership of its image.
+  ///
+  /// With a capacity of 0 it returns false and the image stays with the caller. An older image
+  /// under the same path is disposed.
   bool put(String path, CachedDecode entry) {
     if (_capacity <= 0) return false;
     final existing = _map.remove(path);
@@ -83,7 +82,7 @@ class DecodedImageCache {
     return true;
   }
 
-  /// 移除并 dispose 指定 path（文件被删/改时）
+  /// Removes and disposes the entry for [path], when the file was deleted or changed.
   void invalidate(String path) {
     final c = _map.remove(path);
     if (c != null) _release(c.image);
@@ -104,13 +103,13 @@ class DecodedImageCache {
     }
   }
 
-  /// 一张图离开缓存：正在显示的交还给 `ImageNotifier`（不释放），别的释放
+  /// Releases an image that leaves the cache, unless it is on screen.
   void _release(ui.Image img) {
     if (identical(img, _inUse)) return;
     _disposeLater(img);
   }
 
-  // 延迟 dispose：确保异步渲染引用已释放后再清理 GPU 资源
+  // Disposes later, so that asynchronous renders can drop their references first.
   void _disposeLater(ui.Image img) {
     Future.delayed(const Duration(milliseconds: 100), () {
       try {

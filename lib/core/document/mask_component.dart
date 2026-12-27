@@ -9,11 +9,12 @@ import 'node_id.dart';
 import 'raw_json.dart';
 import 'stroke.dart';
 
-/// 组件按顺序组合进局部调整的覆盖率 c（从 0 开始）：
-/// add：c ← c + (1−c)·x；subtract：c ← c·(1−x)；intersect：c ← c·x
+/// How a component is folded into the coverage c, which starts at 0.
+///
+/// add: c ← c + (1 − c)·x; subtract: c ← c·(1 − x); intersect: c ← c·x.
 enum MaskOp { add, subtract, intersect }
 
-/// 蒙版组件（§3.1.4）。每种组件的类型 id、版本和编解码登记在 `lib/core/registry/`
+/// Mask component. Type ids, versions and codecs are registered in `lib/core/registry/`.
 sealed class MaskComponent {
   const MaskComponent();
 
@@ -21,12 +22,12 @@ sealed class MaskComponent {
   MaskOp get op;
   bool get enabled;
 
-  /// 0..1，组件自身的强度
+  /// Opacity of the component, 0–1.
   double get opacity;
   JsonExtras get extras;
 }
 
-/// 画笔组件：若干笔画（paint = srcOver、erase = dstOut），可选的边缘感知（取代 v1 的 autoMask）
+/// Brush component: strokes (paint = srcOver, erase = dstOut) with optional edge-aware refinement.
 @immutable
 final class BrushComponent extends MaskComponent {
   @override
@@ -53,7 +54,7 @@ final class BrushComponent extends MaskComponent {
     JsonExtras? extras,
   }) : _extras = extras;
 
-  /// 所有笔画的外包（C 像素）
+  /// Bounding box of all strokes, in canonical pixels.
   Rect? get bounds {
     Rect? r;
     for (final s in strokes) {
@@ -79,7 +80,7 @@ final class BrushComponent extends MaskComponent {
     extras: _extras,
   );
 
-  /// 同一个组件，自动蒙版的参数换成 [refine]（null = 关掉）
+  /// The same component with the Auto Mask parameters [refine]; null turns it off.
   BrushComponent withRefine(EdgeRefine? refine) => BrushComponent(
     id: id,
     op: op,
@@ -114,13 +115,15 @@ final class BrushComponent extends MaskComponent {
   );
 }
 
-/// 自动蒙版：只画到颜色与笔尖经过处相近的像素（颜色门，`dab_coverage_gated.frag`）。参数沿用 v1 autoMask 的含义
+/// Auto Mask: paints only pixels whose color is close to those under the brush tip (color gate,
+/// `dab_coverage_gated.frag`). The parameters mean the same as in v1.
 @immutable
 final class EdgeRefine {
-  /// 颜色容差 0..1，越大吸附范围越宽
+  /// Color tolerance 0–1. Higher values accept a wider range.
   final double tolerance;
 
-  /// 贴边强度 0..1。颜色门不用它，只有导向滤波用（`DocGraphBuilder.debugEdgeRefine`）
+  /// Edge strength 0–1. Used only by the guided filter (`DocGraphBuilder.debugEdgeRefine`), not by
+  /// the color gate.
   final double edgeStrength;
 
   const EdgeRefine({this.tolerance = 0.15, this.edgeStrength = 0.6});
@@ -135,8 +138,10 @@ final class EdgeRefine {
   int get hashCode => Object.hash(tolerance, edgeStrength);
 }
 
-/// 线性渐变：起点、终点在 C 里（D2：在输出空间求值，锚点经 GeometryChain 前向映射）。
-/// `t = dot(p − s', e' − s') / ‖e' − s'‖²`，覆盖率 `smoothstep(0, 1, t)`
+/// Linear gradient. The anchors are in canonical space and are mapped to output space, where it is
+/// evaluated.
+///
+/// `t = dot(p − s', e' − s') / ‖e' − s'‖²`, coverage `smoothstep(0, 1, t)`.
 @immutable
 final class LinearGradientComponent extends MaskComponent {
   @override
@@ -196,10 +201,11 @@ final class LinearGradientComponent extends MaskComponent {
       Object.hash(id, op, enabled, opacity, start, end, extras);
 }
 
-/// 径向渐变：中心、半径、角度都在 C 里（D2）。求值时 `c' = toOutput(c)`，
-/// `(s, Q) = similarityAt(c)`，`rx' = s·rx`，`θ' = angle(Q·u_θ)`；
-/// `d = (x/rx)² + (y/ry)²`（椭圆局部坐标），覆盖率 `1 − smoothstep(1 − feather, 1, d)`，
-/// [inverted] 取补
+/// Radial gradient. Center, radii and angle are in canonical space.
+///
+/// Evaluated in output space with `c' = toOutput(c)`, `(s, Q) = similarityAt(c)`, `rx' = s·rx`, `θ'
+/// = angle(Q·u_θ)`. In the local axes of the ellipse `d = (x/rx)² + (y/ry)²` and the coverage is `1
+/// − smoothstep(1 − feather, 1, d)`, complemented when [inverted].
 @immutable
 final class RadialGradientComponent extends MaskComponent {
   @override
@@ -212,11 +218,11 @@ final class RadialGradientComponent extends MaskComponent {
   final double opacity;
   final Vec2 center;
 
-  /// C 像素
+  /// Canonical pixels.
   final double rx;
   final double ry;
 
-  /// 弧度，C 坐标系（y 向下时顺时针为正）
+  /// Radians in canonical space: positive is clockwise, because y points down.
   final double rotation;
   final double feather;
   final bool inverted;
@@ -294,8 +300,10 @@ final class RadialGradientComponent extends MaskComponent {
   );
 }
 
-/// 栅格资产的引用：内容寻址的单通道 8 位蒙版（`MaskAsset`，id = `a_` + sha256 前 32 位）。
-/// 像素随文档一起在内存里（读文件时从资产表解出）
+/// Reference to a raster asset, an 8-bit single-channel mask addressed by content.
+///
+/// The id is `a_` + the first 32 digits of its sha256 (`MaskAsset`). The pixels are in memory with
+/// the document.
 @immutable
 final class AssetRef {
   final String id;
@@ -316,18 +324,18 @@ final class AssetRef {
   int get hashCode => Object.hash(id, width, height);
 }
 
-/// 「以栅格为准，同时记录输入」（D6）
+/// The inputs a raster was made from. The raster itself is what counts.
 @immutable
 final class RasterProvenance {
-  /// `sam` | `smartRegion` | `v1`（从 v1 迁移，不知道当时的输入）
+  /// `sam`, `smartRegion`, or `v1` for a migrated raster with unknown inputs.
   final String producer;
   final String? model;
   final String? modelVersion;
 
-  /// C 坐标的正负种子点：(x, y, +1 / −1)
+  /// Seeds in canonical space: (x, y, +1 / −1).
   final List<(double, double, int)> seeds;
 
-  /// 生成时用的 guide：截断点 + 最长边。v1 迁移时是 `v1:source` / `v1:lensCorrected`
+  /// Tap of the guide image. `v1:source` or `v1:lensCorrected` for migrated rasters.
   final String? guideTap;
   final int? guideMaxEdge;
 
@@ -361,7 +369,8 @@ final class RasterProvenance {
   );
 }
 
-/// 栅格组件（SAM / 智能选区的结果）：位图在 C 里覆盖 [frame]
+/// Raster component, the result of SAM or a smart region: a bitmap that covers [frame] in canonical
+/// space.
 @immutable
 final class RasterComponent extends MaskComponent {
   @override
@@ -434,20 +443,21 @@ final class RasterComponent extends MaskComponent {
   );
 }
 
-/// 明亮度范围曲线。预设曲线与 v1 `dodge_burn.frag` 的范围蒙版逐项相同
-/// （lum = 显影后 sRGB 编码值的 BT.709 加权和）：
-/// - shadows：`1 − smoothstep(0, 0.75, lum)`
-/// - midtones：`smoothstep(0, 0.5, lum) · (1 − smoothstep(0.5, 1, lum))`
-/// - highlights：`smoothstep(0.25, 1, lum)`
-/// - 自定义：`smoothstep(lo − feather, lo, lum) · (1 − smoothstep(hi, hi + feather, lum))`；
-///   `hi ≥ 1` 时没有上限，羽化是 0 时两端都算在内（`lo ≤ lum ≤ hi`）
+/// Curve of a luminance range. `lum` is the BT.709 weighted sum of the developed sRGB-encoded
+/// values.
 ///
-/// 三档就是三条自定义曲线（[range]）：代进自定义的算式，结果和各自的算式相同
+/// - shadows: `1 − smoothstep(0, 0.75, lum)`
+/// - midtones: `smoothstep(0, 0.5, lum) · (1 − smoothstep(0.5, 1, lum))`
+/// - highlights: `smoothstep(0.25, 1, lum)`
+/// - custom: `smoothstep(lo − feather, lo, lum) · (1 − smoothstep(hi, hi + feather, lum))`. `hi ≥
+///   1` means no upper end. With feather 0 both ends are included (`lo ≤ lum ≤ hi`).
+///
+/// The three presets equal custom curves with their [range].
 @immutable
 sealed class LumCurve {
   const LumCurve();
 
-  /// 两端和羽化
+  /// Both ends and the feather.
   ({double lo, double hi, double feather}) get range;
 }
 
@@ -492,7 +502,8 @@ final class LumCustomCurve extends LumCurve {
   int get hashCode => Object.hash(lo, hi, feather);
 }
 
-/// 明亮度范围组件：读取 `Tap.developed`（§3.1.6），减淡 / 加深 / 海绵预设用它与画笔求交（D4）
+/// Luminance range component. Reads `Tap.developed`; the dodge, burn and sponge presets intersect
+/// it with a brush.
 @immutable
 final class LuminanceRangeComponent extends MaskComponent {
   @override
@@ -546,8 +557,9 @@ final class LuminanceRangeComponent extends MaskComponent {
   int get hashCode => Object.hash(id, op, enabled, opacity, curve, extras);
 }
 
-/// 颜色范围组件：读取 `Tap.developed`，选中和 [samples] 里任何一个颜色相近的像素。
-/// 一个颜色都没有时当成没有这个组件
+/// Color range component. Reads `Tap.developed` and selects pixels close to any of [samples].
+///
+/// Without samples it acts as if the component were not there.
 @immutable
 final class ColorRangeComponent extends MaskComponent {
   @override
@@ -559,10 +571,10 @@ final class ColorRangeComponent extends MaskComponent {
   @override
   final double opacity;
 
-  /// 取的颜色，每个是 sRGB 编码值 `[r, g, b]`，最多 [kColorRangeMaxSamples] 个
+  /// Picked colors as sRGB-encoded `[r, g, b]`, at most [kColorRangeMaxSamples].
   final List<List<double>> samples;
 
-  /// 0..1：多远的颜色还算相近
+  /// How far a color may differ, 0–1.
   final double range;
   final ColorMetric metric;
   @override
@@ -624,23 +636,26 @@ final class ColorRangeComponent extends MaskComponent {
       Object.hash(id, op, enabled, opacity, Object.hashAll([for (final s in samples) Object.hashAll(s)]), range, metric, extras);
 }
 
-/// 读不懂的组件（未知类型、更新的版本、缺字段、未知枚举值、资产缺失……）。
-/// 渲染时视为禁用，UI 显示「无法识别的项」，写回时原样输出 [raw]
+/// Unknown component: unknown type, newer version, missing field, unknown enum value or missing
+/// asset.
+///
+/// Disabled when rendering, shown as unrecognized in the UI, and [raw] is written back verbatim.
 @immutable
 final class UnknownComponent extends MaskComponent {
   final RawJson raw;
 
   const UnknownComponent(this.raw);
 
-  /// 迁移时为 v1 里没法转换的数据生成的占位类型（写在 [raw] 的 `type` 里，重新读取后仍然认得）
+  /// Placeholder types for v1 data the migration cannot convert. Stored as `type` in [raw], so they
+  /// are recognized when read again.
   static const v1RasterNotSaved = 'v1RasterNotSaved';
   static const v1Mask = 'v1Mask';
   static const v1Base = 'v1Base';
 
-  /// [raw] 里的 `type`
+  /// The `type` in [raw].
   String? get type => raw['type'] is String ? raw['type'] as String : null;
 
-  /// 引用的资产不在资产表里（「选区数据缺失」，可以用 provenance 重新计算）
+  /// Whether the referenced asset is missing. The provenance can be used to compute it again.
   bool get missingAsset => raw.reason == missingAssetReason;
   static const missingAssetReason = 'missingAsset';
 

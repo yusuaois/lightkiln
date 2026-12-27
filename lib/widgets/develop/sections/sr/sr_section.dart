@@ -9,16 +9,13 @@ import '../../../../services/sr/sr_service.dart';
 import '../../../../state/providers.dart';
 import '../shared.dart';
 
-/// 超分辨率 Section
-///
-/// - 标题 "Super Resolution"
-/// - 开关 "启用超分辨率"
-/// - 开启后显示：放大倍数、预览效果、模型状态
+/// Super-resolution section: a switch and, while it is on, the scale factor, the preview and the
+/// state of the model.
 class SrSection extends ConsumerStatefulWidget {
   final AdjustmentParams params;
   final ValueChanged<AdjustmentParams> onChanged;
 
-  /// 不给就用 [SrService.instance]
+  /// Defaults to [SrService.instance].
   final SrService? service;
 
   const SrSection({super.key, required this.params, required this.onChanged, this.service});
@@ -43,12 +40,13 @@ class _SrSectionState extends ConsumerState<SrSection> {
     if (widget.params.srEnabled && !old.params.srEnabled) _loadModel();
   }
 
-  /// 开着超分就加载模型，不管是刚打开的，还是照片本来就开着
+  /// Loads the model when super-resolution is on, whether just switched on or already on for this
+  /// photo.
   Future<void> _loadModel() async {
     if (_loading || _sr.available) return;
     _loading = true;
     _failed = false;
-    // 加载时界面会停一下，先把「正在加载」画出来
+    // Loading blocks the UI for a moment: draw "Loading" first.
     await WidgetsBinding.instance.endOfFrame;
     final ok = await _sr.ensureLoaded(retry: true);
     if (!mounted) return;

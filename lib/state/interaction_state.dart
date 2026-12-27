@@ -6,19 +6,21 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/geometry/preview_zoom.dart';
 
-/// 用户是否正在拖滑块（也用于渐变手柄、裁剪框）。
+/// Whether the user is dragging a slider, gradient handle or crop frame.
 ///
-/// 这个标志从 true 变 false 就是「松手」：`DocumentNotifier` 在那一刻提交事务，直方图、预加载、
-/// 拖动时粗一层的 tile 都等它。所以**谁设成 true，谁负责复位，包括自己在拖动中被卸载的时候**
-/// （手机上一根手指按着滑块、另一根手指切标签页：控件没了，松手的回调不会再来）。
-/// 控件在 dispose 里用 [releaseAfterUnmount]
+/// Going from true to false means release: `DocumentNotifier` commits at that moment, and the
+/// histogram, prefetch and coarser tiles wait for it. Whoever sets it to true must reset it, also
+/// when unmounted during the drag, for example when a second finger switches the tab: the release
+/// callback never comes then. Use [releaseAfterUnmount] in dispose.
 class IsUserDraggingSliderNotifier extends Notifier<bool> {
   @override
   bool build() => false;
   void set(bool v) => state = v;
 
-  /// 拖动中的控件被卸载时调用（在它的 dispose 里；notifier 要事先取好，dispose 里不能
-  /// `ref.read`）。dispose 发生在控件树锁着的时候，那时不能改 provider：延后一拍复位
+  /// Resets the flag for a control unmounted during a drag.
+  ///
+  /// Call it from dispose with a notifier fetched before, because `ref.read` is not allowed there.
+  /// It runs in a microtask: providers must not change while the widget tree is locked.
   void releaseAfterUnmount() => scheduleMicrotask(() {
     if (ref.mounted) state = false;
   });
@@ -29,9 +31,11 @@ final isUserDraggingSliderProvider =
       IsUserDraggingSliderNotifier.new,
     );
 
-/// 应用是不是在前台（`AppExitGuard` 按 `AppLifecycleState` 更新：resumed / inactive 是前台，hidden / paused /
-/// detached 是后台）。后台时不做「没有人在等」的重活：Android 上空闲时取回 RAW 全尺寸像素的解码不开始、
-/// 正在进行的取消（`ImageNotifier`；阶段 6 审查的收尾，第 6 项）
+/// Whether the app is in the foreground, set by `AppExitGuard`: resumed and inactive count as
+/// foreground; hidden, paused and detached as background.
+///
+/// In the background no heavy work runs that nobody waits for: idle decodes do not start, and
+/// running ones are cancelled.
 class AppForegroundNotifier extends Notifier<bool> {
   @override
   bool build() => true;
@@ -42,7 +46,7 @@ final appForegroundProvider = NotifierProvider<AppForegroundNotifier, bool>(
   AppForegroundNotifier.new,
 );
 
-/// 全屏预览模式开关
+/// Fullscreen preview.
 class FullscreenPreviewNotifier extends Notifier<bool> {
   @override
   bool build() => false;
@@ -54,9 +58,9 @@ final fullscreenPreviewProvider =
       FullscreenPreviewNotifier.new,
     );
 
-/// 当前画面缩放比例（InteractiveViewer）
+/// Current zoom of the InteractiveViewer.
 ///
-/// 画笔光标绘制时需要除以该值，抵消 InteractiveViewer 的缩放，保持屏幕像素固定大小
+/// Divide by it when drawing the brush cursor, so that its line width stays constant on screen.
 class ZoomScaleNotifier extends Notifier<double> {
   @override
   double build() => 1.0;
@@ -67,27 +71,31 @@ final zoomScaleProvider = NotifierProvider<ZoomScaleNotifier, double>(
   ZoomScaleNotifier.new,
 );
 
-/// InteractiveViewer 变换矩阵，取色笔浮窗用于 image→viewport 坐标转换
+/// Transform of the InteractiveViewer, for image → viewport coordinates in the color picker
+/// overlay.
 class ViewportTransformNotifier extends Notifier<Matrix4> {
   @override
   Matrix4 build() => Matrix4.identity();
   void set(Matrix4 v) => state = v;
 
-  /// 现在的变换是哪一个画面的、在多大的视口里定的（`PreviewZoomView` 记下、重建时来问）。
-  /// 不是状态的一部分：它变了没有人需要重建
+  /// Which picture the current transform belongs to and the viewport it was set in. Written by
+  /// `PreviewZoomView` and read when it is rebuilt. Not part of the state, because nothing has to
+  /// rebuild when it changes.
   PreviewViewAnchor? anchor;
 }
 
-/// 预览区的缩放 / 平移属于哪一个画面（[owner]：照片 + 输出尺寸），是在什么样的预览区里定的
+/// Picture ([owner]: photo and output size) and preview area that a zoom and pan belong to.
 @immutable
 class PreviewViewAnchor {
   final Object owner;
 
-  /// 发布出去的变换所在的预览区
+  /// Preview area of the published transform.
   final PreviewFrame frame;
 
-  /// 用户最后一次定的变换和那时的预览区。预览区变了以后一律从它换算，不从上一次换算的结果接着算：连着变很多次
-  /// 误差不累加，中途缩到适应窗口、碰到边界，变回来还是原来的
+  /// The transform last set by the user and the preview area at that time.
+  ///
+  /// After a resize, always convert from these, not from the last converted transform: errors do
+  /// not add up, and the view comes back after passing through fit or an edge.
   final Matrix4 base;
   final PreviewFrame baseFrame;
 
@@ -99,27 +107,31 @@ final viewportTransformProvider =
       ViewportTransformNotifier.new,
     );
 
-/// 快捷键要预览做的缩放
+/// Zoom commands from the keyboard.
 enum PreviewZoomCommand { fit, oneToOne, zoomIn, zoomOut, toggle }
 
-/// 把缩放的命令交给现在挂着的预览（`PreviewZoomView` 挂上时登记、卸下时撤掉）。进出全屏时新的一个先挂上、旧的后卸下，
-/// 所以认最后登记的那个
+/// Passes zoom commands to the mounted preview; `PreviewZoomView` registers and unregisters itself.
+///
+/// The last one registered counts, because the new view is mounted before the old one is unmounted
+/// when entering or leaving fullscreen.
 class PreviewZoomTarget {
   final _views = <bool Function(PreviewZoomCommand)>[];
 
   void attach(bool Function(PreviewZoomCommand) view) => _views.add(view);
   void detach(bool Function(PreviewZoomCommand) view) => _views.remove(view);
 
-  /// 挂着能缩放的预览
+  /// Whether a zoomable preview is mounted.
   bool get isAvailable => _views.isNotEmpty;
 
-  /// 没有能缩放的预览（左右对比、水印预览、裁剪编辑、还在加载）时返回 false
+  /// Returns false without a zoomable preview: side-by-side compare, watermark preview, crop
+  /// editor, loading.
   bool run(PreviewZoomCommand command) => _views.isNotEmpty && _views.last(command);
 }
 
 final previewZoomTargetProvider = Provider<PreviewZoomTarget>((ref) => PreviewZoomTarget());
 
-/// 按着移动画面的键（空格）：之后落下的指针都是平移，画面上的东西不接；已经按着的不受影响
+/// Whether the pan key (Space) is held. Pointers that go down then pan, and nothing in the picture
+/// takes them. Those already down are not affected.
 class PreviewPanHoldNotifier extends Notifier<bool> {
   @override
   bool build() => false;
@@ -128,10 +140,12 @@ class PreviewPanHoldNotifier extends Notifier<bool> {
 
 final previewPanHoldProvider = NotifierProvider<PreviewPanHoldNotifier, bool>(PreviewPanHoldNotifier.new);
 
-/// Alt 按着（取样、擦除这些「按住 Alt」的操作都看它）。Ctrl 一起按着的不算：有的键盘上 AltGr 就是 Ctrl + Alt。
+/// Whether Alt is held, for sampling, erasing and other "hold Alt" actions. Not together with Ctrl,
+/// because AltGr is Ctrl + Alt on some keyboards.
 ///
-/// 不靠界面上的焦点：对话框开着时按下、松开的也认得。松开的那一下可能收不到的有两种，之后再收到 Alt 的按下或重复
-/// 之前都算松开：应用离开过前台；按了 Alt + 空格（Windows 的窗口菜单，开着时键都归它，应用没有离开前台）
+/// Works without focus, so also while a dialog is open. The release can get lost when the app
+/// leaves the foreground, and after Alt + Space, which opens the Windows system menu that takes all
+/// keys. Until the next press or repeat of Alt it then counts as released.
 class AltHeldNotifier extends Notifier<bool> {
   bool _left = false;
 
@@ -144,7 +158,7 @@ class AltHeldNotifier extends Notifier<bool> {
 
   bool get _held => pressed && !HardwareKeyboard.instance.isControlPressed;
 
-  /// Alt 按着，不管 Ctrl 是不是一起按着
+  /// Whether Alt is held, with or without Ctrl.
   bool get pressed => !_left && HardwareKeyboard.instance.isAltPressed;
 
   bool _onKey(KeyEvent event) {
@@ -155,7 +169,7 @@ class AltHeldNotifier extends Notifier<bool> {
     return false;
   }
 
-  /// 应用离开了前台
+  /// Called when the app leaves the foreground.
   void appLeft() {
     _left = true;
     state = false;

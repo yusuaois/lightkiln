@@ -7,13 +7,14 @@ import '../document/retouch.dart';
 import '../document/snapshot.dart';
 import 'brush_presets.dart';
 
-/// 界面上显示的名字：用户起的名字原样显示，否则是「翻译键 + 参数」（§3.5.11 决定 3：迁移生成的
-/// 局部调整、修饰层名字为空，界面按 `presetId` / 类型显示翻译后的默认名，不把某种语言写进文件）。
+/// Name shown in the UI: the user's own, or a translation key with arguments.
 ///
-/// 纯数据，不依赖 easy_localization：调用方用 [resolve] 传入自己的翻译函数
+/// Local adjustments and retouch layers without a name get a translated default from their preset
+/// or type, so files hold no text of one language. Pure data: the caller passes its translation
+/// function to [resolve].
 @immutable
 final class DisplayName {
-  /// 用户起的名字；非 null 时 [key] 为空
+  /// Name given by the user. When it is not null, [key] is empty.
   final String? literal;
   final String key;
   final List<String> args;
@@ -34,19 +35,22 @@ final class DisplayName {
   String toString() => literal != null ? 'DisplayName("$literal")' : 'DisplayName($key, $args)';
 }
 
-/// 修饰层名字为空时的默认名（带序号）
+/// Default name of retouch layers, with a number.
 const kRetouchLayerNameKey = 'retouchLayerName';
 
-/// 局部调整名字为空、又没有可识别的预设和组件类型时的默认名（带序号）
+/// Default name of local adjustments without a known preset or component type, with a number.
 const kLocalMaskNameKey = 'localMaskName';
 
-/// 一个历史时刻显示的名字：标签（翻译键）逐个翻译；没有标签的是打开时的版本。[tr] 是调用方的翻译函数
+/// Name of a moment in the history: its translated labels, or the opened version when it has none.
+///
+/// [tr] is the caller's translation function.
 String historyStateName(Iterable<String> labelKeys, String Function(String key) tr) {
   final keys = labelKeys.where((k) => k.isNotEmpty);
   return keys.isEmpty ? tr('historyInitial') : keys.map((k) => tr(k)).join(', ');
 }
 
-/// 快照显示的名字：它是从哪条历史来的（[HistorySnapshot.label] 是那一条的标签，用逗号连着）
+/// Name of a snapshot. [HistorySnapshot.label] holds the labels of its history entry, joined with
+/// commas.
 String snapshotName(HistorySnapshot s, String Function(String key) tr) => historyStateName(s.label.split(','), tr);
 
 BrushToolPreset? _presetById(String? id) {
@@ -57,8 +61,10 @@ BrushToolPreset? _presetById(String? id) {
   return null;
 }
 
-/// 局部调整的默认名翻译键：恢复历史画面按效果类型认；预设的 [BrushToolPreset.defaultNameKey]；没有（或读不懂的）预设时按第一个
-/// 认识的组件类型（与 v1 新建时的名字相同：线性 / 径向 / 画笔）；都不认识时 [kLocalMaskNameKey]
+/// Translation key of the default name of a local adjustment.
+///
+/// A history restore is recognized by its effect. Others use [BrushToolPreset.defaultNameKey], else
+/// the first known component type, else [kLocalMaskNameKey].
 String localDefaultNameKey(LocalAdjustment l) {
   final preset = _presetById(l.effect is HistoryRestoreEffect ? BrushToolPreset.historyRestoreId : l.presetId);
   if (preset != null) return preset.defaultNameKey;
@@ -79,11 +85,11 @@ String localDefaultNameKey(LocalAdjustment l) {
   return kLocalMaskNameKey;
 }
 
-/// [locals] 里第 [index] 项的显示名。序号 = 1 + 它前面默认名翻译键相同的项数（例如两个减淡、一个画笔
-/// 显示为「减淡 1」「画笔 1」「减淡 2」），有名字的项也计数，免得改了别的项的名字序号跟着变。
+/// Name of item [index] of [locals].
 ///
-/// 恢复历史画面不带序号，用快照的名字：[historyName] 给出（见 [snapshotName]）；快照缺失、读不懂时它给 null，显示
-/// 工具的名字
+/// The number counts earlier items with the same default key, named ones included, so renaming one
+/// does not renumber the others. A history restore shows the snapshot name from [historyName] (see
+/// [snapshotName]) instead of a number, or the name of the tool when that is null.
 DisplayName localDisplayName(
   List<LocalAdjustment> locals,
   int index, {
@@ -105,7 +111,7 @@ DisplayName localDisplayName(
   return DisplayName.key(key, ['$n']);
 }
 
-/// [layers] 里第 [index] 层的显示名（序号 = index + 1）
+/// Name of layer [index] of [layers], numbered index + 1.
 DisplayName retouchLayerDisplayName(List<RetouchLayer> layers, int index) {
   final name = layers[index].name;
   return name.isNotEmpty ? DisplayName.literal(name) : DisplayName.key(kRetouchLayerNameKey, ['${index + 1}']);

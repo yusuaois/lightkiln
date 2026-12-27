@@ -3,12 +3,12 @@ import 'dart:math' as math;
 import 'package:image/image.dart' as img_pkg;
 import '../../native/raw_bridge.dart';
 
-/// 把 RAW 拍摄信息写入 image 包的 Image 的 EXIF（JPEG）
+/// Writes the capture data of a RAW to the EXIF of [image].
 void writeExifToImage(img_pkg.Image image, RawMetadata m) {
   final ifd0 = image.exif.imageIfd;
   final exifIfd = image.exif.exifIfd;
 
-  // ── IFD0（主）──
+  // ---- IFD0 ----
   if (m.cameraMake.trim().isNotEmpty) {
     ifd0[0x010F] = img_pkg.IfdValueAscii(m.cameraMake.trim());
   }
@@ -18,11 +18,12 @@ void writeExifToImage(img_pkg.Image image, RawMetadata m) {
   ifd0[0x0112] = img_pkg.IfdValueShort(1);
   ifd0[0x0131] = img_pkg.IfdValueAscii('e4pix');
 
-  // ── EXIF 子 IFD ──
-  // 导出的像素都是 sRGB
+  // ---- Exif IFD ----
+  // Exported pixels are always sRGB.
   exifIfd[0xA001] = img_pkg.IfdValueShort(1);
   if (m.iso > 0) {
-    // 这一格只有 16 位：超过的写满它，真的数写进「推荐曝光指数」（0x8832），0x8830 说明是哪一种
+    // This field has 16 bits. Larger values go into the recommended exposure index (0x8832), and
+    // 0x8830 says which kind it is.
     exifIfd[0x8827] = img_pkg.IfdValueShort(math.min(m.iso, 0xFFFF));
     if (m.iso > 0xFFFF) {
       exifIfd[0x8830] = img_pkg.IfdValueShort(2);
@@ -52,7 +53,7 @@ void writeExifToImage(img_pkg.Image image, RawMetadata m) {
     exifIfd[0xA434] = img_pkg.IfdValueAscii(m.lensModel.trim());
   }
 
-  // ── 拍摄日期 ──
+  // ---- Capture date ----
   final ts = m.timestamp;
   if (ts != null) {
     final local = ts.toLocal();

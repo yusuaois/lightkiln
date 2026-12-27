@@ -5,13 +5,15 @@ import 'package:path/path.dart' as p;
 import '../../core/lut/cube_lut.dart';
 import '../../services/lut/lut_library.dart';
 
-/// 一个已加载的 LUT texture（HALD strip）+ size
+/// A loaded LUT texture (HALD strip) and its size.
 class LutTexture {
   final ui.Image texture;
   final int size;
 
-  /// 装载序号（进程里递增）：渲染缓存的键用它，不用名字——同一个名字的 LUT 文件换了内容，
-  /// 重新装载（[LutTextureCache.invalidate] 之后）得到另一个序号，旧的渲染结果不会再命中
+  /// Load number, increasing within the process.
+  ///
+  /// Render cache keys use it instead of the name, so a LUT file reloaded with other content after
+  /// [LutTextureCache.invalidate] never hits old results.
   final int serial;
 
   LutTexture(this.texture, this.size) : serial = _nextSerial++;
@@ -19,16 +21,16 @@ class LutTexture {
   static int _nextSerial = 1;
 }
 
-/// 按 LUT 名字缓存已加载的 texture，LRU
+/// LRU cache of LUT textures by name.
 class LutTextureCache {
   LutTextureCache._();
   static final instance = LutTextureCache._();
 
   final _map = <String, LutTexture>{};
-  final int _capacity = 8; // 缓存容量
-  final Set<String> _activeLuts = {}; // 受保护的活跃 LUT 名称集合
+  final int _capacity = 8;
+  final Set<String> _activeLuts = {}; // Never evicted
 
-  /// 标记当前正在使用的 LUT，防止被意外淘汰
+  /// Protects the LUTs in use from eviction.
   void protect(String? lutA, String? lutB) {
     _activeLuts.clear();
     if (lutA != null && lutA.isNotEmpty) _activeLuts.add(lutA);
@@ -75,9 +77,8 @@ class LutTextureCache {
     }
     _map[name] = entry;
 
-    // 跳过受保护的活跃 LUT
     while (_map.length > _capacity) {
-      // 从最旧的条目开始寻找第一个"不受保护"的 LUT
+      // The oldest entry that is not protected.
       final keyToEvict = _map.keys.cast<String?>().firstWhere(
         (k) => !_activeLuts.contains(k),
         orElse: () => null,
@@ -108,7 +109,7 @@ class LutTextureCache {
   }
 
   void _disposeLater(ui.Image img) {
-    // 延迟释放 GPU 资源，与 DecodedImageCache 保持一致
+    // Disposes later, like DecodedImageCache.
     Future.delayed(const Duration(milliseconds: 100), () {
       try {
         img.dispose();

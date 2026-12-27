@@ -8,59 +8,64 @@ import '../core/geometry/source_info.dart';
 import 'asset_store.dart';
 import 'atomic_file.dart';
 
-/// 当前写出的 sidecar schema 版本
+/// Schema version of the sidecars written by v1.
 const kSidecarVersion = 1;
 
-/// 迁移时需要的上下文。迁移是纯函数（会在 isolate 里跑），读文件的事由调用方先做好
+/// Input of a migration. Migrations are pure and run in isolates, so the caller reads the files
+/// first.
 class MigrationContext {
-  /// 源图（S0 宽高、方向约定、解码器）。v1 → v2 需要它把归一化坐标换成 C 像素
+  /// The source image. The step from v1 to v2 needs its size to convert normalized coordinates.
   final SourceInfo? source;
 
-  /// 旧文件资产表里能读出的栅格（含旁路文件），资产 id → 像素。v1 → v2 重采样
-  /// `guideSpace = lensCorrected` 的栅格时要用
+  /// Rasters of the old asset table that could be read, asset id → pixels.
+  ///
+  /// The step from v1 to v2 resamples those with `guideSpace = lensCorrected`.
   final Map<String, Uint8List> assetPixels;
 
   const MigrationContext({this.source, this.assetPixels = const {}});
 }
 
-/// 迁移链的一步：把 [fromVersion] 版的 JSON 变成 `fromVersion + 1` 版。
-/// 必须是纯函数（会在 isolate 里跑），不能读写文件。
+/// One step of the migration chain: converts JSON of [fromVersion] to `fromVersion + 1`.
+///
+/// Must be pure, without file access, because it runs in an isolate.
 abstract class SidecarMigration {
   const SidecarMigration();
   int get fromVersion;
   Map<String, dynamic> migrate(Map<String, dynamic> json, MigrationContext ctx);
 }
 
-/// 迁移链。阶段 5a 加入 V1ToV2。
+/// Migration steps to the v1 schema. The step to v2 is in `sidecarV2Migrations`.
 const List<SidecarMigration> sidecarMigrations = [];
 
-/// sidecar 文件外层的解码结果
+/// Result of decoding the envelope of a sidecar.
 sealed class EnvelopeDecodeResult {
   const EnvelopeDecodeResult();
 }
 
-/// 解码成功，[json] 已经迁移到当前版本
+/// Decoded. [json] is migrated to the current version.
 class EnvelopeOk extends EnvelopeDecodeResult {
   final Map<String, dynamic> json;
 
-  /// 文件里记录的版本（缺失按 1）。小于当前版本说明做过迁移，第一次写入前要备份
+  /// Version in the file, 1 when missing. Below the current one the file was migrated and needs a
+  /// backup before the first write.
   final int fileVersion;
   const EnvelopeOk(this.json, this.fileVersion);
 }
 
-/// JSON 本身无法解析、顶层不是对象、`version` 不是正整数，或迁移链断了
+/// The JSON cannot be parsed, is not an object, has an invalid `version`, or a migration step is
+/// missing.
 class EnvelopeCorrupt extends EnvelopeDecodeResult {
   final String message;
   const EnvelopeCorrupt(this.message);
 }
 
-/// 由更新的版本写出，本版本读不懂，不能覆盖
+/// Written by a newer version: unreadable here and must not be overwritten.
 class EnvelopeTooNew extends EnvelopeDecodeResult {
   final int version;
   const EnvelopeTooNew(this.version);
 }
 
-/// sidecar 外层：版本检测、迁移链、`.bak` 备份、`.corrupt-*` 隔离
+/// Envelope of a sidecar: version check, migration chain, `.bak` backups and `.corrupt-*` files.
 class SidecarEnvelope {
   SidecarEnvelope._();
 
@@ -88,13 +93,15 @@ class SidecarEnvelope {
     return EnvelopeOk(json, version);
   }
 
-  /// 只解析外层：JSON、顶层对象、`version`（缺失按 1）。不迁移；返回 [EnvelopeOk]
-  /// （json 是文件里的原样内容）或 [EnvelopeCorrupt]
+  /// Parses only the envelope: JSON, top-level object and `version` (1 when missing). Does not
+  /// migrate.
+  ///
+  /// Returns [EnvelopeOk] with the JSON as it is in the file, or [EnvelopeCorrupt].
   static EnvelopeDecodeResult parseRoot(List<int> bytes) {
     final Object? root;
     try {
       var text = utf8.decode(bytes);
-      // 用记事本「UTF-8 with BOM」另存过的文件
+      // The file was saved again by Notepad as "UTF-8 with BOM".
       if (text.startsWith('\uFEFF')) text = text.substring(1);
       root = jsonDecode(text);
     } on FormatException catch (e) {
@@ -115,11 +122,12 @@ class SidecarEnvelope {
     return EnvelopeOk(root, version);
   }
 
-  /// 迁移前的原文件备份：`<sidecar>.v<N>.bak`，第 [n] 份（从 2 起）是 `<sidecar>.v<N>-<n>.bak`
+  /// Backup of the file before its migration: `<sidecar>.v<N>.bak`, then `<sidecar>.v<N>-<n>.bak`
+  /// from n = 2.
   static String backupPath(String sidecarPath, int version, [int n = 1]) =>
       '$sidecarPath.v$version${n == 1 ? '' : '-$n'}.bak';
 
-  /// 读不出来的原文件改名后的位置：`<sidecar>.corrupt-<yyyyMMdd-HHmmss>`
+  /// New name of an unreadable file: `<sidecar>.corrupt-<yyyyMMdd-HHmmss>`.
   static String corruptPath(String sidecarPath, DateTime now) {
     String two(int n) => n.toString().padLeft(2, '0');
     final ts =
@@ -128,8 +136,10 @@ class SidecarEnvelope {
     return '$sidecarPath.corrupt-$ts';
   }
 
-  /// 覆盖或者删掉迁移前的原文件之前，把它复制成 `.v<N>.bak`。已有的备份从不覆盖：内容相同就不再备份，
-  /// 不同（照片的编辑文件换过一份）、或者读不出来就用下一个名字
+  /// Copies the file to `.v<N>.bak` before a migrated file is overwritten or deleted.
+  ///
+  /// Existing backups are never overwritten. One with the same content is enough; when it differs
+  /// or cannot be read, the next name is used.
   static Future<void> backupOnce(String sidecarPath, int version) async {
     final bytes = await AtomicFile.readBytes(sidecarPath);
     for (var n = 1; ; n++) {
@@ -149,8 +159,10 @@ class SidecarEnvelope {
     }
   }
 
-  /// [quarantine]，并把选区栅格的旁路目录改成同样的后缀一起保留（否则下一次保存会把它们
-  /// 当成没人引用的文件清掉）。返回 JSON 的新路径
+  /// Like [quarantine], and also gives the asset folder the same suffix. Returns the new path of
+  /// the JSON.
+  ///
+  /// Otherwise the next save would delete the assets as unused.
   static Future<String> quarantineWithAssets(String sidecarPath, DateTime now) async {
     final movedTo = await quarantine(sidecarPath, now);
     final assets = Directory(AssetStore(sidecarPath).dirPath);
@@ -160,7 +172,8 @@ class SidecarEnvelope {
     return movedTo;
   }
 
-  /// 把读不出来的原文件改名为 `.corrupt-<时间戳>`，返回新路径。同一秒内重名时加序号。
+  /// Renames an unreadable file to `.corrupt-<timestamp>` and returns the new path. Adds a number
+  /// when the name exists.
   static Future<String> quarantine(String sidecarPath, DateTime now) async {
     final base = corruptPath(sidecarPath, now);
     var target = base;

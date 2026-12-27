@@ -10,10 +10,12 @@ import '../../persistence/codec_v2/sidecar_v2_io.dart';
 import '../../persistence/new_file.dart';
 import '../../render/export/png_encoder.dart';
 
-/// 合成好的像素（RGBA，不透明）存到第一张源图旁边：`<名字>_HDR.jpg`，源图是无损格式（RAW、PNG、TIFF……）时存 PNG。
-/// 回真正存下来的文件；编码或者写失败时抛错，不留文件。
+/// Saves merged pixels (opaque RGBA) next to the first photo as `<name>_HDR.jpg`, or as PNG when
+/// the source is lossless. Returns the file used. Throws when encoding or writing fails, without
+/// leaving a file.
 ///
-/// 旁边已经有这个名字的编辑文件也算占了：那是以前一张合成结果的编辑，不能套到新图上
+/// A name also counts as taken when an edit file for it exists: those are the edits of an earlier
+/// result and must not apply to the new photo.
 Future<File> saveHdrResult({
   required String firstSource,
   required Uint8List rgba,

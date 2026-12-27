@@ -1,33 +1,31 @@
 import 'package:flutter/foundation.dart';
 
-/// 胶片颗粒参数（移植自 Lut2Photo 的 FilmGrainConfig）
-///
-/// 强弱由 [amount] 控制（0 = 关闭）；[size] 控制颗粒团块大小
+/// Film grain parameters. [amount] sets the strength (0 = off), [size] the size of the clumps.
 @immutable
 class GrainParams {
-  /// 全局强度 [0, 100]，0 = 关闭
+  /// Overall strength 0–100, 0 = off.
   final double amount;
 
-  /// 颗粒尺寸 [0.1, 10]，团块大小（不再影响强度）
+  /// Clump size, 0.1–10. Does not affect the strength.
   final double size;
 
-  /// 影调阈值（0-255 亮度值）
-  final double shadowThreshold; // 阴影/中间调分界，默认 85
-  final double highlightThreshold; // 中间调/高光分界，默认 170
+  /// Tone thresholds as luminance 0–255.
+  final double shadowThreshold; // Between shadows and midtones
+  final double highlightThreshold; // Between midtones and highlights
 
-  /// 影调强度比（中间调基准 1.0）
+  /// Strength relative to the midtones.
   final double shadowStrength; // [0.2, 1.0]
   final double highlightStrength; // [0.1, 0.8]
 
-  /// 影调尺寸比（中间调基准 1.0）
+  /// Size relative to the midtones.
   final double shadowSize; // [1.0, 2.0]
   final double highlightSize; // [0.3, 1.0]
 
-  /// 通道差异（绿通道基准 1.0）
+  /// Channel ratios relative to green.
   final double redRatio; // [0.5, 1.5]
   final double blueRatio; // [0.8, 1.5]
-  final double correlation; // 通道相关性 [0.8, 0.95]，越高越单色
-  final double colorPreservation; // 色彩保护 [0.9, 1.0]
+  final double correlation; // 0.8–0.95, higher is more monochrome
+  final double colorPreservation; // 0.9–1.0
 
   const GrainParams({
     this.amount = 0.0,

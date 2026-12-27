@@ -42,7 +42,7 @@ class _AISettingsDialogState extends ConsumerState<AISettingsDialog> {
     }
     if (preset.allowsCustomModels) {
       _customModelController.text = _modelId;
-      // 若已保存模型不在预配置列表中，则为用户自定义模型
+      // A saved model missing in the preconfigured list is a custom one.
       if (preset.preconfiguredModels.isNotEmpty &&
           !preset.preconfiguredModels.any((m) => m.id == _modelId)) {
         _useCustomModel = true;

@@ -4,7 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../../core/document/document.dart';
 import '../../../../state/providers.dart';
 
-/// 两个局部调整除了笔画以外是不是一样
+/// Whether two local adjustments are equal except for their strokes.
 bool _sameExceptStrokes(LocalAdjustment? a, LocalAdjustment? b) {
   if (identical(a, b)) return true;
   if (a == null || b == null || a.isPlaceholder || b.isPlaceholder) return a == b;
@@ -32,14 +32,15 @@ class _ExceptStrokes {
   int get hashCode => local?.id.hashCode ?? 0;
 }
 
-/// 面板显示的选中项：只多了、少了笔画时不重建。所以它里面的笔画可能是旧的，只拿来显示；写回文档一律按 id 改当下的那一项
-/// （`updateLocal(id, …)`）
+/// The selected local adjustment for display in a panel. Does not rebuild when only strokes were
+/// added or removed, so its strokes may be stale: write to the document by id with `updateLocal(id,
+/// …)`.
 LocalAdjustment? watchSelectedLocal(WidgetRef ref) {
   final id = ref.watch(selectedLocalIdProvider);
   return ref.watch(documentProvider.select((s) => _ExceptStrokes(id == null ? null : s.doc?.localById(id)))).local;
 }
 
-/// 列表里的一项：在文档的 `locals` 里排第几、id
+/// An item in the list: its position in `locals` of the document and its id.
 typedef LocalItem = ({int index, NodeId id});
 
 @immutable
@@ -54,7 +55,8 @@ class _Items {
   int get hashCode => Object.hashAll(items);
 }
 
-/// 文档里满足 [where] 的局部调整，按次序：只在增删、换次序、满足的变了时重建，每一项的内容由它的行自己看
+/// Local adjustments of the document that satisfy [where], in order. Rebuilds only when that list
+/// changes. Each row watches its own content.
 List<LocalItem> watchLocalItems(WidgetRef ref, [bool Function(LocalAdjustment l)? where]) => ref
     .watch(
       documentProvider.select((s) {

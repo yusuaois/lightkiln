@@ -13,7 +13,8 @@ import '../../state/providers.dart';
 import '../develop/develop_misc_widgets.dart';
 import 'file_name_text.dart';
 
-/// 竖的布局里当前照片的信息：拍摄信息、分辨率、加载状态、导入按钮，下面一行是星级、旗标和文件名
+/// Info about the current photo in portrait layout: capture data, size, loading state and import
+/// button, with rating, flag and file name in a second row.
 class ImageInfoBar extends ConsumerWidget {
   final VoidCallback? onImport;
 
@@ -23,7 +24,7 @@ class ImageInfoBar extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final state = ref.watch(imageNotifierProvider);
     final image = state.value;
-    // 这一张打不开时 [image] 还是上一张：它的拍摄信息和尺寸不写
+    // When this photo cannot be opened, [image] is still the previous one: do not show its data.
     final opened = state.hasError ? null : image;
     final path = ref.watch(activeFilePathProvider);
     final name = path == null ? null : p.basename(path);
@@ -44,7 +45,7 @@ class ImageInfoBar extends ConsumerWidget {
           Row(
             children: [
               Expanded(
-                // 窄的手机上写不全：点一下显示整行
+                // Too long for narrow phones: a tap shows the whole line.
                 child: exif.isEmpty
                     ? info
                     : Tooltip(
@@ -115,7 +116,8 @@ class ImageInfoBar extends ConsumerWidget {
             LayoutBuilder(
               builder: (context, box) => Row(
                 children: [
-                  // 星级和旗标先占，整行都放不下时缩小；文件名用剩下的
+                  // Rating and flag come first and shrink when they do not fit. The file name gets
+                  // the rest.
                   ConstrainedBox(constraints: BoxConstraints(maxWidth: box.maxWidth), child: const RatingFlagBar()),
                   if (name != null)
                     Expanded(

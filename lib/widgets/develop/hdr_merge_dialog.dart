@@ -6,8 +6,11 @@ import '../../core/theme/app_spacing.dart';
 import '../../services/hdr/hdr_merge_job.dart';
 import '../app/blocking_dialog.dart';
 
-/// 跑一次合成，期间开着进度对话框，要问的（有照片没能对齐之类）在里面问要不要继续。回 [MergeJob.run] 的结果，取消了
-/// 回 null；失败时对话框也收起，错误照抛
+/// Runs a merge with a progress dialog, which also asks whether to continue, for example with
+/// photos that could not be aligned.
+///
+/// Returns the result of [MergeJob.run], null when cancelled. On failure the dialog closes and the
+/// error is rethrown.
 Future<T?> runHdrMerge<T>(BuildContext context, MergeJob<T> job) async {
   final close = showBlockingDialog(context, (_) => _HdrMergeDialog(job));
   try {
@@ -44,7 +47,7 @@ class _HdrMergeDialog extends StatelessWidget {
       ),
       actions: [
         TextButton(
-          // 不等它停下来：正在解的标准图停不了，要解完
+          // Do not wait for the job to stop: decoding a standard image cannot be interrupted.
           onPressed: progress.cancellable
               ? () {
                   if (job.cancel()) Navigator.pop(context);

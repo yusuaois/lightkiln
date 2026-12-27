@@ -6,28 +6,34 @@ import 'package:path/path.dart' as p;
 import '../../persistence/codec_v2/sidecar_v2_io.dart';
 import '../../persistence/new_file.dart';
 
-/// 联机下载用的收件夹：下载的进程（`gphoto2`、`e4pix_camera`）只往这里存，存好的由这里搬进保存的文件夹。
+/// Inbox for tethered downloads: the download process (`gphoto2`, `e4pix_camera`) saves only here,
+/// and finished files are moved to the destination folder.
 ///
-/// 让 `gphoto2` 直接存进保存的文件夹时，碰到同名的它会停下来问要不要盖掉，没有人答，这一张和后面的就都不再下载；替它答「不」，
-/// 它当作存好了，不留照片的相机里那张就删掉了。收件夹开始时是空的，问不到；名字由 [NewFile] 占，不盖掉已有的。
+/// Saving directly to the destination, `gphoto2` stops at an existing name to ask about
+/// overwriting. Nobody answers, so no more photos are downloaded. Answering "no" for it counts as
+/// saved, and a camera that keeps no copy deletes the photo. The inbox starts empty, so the
+/// question never comes, and [NewFile] claims names without overwriting.
 ///
-/// 它先下载成 `tmpfile…`，再在同一个文件夹里改名：看到正式的名字就是传完了的。
+/// A download is first named `tmpfile…` and then renamed in the same folder, so a file with its
+/// final name is complete.
 class TetherInbox {
   TetherInbox({required this.path, required this.destination, this.onSaved, this.onError});
 
-  /// 收件夹
+  /// The inbox.
   final String path;
 
-  /// 照片最后要去的文件夹
+  /// The folder the photos end up in.
   final String destination;
 
-  /// 搬好了一张，给的是搬过去之后的路径
+  /// Called for each moved photo with its new path.
   final void Function(String path)? onSaved;
 
-  /// 有搬不动的。留在收件夹里，下一遍再试；同样的原因只报一次
+  /// Called when a file cannot be moved. It stays in the inbox for the next sweep, and each reason
+  /// is reported once.
   final void Function(FileSystemException error)? onError;
 
-  /// 不用点开头：应用被强行结束时，里面的照片（相机里可能已经没有了）要用户自己找得到
+  /// No leading dot: after a forced exit the user must be able to find the photos, which may be
+  /// gone from the camera.
   static final _name = RegExp(r'^e4pix-in-\d+-\d+$');
   static const _partPrefix = 'tmpfile';
 
@@ -35,7 +41,7 @@ class TetherInbox {
   final _reported = <Object>{};
   Future<void>? _sweeping;
 
-  /// 在 [destination] 下面建一个空的
+  /// Creates an empty inbox below [destination].
   static Future<TetherInbox> open(
     String destination, {
     required DateTime now,
@@ -55,28 +61,33 @@ class TetherInbox {
     return 'e4pix-in-${t.year}${pad(t.month)}${pad(t.day)}-${pad(t.hour)}${pad(t.minute)}${pad(t.second)}';
   }
 
-  /// [path] 在 [root] 下面的某个收件夹里。监听 [root] 的不理它：搬出来之后还会看到一次
+  /// Whether [path] is in an inbox below [root]. A watcher of [root] ignores it, since the file
+  /// appears again once moved.
   static bool contains(String root, String path) {
     final parts = p.split(p.relative(path, from: root));
     return parts.length > 1 && _name.hasMatch(parts.first);
   }
 
-  /// 看一遍，连着两遍大小一样的搬走。上一遍还没看完时，回上一遍的
+  /// Moves files with the same size in two sweeps in a row. Returns the running sweep when there is
+  /// one.
   Future<void> sweep() => _sweeping ??= _sweep(finished: false).whenComplete(() => _sweeping = null);
 
-  /// 下载的进程退出之后：剩下的都搬走，没传完的删掉（相机里那份还在），空了就把收件夹也删掉
+  /// Call after the download process has exited: moves what is left, deletes incomplete files (the
+  /// camera still has them) and removes the inbox when it is empty.
   Future<void> close() async {
     await _sweeping;
     await _sweep(finished: true);
     await _cleanUp();
   }
 
-  /// 以前留下的收件夹（应用被强行结束）：传完的都搬出来。
-  /// 没传完的和空了的文件夹，一天没有动过才删：另一个开着的 e4pix 可能正在用
+  /// Moves complete files out of inboxes left by a forced exit.
+  ///
+  /// Incomplete files and empty folders are deleted only after a day without changes, because
+  /// another running instance may be using them.
   Future<void> recoverOthers({required DateTime now}) async {
     await for (final dir in Directory(destination).list()) {
       if (dir is! Directory || !_name.hasMatch(p.basename(dir.path)) || p.equals(dir.path, path)) continue;
-      // 搬走里面的文件会改掉它的修改时间，先读
+      // Read first: moving files out changes the modification time.
       final idle = now.difference((await dir.stat()).modified);
       final other = TetherInbox(path: dir.path, destination: destination, onSaved: onSaved, onError: onError);
       await other._sweep(finished: true);
@@ -94,7 +105,7 @@ class TetherInbox {
         final size = sizes[name] = await file.length();
         if (finished || _sizes[name] == size) await _move(file, name);
       } on FileSystemException catch (e) {
-        // 已经不在了：另一个 e4pix 搬走了
+        // Gone: another instance moved it.
         if (!await file.exists()) continue;
         failed = true;
         if (_reported.add(e.osError?.errorCode ?? e.message)) onError?.call(e);
@@ -122,9 +133,11 @@ class TetherInbox {
       dir: destination,
       base: p.basenameWithoutExtension(name),
       extension: extension.isEmpty ? '' : extension.substring(1),
-      // 旁边留着同名的编辑文件也算占了，不然新照片一进来就带着别的照片的调整
+      // A name also counts as taken when a sidecar for it exists, or the new photo would start with
+      // the edits of another.
       isTaken: (path) => File(SidecarV2Io.sidecarPath(path)).exists(),
-      // 只有改名这一句：它抛错时占着的文件会被删掉，改名成功之后再抛，删掉的就是相机里可能已经没有的这一张
+      // Only the rename: when this throws, the claimed file is deleted. If anything threw after a
+      // successful rename, that would delete the photo, which the camera may no longer have.
       write: (claimed) => file.rename(claimed.path),
     );
     onSaved?.call(saved.path);
@@ -159,10 +172,10 @@ class TetherInbox {
       for (final file in await _files()) {
         if (p.basename(file.path).startsWith(_partPrefix)) await file.delete();
       }
-      // 不带 recursive：里面还有没搬走的就删不掉，留着
+      // Not recursive: with files left inside, the deletion fails and the folder stays.
       await Directory(path).delete();
     } on FileSystemException {
-      // 留着，下次连到同一个文件夹时再收拾
+      // Kept, and cleaned up on the next connection to the same folder.
     }
   }
 }

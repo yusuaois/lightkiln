@@ -2,17 +2,19 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-/// 存在偏好里的一项设置：先是默认值，读完换成存着的（[loaded]）；读完之前改过的，读回来的旧值不再盖上去。
+/// A setting stored in the preferences: starts with its default and takes the stored value once
+/// loaded ([loaded]), unless it was changed before.
 ///
-/// 应用启动时先把它们读完再出界面（`loadSettings`），所以界面上第一次用到的就是存着的值。[decode]：偏好里的值 → 设置，
-/// 认不出时返回 null 或抛异常（都按默认值）；[encode] 反过来，返回 null 就是不存。[normalize]：读到的、新设的都先过一遍
+/// `loadSettings` loads them before the UI appears. `decode` turns a stored value into a setting;
+/// null or an exception mean the default. `encode` is the reverse; null stores nothing. `normalize`
+/// is applied to loaded and new values.
 class StoredSetting<T> extends Notifier<T> {
   StoredSetting(this._key, this._fallback, {T? Function(Object raw)? decode, Object? Function(T v)? encode, T Function(T v)? normalize})
     : _decode = decode ?? ((raw) => raw as T),
       _encode = encode ?? ((v) => v),
       _normalize = normalize ?? ((v) => v);
 
-  /// 枚举，存名字
+  /// An enum, stored by name.
   static StoredSetting<T> ofEnum<T extends Enum>(String key, List<T> values, T fallback) => StoredSetting(
     key,
     fallback,
@@ -29,7 +31,7 @@ class StoredSetting<T> extends Notifier<T> {
   Future<void>? _loaded;
   bool _changed = false;
 
-  /// 读完时完成（读失败也算完成，按默认值）
+  /// Completes when loaded, also after a failure, which leaves the default.
   Future<void> get loaded => _loaded ?? Future.value();
 
   @override

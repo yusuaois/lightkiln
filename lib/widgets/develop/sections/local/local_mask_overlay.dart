@@ -34,40 +34,46 @@ enum _Handle {
   radialBottom,
 }
 
-/// 一次按下做什么：画一笔，取样，选一笔画过的。落下时定，抬起之前不变
+/// What a press does: paint a stroke, sample, or select a painted stroke. Decided on pointer down
+/// and kept until release.
 enum _Press { stroke, sample, pick }
 
-/// 局部调整的 overlay：渐变手柄、画笔、智能选区 / 主体点击（5c，文档 v2）。
+/// Overlay of the local adjustments: gradient handles, brush, and clicks for smart select and
+/// subject.
 ///
-/// 所有数据在规范空间 C（§3.1.2）：屏幕 → 显示框 → 输出 L0（[ViewTransform]）→ C
-/// （`GeometryChain.toCanonical`）。手柄、椭圆按 `toOutput` / `similarityAt` 画回输出（D2：
-/// 渐变在输出空间求值，屏幕上是直线 / 正椭圆）。
+/// All data is in canonical space: screen → display frame → output L0 ([ViewTransform]) → canonical
+/// (`GeometryChain.toCanonical`). Handles are drawn back in output space, where gradients are
+/// evaluated: straight lines and true ellipses on screen.
 ///
-/// **蒙版提示不在这里画**（7d）：这里只把「显示哪个局部调整的」报给预览区（`ViewportRenderNotifier.showMask`），图由
-/// 视口按可见的 tile 渲染（与效果同一批、同一套键），画在预览的 `MaskHintLayer` 里。这里只画手柄和光标。
+/// Draws only handles and the cursor:
+/// - The mask hint is rendered by the viewport and drawn by `MaskHintLayer`. This only reports
+///   which one to show (`ViewportRenderNotifier.showMask`).
+/// - The picture while painting comes from the live session. This collects points and passes the
+///   stroke so far to `ViewportRenderNotifier` (`liveStart`, `liveUpdate`, `liveCommit`,
+///   `liveCancel`). When the hint is off and the local adjustment has no visible effect, the hint
+///   is shown during the stroke.
 ///
-/// **涂抹中的画面不在这里画**（阶段 7b）：这里只把点攒起来、每来一个点把「到目前为止的这一笔」交给预览区的调度
-/// （`ViewportRenderNotifier.liveStart` / `liveUpdate` / `liveCommit` / `liveCancel`），画面上看到的是真实的效果
-/// （实时会话，逐帧与松手后的结果相同）。蒙版提示开着时它也跟着逐帧更新；关着、而这个局部调整的效果还是中性的
-/// （画上去看不出来）时，涂抹期间临时显示蒙版提示，松手后收起。
-///
-/// [presetPlacement] 不为 null 时是预设画笔（减淡 / 加深、海绵、恢复历史画面）：一笔落在它给的地方——选中的不是
-/// 同一预设生成的局部调整时新建一个；它给不出地方时（恢复历史画面没有源）落笔不收
+/// [presetPlacement] is set for preset brushes (dodge, burn, sponge, history restore) and decides
+/// where a stroke goes, creating a local adjustment when needed. When it returns null (history
+/// restore without a source), no stroke starts.
 class LocalMaskOverlay extends ConsumerStatefulWidget {
   final Size imageDisplaySize;
 
-  /// 预设画笔：现在画一笔会落在哪里（必要时新建局部调整）；没有文档、没有可用的历史源时为 null。[read] 是控件的 `ref.read`，
-  /// 或者 `ProviderContainer.read`（画到一半 overlay 被卸载时）
+  /// Preset brush: where a stroke would go now. Null without a document or a usable history source.
+  ///
+  /// [read] is `ref.read` of the widget, or `ProviderContainer.read` when the overlay is unmounted
+  /// during a stroke.
   final BrushStrokePlacement? Function(ProviderReader read)? presetPlacement;
 
-  /// 预设画笔：哪些局部调整是这支画笔的项（只显示它们的蒙版）
+  /// Preset brush: whether a local adjustment belongs to it. Only the masks of those are shown.
   final bool Function(LocalAdjustment l)? isPresetItem;
 
-  /// 渐变手柄的命中半径（屏幕上的逻辑像素，不随缩放变，7d）：手指 [kHandleHitTouch]，鼠标 / 笔 [kHandleHitPointer]。
-  /// 原来是 overlay 本地坐标的 14，放大 8 倍时在屏幕上是 112 px
+  /// Hit radius of gradient handles in logical pixels on screen, independent of the zoom: touch,
+  /// and mouse or stylus.
   static const double kHandleHitTouch = 22, kHandleHitPointer = 10;
 
-  /// 点在画过的一笔旁边，离它多近算点中（屏幕上的逻辑像素）：手指、鼠标 / 笔
+  /// How far from a painted stroke a click still hits it, in logical pixels on screen: touch, and
+  /// mouse or stylus.
   static const double kStrokeHitTouch = 12, kStrokeHitPointer = 4;
 
   const LocalMaskOverlay({
@@ -77,7 +83,8 @@ class LocalMaskOverlay extends ConsumerStatefulWidget {
     this.isPresetItem,
   });
 
-  /// 显示哪个局部调整的蒙版（红色提示）：选中的那个；开关关掉时不显示；预设画笔只显示自己的项
+  /// The local adjustment whose mask hint is shown: the selected one. Null when the hint is off, or
+  /// when a preset brush is active and it is not one of its items.
   @visibleForTesting
   static NodeId? maskLocalToShow({
     required LocalAdjustment? selected,
@@ -100,82 +107,94 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> implements 
   Offset _dragStartPos = Offset.zero;
   MaskComponent? _componentAtDragStart;
 
-  /// 正在画的一笔（阶段 7a）：从指针落下那一刻起，点由采样器攒着（C 坐标）。
-  /// 还没认定是一笔（[_strokeConfirmed] 为 false：手指的路程没过拖动阈值）时也在；放弃时整个丢掉
+  /// Points of the current stroke since pointer down, in canonical space.
+  ///
+  /// Also set while the stroke is still pending ([_strokeConfirmed] is false: a finger has not
+  /// passed the drag threshold). Dropped when abandoned.
   StrokeInputSampler? _stroke;
   bool _strokeConfirmed = false;
 
-  /// 这一笔开始时的几何、是哪张图：提交用（控件在一笔中途被卸载时也靠它们）
+  /// Geometry and photo at the start of the stroke, for the commit, also when the widget is
+  /// unmounted during it.
   GeometryChain? _strokeChain;
   String? _strokePath;
 
-  /// 这一笔的放法（落笔时向预览区要的：提前备好的实时会话对得上时是备它时用的那一个）、它在文档里的 id、落笔时
-  /// 的画笔设置和缩放、半径（C 像素，有了第一个点才定）。落笔时就定下来：涂抹中每帧交出去的和松手时提交的是
-  /// 同一笔，只是点多了
+  /// Placement of the stroke (from the viewport: that of the prepared session when it matches), its
+  /// id, the brush settings and zoom at pointer down, and its radius in canonical pixels, set by
+  /// the first point.
+  ///
+  /// All fixed at pointer down, so that the live strokes and the committed one differ only in their
+  /// number of points.
   BrushStrokePlacement? _strokePlacement;
   NodeId? _strokeId;
   BrushSettings? _strokeBrush;
   double _strokeZoom = 1.0;
   double? _strokeRadius;
 
-  /// 这一笔的压力映射：笔落下的一笔是落笔时的压感选项，手指、鼠标的是 none
+  /// Pressure mapping of the stroke: the options at pointer down for a stylus, none for touch and
+  /// mouse.
   PressureMapping _strokePressure = PressureMapping.none;
 
-  /// 预览区的调度：涂抹中的画面由它出（实时会话，阶段 7b）
+  /// Renders the picture while painting (live session).
   late final ViewportRenderNotifier _viewport = ref.read(viewportRenderProvider.notifier);
 
-  /// 上一次报给预览区的「画笔工具指着哪里」（放法的键、蒙版提示的那一张）：变了才再报
+  /// What was last reported as brush target (key of the placement, mask hint). Reported again only
+  /// when it changes.
   Object? _armed;
 
   final _cursorAt = ValueNotifier<Offset?>(null);
   Offset? get _cursorScreen => _cursorAt.value;
   set _cursorScreen(Offset? v) => _cursorAt.value = v;
 
-  /// 光标是笔的事件带来的时，一阵子没有新的笔事件就收起来（笔离开感应范围没有事件；一笔还在画时不收）
+  /// Hides a stylus cursor after a while without stylus events, because leaving the hover range
+  /// sends none. Not during a stroke.
   late final PenCursorExpiry _penCursor = PenCursorExpiry(() {
     if (mounted && _stroke == null && _cursorScreen != null) setState(() => _cursorScreen = null);
   });
 
-  /// 正按住 Alt 用右键拖着改大小、硬度：光标钉在按下的地方，不画减号
+  /// Alt + right-button drag to change size and hardness: the cursor stays where the button was
+  /// pressed, without the minus sign.
   bool _resizing = false;
 
-  /// 按下之后鼠标离开了照片露出来的部分（被预览区裁掉的地方也算离开），还没有回来
+  /// The mouse left the visible part of the photo since pointer down and has not returned.
   bool _mouseOut = false;
 
-  /// 按下的地方：这一下没有历史源可画，认定之后在这里说一句
+  /// Where a press without a history source started, for the notice once it counts as a stroke.
   Offset? _noSourceAt;
   bool _interactionWasWand = false;
   bool _interactionWasSubject = false;
 
   _Press _press = _Press.stroke;
 
-  /// 选一笔的那一次按下
+  /// Pointer down of a press that selects a stroke.
   PointerDownEvent? _pickDown;
 
-  /// 上一次选一笔时点的地方（L0 输出空间）：又点在这里是换下面的一笔
+  /// Where a stroke was last selected (output pixels at L0). Another click there selects the one
+  /// below.
   Vec2? _lastPick;
 
-  /// 上一次报给预览区的蒙版提示（[_reportMask]）
+  /// Mask hint last reported to the viewport ([_reportMask]).
   NodeId? _reportedMask;
   bool _maskReported = false;
 
-  /// 拖手柄时画在指针那里的那个组件（7d）：文档经 33 ms 的节流才到，手柄不等它。拖完留到节流后的文档里是同一个组件
-  /// 为止（[build] 里核对）
+  /// The component of a dragged handle as drawn at the pointer, ahead of the throttled document.
+  /// Kept after the drag until that document has the same component ([build]).
   MaskComponent? _dragShown;
   NodeId? _dragShownLocal;
   Timer? _dragShownExpiry;
 
-  /// 这一次按下用哪个命中半径（overlay 本地坐标：屏幕上的大小 ÷ 缩放）
+  /// Hit radius for this press in local coordinates: size on screen ÷ zoom.
   double _hitRadiusFor(PointerDeviceKind? kind) =>
       (kind == PointerDeviceKind.touch ? LocalMaskOverlay.kHandleHitTouch : LocalMaskOverlay.kHandleHitPointer) /
       ref.read(zoomScaleProvider);
 
-  /// 正在画一笔（告诉调度器：预加载让路、重的渲染积在 GPU 上的工作更少）
+  /// A stroke is running, as reported to the scheduler, which then holds back prefetching and heavy
+  /// renders.
   bool _stroking = false;
   late final RenderScheduler _scheduler = ref.read(renderSchedulerProvider);
 
-  /// 「正在拖动」的标志（拖手柄时设）：是不是这个 overlay 设成 true 的。拖动中被卸载时由
-  /// dispose 复位，否则事务一直开着（见 [IsUserDraggingSliderNotifier]）
+  /// Whether this overlay has set the drag flag for a handle. Reset in dispose when unmounted
+  /// during a drag, or the transaction would stay open ([IsUserDraggingSliderNotifier]).
   late final IsUserDraggingSliderNotifier _dragFlag = ref.read(
     isUserDraggingSliderProvider.notifier,
   );
@@ -187,7 +206,7 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> implements 
     v ? _scheduler.interactionBegan() : _scheduler.interactionEnded();
   }
 
-  /// 控件卸载之后还要用的：画到一半被卸载时把这一笔提交进去（[_commitAfterUnmount]）
+  /// Needed after unmounting, to commit an unfinished stroke ([_commitAfterUnmount]).
   late final ProviderContainer _container = ProviderScope.containerOf(context, listen: false);
 
   late final ActiveBrushTarget _brushTarget = ref.read(activeBrushProvider);
@@ -196,7 +215,7 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> implements 
   void initState() {
     super.initState();
     _brushTarget.attach(this);
-    _scheduler; // dispose 里不能再 ref.read：先取好
+    _scheduler; // ref.read is not allowed in dispose, so read it here
     _dragFlag;
     _container;
     _viewport;
@@ -214,10 +233,11 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> implements 
     super.dispose();
   }
 
-  /// 一笔画到一半（已经认定）控件被卸载——手机上一根手指画着、另一根手指切了工具：指针的抬起不会再来，这一笔
-  /// 画到这里为止，提交（与拖滑块途中被卸载同一条规则，§3.5.30 规则 3：谁开始谁收尾，不丢用户画的东西）。
-  /// 还没认定的一笔不算。dispose 时控件树锁着、不能改 provider：延后一拍，经 [ProviderContainer] 提交。
-  /// 图已经换了（这一笔属于上一张图）就不提交
+  /// Commits an accepted stroke when the widget is unmounted during it, for example when a second
+  /// finger switches the tool: its pointer up never comes.
+  ///
+  /// Not for a pending stroke or after a change of photo. Runs in a microtask through the
+  /// [ProviderContainer], because providers must not change while the widget tree is locked.
   void _commitAfterUnmount() {
     final sampler = _stroke, placement = _strokePlacement;
     _stroke = null;
@@ -235,27 +255,29 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> implements 
         } else if (sampler != null) {
           viewport.liveCancel();
         }
-        // 画笔工具收起来了：备好的实时会话放掉、蒙版提示不再显示（已经有另一个 overlay 接手时不动）
+        // The brush tool is gone: release the prepared session and hide the mask hint, unless
+        // another overlay has taken over.
         viewport.liveDisarm(this);
         viewport.hideMask(this);
       } catch (e) {
-        // 容器已经销毁（整个应用在退出）：没有地方可以提交了
+        // The container is disposed (the app is exiting), so there is nowhere to commit.
         debugPrint('[LocalMaskOverlay] stroke not committed after unmount: $e');
       }
     });
   }
 
-  /// 要新建局部调整的放法：文档和放法的键没有变就一直用同一个。备好的蒙版提示按它新建的 id 认，每次另取一个的话
-  /// 永远备不好
+  /// A placement that creates a local adjustment, reused while document and key stay the same. The
+  /// prepared mask hint is matched by the new id, so another id each time would never match.
   (EditDocument, BrushStrokePlacement)? _fresh;
 
-  /// 画笔工具现在指着哪里（[read] 是 `ref.read`）：这一笔的放法，和涂抹中要逐帧更新的蒙版提示。没有可画的
-  /// 地方（没有文档、没有选中的局部调整、恢复历史画面没有源）时为 null。
+  /// Where the brush points now: the placement of a stroke and the mask hint to update while
+  /// painting. Null when nothing can be painted (no document, no selection, history restore without
+  /// source).
   ///
-  /// 蒙版提示（你 2026-11-25 定的三种情况）：① 开着——显示的那一个逐帧更新；② 关着、效果不是中性的——没有，
-  /// 只看真实效果；③ 关着、效果是中性的（画上去逐位不变，`DocGraphBuilder.localApplies`：渲染里的同一个判断）
-  /// ——涂抹期间临时显示。放法新建局部调整时（预设画笔的第一笔，7d）按「放进一笔之后的文档」里的那个局部调整判断：
-  /// 这一笔也有实时的蒙版提示；预设画笔的强度拖到 0 时它的效果是中性的，按 ③ 临时显示
+  /// The hint is updated when it is on. When it is off, it is shown during the stroke only if the
+  /// local adjustment has no visible effect (`DocGraphBuilder.localApplies`, the same test as in
+  /// rendering). For a placement that creates one, the test uses the document that contains the
+  /// stroke.
   LiveBrushIntent? _intent(ProviderReader read) {
     final doc = read(debouncedDocumentProvider);
     if (doc == null) return null;
@@ -294,16 +316,17 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> implements 
     return LiveBrushIntent(p, mask: mask == null ? null : LiveMaskTarget(mask));
   }
 
-  /// 放法 [p] 这一笔才新建的局部调整 [id]（预设画笔的第一笔）：把一笔探测用的笔画放进 [doc] 之后的那一个（与实时会话
-  /// 定截断点的办法相同，`DocRenderExecutor.beginLive`），连同放进之后的文档——新建的恢复历史画面的快照只在那一份里
+  /// The local adjustment [id] that placement [p] would create, found by putting a probe stroke
+  /// into [doc], together with that document, the only one with the snapshot of a new history
+  /// restore. `DocRenderExecutor.beginLive` finds its tap the same way.
   static (LocalAdjustment?, EditDocument) _probedLocal(BrushStrokePlacement p, EditDocument doc, NodeId id) {
     final probe = Stroke(id: const NodeId('s_overlay_probe'), radius: 1, points: StrokePoints.fromVecs(const [Vec2(0, 0)]));
     final after = p.apply(doc, probe);
     return (after.localById(id), after);
   }
 
-  /// 把「画笔工具现在指着哪里」报给预览区（它趁空闲把实时会话备好）。build 里调用：变了才报，延后一拍
-  /// （build 途中不能改 provider）
+  /// Reports the brush target to the viewport, which prepares the live session. Called from build:
+  /// only on changes, and in a microtask, because providers must not change during build.
   void _arm(LiveBrushIntent? intent) {
     final sig = intent == null ? null : (intent.placement.key, intent.mask?.local);
     if (sig == _armed) return;
@@ -313,12 +336,14 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> implements 
     });
   }
 
-  /// 采样器里的点 → 文档里的一笔（[points]：涂抹中是采样器的视图，提交时是拷贝）。点带着事件的时间差和
-  /// （手写笔的）原始压力。大小、硬度、流量、压力映射是落笔时的设置
+  /// Builds the stroke for the document from [points] (a view of the sampler while painting, a copy
+  /// for the commit). Points have time offsets and raw stylus pressure; size, hardness, flow and
+  /// mapping are those at pointer down.
   Stroke _strokeOf(StrokeInputSampler sampler, StrokePoints points) {
     final brush = _strokeBrush!, chain = _strokeChain!;
-    // 画笔大小相对输出宽度（÷ 缩放，屏幕上大小不变）→ 输出像素 → C 像素，按**第一个点**处的局部尺度。原来按
-    // 整笔中点处的：那要等这一笔画完才知道，涂抹中每帧的宽度都会变（透视、镜头校正下各处的尺度不同）
+    // Brush size relative to the output width (÷ zoom) → output pixels → canonical pixels, by the
+    // local scale at the first point. The middle of the stroke would be known only at its end, and
+    // the width would change while painting.
     final radius = _strokeRadius ??= () {
       final rOut = brush.radius / _strokeZoom * chain.outputSize.width;
       final s = chain.similarityAt(sampler[0])?.scale ?? 1.0;
@@ -329,7 +354,7 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> implements 
       mode: brush.erase ? StrokeMode.erase : StrokeMode.paint,
       radius: radius,
       hardness: brush.hardness,
-      // v1 的「流量」是每笔的上限（PS 的不透明度），与迁移相同（§3.5.11）
+      // The "flow" of v1 is a limit per stroke, so it maps to the opacity.
       flow: 1.0,
       opacity: brush.flow,
       pressure: _strokePressure,
@@ -337,17 +362,19 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> implements 
     );
   }
 
-  /// 到目前为止的这一笔交给预览区（采样器的视图，不拷贝；它每帧只算一次）
+  /// Passes the stroke so far to the viewport, as a view without copying. It computes once per
+  /// frame.
   void _feedLive() {
     final sampler = _stroke;
     if (sampler == null || sampler.isEmpty || _strokePlacement == null) return;
-    // 显示坐标的点和落笔处笔的直径：真实结果出不来的帧里画面画这条折线（笔迹，7b 第四段）。直径 = 输出空间里的
-    // 半径（画笔大小相对输出宽度 ÷ 缩放，与 [_strokeOf] 同一个）× 2 × 每个输出像素的显示宽度
+    // Points in display coordinates and the diameter there, for the trace: 2 × output radius (as in
+    // [_strokeOf]) × display width of an output pixel.
     final width = 2 * _strokeBrush!.radius / _strokeZoom * widget.imageDisplaySize.width;
     _viewport.liveUpdate(_strokeOf(sampler, sampler.points), display: sampler.displayOffsets, displayWidth: width);
   }
 
-  /// 把「蒙版提示显示哪个局部调整的」报给预览区（变了才报；build 里调用，延后一拍）
+  /// Reports the mask hint to show to the viewport. Called from build: only on changes, in a
+  /// microtask.
   void _reportMask(NodeId? local) {
     if (_maskReported && local == _reportedMask) return;
     _maskReported = true;
@@ -357,27 +384,32 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> implements 
     });
   }
 
-  // ── 手里的画笔（ActiveBrush）──
+  // ---- Active brush ----
 
-  /// 这一页有画笔：预设画笔的页面总有；局部调整页看选中的那一项有没有画笔组件（一个组件都没有时，一笔新建一个）
+  /// Whether this page has a brush: always with a preset brush; on the local adjustments page when
+  /// the selected one has a brush component, or no component at all, since a stroke then creates
+  /// one.
   bool _hasBrush(LocalAdjustment? selected) =>
       widget.presetPlacement != null ||
       selected != null && (selected.components.isEmpty || selected.components.any((c) => c is BrushComponent));
 
-  /// 手里是画笔，不是智能选区、主体的点选（只在局部调整页上有）
+  /// Whether the tool is a brush and not smart select or subject, which exist only on the local
+  /// adjustments page.
   bool _paints(BrushSettings brush) => widget.presetPlacement != null || brush.mode == BrushMode.paint;
 
-  /// 正在给选中的这一项的一个组件在照片上取样（只在局部调整页）：这时画面上没有画笔，手柄不能拖
+  /// Whether a component of the selected local adjustment is being sampled. There is no brush then,
+  /// and handles cannot be dragged.
   bool _sampling(ProviderReader read) {
     if (widget.presetPlacement != null) return false;
     final t = read(componentSampleProvider);
     return t != null && t.local == read(selectedLocalIdProvider) && !read(documentProvider).readOnly;
   }
 
-  /// 「选择笔画」开着：点一下照片是选画过的一笔，画面上没有画笔
+  /// Whether "Select stroke" is on: a click selects a painted stroke, and there is no brush.
   bool _picking(ProviderReader read) => read(strokeSelectionProvider).picking != null;
 
-  /// 这一次按下是选画过的一笔：「选择笔画」开着，或者用鼠标、笔按着 Ctrl（⌘）。Alt 一起按着的不算（AltGr）
+  /// Whether this press selects a painted stroke: "Select stroke" is on, or Ctrl (⌘) is held with
+  /// mouse or stylus. Not together with Alt (AltGr).
   bool _picks(PointerDownEvent e) {
     if (_picking(ref.read)) return true;
     if (e.kind != PointerDeviceKind.mouse && !StrokeInputSampler.isPen(e)) return false;
@@ -385,7 +417,8 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> implements 
     return (keys.isControlPressed || keys.isMetaPressed) && !ref.read(altHeldProvider.notifier).pressed;
   }
 
-  /// 现在落笔的话是擦除：面板上选了擦除，或者按着 Alt。落笔时定下来，画到一半不变
+  /// Whether a stroke started now erases: chosen in the panel or by holding Alt. Fixed at pointer
+  /// down.
   bool _erases(BrushSettings brush) => brush.erase || ref.read(altHeldProvider);
 
   BrushSettings get _brush => ref.read(brushSettingsProvider);
@@ -448,16 +481,16 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> implements 
     if (_stroke == null) _cursorScreen = pointer;
   });
 
-  // ── 坐标 ──
+  // ---- Coordinates ----
 
   ViewTransform _view(GeometryChain chain) => ViewTransform(
     outputSize: chain.sizeOf(GeoSpace.output),
     displaySize: widget.imageDisplaySize,
   );
 
-  /// 显示坐标 → C；落在几何定义域外（强桶形折叠区、地平线以外）时为 null
-  /// 光标处的笔尖：落笔前按光标处的局部尺度定 C 里的半径；涂抹中用这一笔的（第一个点处定的，[_strokeOf]）。
-  /// 光标在定义域外时为 null（不画）
+  /// The brush tip at the cursor. Its canonical radius comes from the local scale there, or from
+  /// the current stroke while painting ([_strokeOf]). Null outside the domain of the geometry,
+  /// where nothing is drawn.
   BrushTip? _tipAt(GeometryChain chain, Offset display, BrushSettings brush, double zoom) {
     final c = _toC(chain, display);
     if (c == null) return null;
@@ -476,14 +509,14 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> implements 
     return o == null ? null : _view(chain).outputToDisplay(o);
   }
 
-  /// 显示坐标 → 输出归一化（SAM / 智能选区的种子）
+  /// Display → normalized output coordinates, for the seeds of SAM and smart select.
   Offset _toOutputNorm(GeometryChain chain, Offset display) {
     final o = _view(chain).displayToOutput(display);
     final out = chain.outputSize;
     return Offset(o.x / out.width, o.y / out.height);
   }
 
-  /// 径向渐变在输出空间的样子：中心、两个半轴（显示像素）、角度
+  /// A radial gradient in output space: center, half axes in display pixels and angle.
   ({Offset c, double rx, double ry, double theta})? _radialScreen(
     GeometryChain chain,
     RadialGradientComponent g,
@@ -546,10 +579,11 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> implements 
     return null;
   }
 
-  // ── 交互 ──
+  // ---- Interaction ----
 
-  /// 手柄、点选（智能选区 / 主体）的一次按下从这里开始（onTapDown 和 onPanStart 都调用，位置都是落点；S8 B1：
-  /// 触摸落下后马上移动时 onTapDown 不触发，onPanStart 不能依赖它）。画笔不走这里（见 [_strokeStart]）
+  /// Starts a press on a handle or a click for smart select or subject. Called by both onTapDown
+  /// and onPanStart, since onTapDown never comes when a finger moves right away. Not used by the
+  /// brush ([_strokeStart]).
   void _beginInteraction(
     GeometryChain chain,
     Offset pos, {
@@ -615,13 +649,14 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> implements 
             final d = pos - r.c;
             final len = d.distance;
             if (len < 2) return;
-            // 屏幕上的半轴长度和角度 → C：长度除以局部尺度，角度经 Q 的逆
+            // Half axis on screen → canonical: the length is divided by the local scale, the angle
+            // goes through the inverse of Q.
             final lenC = v.displayToOutput(Offset(len, 0)).x / math.max(sim.scale, 1e-9);
             final axisAngle = math.atan2(d.dy, d.dx);
             if (_drag == _Handle.radialRight) {
               next = start.copyWith(rx: lenC, rotation: sim.unmapAngle(axisAngle));
             } else {
-              // 下手柄在屏幕上位于长轴角 + 90°（与绘制一致）
+              // The lower handle is at the angle of the long axis + 90°, as drawn.
               next = start.copyWith(
                 ry: lenC,
                 rotation: sim.unmapAngle(axisAngle - math.pi / 2),
@@ -634,7 +669,7 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> implements 
         return;
     }
     final comp = next;
-    // 手柄马上画在指针那里（7d）：文档照旧经节流（拖动途中 33 ms 一次）
+    // Draw the handle at the pointer at once. The document still goes through the throttle.
     _dragShownExpiry?.cancel();
     setState(() {
       _dragShown = comp;
@@ -655,7 +690,8 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> implements 
     _drag = _Handle.none;
     _dragLocal = null;
     _componentAtDragStart = null;
-    // 画在指针那里的手柄留到节流后的文档跟上（[build] 里核对）；文档一直没有它（只读、提交被拒绝）时过一会儿撤掉
+    // Keep the handle at the pointer until the throttled document catches up ([build]), or for a
+    // while when it never does (read-only, commit refused).
     if (_dragShown != null) {
       _dragShownExpiry?.cancel();
       _dragShownExpiry = Timer(const Duration(milliseconds: 300), () {
@@ -664,10 +700,11 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> implements 
     }
   }
 
-  // ── 画笔的一笔（StrokeInputRegion 的回调）──
+  // ---- Strokes (callbacks of StrokeInputRegion) ----
 
-  /// 指针落下：这一笔从落点开始攒点、马上交给预览区显示（手指的路程没过拖动阈值之前是「待定」，见
-  /// [_strokeGiveUp]）。没有可画的地方时不收：不攒点、不出笔迹、不提交
+  /// Pointer down: starts collecting points at the touch point and shows the stroke at once. It is
+  /// pending until a finger passes the drag threshold ([_strokeGiveUp]). Does nothing where nothing
+  /// can be painted.
   void _strokeStart(GeometryChain chain, PointerDownEvent e) {
     ref.read(brushHudProvider.notifier).hide();
     _press = _sampling(ref.read)
@@ -676,7 +713,7 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> implements 
         ? _Press.pick
         : _Press.stroke;
     if (_press != _Press.stroke) {
-      // 上一次的读数还没回来：作废
+      // Invalidate a reading that has not returned yet.
       if (_press == _Press.sample) ref.read(componentSampleProvider.notifier).pressed();
       _pickDown = e;
       _noSourceAt = null;
@@ -685,13 +722,13 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> implements 
       setState(() => _cursorScreen = e.localPosition);
       return;
     }
-    // 这一笔会落在哪里现在就定；预览区按它出涂抹中的画面
+    // Decides now where the stroke goes; the viewport renders the live picture from it.
     final intent = _intent(ref.read);
-    // 这里没有放法的只有恢复历史画面没有源
+    // Only a history restore without source has no placement here.
     _noSourceAt = intent == null ? e.localPosition : null;
     if (intent == null) return;
     final brush = ref.read(brushSettingsProvider), erase = _erases(brush);
-    // 没有可擦的擦除不收：要新建一项，或者要落的画笔组件里一笔都没有
+    // Do not start erasing where nothing can be erased: a new item, or a brush without strokes.
     if (erase && !_canErase(intent.placement)) return;
     _strokeZoom = ref.read(zoomScaleProvider);
     _stroke = StrokeInputSampler(
@@ -714,8 +751,8 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> implements 
     setState(() {});
   }
 
-  /// 认定是一笔（点一下也算）。没有历史源的这时才说：手指落下接着变成双指缩放的不说。真的画下新的一笔，选中的就
-  /// 不再选中
+  /// The press counts as a stroke, also a tap. Only now report a missing history source, since a
+  /// finger down may become a pinch. Painting a new stroke clears the stroke selection.
   void _strokeOwned() {
     if (_press != _Press.stroke) return;
     _strokeConfirmed = true;
@@ -725,7 +762,7 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> implements 
     if (at != null) ref.read(brushHudProvider.notifier).noSource(at);
   }
 
-  /// 每个移动事件一个点（落在几何定义域外的点由采样器丢弃，§3.5.12）
+  /// Adds a point for every move event. The sampler drops those outside the domain of the geometry.
   void _strokePoint(PointerMoveEvent e) {
     if (_press != _Press.stroke) {
       _penCursor.seen(e.kind);
@@ -741,7 +778,8 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> implements 
     setState(() {});
   }
 
-  /// 这一笔不作数（认定之前第二根手指落下：交给外层缩放；指针被系统取消）：画面回到落笔前，不提交
+  /// Drops the stroke (a second finger before it was accepted, or a cancel by the system): the
+  /// picture goes back to before, nothing is committed.
   void _strokeGiveUp() {
     _press = _Press.stroke;
     _setStroking(false);
@@ -764,7 +802,8 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> implements 
 
   EdgeRefine? _refineOf(BrushSettings brush) => brush.autoMask ? EdgeRefine(tolerance: brush.tolerance) : null;
 
-  /// 取样、选一笔的那一下抬起：十字、圈留不留下（和画完一笔一样）。应用切走时补的抬起不算，回 false
+  /// Ends a press that samples or selects a stroke, and decides whether the cursor stays, as after
+  /// a stroke. Returns false for a release added when the app loses focus, which does not count.
   bool _pressEnd(PointerUpEvent e) {
     _press = _Press.stroke;
     final stays = e.kind == PointerDeviceKind.mouse && !_mouseOut && _onPicture(e.localPosition);
@@ -773,14 +812,15 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> implements 
     return life == null || life == AppLifecycleState.resumed;
   }
 
-  /// 取在抬起的地方。在照片外面抬起的不取，取样还开着
+  /// Samples at the point of release. Not outside the photo, where sampling stays on.
   void _sampleEnd(GeometryChain chain, PointerUpEvent e) {
     if (!_pressEnd(e) || !_onPicture(e.localPosition)) return;
     final o = _view(chain).displayToOutput(e.localPosition);
     ref.read(componentSampleProvider.notifier).take(Offset(o.x, o.y));
   }
 
-  /// 离按下的地方不到 [kTouchSlop] 算点一下：选按下的地方那一笔；点在空处是取消选中。拖得更远的不算
+  /// A release within [kTouchSlop] of the press is a click: selects the stroke at the point of the
+  /// press, or clears the selection when there is none. Longer drags do nothing.
   void _pickEnd(GeometryChain chain, PointerUpEvent e) {
     final down = _pickDown!;
     if (!_pressEnd(e) || (e.position - down.position).distance >= kTouchSlop) return;
@@ -806,26 +846,29 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> implements 
   void _commitBrushStroke(GeometryChain chain, PointerUpEvent e) {
     if (_press == _Press.sample) return _sampleEnd(chain, e);
     if (_press == _Press.pick) return _pickEnd(chain, e);
-    // 落点还留在采样器里（压力不可信、又一直没有下一个事件）、平滑的笔尖还没有跟到指针那里：现在补上，交给预览区
+    // The sampler may still hold back the first point (unreliable pressure and no further event) or
+    // have a smoothed tip behind the pointer: catch up now.
     if (_stroke?.finish(e.timeStamp) ?? false) _feedLive();
     _setStroking(false);
     final sampler = _stroke, placement = _strokePlacement;
     _stroke = null;
     _strokePlacement = null;
     _strokeConfirmed = false;
-    // 鼠标不动就没有新的事件：圈留在松开的地方。那里看不见照片的不留：鼠标已经离开，之后不会再有 onExit
+    // A resting mouse sends no events: keep the ring where the button was released. Not where the
+    // photo is not visible: the mouse has already left, and no onExit follows.
     final stays = e.kind == PointerDeviceKind.mouse && !_mouseOut && _onPicture(e.localPosition);
     _cursorScreen = stays ? e.localPosition : null;
     setState(() {});
     if (sampler == null) return;
     if (sampler.isEmpty || placement == null || ref.read(documentProvider).path != _strokePath) {
-      // 没有可提交的（点都落在几何定义域外、没有可画的地方），或者这一笔属于上一张图
+      // Nothing to commit (all points outside the domain, nowhere to paint), or the stroke belongs
+      // to the previous photo.
       _viewport.liveCancel();
       return;
     }
     final stroke = _strokeOf(sampler, sampler.toStrokePoints());
-    // 先告诉预览区这一笔定了（它把涂抹中最后的画面按提交后的文档的键放进缓存、换进画面），再提交进文档：
-    // 提交后的渲染全部命中，画面不动
+    // First tell the viewport, which caches the last live picture under the keys of the committed
+    // document, then commit. Rendering then only hits the cache, and the picture does not change.
     final before = ref.read(documentProvider).doc;
     _viewport.liveCommit(stroke);
     LocalAdjustmentActions(ref).commitStroke(placement, stroke);
@@ -857,7 +900,7 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> implements 
         negative: bs.samNegative,
       );
       if (!mounted) return;
-      // 只有模型真的不可用才显示「模型不可用」（以前点到折叠区也报这个，§3.5.8）
+      // Report "model not available" only when that is the reason.
       ref
           .read(brushSettingsProvider.notifier)
           .setSamUnavailable(r == SegmentationResult.modelUnavailable);
@@ -877,42 +920,48 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> implements 
     final selected = selectedId == null ? null : doc.localById(selectedId);
     final brush = ref.watch(brushSettingsProvider);
     final zoomScale = ref.watch(zoomScaleProvider);
-    // 光标上的减号跟着 Alt 的按下、松开（[_erases]）
+    // The minus sign of the cursor follows Alt ([_erases]).
     ref.watch(altHeldProvider);
     final presetMode = widget.presetPlacement != null;
     final maskVisible = ref.watch(maskOverlayVisibleProvider);
-    // 这一笔落在哪个组件上跟着选中的组件走，恢复历史画面新建时跟着历史源走（备好的实时会话要跟着换）
+    // The placement depends on the selected component and, for a new history restore, on the
+    // source. The prepared session must follow.
     ref.watch(selectedComponentIdProvider);
     ref.watch(historyPanelProvider.select((s) => s.brushSource));
-    // 在照片上取样、选画过的一笔：开着时画面上算没有画笔。手柄还在拖的那一下等它结束
+    // While sampling or selecting strokes there is no brush. A handle being dragged finishes first.
     final sampleTarget = presetMode ? null : ref.watch(componentSampleProvider);
     final sampling = !readOnly && sampleTarget != null && sampleTarget.local == selectedId;
     final picking = ref.watch(strokeSelectionProvider.select((s) => s.picking != null));
     final clickMode = (sampling || picking) && !_holdingDragFlag;
-    // 手柄还在拖的时候这一项有了画笔：拖完再换成画布，不然这一次拖动没有结尾
+    // When the item gets a brush during a handle drag, switch to the canvas only afterwards, or the
+    // drag would never end.
     final isBrush = !readOnly && !_holdingDragFlag && _hasBrush(selected);
     final isWand = !presetMode && isBrush && brush.mode == BrushMode.wand;
     final isSubject = !presetMode && isBrush && brush.mode == BrushMode.subject;
     final busy = brush.wandBusy || brush.samBusy;
-    // 触控笔模式：手指不画、也不碰手柄和点选，留给预览区平移、缩放；笔、鼠标照常
+    // Stylus mode: fingers neither paint nor touch handles, and pan and zoom the preview instead.
+    // Stylus and mouse work as usual.
     final stylusMode = ref.watch(stylusModeProvider.select((s) => s.enabled));
-    // 画笔：整个 overlay 是画布（一笔还在画的时候不换成别的，等它结束）
+    // With a brush the whole overlay is a canvas, and stays one until a running stroke ends.
     final strokeMode = (isBrush && !isWand && !isSubject && !sampling && !picking) || _stroke != null;
-    // 按着的时候画布没有了：那一次不会再有回调，留在按下的地方的十字也收掉
+    // The canvas is gone during a press: no more callbacks come, so remove the cross left there
+    // too.
     if (!strokeMode && !clickMode && _press != _Press.stroke) {
       _press = _Press.stroke;
       _cursorScreen = null;
     }
 
-    // 蒙版提示显示哪个局部调整的：报给预览区，图由视口出（7d）。涂抹中这一笔的蒙版提示（关着、效果是中性时临时
-    // 显示）由预览区按这一笔的放法自己定
+    // Report whose mask hint to show. During a stroke the viewport decides itself from the
+    // placement.
     _reportMask(
       LocalMaskOverlay.maskLocalToShow(selected: selected, visible: maskVisible, isPresetItem: widget.isPresetItem),
     );
-    // 画笔工具指着哪里：报给预览区备好实时会话。涂抹中不报（这一笔的放法落笔时已经定了）
+    // Report where the brush points, so that a session is prepared. Not during a stroke, whose
+    // placement is fixed.
     if (_stroke == null) _arm(strokeMode ? _intent(ref.read) : null);
 
-    // 拖手柄：画在指针那里的那个组件代替文档里的（节流后的文档跟上了就不再需要）
+    // While dragging a handle, its component at the pointer replaces the one in the document until
+    // the throttled document catches up.
     final shown = _dragShown, shownLocal = _dragShownLocal;
     var drawLocals = locals;
     if (shown != null && shownLocal != null) {
@@ -938,9 +987,10 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> implements 
     );
 
     final radiusScreen = brush.radius / zoomScale * widget.imageDisplaySize.width;
-    // 一笔还在画的时候光标、输入区域都留着，哪怕选中的已经不是画笔了（画到一半撤销掉了那一项）
+    // Cursor and input region stay during a stroke, even when the selection has no brush any more
+    // (undone meanwhile).
     final painting = isBrush || _stroke != null;
-    // 取样、选一笔的十字：一笔还在画的时候先不换
+    // The cross for sampling or selecting strokes appears only after a running stroke.
     final clickCursor = _press == _Press.sample || (clickMode && _stroke == null);
     final cursorAt = painting || clickCursor ? _cursorScreen : null;
     final tip = cursorAt == null ? null : _tipAt(chain, cursorAt, brush, zoomScale);
@@ -960,7 +1010,7 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> implements 
         cursorStyle: clickCursor || isWand || isSubject
             ? LocalCursorStyle.crosshair
             : LocalCursorStyle.brushRing,
-        // 主体的排除点：十字中心是红点
+        // A point that excludes the subject: the center of the cross is red.
         negativePoint: !clickCursor && isSubject && brush.samNegative,
         erases: _stroke != null ? _strokeBrush!.erase : !_resizing && _erases(brush),
         markScale: 1 / zoomScale,
@@ -968,8 +1018,10 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> implements 
     );
 
     Widget content = strokeMode || clickMode
-        // 画笔（阶段 7a）：点从落下那一刻起逐个事件攒，不等拖动阈值；归属由识别器定——手写笔落下即画，手指 / 鼠标
-        // 过了阈值或点一下才认定，认定之前第二根手指落下就放弃（交给缩放），认定之后落下的手指不起作用
+        // Brush: collects points with every event from pointer down, without waiting for the drag
+        // threshold. The recognizer decides who gets the gesture: a stylus paints at once; touch
+        // and mouse are accepted after the threshold or a tap. A second finger before that gives
+        // the stroke up for a pinch, later ones have no effect.
         ? StrokeInputRegion(
             penOnly: stylusMode,
             onStart: (e) => _strokeStart(chain, e),
@@ -977,11 +1029,12 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> implements 
             onConfirmed: _strokeOwned,
             onEnd: (e, {required tap}) => _commitBrushStroke(chain, e),
             onGiveUp: _strokeGiveUp,
-            // 被系统取消、在等是不是离开应用：这期间被卸载的话不提交
+            // Cancelled by the system and waiting to see whether the app is being left: do not
+            // commit if unmounted meanwhile.
             onSuspended: () => _strokeConfirmed = false,
             child: paint,
           )
-        // 手柄、点选（智能选区 / 主体）、选中：原来的手势
+        // Handles, clicks and selection use the normal gestures.
         : SinglePointerGestureDetector(
             behavior: HitTestBehavior.translucent,
             dragStartBehavior: DragStartBehavior.down,
@@ -1030,7 +1083,8 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> implements 
             child: paint,
           );
 
-    // 一直包着：算完、开始算时 [content] 在树上的位置不变，正在画的一笔不会断
+    // Always wrap it, so that [content] keeps its place in the tree and a running stroke is not
+    // interrupted.
     content = Stack(
       fit: StackFit.passthrough,
       children: [
@@ -1055,7 +1109,7 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> implements 
       return content;
     }
     return MouseRegion(
-      // 鼠标和笔的悬停都到这里；笔离开时没有 onExit（见 [PenCursorExpiry]）
+      // Hover of mouse and stylus. A stylus leaves without onExit ([PenCursorExpiry]).
       onHover: (e) {
         if (_resizing) return;
         _penCursor.seen(e.kind);
@@ -1078,8 +1132,11 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> implements 
 
 enum LocalCursorStyle { brushRing, crosshair }
 
-/// 点选用的十字准星：黑边白线，臂长 [kCrosshairArm]，中心一个 [dot] 颜色的圆点。
-/// [scale]：屏幕上 1 个逻辑像素在画布坐标里有多长（画在缩放之下时给 1 / 缩放，屏幕上的大小才不变）
+/// Draws a crosshair for clicks: white lines with black edges, arms of [kCrosshairArm], and a [dot]
+/// in the center.
+///
+/// [scale] is the length of one logical screen pixel in canvas coordinates: 1 / zoom when drawn
+/// below the zoom, to keep its size on screen.
 const double kCrosshairArm = 11;
 
 void drawPointCrosshair(Canvas canvas, Offset c, Color dot, {double scale = 1}) {
@@ -1097,16 +1154,20 @@ void drawPointCrosshair(Canvas canvas, Offset c, Color dot, {double scale = 1}) 
   canvas.drawCircle(c, 3 * scale, Paint()..color = dot);
 }
 
-/// 画笔的光标圈在屏幕上的半径小于这么多逻辑像素时，圈外加四条短线（[drawBrushRingTicks]）：最小的画笔在屏幕上
-/// 只有一两个像素，圈被笔尖 / 手指挡住，悬停时也几乎看不见
+/// Below this radius on screen (logical pixels) the ring of the brush cursor gets four ticks
+/// ([drawBrushRingTicks]). The smallest brushes are only a pixel or two on screen, hidden by the
+/// tip or finger.
 const double kBrushRingTickBelow = 4;
 
-/// 短线离圈的距离、长度（屏幕上的逻辑像素）
+/// Distance of the ticks from the ring and their length, in logical pixels on screen.
 const double kBrushRingTickGap = 3, kBrushRingTickLength = 5;
 
-/// 很小的光标圈外面的四条短线（上下左右各一条，黑边白线，与点选十字同样的线）：只标出光标在哪里。**圈本身照笔的
-/// 实际大小画**（[radius]，画布坐标），短线从圈外 [kBrushRingTickGap] 开始、不碰圈，所以看得出它们不是笔的大小。
-/// [scale] 与 [drawPointCrosshair] 相同
+/// Draws four ticks around a very small cursor ring, white lines with black edges, to show where
+/// the cursor is.
+///
+/// The ring itself keeps the real size of the brush ([radius], in canvas coordinates). The ticks
+/// start [kBrushRingTickGap] outside it and do not touch it, so they do not look like the size.
+/// [scale] is the same as in [drawPointCrosshair].
 void drawBrushRingTicks(Canvas canvas, Offset c, double radius, {double scale = 1}) {
   final from = radius + kBrushRingTickGap * scale, to = from + kBrushRingTickLength * scale;
   final outline = Paint()
@@ -1122,10 +1183,13 @@ void drawBrushRingTicks(Canvas canvas, Offset c, double radius, {double scale = 
   }
 }
 
-/// 这一笔是擦除时光标上的减号的半长（屏幕上的逻辑像素）。圈的半径不到 [kBrushMinusInside] 时放不下，画在圈外右下
+/// Half length of the minus sign on the cursor of an erasing stroke, in logical pixels on screen.
+/// Below a ring radius of [kBrushMinusInside] it does not fit and goes outside, at the bottom
+/// right.
 const double kBrushMinusArm = 4, kBrushMinusInside = 8;
 
-/// 擦除的减号：横着一条，黑边白线，与点选十字同样的线。[scale] 与 [drawPointCrosshair] 相同
+/// Draws the minus sign for erasing, a white line with black edges. [scale] is the same as in
+/// [drawPointCrosshair].
 void drawBrushMinus(Canvas canvas, BrushTip tip, {double scale = 1}) {
   var c = tip.at;
   if (tip.screenRadius(scale) < kBrushMinusInside) {
@@ -1144,8 +1208,8 @@ void drawBrushMinus(Canvas canvas, BrushTip tip, {double scale = 1}) {
   }
 }
 
-/// 局部调整 overlay 的画面：渐变手柄、光标（字段公开给测试看）。涂抹中的笔迹不在这里（阶段 7b：画面上是真实的
-/// 效果）；蒙版提示也不在这里（7d：预览的 `MaskHintLayer` 画视口渲染的那几张）
+/// Paints the gradient handles and the cursor of the local adjustments overlay. Fields are public
+/// for tests.
 class LocalMaskOverlayPainter extends CustomPainter {
   final GeometryChain chain;
   final ViewTransform view;
@@ -1154,25 +1218,30 @@ class LocalMaskOverlayPainter extends CustomPainter {
   final Color primary;
   final double paintRadius;
 
-  /// 画笔光标的笔尖（[BrushTip]：透视、镜头校正下是真实的形状，带硬度的内圈）；光标在定义域外时为 null，不画
+  /// Brush tip at the cursor, with its real shape under perspective and lens correction and an
+  /// inner ring for the hardness. Null outside the domain of the geometry: nothing is drawn.
   final BrushTip? tip;
   final Offset? cursor;
 
-  /// 平滑的笔尖落在光标后面时它的位置：从圈心连一条线过去（[brushLeashEnd]）；圈不画时线也不画
+  /// Where the smoothed tip is when it lags behind the cursor ([brushLeashEnd]): a line connects
+  /// the center of the ring to it. Not drawn without a ring.
   final Offset? leash;
 
-  /// 画笔：笔刷大小的圆圈；智能选区 / 主体：十字准星（点选用，v1 的样子）
+  /// A ring with the size of the brush, or a crosshair for smart select and subject.
   final LocalCursorStyle cursorStyle;
 
-  /// 十字中心画成红点（主体的排除点）
+  /// Draws the center of the crosshair red, for a point that excludes the subject.
   final bool negativePoint;
 
-  /// 这一笔（正在画的，或者现在落笔的话）是擦除：圈上加一个减号
+  /// Adds a minus sign to the ring: the current stroke erases, or the next one would.
   final bool erases;
 
-  /// 屏幕上 1 个逻辑像素在 overlay 本地坐标里有多长（= 1 / 缩放）。overlay 在 `InteractiveViewer` 里面：光标圈和
-  /// 十字的线宽、十字的臂长、渐变手柄的圆点和连线乘上它，在屏幕上才是固定的大小。[paintRadius] 代表笔的大小，不乘。
-  /// 手柄的命中半径不在这里（[LocalMaskOverlay.kHandleHitTouch] / [LocalMaskOverlay.kHandleHitPointer]，同样是屏幕上的大小）
+  /// Length of one logical screen pixel in local coordinates of the overlay: 1 / zoom.
+  ///
+  /// The overlay is inside the `InteractiveViewer`, so line widths, crosshair arms and handles are
+  /// multiplied by it to keep their size on screen. [paintRadius] is the size of the brush and is
+  /// not. Hit radii of handles are elsewhere ([LocalMaskOverlay.kHandleHitTouch],
+  /// [LocalMaskOverlay.kHandleHitPointer]).
   final double markScale;
 
   LocalMaskOverlayPainter({
@@ -1222,7 +1291,8 @@ class LocalMaskOverlayPainter extends CustomPainter {
             final rx = view.outputLengthToDisplay(sim.scale * c.rx);
             final ry = view.outputLengthToDisplay(sim.scale * c.ry);
             final th = sim.mapAngle(c.rotation);
-            // 输出空间里的椭圆（显示坐标直接算点，不旋转画布）
+            // Ellipse in output space: compute points in display coordinates instead of rotating
+            // the canvas.
             final cs = math.cos(th), sn = math.sin(th);
             final path = Path();
             for (var i = 0; i <= 64; i++) {
@@ -1252,7 +1322,7 @@ class LocalMaskOverlayPainter extends CustomPainter {
           t.paint(canvas, markScale: markScale);
           final end = leash;
           if (end != null) drawBrushLeash(canvas, t.at, end, scale: markScale);
-          // 圈太小（屏幕上不到 kBrushRingTickBelow 个逻辑像素）：圈照实际大小，外面加四条短线标出位置
+          // A ring too small to see keeps its real size and gets ticks around it.
           if (t.screenRadius(markScale) < kBrushRingTickBelow) {
             drawBrushRingTicks(canvas, t.at, t.circle ?? math.max(t.bounds.width, t.bounds.height) / 2, scale: markScale);
           }

@@ -6,24 +6,25 @@ import 'node_id.dart';
 import 'raw_json.dart';
 import 'stroke.dart';
 
-/// 修饰工具插件自己的数据（仿制的 offset、历史画笔的快照 id……），由 `RetouchTool` 解释
-/// （`lib/core/registry/retouch_tools.dart`）。实现必须是不可变的值类型（参与 `==`）
+/// Data of a retouch tool (clone offset, snapshot id of the history brush), interpreted by its
+/// `RetouchTool` in `lib/core/registry/retouch_tools.dart`. Implementations must be immutable value
+/// types.
 abstract class ToolData {
   const ToolData();
 }
 
-/// 修饰层里的一项：一笔，或读不懂的占位
+/// An item of a retouch layer: a stroke or an unknown placeholder.
 sealed class RetouchItem {
   const RetouchItem();
   NodeId get id;
 }
 
-/// 修饰笔画（§3.1.4）：几何与笔刷动态复用 [Stroke]，工具和工具数据由插件解释
+/// Retouch stroke: a [Stroke] plus a tool and its data.
 @immutable
 final class RetouchStroke extends RetouchItem {
   final Stroke stroke;
 
-  /// `clone` | `heal` | `spotHeal` | `history` | 以后的插件
+  /// `clone`, `heal`, `spotHeal`, `history` or a later tool.
   final String toolId;
   final int toolVersion;
   final ToolData data;
@@ -51,7 +52,8 @@ final class RetouchStroke extends RetouchItem {
   int get hashCode => Object.hash(stroke, toolId, toolVersion, data);
 }
 
-/// 读不懂的修饰笔画（未知工具、更新的工具版本、缺字段……）：渲染时跳过，写回时原样输出
+/// Unknown retouch stroke: unknown tool, newer tool version or missing fields. Skipped when
+/// rendering and written back verbatim.
 @immutable
 final class UnknownRetouchStroke extends RetouchItem {
   final RawJson raw;
@@ -74,7 +76,7 @@ final class UnknownRetouchStroke extends RetouchItem {
   int get hashCode => raw.hashCode;
 }
 
-/// 修饰层：一层里可以混用不同工具，顺序即语义（§3.1.8：后面的笔画能取样前面笔画的结果）
+/// Retouch layer. One layer can mix tools, and later strokes sample the result of earlier ones.
 @immutable
 final class RetouchLayer {
   final NodeId id;
@@ -85,7 +87,8 @@ final class RetouchLayer {
   JsonExtras get extras => _extras ?? JsonExtras.empty;
   final JsonExtras? _extras;
 
-  /// 整层读不懂时的原始 JSON（占位，渲染时跳过，写回时原样输出）
+  /// Original JSON of an unreadable layer: a placeholder, skipped when rendering and written back
+  /// verbatim.
   final RawJson? unparsed;
 
   const RetouchLayer({
@@ -109,7 +112,7 @@ final class RetouchLayer {
 
   bool get isPlaceholder => unparsed != null;
 
-  /// 所有能读懂的笔画的外包（C 像素）
+  /// Bounding box of all readable strokes, in canonical pixels.
   Rect? get bounds {
     Rect? r;
     for (final s in strokes) {
@@ -162,7 +165,7 @@ final class RetouchLayer {
   );
 }
 
-/// 有序修饰层（develop 之前，§3.1.6）
+/// Ordered retouch layers, applied before develop.
 @immutable
 final class RetouchStack {
   final List<RetouchLayer> layers;

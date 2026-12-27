@@ -35,13 +35,14 @@ class LogEntry {
 class DebugLogService {
   static final instance = DebugLogService();
 
-  /// 应用里只用 [instance]；测试各建各的
+  /// The app uses only [instance]; tests create their own.
   @visibleForTesting
   DebugLogService();
 
   static const maxEntries = 2000;
 
-  /// 启动时只读日志文件末尾这么多；文件超过 [_shrinkAbove] 就只留下这么多
+  /// Number of bytes read from the end of the log file at startup. A file above [_shrinkAbove] is
+  /// cut to this.
   static const _tailBytes = 1 << 20;
   static const _shrinkAbove = 4 << 20;
 
@@ -55,7 +56,8 @@ class DebugLogService {
   bool _loaded = false;
   File? _logFile;
 
-  /// 主 Isolate 写日志用的句柄，一直开着：每行开关一次文件在 Windows 上很慢
+  /// Open handle for writing on the main isolate: opening the file per line is very slow on
+  /// Windows.
   RandomAccessFile? _out;
 
   static const _prefKey = 'debug_log_enabled';
@@ -71,20 +73,22 @@ class DebugLogService {
     );
   }
 
-  /// 日志文件的路径，主 Isolate 传给子 Isolate 用。关着时是 null：谁都不写文件
+  /// Path of the log file, passed to other isolates. Null while logging is off, so nothing writes
+  /// the file.
   String? get logFilePath => _enabled ? _logFile?.path : null;
 
-  /// 日志文件读到了哪里。只有读的那一步往前推
+  /// How far the log file was read. Only the reader advances it.
   int _lastSyncedOffset = 0;
 
-  /// 主 Isolate 写进文件、还没有读回来的行（一条有几行的只记第一行）：内存里已经有了，读到时跳过
+  /// Lines written by the main isolate and not read back yet, by their first line. They are already
+  /// in memory and skipped when read.
   final _ownLines = ListQueue<String>();
   bool _syncing = false;
 
-  /// [clear] 过几次：正在读的那一次读完时，如果清空过就不要了
+  /// Number of calls of [clear]. A read that started before one is discarded.
   int _cleared = 0;
 
-  /// 从原始日志消息中解析 tag 和 level（用于 LogEntry 构造）
+  /// Parses tag and level of a log message.
   static (String?, String) parseTagAndLevel(String message) {
     String? tag;
     final tagMatch = RegExp(r'^\[([^\]]+)\]\s*').firstMatch(message);
@@ -106,10 +110,10 @@ class DebugLogService {
     return (tag, level);
   }
 
-  /// 新日志通知
+  /// Changes when there are new entries.
   final ValueNotifier<int> logCount = ValueNotifier(0);
 
-  /// 收子 Isolate 送来的行（[setupIsolateLogging]）
+  /// Receives lines from other isolates ([setupIsolateLogging]).
   RawReceivePort? _inbox;
   static const _portName = 'e4pix/log';
 
@@ -119,7 +123,7 @@ class DebugLogService {
     IsolateNameServer.registerPortWithName(inbox.sendPort, _portName);
   }
 
-  /// 释放 [logCount] 等资源
+  /// Releases [logCount] and other resources.
   void dispose() {
     _closeOut();
     _inbox?.close();
@@ -129,9 +133,8 @@ class DebugLogService {
     logCount.dispose();
   }
 
-  /// 解析一行日志文本，支持新格式 [YYYY-MM-DD HH:MM:SS] 和旧格式 [HH:MM:SS]
+  /// Parses a line that starts with [YYYY-MM-DD HH:MM:SS] or, in older files, [HH:MM:SS].
   LogEntry? _parseLine(String line) {
-    // 优先匹配新格式
     var match = _linePatternNew.firstMatch(line);
     if (match != null) {
       final time = DateTime(
@@ -149,12 +152,11 @@ class DebugLogService {
     return null;
   }
 
-  /// 为子 Isolate 设置 debugPrint 拦截
+  /// Redirects debugPrint in another isolate. Call it first in an `Isolate.run()` callback.
   ///
-  /// 在 `Isolate.run()` 回调的开头调用
-  /// [logFilePath] 由主 Isolate 传入（Dart Isolate 不共享静态变量）
-  /// 子 Isolate 无法使用平台通道获取文档目录，因此通过主 Isolate
-  /// 传递的路径直接写文件；null（关着）时不写文件，送给主 Isolate 留在内存里
+  /// Isolates share no static variables and cannot ask the platform for the folder, so the main
+  /// isolate passes [logFilePath], to which lines are written directly. When it is null, logging is
+  /// off and lines are sent to the main isolate, which keeps them in memory.
   static void setupIsolateLogging({String? logFilePath}) {
     if (logFilePath == null) {
       final main = IsolateNameServer.lookupPortByName(_portName);
@@ -186,13 +188,12 @@ class DebugLogService {
     _loaded = true;
     _openInbox();
     try {
-      // 恢复 debug mode 开关状态
       final prefs = await SharedPreferences.getInstance();
       _enabled = prefs.getBool(_prefKey) ?? false;
 
       final dir = await getApplicationDocumentsDirectory();
       final file = File(p.join(dir.path, 'debug_log.txt'));
-      // 读完（可能还要换成短的）才开始往里写
+      // Read the file, and shorten it if needed, before writing to it.
       try {
         if (await file.exists()) await _loadTail(file);
       } finally {
@@ -207,9 +208,9 @@ class DebugLogService {
     final size = await file.length();
     final start = max(0, size - _tailBytes);
     var tail = await _read(file, start, size);
-    // 从中间读起的：第一行多半不完整
+    // When starting in the middle, the first line is probably incomplete.
     if (start > 0) tail = Uint8List.sublistView(tail, tail.indexOf(_newline) + 1);
-    // 读的时候已经记下的几条在后面
+    // Entries logged during the read come after these.
     _entries.insertAll(0, [for (final line in _decodeLines(tail)) ?_parseLine(line)]);
     if (_entries.length > maxEntries) _entries.removeRange(0, _entries.length - maxEntries);
     logCount.value = _entries.length;
@@ -231,7 +232,8 @@ class DebugLogService {
 
   static List<String> _decodeLines(List<int> bytes) => utf8.decode(bytes, allowMalformed: true).split('\n');
 
-  /// 记一条。关着时只留在内存里，不写文件：反馈问题时带得上这次打开之后的
+  /// Adds an entry. While logging is off it stays in memory, so that a problem report has the log
+  /// of this run.
   void add(String message) {
     final (tag, level) = parseTagAndLevel(message);
     final entry = LogEntry(DateTime.now(), message, tag: tag, level: level);
@@ -241,26 +243,25 @@ class DebugLogService {
     }
     logCount.value = _entries.length;
 
-    // 同步写入磁盘
     if (enabled) _writeLine(entry.toLine());
   }
 
-  /// 同步追加一行到日志文件
+  /// Appends a line to the log file, synchronously.
   void _writeLine(String line) {
     final file = _logFile;
     if (file == null) return;
     try {
       final data = utf8.encode('$line\n');
       final out = _out ??= file.openSync(mode: FileMode.writeOnlyAppend);
-      // 别的 Isolate 也往这个文件里追加：每次都从现在的末尾写
+      // Other isolates append to this file too, so always write at the current end.
       out.setPositionSync(out.lengthSync());
       out.writeFromSync(data);
-      // 记读回来会是的样子：半个代理对这种编不进 UTF-8
+      // Remember the line as it will be read back: lone surrogates do not survive UTF-8.
       _ownLines.add(_decodeLines(data).first);
     } catch (_) {
       _closeOut();
     }
-    // 日志页没有开着时没有人来读，不让它一直涨
+    // Nobody reads the file while the log page is closed. Do not let this grow.
     if (_ownLines.length > maxEntries) syncNewEntriesFromDisk();
   }
 
@@ -271,10 +272,7 @@ class DebugLogService {
     _out = null;
   }
 
-  /// 从磁盘增量读取子 Isolate 写入的新日志，追加到内存列表
-  ///
-  /// 由 UI 层定期调用（如 Timer.periodic），确保子 Isolate 写入文件的
-  /// 日志能实时显示在 Debug Log Manager 中
+  /// Reads lines that other isolates have added to the file. The log page calls it regularly.
   Future<void> syncNewEntriesFromDisk() async {
     final file = _logFile;
     if (file == null || !enabled || _syncing) return;
@@ -285,7 +283,7 @@ class DebugLogService {
       final size = await file.length();
       if (cleared != _cleared) return;
       if (size < _lastSyncedOffset) {
-        // 文件被换掉、清空过：之前写的那些读不回来了
+        // The file was replaced or cleared, so lines written before cannot be read back.
         _lastSyncedOffset = size;
         _ownLines.clear();
         own = 0;
@@ -294,7 +292,7 @@ class DebugLogService {
 
       final bytes = await _read(file, _lastSyncedOffset, size);
       if (cleared != _cleared) return;
-      // 最后一行可能还没有写完，留到下一次
+      // The last line may be incomplete. Leave it for next time.
       final end = bytes.lastIndexOf(_newline) + 1;
       _lastSyncedOffset += end;
       final prevCount = _entries.length;
@@ -307,12 +305,12 @@ class DebugLogService {
         }
       }
 
-      // 开始读之前写的都在这一段里。还没有对上的不再等它：和别的 Isolate 没写完的一行混在一起了
+      // Everything written before the read is in this block. Stop waiting for lines without a
+      // match: they were mixed with an unfinished line of another isolate.
       for (; own > 0; own--) {
         _ownLines.removeFirst();
       }
 
-      // 超过上限时截断旧日志
       if (_entries.length > maxEntries) _entries.removeRange(0, _entries.length - maxEntries);
       if (_entries.length != prevCount) logCount.value = _entries.length;
     } catch (_) {
@@ -327,7 +325,7 @@ class DebugLogService {
     _ownLines.clear();
     _lastSyncedOffset = 0;
     logCount.value = 0;
-    // 清空文件。同步地做：中间插不进新的行
+    // Clear the file synchronously, so that no new line gets in between.
     try {
       final file = _logFile;
       if (file != null && file.existsSync()) file.writeAsBytesSync(const []);
@@ -338,7 +336,7 @@ class DebugLogService {
 
   int get length => _entries.length;
 
-  /// 反馈问题时带上的：最近两天的，最多 [_recentMax] 条
+  /// Entries for a problem report: the last two days, at most [_recentMax].
   Future<List<LogEntry>> recent({DateTime? now}) async {
     await syncNewEntriesFromDisk();
     final from = (now ?? DateTime.now()).subtract(const Duration(days: 2));
@@ -359,14 +357,13 @@ class DebugLogService {
     final buf = StringBuffer();
     (await SystemInfo.collect()).toMap().forEach((name, value) => buf.writeln('$name: $value'));
     buf.writeln();
-    // 日志内容
     for (final e in _entries) {
       buf.writeln(e.toLine());
     }
     return file.writeAsString(buf.toString());
   }
 
-  /// 导出为 JSON 格式，返回临时文件
+  /// Exports the log as JSON to a temporary file.
   Future<File> exportToJson() async {
     final dir = await getTemporaryDirectory();
     final now = DateTime.now();

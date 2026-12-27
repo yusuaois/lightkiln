@@ -3,7 +3,7 @@ import 'dart:typed_data';
 
 import '../../core/constants/hdr_constants.dart';
 
-/// 一张图缩小以后的灰度（0–1，行优先）
+/// A reduced photo in gray, 0–1, row by row.
 class GrayLevel {
   const GrayLevel(this.data, this.width, this.height, this.scaleX, this.scaleY);
 
@@ -11,11 +11,11 @@ class GrayLevel {
   final int width;
   final int height;
 
-  /// 原图的下标 = 小图的下标 × scale + (scale - 1) / 2：像素中心对着像素中心
+  /// Full-size index = reduced index × scale + (scale − 1) / 2, so that pixel centers match.
   final double scaleX;
   final double scaleY;
 
-  /// 小图的下标 → 原图的下标（3×3，行优先）
+  /// Matrix from reduced to full-size indices, 3×3, row-major.
   List<double> get toFull => [scaleX, 0, (scaleX - 1) / 2, 0, scaleY, (scaleY - 1) / 2, 0, 0, 1];
 
   double get mean {
@@ -26,10 +26,12 @@ class GrayLevel {
     return data.isEmpty ? 0 : sum / data.length;
   }
 
-  /// [rgba] 缩到长边是 [edges] 的各一份；[edges] 从大到小，原图不比它大的就是原尺寸。
+  /// Reduces [rgba] to one gray level per long edge in [edges], which go from large to small. A
+  /// photo that is not larger keeps its size.
   ///
-  /// 先一次一次地 2×2 平均到比例不到 2，剩下的双线性：每个像素都算进去了，不会隔着点取。几份共用前面减半的那几步，
-  /// 能减半就不留全尺寸的灰度（两千四百万像素的要 96 MB）
+  /// Averages 2×2 pixels until the ratio is below 2, then samples bilinearly, so every pixel
+  /// counts. The levels share the first halvings, and the full-size gray image is avoided when
+  /// possible, because it is large.
   static List<GrayLevel> shrink(Uint8List rgba, int width, int height, List<int> edges) {
     final out = <GrayLevel>[];
     Float32List? gray;
@@ -58,7 +60,7 @@ class GrayLevel {
     return out;
   }
 
-  /// 转灰度和第一次减半一起做
+  /// Converts to gray and halves the size in one step.
   static Float32List _halveRgba(Uint8List rgba, int width, int height) {
     final w = width ~/ 2, h = height ~/ 2, row = width * 4;
     final out = Float32List(w * h);
@@ -100,7 +102,8 @@ class GrayLevel {
     return out;
   }
 
-  /// 双线性：[to] 个像素各取 [from] 个里的哪两个、第二个占多少
+  /// For bilinear sampling: which two of [from] pixels each of [to] pixels uses, and the weight of
+  /// the second.
   static (Int32List, Int32List, Float64List) _positions(int from, int to) {
     final a = Int32List(to), b = Int32List(to), f = Float64List(to);
     for (var i = 0; i < to; i++) {

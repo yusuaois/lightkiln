@@ -16,9 +16,9 @@ class CameraConnected     extends CameraEvent { final String model; const Camera
 class CameraTakingShot    extends CameraEvent { const CameraTakingShot(); }
 class CameraShotSaved     extends CameraEvent { final String filename; const CameraShotSaved(this.filename); }
 class CameraError         extends CameraEvent { final String message;  const CameraError(this.message); }
-/// 相机断开了，还在等它回来（回来时是 [CameraConnected]）
+/// The camera is gone and may come back, which is reported by [CameraConnected].
 class CameraLost          extends CameraEvent { const CameraLost(); }
-/// 这一次联机结束了
+/// The session has ended.
 class CameraDisconnected  extends CameraEvent { const CameraDisconnected(); }
 
 class CameraException implements Exception {
@@ -29,20 +29,19 @@ class CameraException implements Exception {
 }
 
 abstract class CameraController {
-  /// 探测当前可用相机
+  /// Lists the available cameras.
   Future<List<DetectedCamera>> detectCameras();
 
-  /// 启动 tether 捕获
-  /// 返回的 stream 反映相机事件
+  /// Starts tethering. The stream reports the events of the camera.
   Stream<CameraEvent> startTether({
     required DetectedCamera camera,
     required String saveFolder,
   });
 
-  /// 正在联机时拍一张
+  /// Takes a photo while tethering.
   Future<void> triggerCapture();
 
-  /// 停止当前 tether 会话
+  /// Ends the tethering session.
   Future<void> stopTether();
 
   bool get isActive;
