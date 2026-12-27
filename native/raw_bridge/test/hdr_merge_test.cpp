@@ -195,6 +195,7 @@ namespace
                 Frame f;
                 f.pixels = &s.source;
                 f.exposure = s.t;
+                f.full_well = kFullWell;
                 f.identity = s.matrix.identity;
                 std::copy(s.matrix.m, s.matrix.m + 9, f.matrix);
                 for (int c = 0; c < 3; c++)
@@ -263,7 +264,6 @@ namespace
         o.reference = stack.reference;
         o.deghost = deghost;
         std::copy(kWb, kWb + 3, o.wb);
-        o.full_well = kFullWell;
         o.read_noise = kReadNoise;
         o.threads = 2;
         return o;

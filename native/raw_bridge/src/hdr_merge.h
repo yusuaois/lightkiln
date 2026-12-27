@@ -52,6 +52,8 @@ namespace e4pix
             float sat[3] = {1, 1, 1};
             // Exposure relative to the reference, which is 1.
             double exposure = 1;
+            // Electrons at the full scale of the pixels, for the noise estimate.
+            double full_well = 50000;
             // From this frame to the reference (3×3, row-major). When identity is true, matrix is
             // ignored and nothing is resampled.
             bool identity = true;
@@ -86,8 +88,7 @@ namespace e4pix
             float wb[3] = {1, 1, 1};
             // Result → luminance, for the histogram.
             float luma[3] = {0.25f, 0.5f, 0.25f};
-            // For the noise estimate: full well and read noise, in electrons.
-            double full_well = 50000;
+            // Read noise in electrons, for the noise estimate.
             double read_noise = 3;
             // Rows per strip. The result is bit-identical for any value of it and of threads.
             int strip_rows = 256;

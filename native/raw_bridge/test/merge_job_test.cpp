@@ -39,6 +39,7 @@
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <random>
 #include <string>
 #include <system_error>
 #include <thread>
@@ -290,6 +291,11 @@ namespace
         int claimed = 0;
         // Compresses the data as lossless JPEG, for a single channel only.
         bool packed = false;
+        double iso = 200;
+        // Electrons at the full scale, for shot noise (0 = no noise).
+        double electrons = 0;
+        // Lamp of the scene that only this shot shows.
+        double lamp = 0;
         std::string model = "Synthetic";
     };
 
@@ -347,22 +353,27 @@ namespace
         return out;
     }
 
-    bool write_shot(const std::string &path, const Scene &scene, const Shot &shot)
+    bool write_shot(const std::string &path, Scene scene, const Shot &shot)
     {
         const int w = scene.width, h = scene.height;
+        scene.lamp += shot.lamp;
         const bool plain = shot.kind == Kind::mono || shot.kind == Kind::linear || shot.kind == Kind::scanner;
         const int samples = shot.kind == Kind::linear || shot.kind == Kind::scanner ? 3 : 1;
         const int range = kWhite - kBlack;
         const int top = kBlack + static_cast<int>(std::lround(shot.clip * range));
         std::vector<uint8_t> pixels(static_cast<size_t>(w) * static_cast<size_t>(h) * static_cast<size_t>(samples) * 2);
+        std::mt19937 random(static_cast<unsigned>(std::lround(shot.exposure * 1000)));
+        std::normal_distribution<double> normal;
         size_t at = 0;
         for (int y = 0; y < h; y++)
             for (int x = 0; x < w; x++)
                 for (int s = 0; s < samples; s++)
                 {
                     const int c = samples == 3 ? s : shot.kind == Kind::mono ? 0 : filter_at(shot.kind, x, y) % 3;
-                    const double v = scene.camera(c, x, y) * shot.exposure * range;
-                    const int dn = std::min(top, kBlack + static_cast<int>(std::lround(std::min(v, 1e6))));
+                    double v = scene.camera(c, x, y) * shot.exposure * range;
+                    if (shot.electrons > 0)
+                        v += std::sqrt(v * range / shot.electrons) * normal(random);
+                    const int dn = std::min(top, std::max(0, kBlack + static_cast<int>(std::lround(std::min(v, 1e6)))));
                     pixels[at++] = static_cast<uint8_t>(dn & 255);
                     pixels[at++] = static_cast<uint8_t>(dn >> 8);
                 }
@@ -446,7 +457,7 @@ namespace
         const double time[1] = {shot.shutter}, stop[1] = {5.6}, focal[1] = {35};
         exif.real(0x829a, time, 1, false);
         exif.real(0x829d, stop, 1, false);
-        exif.u16(0x8827, {200});
+        exif.u16(0x8827, {static_cast<int>(shot.iso)});
         exif.text(0x9003, "2026:03:04 05:06:07");
         exif.real(0x920a, focal, 1, false);
 
@@ -1328,6 +1339,38 @@ namespace
         CHECK_OP(worst, >, 0.5);
     }
 
+    // The noise of a high ISO does not count as movement, a lamp that only one shot shows does.
+    void test_high_iso()
+    {
+        SECTION("ghost removal at a high ISO");
+        Scene scene;
+        scene.width = 1200;
+        scene.height = 800;
+        std::vector<Shot> shots = bracket(Kind::bayer, {1.0, 0.25, 4.0});
+        for (Shot &s : shots)
+        {
+            s.iso = 3200;
+            s.electrons = 1500;
+        }
+        double share[2] = {1, 0};
+        for (int i = 0; i < 2; i++)
+        {
+            shots[1].lamp = 0.2 * i;
+            Group g;
+            CHECK(prepare(g, "iso", scene, shots) == 3);
+            if (g.frames.size() != 3)
+                return;
+            CHECK(merge(g, 2, 4) == 0);
+            CHECK(g.result.deghost_dropped == 0);
+            share[i] = g.result.moved_share;
+        }
+        std::printf("   moved: %.2f %%, with the lamp %.2f %%\n", 100 * share[0], 100 * share[1]);
+        CHECK_OP(share[0], <, 0.001);
+        // The lamp covers 19% of the picture.
+        CHECK_OP(share[1], >, 0.17);
+        CHECK_OP(share[1], <, 0.3);
+    }
+
     constexpr size_t kSmallStack = 512 * 1024;
 
 #ifdef _WIN32
@@ -1859,6 +1902,7 @@ int main(int argc, char **argv)
     test_preview_fine_detail();
     test_blown_fine_detail();
     test_blown_lamp();
+    test_high_iso();
     test_small_stack();
     test_matrices();
     test_refusals();

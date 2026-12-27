@@ -218,8 +218,8 @@ namespace e4pix
                 const int gw = (cw + kGhostCells - 1) / kGhostCells;
                 const size_t row = static_cast<size_t>(cw);
                 const float ta = static_cast<float>(frame.frame->exposure), tb = static_cast<float>(other.frame->exposure);
-                const float well = static_cast<float>(opt.full_well);
-                const float read = static_cast<float>(opt.read_noise / opt.full_well);
+                const float well_a = static_cast<float>(frame.frame->full_well), read_a = static_cast<float>(opt.read_noise) / well_a;
+                const float well_b = static_cast<float>(other.frame->full_well), read_b = static_cast<float>(opt.read_noise) / well_b;
                 // Three rows of other (above, current, below), for the gradient.
                 std::vector<float> a(row * 3), b[3];
                 std::vector<uint8_t> a_ok(row), b_ok[3];
@@ -272,8 +272,8 @@ namespace e4pix
                             else if (up)
                                 gy = vb - b[0][at + c];
                             const float grad = std::sqrt(gx * gx + gy * gy) / tb * kGhostShift;
-                            const float na = (va / well + read * read) / (ta * ta * kThumbSamples[c]);
-                            const float nb = (vb / well + read * read) / (tb * tb * kThumbSamples[c]);
+                            const float na = (va / well_a + read_a * read_a) / (ta * ta * kThumbSamples[c]);
+                            const float nb = (vb / well_b + read_b * read_b) / (tb * tb * kThumbSamples[c]);
                             const float level = kGhostRatioError * (la + lb) / 2;
                             const float sigma = std::sqrt(na + nb + level * level + grad * grad);
                             z += std::min(kGhostClamp, std::fabs(la - lb) / sigma);
@@ -676,7 +676,7 @@ namespace e4pix
                     return false;
                 if (opt.reference < 0 || opt.reference >= count || opt.strip_rows < 1 || opt.threads < 1)
                     return false;
-                if (opt.clip_grow_cells < 0 || opt.clip_grow_cells > 64 || !(opt.full_well > 0) || !(opt.read_noise >= 0))
+                if (opt.clip_grow_cells < 0 || opt.clip_grow_cells > 64 || !(opt.read_noise >= 0))
                     return false;
                 for (int c = 0; c < 3; c++)
                     if (!(opt.wb[c] > 0) || !std::isfinite(opt.wb[c]) || !std::isfinite(opt.luma[c]))
@@ -684,7 +684,8 @@ namespace e4pix
                 for (int i = 0; i < count; i++)
                 {
                     const Frame &f = frames[i];
-                    if (!f.pixels || !f.thumb || !f.cell_max || !(f.exposure > 0) || !std::isfinite(f.exposure))
+                    if (!f.pixels || !f.thumb || !f.cell_max || !(f.exposure > 0) || !std::isfinite(f.exposure) ||
+                        !(f.full_well > 0))
                         return false;
                     for (int c = 0; c < 3; c++)
                         if (!(f.scale[c] > 0) || !(f.sat[c] > 0) || !(f.cell_scale[c] > 0) || !std::isfinite(f.scale[c]) ||

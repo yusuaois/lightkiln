@@ -66,6 +66,8 @@ namespace
     // Extra pixels around clipped areas, for the reach of the demosaic: 2 × 2 patterns, larger
     // patterns, no demosaic.
     constexpr int kReachMosaic = 3, kReachWide = 8, kReachPlain = 3;
+    // Electrons at the full scale of a 4 µm pixel at ISO 100, for the noise estimate.
+    constexpr double kFullWell = 25000;
 
     // ---- Progress ----
     //
@@ -749,6 +751,7 @@ namespace
             m.pixels = &f.source;
             m.thumb = f.thumb.data();
             m.cell_max = f.cell_max.data();
+            m.full_well = kFullWell * 100 / (f.info.iso > 0 ? f.info.iso : 100);
             const double *matrix = matrices ? matrices + static_cast<size_t>(i) * 9 : nullptr;
             m.identity = i == plan.reference || !matrix || is_identity(matrix);
             if (!m.identity)

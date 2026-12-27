@@ -141,10 +141,10 @@ flowchart LR
 ### Moving subjects
 
 People and leaves are in a different place in each frame. The merge compares every frame, in blocks, with the frames
-between it and the reference. The expected noise, the error of the exposure ratio, and small alignment errors are taken
-into account. Where the difference is larger than the threshold for the chosen strength, that frame gives way to a frame
-closer to the reference. If most of the picture seems to have moved, the alignment was probably wrong. The merge then
-ignores the comparison and reports that.
+between it and the reference. The noise to expect at the ISO of each frame, the error of the exposure ratio, and small
+alignment errors are taken into account. Where the difference is larger than the threshold for the chosen strength, that
+frame gives way to a frame closer to the reference. If most of the picture seems to have moved, the alignment was
+probably wrong. The merge then ignores the comparison and reports that.
 
 ### Files while the job runs
 
