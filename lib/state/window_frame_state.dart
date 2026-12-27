@@ -53,6 +53,7 @@ class WindowFrameNotifier extends Notifier<WindowFrameState> {
       final isMaximized = await _channel.invokeMethod<bool>('isMaximized');
       if (!ref.mounted) return;
       state = WindowFrameState(isCustom: true, isMaximized: isMaximized!);
+      debugPrint('[Window] the app draws the title bar');
       _channel.setMethodCallHandler(_onCall);
       ref.onDispose(() => _channel.setMethodCallHandler(null));
     } on MissingPluginException {

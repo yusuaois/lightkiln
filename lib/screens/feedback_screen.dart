@@ -14,6 +14,7 @@ import '../core/theme/app_spacing.dart';
 import '../core/theme/app_typography.dart';
 import '../services/app/system_info.dart';
 import '../services/debug/debug_log_service.dart';
+import '../services/debug/run_log.dart';
 import '../services/feedback/feedback_log.dart';
 import '../services/feedback/feedback_report.dart';
 import '../state/providers.dart';
@@ -265,7 +266,7 @@ class _FeedbackScreenState extends ConsumerState<FeedbackScreen> {
               title: Text(tr('debugMode'), style: AppTypography.title),
               subtitle: Text(tr('feedbackDebugModeHint'), style: AppTypography.label.copyWith(color: AppColors.text3)),
               value: DebugLogService.instance.enabled,
-              onChanged: (v) => setState(() => DebugLogService.instance.enabled = v),
+              onChanged: (v) => setState(() => RunLog.enable(v)),
             ),
         ],
       ],

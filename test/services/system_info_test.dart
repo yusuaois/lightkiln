@@ -38,6 +38,13 @@ void main() {
     }
   });
 
+  test('a graphics card on Linux is named by its driver and PCI id, one without a driver is left out', () {
+    const amd = 'DRIVER=amdgpu\nPCI_CLASS=30000\nPCI_ID=1002:744C\nPCI_SUBSYS_ID=1DA2:471E\n';
+    expect(SystemInfo.describeCard(amd), 'amdgpu 1002:744C');
+    expect(SystemInfo.describeCard('DRIVER=simple-framebuffer\n'), 'simple-framebuffer');
+    expect(SystemInfo.describeCard('PCI_ID=1002:744C\n'), isNull);
+  });
+
   test('the name of the graphics card is readable', () {
     expect(SystemInfo.displayAdapters(), Platform.isWindows ? isNotEmpty : isEmpty);
   });

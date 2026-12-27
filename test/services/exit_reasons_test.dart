@@ -56,7 +56,8 @@ void main() {
       exit(now.subtract(const Duration(days: 9)), 4, '/data/user/0/zhang/a.arw'),
     ];
     final lines = (await collectFeedbackLog()).split('\n');
-    expect(lines.map((l) => l.substring(26)), [
+    // Follows what the log comes from.
+    expect(lines.skip(lines.indexOf('') + 1).map((l) => l.substring(26)), [
       '[Exit] crash: <file 1>.arw',
       '[Test] this time',
       '[Exit] not responding',

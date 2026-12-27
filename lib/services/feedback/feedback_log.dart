@@ -11,19 +11,22 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../persistence/new_file.dart';
 import '../../utils/documents_folder.dart';
 import '../debug/debug_log_service.dart';
+import '../debug/run_log.dart';
 import 'exit_reasons.dart';
 import 'feedback_report.dart';
 import 'log_redactor.dart';
 
-/// Log for a problem report: the latest lines and how earlier runs ended, without personal data.
+/// Log for a problem report: the app, the device and the settings now, then the latest lines and how earlier runs ended.
+/// Without personal data.
 Future<String> collectFeedbackLog() async {
   final entries = [...await DebugLogService.instance.recent()];
   for (final exit in await recentExits()) {
     final next = entries.indexWhere((e) => e.time.isAfter(exit.time));
     entries.insert(next < 0 ? entries.length : next, exit);
   }
+  final about = (await RunLog.describe()).join('\n');
   final redactor = await LogRedactor.forThisDevice();
-  return Isolate.run(() => FeedbackReport.redactLog(entries, redactor));
+  return Isolate.run(() => '${redactor.apply(about)}\n\n${FeedbackReport.redactLog(entries, redactor)}');
 }
 
 /// Saves [text] as a txt file and returns where.

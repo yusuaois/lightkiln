@@ -178,6 +178,7 @@ class DebugLogService {
         if (await file.exists()) await _loadTail(file);
       } finally {
         _logFile = file;
+        if (_enabled) _entries.skip(max(0, _entries.length - _early)).forEach(_write);
       }
     } catch (e) {
       debugPrint('[DebugLog] Failed to load log file: $e');
@@ -256,8 +257,15 @@ class DebugLogService {
     }
     logCount.value = _entries.length;
 
-    if (enabled) _write(entry);
+    if (_logFile == null) {
+      _early++;
+    } else if (enabled) {
+      _write(entry);
+    }
   }
+
+  /// Number of entries logged before the file was read. They are written to it then.
+  int _early = 0;
 
   /// Appends an entry to the log file, synchronously.
   void _write(LogEntry entry) {

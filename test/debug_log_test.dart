@@ -138,7 +138,7 @@ void main() {
     }
   });
 
-  test('lines logged while a long old log is being read are written after the read, and the file is still shortened', () async {
+  test('lines logged while a long old log is being read come after it in the file, which is still shortened', () async {
     final sink = log.openSync(mode: FileMode.writeOnly);
     while (sink.positionSync() < 5 << 20) {
       sink.writeStringSync('[2026-03-04 05:06:07] ${'x' * 1000}\n' * 100);
@@ -148,19 +148,23 @@ void main() {
     final service = create();
     var loaded = false;
     final loading = service.ensureLoaded().whenComplete(() => loaded = true);
+    final early = <String>[];
     while (!loaded) {
-      service.add('early');
+      service.add(([...early, 'early ${early.length}']).last);
+      early.add('early ${early.length}');
       await Future<void>.delayed(Duration.zero);
     }
     await loading;
-    expect(log.lengthSync(), inInclusiveRange((1 << 20) - 1100, 1 << 20));
-    expect(written().where((m) => m == 'early'), isEmpty);
+    final kept = written();
+    expect(kept.sublist(kept.length - early.length), early);
+    expect(log.lengthSync(), inInclusiveRange((1 << 20) - 1100, (1 << 20) + 60 * early.length));
 
     service.add('after');
     await background(service, 'worker');
-    expect(written().sublist(written().length - 2), ['after', 'worker']);
+    final expected = [...early, 'after', 'worker'];
+    expect(written().sublist(written().length - expected.length), expected);
     await service.syncNewEntriesFromDisk();
-    expect(messages(service).sublist(service.length - 2), ['after', 'worker']);
+    expect(messages(service).sublist(service.length - expected.length), expected);
   });
 
   test('of a 5 MB old log only the end is kept: the last 2000 entries are right and the first one is a whole line', () async {

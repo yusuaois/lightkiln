@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../services/camera/gphoto2_camera_controller.dart';
+import '../../services/debug/run_log.dart';
 import '../../state/providers.dart';
 import 'blocking_dialog.dart';
 
@@ -103,6 +104,7 @@ class AppExitGuard extends ConsumerStatefulWidget {
       await _stopTether(container);
       notice.close();
       if (saved == true && context.mounted) await _installOnExit(context, container);
+      RunLog.close();
       return true;
     } finally {
       notice.close();
@@ -151,6 +153,7 @@ class AppExitGuard extends ConsumerStatefulWidget {
       }
       await Gphoto2CameraController.stopDetecting();
       if (!await container.read(updateProvider.notifier).install(reopen: true, language: language)) return;
+      RunLog.close();
       await quit();
     } finally {
       notice.close();

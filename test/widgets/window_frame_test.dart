@@ -4,6 +4,7 @@ import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:lightkiln/core/theme/app_colors.dart';
@@ -18,6 +19,7 @@ import 'package:lightkiln/widgets/develop/portrait_top_bar.dart';
 
 import '../helpers/develop_harness.dart';
 import '../helpers/fake_window.dart';
+import '../helpers/log_lines.dart';
 import '../helpers/translations.dart';
 
 const _wide = Size(1280, 720), _narrow = Size(520, 820);
@@ -54,6 +56,19 @@ class _FailsOnce extends WindowFrameNotifier {
 
 void main() {
   setUp(() => loadTranslations('en-US'));
+
+  testWidgets('the log says when the app draws the title bar', (tester) async {
+    Future<List<String>?> load() => tester.runAsync(
+      () => logLines(() async {
+        final container = ProviderContainer();
+        addTearDown(container.dispose);
+        await container.read(windowFrameProvider.notifier).loaded;
+      }),
+    );
+    expect(await load(), isEmpty);
+    FakeWindow(tester);
+    expect(await load(), ['[Window] the app draws the title bar']);
+  });
 
   testWidgets('without the window code the page stays as it is', (tester) async {
     final h = await DevelopHarness.pump(tester, size: _wide);

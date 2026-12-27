@@ -191,6 +191,16 @@ void main() {
       '#12     RawUnsupportedCompressionException.throwIfUnsupported (package:lightkiln/native/raw_bridge.dart:120:5)',
       '[SrService] Session ready. inputs=[input]',
       "[ExportQueue] type 'Null' is not a subtype of type 'String' in type cast",
+      '[Log] left out 620 repeats of: [Preview] failed: lost device',
+      '[App] app: 3.0.0 (98), os: Android 14 (API 34, arm64-v8a), model: Google Pixel 8, '
+          'firmware: shiba AP2A.240805.005 release-keys, renderer: Impeller, memory: 12 GB, cpus: 8, locale: zh_CN, '
+          'dart: 3.12.1 (stable) (Tue May 26 01:02:21 2026 -0700) on "android_arm64", 812 MB used, 3105 MB free',
+      '[App] app: 3.0.0 (98), os: Ubuntu 24.04.1 LTS (ubuntu:GNOME wayland), gpu: amdgpu 1002:744C, renderer: Skia',
+      '[App] settings: ai_max_edge=1568, export_format=tiff, export_jpeg_quality=92, locale=zh_CN, pressure_gamma=1.5',
+      '[Window] the app draws the title bar',
+      '[App] the last run did not close: it crashed, was killed, or is still open',
+      '[App] in the background, 812 MB used, 3105 MB free',
+      '[Window] 1080x2340 at 2.75, portrait, system bars: top 90, bottom 60',
     ]) {
       expect(redact(line), line);
     }

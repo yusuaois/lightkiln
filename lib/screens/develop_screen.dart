@@ -474,6 +474,7 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
         } else {
           _showSystemBars();
         }
+        if (Platform.isAndroid) debugPrint('[Window] ${landscape ? 'hides' : 'shows'} the system bars');
       });
     }
   }

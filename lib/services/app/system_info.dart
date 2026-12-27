@@ -1,5 +1,6 @@
 import 'dart:ffi';
 import 'dart:io';
+import 'dart:ui' show ImageFilter;
 
 import 'package:device_info_plus/device_info_plus.dart';
 import 'package:ffi/ffi.dart';
@@ -22,13 +23,16 @@ class SystemInfo {
   /// Maker and model of a phone, null on a computer.
   final String? model;
 
-  /// Graphics card and driver version, only on Windows.
+  /// Board and firmware of an Android phone, which decide its graphics driver.
+  final String? firmware;
+
+  /// Graphics card, with the driver version on Windows. Null on phones and macOS.
   final String? gpu;
 
   /// Physical memory in bytes.
   final int? memoryBytes;
 
-  const SystemInfo({required this.app, required this.os, this.model, this.gpu, this.memoryBytes});
+  const SystemInfo({required this.app, required this.os, this.model, this.firmware, this.gpu, this.memoryBytes});
 
   /// `16 GB`. Rounded up, because the system reports less than the nominal size.
   String? get memory => memoryBytes == null ? null : '${(memoryBytes! / (1 << 30)).ceil()} GB';
@@ -38,7 +42,9 @@ class SystemInfo {
     'app': app,
     'os': os,
     'model': ?model,
+    'firmware': ?firmware,
     'gpu': ?gpu,
+    'renderer': ImageFilter.isShaderFilterSupported ? 'Impeller' : 'Skia',
     'memory': ?memory,
     'cpus': '${Platform.numberOfProcessors}',
     'locale': Platform.localeName,
@@ -61,6 +67,7 @@ class SystemInfo {
           app: app,
           os: 'Android ${d.version.release} (API ${d.version.sdkInt}, ${d.supportedAbis.firstOrNull ?? '?'})',
           model: '${d.manufacturer} ${d.model}',
+          firmware: '${d.board} ${d.display}',
           memoryBytes: SystemMemory.totalBytes(),
         );
       }
@@ -79,7 +86,15 @@ class SystemInfo {
       }
       if (Platform.isLinux) {
         final d = await device.linuxInfo;
-        return SystemInfo(app: app, os: d.prettyName, memoryBytes: SystemMemory.totalBytes());
+        final session = [
+          for (final name in ['XDG_CURRENT_DESKTOP', 'XDG_SESSION_TYPE']) ?Platform.environment[name],
+        ].join(' ');
+        return SystemInfo(
+          app: app,
+          os: [d.prettyName, if (session.isNotEmpty) '($session)'].join(' '),
+          gpu: _linuxGpu(),
+          memoryBytes: SystemMemory.totalBytes(),
+        );
       }
     } catch (e) {
       debugPrint('[SystemInfo] cannot read the device info: $e');
@@ -91,6 +106,29 @@ class SystemInfo {
   @visibleForTesting
   static String windowsName(int build, String displayVersion) =>
       ['Windows ${build >= 22000 ? 11 : 10}', if (displayVersion.isNotEmpty) displayVersion, '($build)'].join(' ');
+
+  static String? _linuxGpu() {
+    try {
+      final all = [
+        for (final card in Directory('/sys/class/drm').listSync())
+          if (File('${card.path}/device/uevent') case final file
+              when RegExp(r'/card\d+$').hasMatch(card.path) && file.existsSync())
+            ?describeCard(file.readAsStringSync()),
+      ];
+      return all.isEmpty ? null : all.join(' + ');
+    } on FileSystemException {
+      return null;
+    }
+  }
+
+  /// `amdgpu 1002:744C`: the kernel driver and the PCI id in the `uevent` file of a graphics card. Null without a
+  /// driver.
+  @visibleForTesting
+  static String? describeCard(String uevent) {
+    String? value(String name) => RegExp('^$name=(.+)\$', multiLine: true).firstMatch(uevent)?[1];
+    final driver = value('DRIVER');
+    return driver == null ? null : [driver, ?value('PCI_ID')].join(' ');
+  }
 
   static String? _gpu() {
     try {

@@ -6,6 +6,7 @@ import 'package:lightkiln/services/app/third_party_licenses.dart';
 import 'package:lightkiln/services/app/upgrade_backup.dart';
 import 'package:lightkiln/services/debug/debug_log_service.dart';
 import 'package:lightkiln/services/debug/error_log.dart';
+import 'package:lightkiln/services/debug/run_log.dart';
 import 'package:lightkiln/services/hdr/raw_merge_job.dart';
 import 'package:lightkiln/services/notifications/notification_manager.dart';
 import 'package:lightkiln/widgets/app/app_exit_guard.dart';
@@ -27,6 +28,7 @@ void main() async {
   debugPrint = (String? message, {int? wrapWidth}) {
     DebugLogService.instance.add(message ?? '');
   };
+  RunLog.start();
   logUncaughtErrors();
 
   // No light scrim over the app behind the navigation bar of Android.
@@ -40,6 +42,7 @@ void main() async {
   await PreferencesFile.repair();
   await EasyLocalization.ensureInitialized();
   await DebugLogService.instance.ensureLoaded();
+  RunLog.loaded();
   await NotificationManager.instance.init();
 
   await UpgradeBackup.run();

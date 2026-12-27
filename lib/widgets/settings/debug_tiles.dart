@@ -5,6 +5,7 @@ import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_typography.dart';
 import '../../screens/debug_log_screen.dart';
 import '../../services/debug/debug_log_service.dart';
+import '../../services/debug/run_log.dart';
 
 class DebugModeTile extends StatefulWidget {
   final BorderRadius? tileBorderRadius;
@@ -34,7 +35,7 @@ class _DebugModeTileState extends State<DebugModeTile> {
             style: AppTypography.label.copyWith(color: AppColors.text3),
           ),
           value: _service.enabled,
-          onChanged: (v) => setState(() => _service.enabled = v),
+          onChanged: (v) => setState(() => RunLog.enable(v)),
         ),
         if (_service.enabled)
           ListTile(
