@@ -11,7 +11,6 @@ msix_config:
   display_name: e4pix
   publisher_display_name: yusuaois
   identity_name: com.yusuaois.e4pix
-  msix_version: 2.10.1.97
   logo_path: assets\icon\icon.png
   install_certificate: false
 

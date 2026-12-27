@@ -42,11 +42,10 @@ jobs:
           echo "keyAlias=${{ secrets.ANDROID_KEY_ALIAS }}" >> android/key.properties
           echo "storeFile=../upload-keystore.jks" >> android/key.properties
 
-      - name: 🏗️ Build APK & AAB
+      - name: 🏗️ Build APK
         run: |
           flutter build apk --release --split-per-abi --target-platform android-arm,android-arm64
           flutter build apk --release
-          flutter build appbundle --release
 
       - name: 🏷️ Rename Artifacts
         run: |
@@ -55,8 +54,6 @@ jobs:
           mv app-arm64-v8a-release.apk   "$TOP/e4pix_${{ github.ref_name }}_Android_arm64-v8a.apk"
           mv app-armeabi-v7a-release.apk "$TOP/e4pix_${{ github.ref_name }}_Android_armeabi-v7a.apk"
           mv app-release.apk             "$TOP/e4pix_${{ github.ref_name }}_Android_universal.apk"
-          cd "$TOP"
-          mv build/app/outputs/bundle/release/app-release.aab e4pix_${{ github.ref_name }}_Android.aab
 
       # 系统不让构建号小的包盖过大的，而分架构的那部分是 Flutter 加的，所以看编出来的包
       - name: 🔍 Check the Version Codes
@@ -75,9 +72,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: android-release
-          path: |
-            e4pix_*_Android_*.apk
-            # e4pix_*_Android.aab
+          path: e4pix_*_Android_*.apk
 
   # Windows 联机用的小程序。它的驱动要用 GCC 编，所以在这里编好，交给 build-windows
   build-camera-helper:
@@ -127,14 +122,8 @@ jobs:
       - name: 📦 Get Dependencies
         run: flutter pub get
 
-      - name: 🔐 Configure Windows Signing
-        run: |
-          echo "${{ secrets.WINDOWS_CERTIFICATE_BASE64 }}" | Out-File -Encoding ascii cert_base64.txt
-          certutil -decode cert_base64.txt cert.pfx
-
-      - name: 🏗️ Build Windows + Package MSIX
-        run: |
-          dart run msix:create --certificate-path cert.pfx --certificate-password "${{ secrets.WINDOWS_CERT_PASSWORD }}"
+      - name: 🏗️ Build Windows Release
+        run: flutter build windows --release
 
       - name: 🗜️ Compress Portable Build (Zip)
         run: |
@@ -151,7 +140,6 @@ jobs:
         with:
           name: windows-release
           path: |
-            # build/windows/x64/runner/Release/*.msix
             e4pix_*_Portable.zip
             e4pix_*_Windows_Setup.exe
 
