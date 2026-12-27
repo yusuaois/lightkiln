@@ -931,29 +931,36 @@ namespace
         std::remove(path.c_str());
     }
 
-    // The linear values used for merging are the same too.
+    // The linear values used for merging are the same too: merged, they give the same file.
     void test_merge_decode()
     {
         SECTION("merge decode");
-        const std::string path = temp_path("e4pix_jxl.dng"), values = temp_path("e4pix_jxl.values");
+        const std::string path = temp_path("e4pix_jxl.dng"), merged = temp_path("e4pix_jxl.merged.dng");
         const Picture p = picture(300, 200, false, 16);
-        Buffer read[2];
+        Buffer files[2];
         for (int jxl = 0; jxl < 2; jxl++)
         {
             Dng how;
             how.jxl = jxl == 1;
             CHECK(save(path, make_dng(p, how)));
-            E4pixMergeInfo info;
-            std::memset(&info, 0, sizeof info);
-            CHECK(e4pix_merge_probe(path.c_str(), &info) == 0);
-            E4pixMergeFrame *frame = e4pix_merge_decode(path.c_str(), values.c_str(), nullptr, nullptr, &info);
-            CHECK(frame != nullptr);
-            CHECK(load(values, read[jxl]));
-            e4pix_merge_frame_free(frame);
+            E4pixMergeFrame *frames[2];
+            for (int i = 0; i < 2; i++)
+            {
+                const std::string values = temp_path(i == 0 ? "e4pix_jxl.0" : "e4pix_jxl.1");
+                E4pixMergeInfo info;
+                CHECK(e4pix_merge_probe(path.c_str(), &info) == 0);
+                frames[i] = e4pix_merge_decode(path.c_str(), values.c_str(), nullptr, nullptr, &info);
+                CHECK(frames[i] != nullptr);
+            }
+            E4pixMergeResult result;
+            CHECK_OP(e4pix_merge_run(frames, 2, nullptr, 0, 1, merged.c_str(), nullptr, nullptr, &result), ==, 0);
+            CHECK(load(merged, files[jxl]));
+            for (E4pixMergeFrame *frame : frames)
+                e4pix_merge_frame_free(frame);
         }
-        CHECK(!read[0].empty());
-        CHECK(read[0] == read[1]);
-        std::remove(values.c_str());
+        CHECK(!files[0].empty());
+        CHECK(files[0] == files[1]);
+        std::remove(merged.c_str());
         std::remove(path.c_str());
     }
 
