@@ -2,9 +2,9 @@
 // before it. It never overflows or splits a character.
 import 'dart:math' as math;
 
-import 'package:e4pix/core/theme/app_theme.dart';
-import 'package:e4pix/core/theme/app_typography.dart';
-import 'package:e4pix/widgets/app/file_name_text.dart';
+import 'package:lightkiln/core/theme/app_theme.dart';
+import 'package:lightkiln/core/theme/app_typography.dart';
+import 'package:lightkiln/widgets/app/file_name_text.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';

@@ -1,9 +1,9 @@
 // Crop panel with Reset, Cancel and Apply in the same row as the ratios: the area that reacts to
 // taps is as high as the row.
-import 'package:e4pix/core/models/crop_params.dart';
-import 'package:e4pix/core/models/crop_ratio.dart';
-import 'package:e4pix/core/models/v1_document_interop.dart';
-import 'package:e4pix/state/providers.dart';
+import 'package:lightkiln/core/models/crop_params.dart';
+import 'package:lightkiln/core/models/crop_ratio.dart';
+import 'package:lightkiln/core/models/v1_document_interop.dart';
+import 'package:lightkiln/state/providers.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 

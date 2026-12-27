@@ -2,10 +2,10 @@
 // is that of the final state.
 import 'dart:ui' as ui;
 
-import 'package:e4pix/core/document/document.dart';
-import 'package:e4pix/render/graph/shader_registry.dart';
-import 'package:e4pix/state/providers.dart';
-import 'package:e4pix/widgets/preview/color_picker_overlay.dart';
+import 'package:lightkiln/core/document/document.dart';
+import 'package:lightkiln/render/graph/shader_registry.dart';
+import 'package:lightkiln/state/providers.dart';
+import 'package:lightkiln/widgets/preview/color_picker_overlay.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';

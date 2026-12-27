@@ -4,10 +4,10 @@
 // still selects.
 import 'dart:ui' as ui;
 
-import 'package:e4pix/core/models/tethered_shot.dart';
-import 'package:e4pix/core/theme/app_theme.dart';
-import 'package:e4pix/widgets/app/format_label.dart';
-import 'package:e4pix/widgets/tether/tether_widgets.dart';
+import 'package:lightkiln/core/models/tethered_shot.dart';
+import 'package:lightkiln/core/theme/app_theme.dart';
+import 'package:lightkiln/widgets/app/format_label.dart';
+import 'package:lightkiln/widgets/tether/tether_widgets.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';

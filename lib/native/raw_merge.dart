@@ -9,16 +9,16 @@ import 'package:ffi/ffi.dart';
 import 'raw_bridge.dart';
 import 'raw_merge_bindings.dart';
 
-/// `E4PIX_ERR_MERGE_*` (native/raw_bridge/include/e4pix_raw.h).
+/// `LIGHTKILN_ERR_MERGE_*` (native/raw_bridge/include/lightkiln_raw.h).
 const int kRawErrMergeKind = -1006;
 const int kRawErrMergeMismatch = -1007;
 const int kRawErrMergeIo = -1008;
 const int kRawErrMergeArgument = -1009;
 
-/// Largest number of photos in one merge (`E4PIX_MERGE_MAX_FRAMES`).
+/// Largest number of photos in one merge (`LIGHTKILN_MERGE_MAX_FRAMES`).
 const int kRawMergeMaxFrames = 9;
 
-/// Kind of a photo (`E4PIX_MERGE_KIND_*`). Only the first three can be merged.
+/// Kind of a photo (`LIGHTKILN_MERGE_KIND_*`). Only the first three can be merged.
 enum RawMergeKind {
   mosaic(0),
   mono(1),
@@ -36,7 +36,7 @@ enum RawMergeKind {
   static RawMergeKind of(int code) => values.firstWhere((k) => k.code == code, orElse: () => fourColor);
 }
 
-/// Stages of the progress (`E4PIX_MERGE_STAGE_*`).
+/// Stages of the progress (`LIGHTKILN_MERGE_STAGE_*`).
 const int kRawMergeStageUnpack = 1;
 const int kRawMergeStageDevelop = 2;
 const int kRawMergeStageStore = 3;
@@ -312,7 +312,7 @@ class RawMergeFfi implements RawMergeNative {
 
   /// Gives [body] a progress struct and reports it to [onProgress] at intervals while it runs.
   static Future<T> _watched<T>(RawMergeStage? onProgress, Future<T> Function(int progress) body) async {
-    final progress = calloc<E4pixMergeProgress>();
+    final progress = calloc<LightkilnMergeProgress>();
     final timer = onProgress == null
         ? null
         : Timer.periodic(_poll, (_) => onProgress(progress.ref.stage, progress.ref.done, progress.ref.total));
@@ -338,7 +338,7 @@ class RawMergeFfi implements RawMergeNative {
     _ => RawMergeException(code, message),
   };
 
-  static RawMergeInfo _info(E4pixMergeInfo i) => RawMergeInfo(
+  static RawMergeInfo _info(LightkilnMergeInfo i) => RawMergeInfo(
     kind: RawMergeKind.of(i.kind),
     width: i.width,
     height: i.height,
@@ -357,7 +357,7 @@ class RawMergeFfi implements RawMergeNative {
   static RawMergeInfo _probe(String? lib, String path) {
     final b = _bindings(lib);
     final native = path.toNativeUtf8();
-    final info = calloc<E4pixMergeInfo>();
+    final info = calloc<LightkilnMergeInfo>();
     try {
       final code = b.probe(native, info);
       if (code != 0) throw _error(code, _text(info.ref.errorMessage, 256), info.ref.kind);
@@ -371,7 +371,7 @@ class RawMergeFfi implements RawMergeNative {
   static RawMergeFrame _decode(String? lib, String path, String tempPath, int cancel, int progress) {
     final b = _bindings(lib);
     final native = path.toNativeUtf8(), temp = tempPath.toNativeUtf8();
-    final info = calloc<E4pixMergeInfo>();
+    final info = calloc<LightkilnMergeInfo>();
     try {
       final frame = b.decode(native, temp, Pointer.fromAddress(cancel), Pointer.fromAddress(progress), info);
       if (frame == nullptr) throw _error(info.ref.errorCode, _text(info.ref.errorMessage, 256), info.ref.kind);
@@ -394,7 +394,7 @@ class RawMergeFfi implements RawMergeNative {
   static RawMergePlan _plan(String? lib, List<int> addresses) {
     final b = _bindings(lib);
     final frames = _pointers(addresses);
-    final plan = calloc<E4pixMergePlan>();
+    final plan = calloc<LightkilnMergePlan>();
     try {
       final code = b.plan(frames, addresses.length, plan);
       if (code != 0) throw _error(code, _text(plan.ref.errorMessage, 256));
@@ -450,7 +450,7 @@ class RawMergeFfi implements RawMergeNative {
     final flat = calloc<Double>(matrices.length);
     flat.asTypedList(matrices.length).setAll(0, matrices);
     final output = outputPath.toNativeUtf8();
-    final result = calloc<E4pixMergeResult>();
+    final result = calloc<LightkilnMergeResult>();
     try {
       final code = b.run(
         frames,

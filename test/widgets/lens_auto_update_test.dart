@@ -1,7 +1,7 @@
 // Automatic update of the lens database. Off by default, it sends no request at the start; when on,
 // it checks once. The settings have a switch for it.
-import 'package:e4pix/core/theme/app_theme.dart';
-import 'package:e4pix/screens/settings_screen.dart';
+import 'package:lightkiln/core/theme/app_theme.dart';
+import 'package:lightkiln/screens/settings_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';

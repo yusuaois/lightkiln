@@ -13,7 +13,7 @@ import 'package:archive/archive.dart' show getCrc32;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img_pkg;
 
-import 'package:e4pix/render/export/png_encoder.dart';
+import 'package:lightkiln/render/export/png_encoder.dart';
 
 Uint8List _pixels(int w, int h, {required bool opaque, int seed = 5, bool noise = false}) {
   final rnd = math.Random(seed);

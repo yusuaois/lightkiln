@@ -10,15 +10,15 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:e4pix/core/document/document.dart';
-import 'package:e4pix/core/geometry/view_transform.dart';
-import 'package:e4pix/render/graph/gpu_pacer.dart';
-import 'package:e4pix/render/graph/shader_registry.dart';
-import 'package:e4pix/render/graph/v2/doc_executor.dart';
-import 'package:e4pix/render/graph/v2/doc_purposes.dart';
-import 'package:e4pix/render/hi_res/hi_res_tiles.dart';
-import 'package:e4pix/render/tiles/tile_id.dart';
-import 'package:e4pix/state/providers.dart';
+import 'package:lightkiln/core/document/document.dart';
+import 'package:lightkiln/core/geometry/view_transform.dart';
+import 'package:lightkiln/render/graph/gpu_pacer.dart';
+import 'package:lightkiln/render/graph/shader_registry.dart';
+import 'package:lightkiln/render/graph/v2/doc_executor.dart';
+import 'package:lightkiln/render/graph/v2/doc_purposes.dart';
+import 'package:lightkiln/render/hi_res/hi_res_tiles.dart';
+import 'package:lightkiln/render/tiles/tile_id.dart';
+import 'package:lightkiln/state/providers.dart';
 
 class _Doc extends Notifier<EditDocument?> {
   @override
@@ -85,7 +85,7 @@ class LiveImages {
       final st = e.value;
       final lines = st == null
           ? const ['(no stack trace recorded)']
-          : st.toString().split('\n').where((l) => l.contains('e4pix') || l.contains('test')).take(frames).map((l) => l.trim());
+          : st.toString().split('\n').where((l) => l.contains('lightkiln') || l.contains('test')).take(frames).map((l) => l.trim());
       final key = '${e.key.width}×${e.key.height}\n    ${lines.join('\n    ')}';
       groups[key] = (groups[key] ?? 0) + 1;
     }

@@ -5,8 +5,8 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:e4pix/render/export/export_pixels.dart';
-import 'package:e4pix/render/tiles/tile_id.dart';
+import 'package:lightkiln/render/export/export_pixels.dart';
+import 'package:lightkiln/render/tiles/tile_id.dart';
 
 void main() {
   test('writeRect / readRect: a written rectangle reads back unchanged and nothing else is touched', () {

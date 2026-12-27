@@ -1,11 +1,11 @@
 // Local adjustments page. The settings of a mask component are shown without clicking its row: those
 // of the last brush, which gets the next stroke, otherwise those of the first component. The brush
 // shown is the one that gets the stroke, also after deleting a brush and undoing that.
-import 'package:e4pix/core/document/document.dart';
-import 'package:e4pix/core/geometry/vec.dart';
-import 'package:e4pix/state/providers.dart';
-import 'package:e4pix/widgets/develop/sections/local/local_controls.dart';
-import 'package:e4pix/widgets/develop/sections/local/local_section.dart';
+import 'package:lightkiln/core/document/document.dart';
+import 'package:lightkiln/core/geometry/vec.dart';
+import 'package:lightkiln/state/providers.dart';
+import 'package:lightkiln/widgets/develop/sections/local/local_controls.dart';
+import 'package:lightkiln/widgets/develop/sections/local/local_section.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';

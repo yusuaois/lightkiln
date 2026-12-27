@@ -9,9 +9,9 @@
 import 'dart:math' as math;
 import 'dart:typed_data';
 
-import 'package:e4pix/core/document/stroke.dart';
-import 'package:e4pix/core/geometry/raster_frame.dart';
-import 'package:e4pix/render/raster/stroke_rasterizer.dart';
+import 'package:lightkiln/core/document/stroke.dart';
+import 'package:lightkiln/core/geometry/raster_frame.dart';
+import 'package:lightkiln/render/raster/stroke_rasterizer.dart';
 
 /// Result at one pixel: fRun and aRun (k / 255) up to the last chunk evaluated, and the alpha drawn
 /// into an empty canvas (0..1, opacity · c).

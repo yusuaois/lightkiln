@@ -7,28 +7,28 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 import 'dart:ui' show Rect;
 
-import 'package:e4pix/core/document/document.dart';
-import 'package:e4pix/core/geometry/geometry_chain.dart';
-import 'package:e4pix/core/geometry/raster_frame.dart';
-import 'package:e4pix/core/geometry/vec.dart';
-import 'package:e4pix/core/models/grain_params.dart';
-import 'package:e4pix/core/models/hsl_bands.dart';
-import 'package:e4pix/core/models/lens_correction_params.dart';
-import 'package:e4pix/core/models/perspective_params.dart';
-import 'package:e4pix/core/registry/registry.dart';
-import 'package:e4pix/persistence/asset_store.dart';
-import 'package:e4pix/render/graph/shader_registry.dart';
-import 'package:e4pix/render/graph/v2/passes.dart';
-import 'package:e4pix/render/source_pixels.dart';
-import 'package:e4pix/render/source_pyramid.dart';
+import 'package:lightkiln/core/document/document.dart';
+import 'package:lightkiln/core/geometry/geometry_chain.dart';
+import 'package:lightkiln/core/geometry/raster_frame.dart';
+import 'package:lightkiln/core/geometry/vec.dart';
+import 'package:lightkiln/core/models/grain_params.dart';
+import 'package:lightkiln/core/models/hsl_bands.dart';
+import 'package:lightkiln/core/models/lens_correction_params.dart';
+import 'package:lightkiln/core/models/perspective_params.dart';
+import 'package:lightkiln/core/registry/registry.dart';
+import 'package:lightkiln/persistence/asset_store.dart';
+import 'package:lightkiln/render/graph/shader_registry.dart';
+import 'package:lightkiln/render/graph/v2/passes.dart';
+import 'package:lightkiln/render/source_pixels.dart';
+import 'package:lightkiln/render/source_pyramid.dart';
 
 import 'render_helpers.dart';
 import 'wide_samples.dart';
 
-/// From the environment variable `E4PIX_WIDE`: turns all source images and sample documents made
+/// From the environment variable `LIGHTKILN_WIDE`: turns all source images and sample documents made
 /// here into wide-range photos whose encoded values are multiplied by it. Above 1 there is content
 /// brighter than white, so the same tests cover wide-range photos.
-final double? kWideGain = double.tryParse(Platform.environment['E4PIX_WIDE'] ?? '');
+final double? kWideGain = double.tryParse(Platform.environment['LIGHTKILN_WIDE'] ?? '');
 
 /// Synthetic source image with the statistics of a photo: a smooth color gradient, band-limited
 /// value noise (cells of 6–24 px, no subpixel lines) and a few patches with soft edges.

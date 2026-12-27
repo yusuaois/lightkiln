@@ -11,10 +11,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:e4pix/native/raw_bridge.dart';
-import 'package:e4pix/services/app/user_error.dart';
-import 'package:e4pix/state/providers.dart';
-import 'package:e4pix/widgets/preview/preview_area.dart';
+import 'package:lightkiln/native/raw_bridge.dart';
+import 'package:lightkiln/services/app/user_error.dart';
+import 'package:lightkiln/state/providers.dart';
+import 'package:lightkiln/widgets/preview/preview_area.dart';
 
 class _Failing extends ImageNotifier {
   _Failing(this.error);

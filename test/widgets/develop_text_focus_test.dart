@@ -1,8 +1,8 @@
 // The text field of the watermark page and the shortcuts of the develop screen. While typing in the
 // field, the develop screen takes no keys. After leaving it, the shortcuts work as before.
-import 'package:e4pix/core/models/tethered_shot.dart';
-import 'package:e4pix/core/models/watermark_config.dart';
-import 'package:e4pix/state/providers.dart';
+import 'package:lightkiln/core/models/tethered_shot.dart';
+import 'package:lightkiln/core/models/watermark_config.dart';
+import 'package:lightkiln/state/providers.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';

@@ -14,7 +14,7 @@ import 'image_loader.dart';
 ///
 /// Needed to migrate older sidecars, to retarget synced or tethered settings, and to write a
 /// sidecar for a photo that only got a rating.
-/// - RAW: `e4pix_read_metadata`, the full output size after the flip. Records AHD, the decoder of
+/// - RAW: `lightkiln_read_metadata`, the full output size after the flip. Records AHD, the decoder of
 ///   exports; the preview uses PPG on the same grid.
 /// - Standard images: the size from `ImageDescriptor.encoded`, reduced like the decode when too
 ///   large. When that fails (TIFF on Android) the image is decoded once.

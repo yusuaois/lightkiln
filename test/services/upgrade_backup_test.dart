@@ -1,7 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:e4pix/services/app/upgrade_backup.dart';
+import 'package:lightkiln/services/app/upgrade_backup.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:package_info_plus/package_info_plus.dart';
@@ -14,7 +14,7 @@ void main() {
   late Directory dir;
   String? documents;
   setUp(() {
-    dir = Directory.systemTemp.createTempSync('e4pix_backup_');
+    dir = Directory.systemTemp.createTempSync('lightkiln_backup_');
     documents = p.join(dir.path, 'documents');
     binding.defaultBinaryMessenger.setMockMethodCallHandler(
       paths,
@@ -29,7 +29,7 @@ void main() {
   Future<void> start(String version) {
     PackageInfo.setMockInitialValues(
       appName: 'Lightkiln',
-      packageName: 'e4pix',
+      packageName: 'lightkiln',
       version: version,
       buildNumber: '1',
       buildSignature: '',

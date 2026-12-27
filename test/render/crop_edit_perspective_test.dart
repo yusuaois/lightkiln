@@ -20,16 +20,16 @@ import 'dart:ui' as ui;
 
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:e4pix/core/document/document.dart';
-import 'package:e4pix/core/geometry/geometry_chain.dart';
-import 'package:e4pix/core/geometry/raster_frame.dart';
-import 'package:e4pix/core/models/crop_params.dart';
-import 'package:e4pix/core/models/geometry_adapter.dart';
-import 'package:e4pix/core/models/lens_correction_params.dart';
-import 'package:e4pix/core/models/perspective_params.dart';
-import 'package:e4pix/render/graph/shader_registry.dart';
-import 'package:e4pix/render/graph/v2/doc_executor.dart';
-import 'package:e4pix/render/graph/v2/doc_purposes.dart';
+import 'package:lightkiln/core/document/document.dart';
+import 'package:lightkiln/core/geometry/geometry_chain.dart';
+import 'package:lightkiln/core/geometry/raster_frame.dart';
+import 'package:lightkiln/core/models/crop_params.dart';
+import 'package:lightkiln/core/models/geometry_adapter.dart';
+import 'package:lightkiln/core/models/lens_correction_params.dart';
+import 'package:lightkiln/core/models/perspective_params.dart';
+import 'package:lightkiln/render/graph/shader_registry.dart';
+import 'package:lightkiln/render/graph/v2/doc_executor.dart';
+import 'package:lightkiln/render/graph/v2/doc_purposes.dart';
 
 import '../helpers/doc_v2_samples.dart';
 import '../helpers/render_helpers.dart';

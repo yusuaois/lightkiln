@@ -13,11 +13,11 @@ import 'dart:ui' as ui;
 
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:e4pix/core/document/document.dart';
-import 'package:e4pix/core/models/hsl_bands.dart';
-import 'package:e4pix/render/graph/shader_registry.dart';
-import 'package:e4pix/render/graph/v2/doc_executor.dart';
-import 'package:e4pix/render/graph/v2/doc_purposes.dart';
+import 'package:lightkiln/core/document/document.dart';
+import 'package:lightkiln/core/models/hsl_bands.dart';
+import 'package:lightkiln/render/graph/shader_registry.dart';
+import 'package:lightkiln/render/graph/v2/doc_executor.dart';
+import 'package:lightkiln/render/graph/v2/doc_purposes.dart';
 
 import '../../helpers/image_metrics.dart';
 import '../../helpers/m2_helpers.dart';

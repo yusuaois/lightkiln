@@ -1,10 +1,10 @@
 import 'dart:math' as math;
 import 'dart:typed_data';
 
-import 'package:e4pix/core/document/stroke.dart';
-import 'package:e4pix/core/geometry/raster_frame.dart';
-import 'package:e4pix/core/geometry/vec.dart';
-import 'package:e4pix/retouch/retouch_runtime.dart';
+import 'package:lightkiln/core/document/stroke.dart';
+import 'package:lightkiln/core/geometry/raster_frame.dart';
+import 'package:lightkiln/core/geometry/vec.dart';
+import 'package:lightkiln/retouch/retouch_runtime.dart';
 
 /// Frozen copy of an earlier spot heal source search, used as a reference. Do not change the
 /// algorithm.

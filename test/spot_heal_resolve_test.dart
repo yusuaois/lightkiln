@@ -37,18 +37,18 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 
-import 'package:e4pix/core/document/document.dart';
-import 'package:e4pix/core/geometry/vec.dart';
-import 'package:e4pix/core/registry/registry.dart';
-import 'package:e4pix/render/export/exporter.dart';
-import 'package:e4pix/render/graph/shader_registry.dart';
-import 'package:e4pix/render/graph/v2/doc_executor.dart';
-import 'package:e4pix/render/graph/v2/doc_purposes.dart';
-import 'package:e4pix/render/source_pixels.dart';
-import 'package:e4pix/render/tiles/tile_id.dart';
-import 'package:e4pix/services/export/sidecar_service.dart';
-import 'package:e4pix/services/image/source_probe.dart';
-import 'package:e4pix/state/providers.dart';
+import 'package:lightkiln/core/document/document.dart';
+import 'package:lightkiln/core/geometry/vec.dart';
+import 'package:lightkiln/core/registry/registry.dart';
+import 'package:lightkiln/render/export/exporter.dart';
+import 'package:lightkiln/render/graph/shader_registry.dart';
+import 'package:lightkiln/render/graph/v2/doc_executor.dart';
+import 'package:lightkiln/render/graph/v2/doc_purposes.dart';
+import 'package:lightkiln/render/source_pixels.dart';
+import 'package:lightkiln/render/tiles/tile_id.dart';
+import 'package:lightkiln/services/export/sidecar_service.dart';
+import 'package:lightkiln/services/image/source_probe.dart';
+import 'package:lightkiln/state/providers.dart';
 
 import 'helpers/doc_v2_samples.dart';
 import 'helpers/render_helpers.dart';
@@ -129,7 +129,7 @@ void main() {
   setUp(() async {
     SourceProbe.debugClear();
     SourceProbe.debugOverride = (_) async => sourceOf(_w, _h);
-    dir = Directory.systemTemp.createTempSync('e4pix_spot_');
+    dir = Directory.systemTemp.createTempSync('lightkiln_spot_');
     notices.clear();
     searched.clear();
     gate = null;

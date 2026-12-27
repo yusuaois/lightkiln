@@ -1,7 +1,7 @@
 /* Tethers a camera over USB. Command line and output follow gphoto2:
  *
- *   e4pix_camera --auto-detect
- *   e4pix_camera --port <port> --capture-tethered [--filename %f.%C] [--debug-logfile <file>]
+ *   lightkiln_camera --auto-detect
+ *   lightkiln_camera --port <port> --capture-tethered [--filename %f.%C] [--debug-logfile <file>]
  *
  * Saves photos in the current directory, named tmpfile… until complete. The copy on the card is not
  * touched. Photos that exist only in the memory of the camera are released there once saved.
@@ -751,8 +751,8 @@ write_log (GPLogLevel level, const char *domain, const char *text, void *file)
 static int
 usage (void)
 {
-	fprintf (stderr, "e4pix_camera --auto-detect\n"
-		 "e4pix_camera --port <port> --capture-tethered [--filename %%f.%%C] [--debug-logfile <file>]\n");
+	fprintf (stderr, "lightkiln_camera --auto-detect\n"
+		 "lightkiln_camera --port <port> --capture-tethered [--filename %%f.%%C] [--debug-logfile <file>]\n");
 	return EXIT_USAGE;
 }
 

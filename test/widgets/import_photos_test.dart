@@ -4,9 +4,9 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:e4pix/core/constants/raw_formats.dart';
-import 'package:e4pix/state/providers.dart';
-import 'package:e4pix/widgets/preview/preview_area.dart';
+import 'package:lightkiln/core/constants/raw_formats.dart';
+import 'package:lightkiln/state/providers.dart';
+import 'package:lightkiln/widgets/preview/preview_area.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -87,7 +87,7 @@ void main() {
     ImportMode mode = ImportMode.rawPriority,
   }) async {
     SharedPreferences.setMockInitialValues({'sidecar_enabled': false, 'import_mode': mode.name});
-    final dir = Directory.systemTemp.createTempSync('e4pix_import_button_');
+    final dir = Directory.systemTemp.createTempSync('lightkiln_import_button_');
     addTearDown(() => deleteTempDir(dir));
     String at(String name) => p.join(dir.path, name);
     for (final name in files) {

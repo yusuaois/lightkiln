@@ -1,7 +1,7 @@
 // The prompt when a camera is plugged in: a burst of device changes leads to one look once it
 // settles, each model is announced once, and nothing is looked up at a bad moment.
-import 'package:e4pix/services/camera/camera_arrivals.dart';
-import 'package:e4pix/services/camera/camera_controller.dart';
+import 'package:lightkiln/services/camera/camera_arrivals.dart';
+import 'package:lightkiln/services/camera/camera_controller.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 

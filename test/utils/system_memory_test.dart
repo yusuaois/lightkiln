@@ -6,7 +6,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:e4pix/utils/system_memory.dart';
+import 'package:lightkiln/utils/system_memory.dart';
 
 void main() {
   test('parseMemAvailable takes the MemAvailable line (kB → bytes), and gives null without it', () {

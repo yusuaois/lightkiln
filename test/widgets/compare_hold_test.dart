@@ -1,7 +1,7 @@
 // The compare button of the bar above the picture in the horizontal and vertical layouts. A long
 // press shows the original, and however it ends, the state from before the press comes back.
-import 'package:e4pix/state/providers.dart';
-import 'package:e4pix/widgets/develop/histogram_panel.dart';
+import 'package:lightkiln/state/providers.dart';
+import 'package:lightkiln/widgets/develop/histogram_panel.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';

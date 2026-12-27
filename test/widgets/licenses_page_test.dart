@@ -1,8 +1,8 @@
 // The open-source licenses on the about page: a tap opens the license page, which lists the native
 // libraries.
-import 'package:e4pix/core/theme/app_theme.dart';
-import 'package:e4pix/services/app/third_party_licenses.dart';
-import 'package:e4pix/widgets/settings/about_tiles.dart';
+import 'package:lightkiln/core/theme/app_theme.dart';
+import 'package:lightkiln/services/app/third_party_licenses.dart';
+import 'package:lightkiln/widgets/settings/about_tiles.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';

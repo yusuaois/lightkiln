@@ -30,21 +30,21 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img_pkg;
 import 'package:path/path.dart' as p;
 
-import 'package:e4pix/core/document/document.dart';
-import 'package:e4pix/core/geometry/geometry_chain.dart';
-import 'package:e4pix/render/export/export_pixels.dart';
-import 'package:e4pix/render/export/exporter.dart';
-import 'package:e4pix/render/gpu_limits.dart';
-import 'package:e4pix/render/graph/intermediate_format.dart';
-import 'package:e4pix/render/graph/shader_registry.dart';
-import 'package:e4pix/render/graph/v2/doc_executor.dart';
-import 'package:e4pix/render/graph/v2/doc_graph.dart';
-import 'package:e4pix/render/graph/v2/doc_purposes.dart';
-import 'package:e4pix/render/raster/stroke_rasterizer.dart';
-import 'package:e4pix/render/source_pixels.dart';
-import 'package:e4pix/render/tiles/tile_cache.dart';
-import 'package:e4pix/render/tiles/tile_id.dart';
-import 'package:e4pix/services/image/image_loader.dart';
+import 'package:lightkiln/core/document/document.dart';
+import 'package:lightkiln/core/geometry/geometry_chain.dart';
+import 'package:lightkiln/render/export/export_pixels.dart';
+import 'package:lightkiln/render/export/exporter.dart';
+import 'package:lightkiln/render/gpu_limits.dart';
+import 'package:lightkiln/render/graph/intermediate_format.dart';
+import 'package:lightkiln/render/graph/shader_registry.dart';
+import 'package:lightkiln/render/graph/v2/doc_executor.dart';
+import 'package:lightkiln/render/graph/v2/doc_graph.dart';
+import 'package:lightkiln/render/graph/v2/doc_purposes.dart';
+import 'package:lightkiln/render/raster/stroke_rasterizer.dart';
+import 'package:lightkiln/render/source_pixels.dart';
+import 'package:lightkiln/render/tiles/tile_cache.dart';
+import 'package:lightkiln/render/tiles/tile_id.dart';
+import 'package:lightkiln/services/image/image_loader.dart';
 
 import '../../helpers/doc_v2_samples.dart';
 import '../../helpers/render_helpers.dart';
@@ -468,7 +468,7 @@ void main() {
     );
 
     setUpAll(() async {
-      tmp = Directory.systemTemp.createTempSync('e4pix_export_blocks_');
+      tmp = Directory.systemTemp.createTempSync('lightkiln_export_blocks_');
       input = p.join(tmp.path, 'in.png');
       final src = await photoLikeSource(iw, ih, sensorNoise: 3);
       final png = await src.toByteData(format: ui.ImageByteFormat.png);

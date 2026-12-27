@@ -2,8 +2,8 @@
 // files and photos already listed do not count.
 import 'dart:math' as math;
 
-import 'package:e4pix/core/constants/raw_formats.dart';
-import 'package:e4pix/state/providers.dart';
+import 'package:lightkiln/core/constants/raw_formats.dart';
+import 'package:lightkiln/state/providers.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {

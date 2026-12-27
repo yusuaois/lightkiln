@@ -7,13 +7,13 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:e4pix/core/registry/display_names.dart';
-import 'package:e4pix/native/raw_bridge.dart';
-import 'package:e4pix/native/raw_merge.dart';
-import 'package:e4pix/services/app/user_error.dart';
-import 'package:e4pix/services/hdr/hdr_merge_job.dart';
-import 'package:e4pix/services/hdr/raw_merge_job.dart';
-import 'package:e4pix/services/sr/sr_service.dart';
+import 'package:lightkiln/core/registry/display_names.dart';
+import 'package:lightkiln/native/raw_bridge.dart';
+import 'package:lightkiln/native/raw_merge.dart';
+import 'package:lightkiln/services/app/user_error.dart';
+import 'package:lightkiln/services/hdr/hdr_merge_job.dart';
+import 'package:lightkiln/services/hdr/raw_merge_job.dart';
+import 'package:lightkiln/services/sr/sr_service.dart';
 
 Map<String, Object?> _translations(String locale) =>
     jsonDecode(File('assets/translations/$locale.json').readAsStringSync()) as Map<String, Object?>;

@@ -1,6 +1,6 @@
-"""Tests the helper against the fake camera: python3 test/run.py <e4pix_camera> [part of a test name]
+"""Tests the helper against the fake camera: python3 test/run.py <lightkiln_camera> [part of a test name]
 
-On Linux with wine this also runs e4pix_camera_fake.exe, the Windows build."""
+On Linux with wine this also runs lightkiln_camera_fake.exe, the Windows build."""
 
 import os
 import pathlib

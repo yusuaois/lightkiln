@@ -2,8 +2,8 @@
 // zoomed.
 import 'dart:math' as math;
 
-import 'package:e4pix/core/document/document.dart';
-import 'package:e4pix/state/providers.dart';
+import 'package:lightkiln/core/document/document.dart';
+import 'package:lightkiln/state/providers.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter_test/flutter_test.dart';
 

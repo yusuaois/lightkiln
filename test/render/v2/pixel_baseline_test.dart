@@ -1,7 +1,7 @@
 // Compares pixels bit for bit before and after a change of the renderer: run once before the change
 // to record every document and once after it.
 //
-//   E4PIX_BASELINE=<file>  Writes the hashes if the file does not exist, otherwise compares with
+//   LIGHTKILN_BASELINE=<file>  Writes the hashes if the file does not exist, otherwise compares with
 //                          it. Skipped without this variable.
 // The hashes depend on the machine and the Flutter version, so compare only on the same machine and
 // do not commit the file.
@@ -11,11 +11,11 @@ import 'dart:ui' as ui;
 import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:e4pix/core/document/document.dart';
-import 'package:e4pix/render/graph/v2/doc_executor.dart';
-import 'package:e4pix/render/graph/v2/doc_graph.dart';
-import 'package:e4pix/render/graph/v2/doc_purposes.dart';
-import 'package:e4pix/render/source_pixels.dart';
+import 'package:lightkiln/core/document/document.dart';
+import 'package:lightkiln/render/graph/v2/doc_executor.dart';
+import 'package:lightkiln/render/graph/v2/doc_graph.dart';
+import 'package:lightkiln/render/graph/v2/doc_purposes.dart';
+import 'package:lightkiln/render/source_pixels.dart';
 
 import '../../helpers/doc_v2_samples.dart';
 import '../../helpers/random_session.dart';
@@ -24,7 +24,7 @@ import '../../helpers/render_helpers.dart';
 const int kW = 768, kH = 512;
 
 void main() {
-  final path = Platform.environment['E4PIX_BASELINE'];
+  final path = Platform.environment['LIGHTKILN_BASELINE'];
 
   test('every document has the recorded pixels', () async {
     final shaders = await loadShaderRegistry();
@@ -84,5 +84,5 @@ void main() {
       return;
     }
     expect(hashes, file.readAsLinesSync());
-  }, skip: path == null ? 'runs only when E4PIX_BASELINE is set' : null, timeout: const Timeout(Duration(minutes: 10)));
+  }, skip: path == null ? 'runs only when LIGHTKILN_BASELINE is set' : null, timeout: const Timeout(Duration(minutes: 10)));
 }

@@ -17,10 +17,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import 'package:e4pix/input/stroke_gestures.dart';
-import 'package:e4pix/state/providers.dart';
-import 'package:e4pix/widgets/app/stylus_mode_guard.dart';
-import 'package:e4pix/widgets/settings/editing_tiles.dart';
+import 'package:lightkiln/input/stroke_gestures.dart';
+import 'package:lightkiln/state/providers.dart';
+import 'package:lightkiln/widgets/app/stylus_mode_guard.dart';
+import 'package:lightkiln/widgets/settings/editing_tiles.dart';
 
 final _notice = find.byKey(const ValueKey('stylusModeOnNotice'));
 

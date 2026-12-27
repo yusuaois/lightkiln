@@ -10,11 +10,11 @@
 import 'dart:math' as math;
 import 'dart:typed_data';
 
-import 'package:e4pix/core/document/stroke.dart';
-import 'package:e4pix/core/geometry/raster_frame.dart';
-import 'package:e4pix/core/geometry/vec.dart';
-import 'package:e4pix/render/tiles/tile_id.dart';
-import 'package:e4pix/retouch/retouch_runtime.dart';
+import 'package:lightkiln/core/document/stroke.dart';
+import 'package:lightkiln/core/geometry/raster_frame.dart';
+import 'package:lightkiln/core/geometry/vec.dart';
+import 'package:lightkiln/render/tiles/tile_id.dart';
+import 'package:lightkiln/retouch/retouch_runtime.dart';
 
 /// Searches the source of a spot heal on the retouched image below the stroke and returns the
 /// sampling offset in C pixels (source = target + offset), or null when there is no suitable

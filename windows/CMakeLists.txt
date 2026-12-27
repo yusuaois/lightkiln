@@ -57,13 +57,13 @@ add_subdirectory(${FLUTTER_MANAGED_DIR})
 add_subdirectory("runner")
 
 # Run the Flutter tool portions of the build. This must not be removed.
-add_subdirectory("${CMAKE_SOURCE_DIR}/../native/raw_bridge" "${CMAKE_BINARY_DIR}/e4pix_raw")
-set_target_properties(e4pix_raw PROPERTIES
+add_subdirectory("${CMAKE_SOURCE_DIR}/../native/raw_bridge" "${CMAKE_BINARY_DIR}/lightkiln_raw")
+set_target_properties(lightkiln_raw PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${CMAKE_BINARY_DIR}/runner/Debug"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${CMAKE_BINARY_DIR}/runner/Release"
     RUNTIME_OUTPUT_DIRECTORY_PROFILE "${CMAKE_BINARY_DIR}/runner/Profile"
 )
-list(APPEND PLUGIN_BUNDLED_LIBRARIES ${e4pix_raw_bundled_libraries})
+list(APPEND PLUGIN_BUNDLED_LIBRARIES ${lightkiln_raw_bundled_libraries})
 
 # Generated plugin build rules, which manage building the plugins and adding
 # them to the application.
@@ -78,13 +78,13 @@ if(NOT onnxruntime_v2_bundled_libraries)
   list(APPEND PLUGIN_BUNDLED_LIBRARIES ${onnxruntime_bundled_libraries})
 endif()
 # Checks the file to install, not the output folder, where an old DLL could hide the problem.
-set(E4PIX_ORT_DLL "")
+set(LIGHTKILN_ORT_DLL "")
 foreach(lib IN LISTS PLUGIN_BUNDLED_LIBRARIES)
   if(lib MATCHES "[/\\\\]onnxruntime\\.dll$" AND EXISTS "${lib}")
-    set(E4PIX_ORT_DLL "${lib}")
+    set(LIGHTKILN_ORT_DLL "${lib}")
   endif()
 endforeach()
-if(NOT E4PIX_ORT_DLL)
+if(NOT LIGHTKILN_ORT_DLL)
   message(FATAL_ERROR
     "onnxruntime.dll is not among the plugin libraries to install; SAM and "
     "super-resolution would fail to load. Check onnxruntime_v2's "
@@ -117,18 +117,18 @@ install(FILES "${FLUTTER_LIBRARY}" DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"
 
 # The camera helper, built by native/camera/build.sh. Without it only tethering does not work, but a release must have
 # it.
-set(E4PIX_CAMERA_EXE "${CMAKE_SOURCE_DIR}/../build/camera/e4pix_camera.exe")
-if(NOT EXISTS "${E4PIX_CAMERA_EXE}")
+set(LIGHTKILN_CAMERA_EXE "${CMAKE_SOURCE_DIR}/../build/camera/lightkiln_camera.exe")
+if(NOT EXISTS "${LIGHTKILN_CAMERA_EXE}")
   if(DEFINED ENV{CI})
-    set(E4PIX_CAMERA_MISSING FATAL_ERROR)
+    set(LIGHTKILN_CAMERA_MISSING FATAL_ERROR)
   else()
-    set(E4PIX_CAMERA_MISSING WARNING)
+    set(LIGHTKILN_CAMERA_MISSING WARNING)
   endif()
-  message(${E4PIX_CAMERA_MISSING}
-    "build/camera/e4pix_camera.exe is missing, so cameras cannot be connected. "
+  message(${LIGHTKILN_CAMERA_MISSING}
+    "build/camera/lightkiln_camera.exe is missing, so cameras cannot be connected. "
     "Run native/camera/build.sh on Ubuntu or in WSL, then build again.")
 endif()
-install(FILES "${E4PIX_CAMERA_EXE}" DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"
+install(FILES "${LIGHTKILN_CAMERA_EXE}" DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"
   COMPONENT Runtime OPTIONAL)
 
 if(PLUGIN_BUNDLED_LIBRARIES)

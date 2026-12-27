@@ -12,9 +12,9 @@ import 'dart:ui' as ui;
 
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:e4pix/render/graph/shader_registry.dart';
-import 'package:e4pix/render/source_pyramid.dart';
-import 'package:e4pix/render/tiles/tile_id.dart';
+import 'package:lightkiln/render/graph/shader_registry.dart';
+import 'package:lightkiln/render/source_pyramid.dart';
+import 'package:lightkiln/render/tiles/tile_id.dart';
 
 import '../../helpers/render_helpers.dart';
 

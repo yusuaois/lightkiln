@@ -27,12 +27,12 @@ import 'package:ffi/ffi.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 
-import 'package:e4pix/core/document/document.dart';
-import 'package:e4pix/core/models/watermark_config.dart';
-import 'package:e4pix/render/export/export_pixels.dart';
-import 'package:e4pix/render/export/exporter.dart';
-import 'package:e4pix/render/graph/shader_registry.dart';
-import 'package:e4pix/services/sr/sr_service.dart';
+import 'package:lightkiln/core/document/document.dart';
+import 'package:lightkiln/core/models/watermark_config.dart';
+import 'package:lightkiln/render/export/export_pixels.dart';
+import 'package:lightkiln/render/export/exporter.dart';
+import 'package:lightkiln/render/graph/shader_registry.dart';
+import 'package:lightkiln/services/sr/sr_service.dart';
 
 import 'helpers/render_helpers.dart';
 
@@ -428,7 +428,7 @@ void main() {
 
     setUpAll(() async {
       shaders = await loadShaderRegistry();
-      tmp = Directory.systemTemp.createTempSync('e4pix_export_sr_');
+      tmp = Directory.systemTemp.createTempSync('lightkiln_export_sr_');
     });
 
     tearDownAll(() => tmp.deleteSync(recursive: true));

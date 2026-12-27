@@ -8,14 +8,14 @@
 // Coordinates: integer indices are pixel centers. A cell of the small image covers kCell × kCell
 // full-size pixels, and the center of cell (i, j) is at (kCell · i + (kCell − 1) / 2, kCell · j +
 // (kCell − 1) / 2).
-#ifndef E4PIX_HDR_MERGE_H
-#define E4PIX_HDR_MERGE_H
+#ifndef LIGHTKILN_HDR_MERGE_H
+#define LIGHTKILN_HDR_MERGE_H
 
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
 
-namespace e4pix
+namespace lightkiln
 {
     namespace merge
     {
@@ -155,6 +155,6 @@ namespace e4pix
         // nominal full scale.
         int pile_up(const uint32_t *histogram, int size, int nominal);
     } // namespace merge
-} // namespace e4pix
+} // namespace lightkiln
 
-#endif // E4PIX_HDR_MERGE_H
+#endif // LIGHTKILN_HDR_MERGE_H

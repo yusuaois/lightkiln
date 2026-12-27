@@ -8,7 +8,7 @@ import 'dart:math' as math;
 
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:e4pix/render/tone_curve.dart';
+import 'package:lightkiln/render/tone_curve.dart';
 
 ToneCurve _curve(List<double> v) =>
     ToneCurve.of(contrast: v[0], highlights: v[1], shadows: v[2], whites: v[3], blacks: v[4]);

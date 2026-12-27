@@ -8,9 +8,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:e4pix/state/providers.dart';
-import 'package:e4pix/widgets/develop/sections/local/local_controls.dart';
-import 'package:e4pix/widgets/develop/sections/local/local_section.dart';
+import 'package:lightkiln/state/providers.dart';
+import 'package:lightkiln/widgets/develop/sections/local/local_controls.dart';
+import 'package:lightkiln/widgets/develop/sections/local/local_section.dart';
 
 void main() {
   group('mapping', () {

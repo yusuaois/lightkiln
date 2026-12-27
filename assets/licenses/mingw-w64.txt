@@ -1,5 +1,5 @@
 MinGW-w64 runtime 11.0.1 (https://www.mingw-w64.org). Parts of it are linked into
-e4pix_camera.exe, the program that connects cameras on Windows.
+lightkiln_camera.exe, the program that connects cameras on Windows.
 
 Copyright (c) 2009-2016 the mingw-w64 project
 

@@ -36,7 +36,7 @@ final renderCacheProvider = Provider<TileCache>((ref) {
 });
 
 /// Loads all shader files into memory at startup without creating GPU pipelines. Watch it early in
-/// [E4pixApp.build].
+/// [LightkilnApp.build].
 ///
 /// The GPU warm-up runs when idle after the first photo ([runWarmupChain]).
 final shaderWarmupProvider = FutureProvider<void>((ref) async {

@@ -1,9 +1,9 @@
 import 'dart:io';
 
 import 'package:crypto/crypto.dart';
-import 'package:e4pix/services/app/update_download.dart';
-import 'package:e4pix/services/app/update_installer.dart';
-import 'package:e4pix/services/app/update_service.dart';
+import 'package:lightkiln/services/app/update_download.dart';
+import 'package:lightkiln/services/app/update_installer.dart';
+import 'package:lightkiln/services/app/update_service.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 
@@ -11,7 +11,7 @@ void main() {
   late Directory dir;
   late File package;
   setUp(() {
-    dir = Directory.systemTemp.createTempSync('e4pix_install_');
+    dir = Directory.systemTemp.createTempSync('lightkiln_install_');
     package = File(p.join(dir.path, 'update', 'new'))..createSync(recursive: true);
   });
   tearDown(() => dir.deleteSync(recursive: true));

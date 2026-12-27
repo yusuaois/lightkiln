@@ -3,7 +3,7 @@ import 'dart:ffi';
 import 'package:ffi/ffi.dart';
 
 // The field order must match the C header.
-final class E4pixDecodeResult extends Struct {
+final class LightkilnDecodeResult extends Struct {
   @Int32()
   external int errorCode;
 
@@ -82,7 +82,7 @@ final class E4pixDecodeResult extends Struct {
   @Int32()
   external int thumbFormat;
 
-  // Size of the canonical grid: a full decode, oriented. Appended at the end as in e4pix_raw.h.
+  // Size of the canonical grid: a full decode, oriented. Appended at the end as in lightkiln_raw.h.
   // Update the library and the bindings together, or the struct is read out of bounds.
   @Int32()
   external int s0Width;
@@ -90,7 +90,7 @@ final class E4pixDecodeResult extends Struct {
   external int s0Height;
 
   /// 1 for a linear DNG with a wide range. [pixels] then has the wide format of
-  /// `e4pix_decode_rgba8` (see e4pix_raw.h).
+  /// `lightkiln_decode_rgba8` (see lightkiln_raw.h).
   @Int32()
   external int wide;
 }
@@ -98,19 +98,19 @@ final class E4pixDecodeResult extends Struct {
 // ============================================================================
 // Function signatures (C side / Dart side)
 // ============================================================================
-typedef DecodeC = Pointer<E4pixDecodeResult> Function(Pointer<Utf8>);
-typedef DecodeDart = Pointer<E4pixDecodeResult> Function(Pointer<Utf8>);
+typedef DecodeC = Pointer<LightkilnDecodeResult> Function(Pointer<Utf8>);
+typedef DecodeDart = Pointer<LightkilnDecodeResult> Function(Pointer<Utf8>);
 
-typedef DecodeRgba8C = Pointer<E4pixDecodeResult> Function(Pointer<Utf8>, Int32, Pointer<Uint8>, Pointer<Void>);
-typedef DecodeRgba8Dart = Pointer<E4pixDecodeResult> Function(Pointer<Utf8>, int, Pointer<Uint8>, Pointer<Void>);
+typedef DecodeRgba8C = Pointer<LightkilnDecodeResult> Function(Pointer<Utf8>, Int32, Pointer<Uint8>, Pointer<Void>);
+typedef DecodeRgba8Dart = Pointer<LightkilnDecodeResult> Function(Pointer<Utf8>, int, Pointer<Uint8>, Pointer<Void>);
 
 typedef CancelNewC = Pointer<Void> Function();
 typedef CancelNewDart = Pointer<Void> Function();
 typedef CancelOpC = Void Function(Pointer<Void>);
 typedef CancelOpDart = void Function(Pointer<Void>);
 
-typedef FreeC = Void Function(Pointer<E4pixDecodeResult>);
-typedef FreeDart = void Function(Pointer<E4pixDecodeResult>);
+typedef FreeC = Void Function(Pointer<LightkilnDecodeResult>);
+typedef FreeDart = void Function(Pointer<LightkilnDecodeResult>);
 
 typedef VersionC = Pointer<Utf8> Function();
 typedef VersionDart = Pointer<Utf8> Function();
@@ -122,44 +122,44 @@ class RawBridgeBindings {
   final DynamicLibrary _lib;
 
   late final DecodeDart extractThumb = _lib.lookupFunction<DecodeC, DecodeDart>(
-    'e4pix_extract_thumb',
+    'lightkiln_extract_thumb',
   );
   late final DecodeDart decodePreviewFast = _lib
-      .lookupFunction<DecodeC, DecodeDart>('e4pix_decode_preview_fast');
+      .lookupFunction<DecodeC, DecodeDart>('lightkiln_decode_preview_fast');
   late final DecodeDart decodePreview = _lib
-      .lookupFunction<DecodeC, DecodeDart>('e4pix_decode_preview');
+      .lookupFunction<DecodeC, DecodeDart>('lightkiln_decode_preview');
   late final DecodeDart decodeFull = _lib.lookupFunction<DecodeC, DecodeDart>(
-    'e4pix_decode_full',
+    'lightkiln_decode_full',
   );
   late final DecodeDart readMetadata = _lib.lookupFunction<DecodeC, DecodeDart>(
-    'e4pix_read_metadata',
+    'lightkiln_read_metadata',
   );
   late final DecodeRgba8Dart decodeRgba8 = _lib.lookupFunction<DecodeRgba8C, DecodeRgba8Dart>(
-    'e4pix_decode_rgba8',
+    'lightkiln_decode_rgba8',
   );
 
-  /// Creates, triggers and frees a cancel token (`E4pixCancel`).
-  late final CancelNewDart cancelNew = _lib.lookupFunction<CancelNewC, CancelNewDart>('e4pix_cancel_new');
-  late final CancelOpDart cancelRequest = _lib.lookupFunction<CancelOpC, CancelOpDart>('e4pix_cancel_request');
-  late final CancelOpDart cancelFree = _lib.lookupFunction<CancelOpC, CancelOpDart>('e4pix_cancel_free');
+  /// Creates, triggers and frees a cancel token (`LightkilnCancel`).
+  late final CancelNewDart cancelNew = _lib.lookupFunction<CancelNewC, CancelNewDart>('lightkiln_cancel_new');
+  late final CancelOpDart cancelRequest = _lib.lookupFunction<CancelOpC, CancelOpDart>('lightkiln_cancel_request');
+  late final CancelOpDart cancelFree = _lib.lookupFunction<CancelOpC, CancelOpDart>('lightkiln_cancel_free');
 
-  /// Address of `e4pix_free_pixels`, which frees pixel buffers taken from a result. Works with
+  /// Address of `lightkiln_free_pixels`, which frees pixel buffers taken from a result. Works with
   /// `NativeFinalizer`.
   late final Pointer<NativeFinalizerFunction> freePixels = _lib.lookup<NativeFinalizerFunction>(
-    'e4pix_free_pixels',
+    'lightkiln_free_pixels',
   );
   late final FreeDart freeResult = _lib.lookupFunction<FreeC, FreeDart>(
-    'e4pix_free_result',
+    'lightkiln_free_result',
   );
   late final VersionDart version = _lib.lookupFunction<VersionC, VersionDart>(
-    'e4pix_libraw_version',
+    'lightkiln_libraw_version',
   );
   late final SetCaCorrectionDart setCaCorrection = _lib
       .lookupFunction<SetCaCorrectionC, SetCaCorrectionDart>(
-        'e4pix_set_ca_correction',
+        'lightkiln_set_ca_correction',
       );
   late final DecodeDart readLensMetadata = _lib
-      .lookupFunction<DecodeC, DecodeDart>('e4pix_read_lens_metadata');
+      .lookupFunction<DecodeC, DecodeDart>('lightkiln_read_lens_metadata');
 
   RawBridgeBindings(this._lib);
 }

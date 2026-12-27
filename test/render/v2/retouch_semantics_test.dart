@@ -17,13 +17,13 @@ import 'dart:ui' as ui;
 
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:e4pix/core/document/document.dart';
-import 'package:e4pix/core/geometry/vec.dart';
-import 'package:e4pix/core/registry/registry.dart';
-import 'package:e4pix/render/graph/shader_registry.dart';
-import 'package:e4pix/render/graph/v2/doc_executor.dart';
-import 'package:e4pix/render/graph/v2/doc_graph.dart';
-import 'package:e4pix/render/graph/v2/doc_purposes.dart';
+import 'package:lightkiln/core/document/document.dart';
+import 'package:lightkiln/core/geometry/vec.dart';
+import 'package:lightkiln/core/registry/registry.dart';
+import 'package:lightkiln/render/graph/shader_registry.dart';
+import 'package:lightkiln/render/graph/v2/doc_executor.dart';
+import 'package:lightkiln/render/graph/v2/doc_graph.dart';
+import 'package:lightkiln/render/graph/v2/doc_purposes.dart';
 
 import '../../helpers/doc_v2_samples.dart';
 import '../../helpers/render_helpers.dart';

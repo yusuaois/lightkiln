@@ -15,11 +15,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 
-import 'package:e4pix/core/document/document.dart';
-import 'package:e4pix/core/geometry/vec.dart';
-import 'package:e4pix/persistence/codec_v2/codec_v2.dart';
-import 'package:e4pix/services/image/source_probe.dart';
-import 'package:e4pix/state/providers.dart';
+import 'package:lightkiln/core/document/document.dart';
+import 'package:lightkiln/core/geometry/vec.dart';
+import 'package:lightkiln/persistence/codec_v2/codec_v2.dart';
+import 'package:lightkiln/services/image/source_probe.dart';
+import 'package:lightkiln/state/providers.dart';
 
 import '../helpers/codec_v2_helpers.dart';
 import '../helpers/document_samples.dart';
@@ -81,7 +81,7 @@ void main() {
       SharedPreferences.setMockInitialValues({'sidecar_enabled': false});
       SourceProbe.debugClear();
       SourceProbe.debugOverride = (_) async => _grid;
-      dir = await Directory.systemTemp.createTemp('e4pix_stroke_edits_');
+      dir = await Directory.systemTemp.createTemp('lightkiln_stroke_edits_');
       c = ProviderContainer(
         overrides: [
           activeSourceInfoProvider.overrideWith((ref) => ref.watch(activeShotPathProvider) == null ? null : _grid),

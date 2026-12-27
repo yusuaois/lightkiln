@@ -1,20 +1,20 @@
-// The S0 width and height of e4pix_read_metadata equal the output size of a full-size decode.
+// The S0 width and height of lightkiln_read_metadata equal the output size of a full-size decode.
 //
 // Needs the compiled native library and sample files, so environment variables enable it, and it is
 // skipped without them:
-//   E4PIX_RAW_LIB      path of the e4pix_raw library (Windows:
-//                      build/windows/x64/runner/<configuration>/e4pix_raw.dll)
-//   E4PIX_RAW_SAMPLES  folder with RAW samples (at least upright photos with flip 5 and 6, a D1X
+//   LIGHTKILN_RAW_LIB      path of the lightkiln_raw library (Windows:
+//                      build/windows/x64/runner/<configuration>/lightkiln_raw.dll)
+//   LIGHTKILN_RAW_SAMPLES  folder with RAW samples (at least upright photos with flip 5 and 6, a D1X
 //                      with non-square pixels, and a Fuji SuperCCD)
 //
 // Binds the library directly through dart:ffi, since RawBridge finds the library by its platform
 // name, which fails in tests.
 //
 // An Android device cannot get environment variables, so --dart-define with the same names also
-// works. The library name is libe4pix_raw.so, packaged with the app:
+// works. The library name is liblightkiln_raw.so, packaged with the app:
 //   flutter run test/raw_bridge_s0_test.dart -d <device>
-//   --dart-define=E4PIX_RAW_LIB=libe4pix_raw.so
-//   --dart-define=E4PIX_RAW_SAMPLES=/sdcard/Android/data/com.lightkiln.lightkiln.debug/files/s0
+//   --dart-define=LIGHTKILN_RAW_LIB=liblightkiln_raw.so
+//   --dart-define=LIGHTKILN_RAW_SAMPLES=/sdcard/Android/data/com.lightkiln.lightkiln.debug/files/s0
 
 import 'dart:ffi';
 import 'dart:io';
@@ -23,18 +23,18 @@ import 'package:ffi/ffi.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 
-import 'package:e4pix/native/raw_bridge_bindings.dart';
+import 'package:lightkiln/native/raw_bridge_bindings.dart';
 
 void main() {
   String? env(String name, String defined) =>
       Platform.environment[name] ?? (defined.isEmpty ? null : defined);
-  final lib = env('E4PIX_RAW_LIB', const String.fromEnvironment('E4PIX_RAW_LIB'));
+  final lib = env('LIGHTKILN_RAW_LIB', const String.fromEnvironment('LIGHTKILN_RAW_LIB'));
   final samples = env(
-    'E4PIX_RAW_SAMPLES',
-    const String.fromEnvironment('E4PIX_RAW_SAMPLES'),
+    'LIGHTKILN_RAW_SAMPLES',
+    const String.fromEnvironment('LIGHTKILN_RAW_SAMPLES'),
   );
   final skip = lib == null || samples == null
-      ? 'runs only with E4PIX_RAW_LIB and E4PIX_RAW_SAMPLES set (needs the native library and samples)'
+      ? 'runs only with LIGHTKILN_RAW_LIB and LIGHTKILN_RAW_SAMPLES set (needs the native library and samples)'
       : null;
 
   const rawExt = {'.rw2', '.arw', '.cr2', '.cr3', '.nef', '.dng', '.orf', '.raf', '.rwl', '.pef'};

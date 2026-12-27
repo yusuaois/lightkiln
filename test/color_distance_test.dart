@@ -5,7 +5,7 @@ import 'dart:math' as math;
 
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:e4pix/core/color/color_distance.dart';
+import 'package:lightkiln/core/color/color_distance.dart';
 
 ColorFeature _f(ColorMetric m, List<double> c) => colorFeature(m, c[0], c[1], c[2]);
 

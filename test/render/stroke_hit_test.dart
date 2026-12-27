@@ -6,10 +6,10 @@ import 'dart:math' as math;
 
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:e4pix/core/document/document.dart';
-import 'package:e4pix/core/geometry/geometry_chain.dart';
-import 'package:e4pix/core/geometry/vec.dart';
-import 'package:e4pix/render/tiles/stroke_hit.dart';
+import 'package:lightkiln/core/document/document.dart';
+import 'package:lightkiln/core/geometry/geometry_chain.dart';
+import 'package:lightkiln/core/geometry/vec.dart';
+import 'package:lightkiln/render/tiles/stroke_hit.dart';
 
 Stroke _stroke(
   String id,

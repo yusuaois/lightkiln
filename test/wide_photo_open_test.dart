@@ -9,18 +9,18 @@ import 'package:image/image.dart' as img;
 import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 
-import 'package:e4pix/core/document/document.dart';
-import 'package:e4pix/native/raw_bridge.dart';
-import 'package:e4pix/native/raw_merge.dart';
-import 'package:e4pix/render/cache/decoded_image_cache.dart';
-import 'package:e4pix/render/export/exporter.dart';
-import 'package:e4pix/render/graph/v2/doc_executor.dart';
-import 'package:e4pix/render/graph/v2/doc_purposes.dart';
-import 'package:e4pix/render/source_pixels.dart';
-import 'package:e4pix/services/hdr/hdr_merge_job.dart';
-import 'package:e4pix/services/image/raw_full_decode.dart';
-import 'package:e4pix/services/image/source_probe.dart';
-import 'package:e4pix/state/providers.dart';
+import 'package:lightkiln/core/document/document.dart';
+import 'package:lightkiln/native/raw_bridge.dart';
+import 'package:lightkiln/native/raw_merge.dart';
+import 'package:lightkiln/render/cache/decoded_image_cache.dart';
+import 'package:lightkiln/render/export/exporter.dart';
+import 'package:lightkiln/render/graph/v2/doc_executor.dart';
+import 'package:lightkiln/render/graph/v2/doc_purposes.dart';
+import 'package:lightkiln/render/source_pixels.dart';
+import 'package:lightkiln/services/hdr/hdr_merge_job.dart';
+import 'package:lightkiln/services/image/raw_full_decode.dart';
+import 'package:lightkiln/services/image/source_probe.dart';
+import 'package:lightkiln/state/providers.dart';
 
 import 'helpers/render_helpers.dart';
 import 'helpers/wide_samples.dart';
@@ -141,7 +141,7 @@ void main() {
   for (final (name, recorded) in [('', wideSourceOf(_w, _h)), (' (the edits name another decoder)', _otherDecoder)]) {
     test('export$name renders from the wide pixels, and content above white can be recovered', () async {
       final shaders = await loadShaderRegistry();
-      final dir = await Directory.systemTemp.createTemp('e4pix_wide_export_');
+      final dir = await Directory.systemTemp.createTemp('lightkiln_wide_export_');
       addTearDown(() async {
         try {
           await dir.delete(recursive: true);

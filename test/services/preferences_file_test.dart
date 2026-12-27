@@ -7,7 +7,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 
-import 'package:e4pix/services/app/preferences_file.dart';
+import 'package:lightkiln/services/app/preferences_file.dart';
 
 import '../helpers/temp_dir.dart';
 
@@ -16,7 +16,7 @@ void main() {
   late File file, backup;
 
   setUp(() async {
-    dir = await Directory.systemTemp.createTemp('e4pix_preferences_');
+    dir = await Directory.systemTemp.createTemp('lightkiln_preferences_');
     file = File(p.join(dir.path, 'shared_preferences.json'));
     backup = File('${file.path}.bak');
   });

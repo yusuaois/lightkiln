@@ -13,13 +13,13 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 
-import 'package:e4pix/core/document/document.dart';
-import 'package:e4pix/core/models/sync_options.dart';
-import 'package:e4pix/persistence/codec_v2/sidecar_v2.dart';
-import 'package:e4pix/services/export/sidecar_service.dart';
-import 'package:e4pix/services/image/source_probe.dart';
-import 'package:e4pix/services/tether/tether_watcher.dart';
-import 'package:e4pix/state/providers.dart';
+import 'package:lightkiln/core/document/document.dart';
+import 'package:lightkiln/core/models/sync_options.dart';
+import 'package:lightkiln/persistence/codec_v2/sidecar_v2.dart';
+import 'package:lightkiln/services/export/sidecar_service.dart';
+import 'package:lightkiln/services/image/source_probe.dart';
+import 'package:lightkiln/services/tether/tether_watcher.dart';
+import 'package:lightkiln/state/providers.dart';
 
 const _grid = SourceInfo(600, 400);
 
@@ -57,7 +57,7 @@ void main() {
     grids = {};
     SourceProbe.debugClear();
     SourceProbe.debugOverride = (path) async => gridOf(path);
-    dir = Directory.systemTemp.createTempSync('e4pix_sync_mode_');
+    dir = Directory.systemTemp.createTempSync('lightkiln_sync_mode_');
     c = ProviderContainer(
       overrides: [
         tetherSessionNotifierProvider.overrideWith(_FakeSession.new),

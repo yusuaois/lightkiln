@@ -6,12 +6,12 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
-import 'package:e4pix/core/document/document.dart';
-import 'package:e4pix/core/geometry/vec.dart';
-import 'package:e4pix/persistence/asset_store.dart';
-import 'package:e4pix/render/graph/shader_registry.dart';
-import 'package:e4pix/render/graph/v2/doc_executor.dart';
-import 'package:e4pix/render/graph/v2/doc_purposes.dart';
+import 'package:lightkiln/core/document/document.dart';
+import 'package:lightkiln/core/geometry/vec.dart';
+import 'package:lightkiln/persistence/asset_store.dart';
+import 'package:lightkiln/render/graph/shader_registry.dart';
+import 'package:lightkiln/render/graph/v2/doc_executor.dart';
+import 'package:lightkiln/render/graph/v2/doc_purposes.dart';
 
 const int kAlignW = 240, kAlignH = 160;
 const kAlignSource = SourceInfo(kAlignW, kAlignH);

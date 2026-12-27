@@ -8,11 +8,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
 import 'package:path/path.dart' as p;
 
-import 'package:e4pix/services/hdr/hdr_result.dart';
+import 'package:lightkiln/services/hdr/hdr_result.dart';
 
 void main() {
   late Directory dir;
-  setUp(() => dir = Directory.systemTemp.createTempSync('e4pix_hdr_result_'));
+  setUp(() => dir = Directory.systemTemp.createTempSync('lightkiln_hdr_result_'));
   tearDown(() => dir.deleteSync(recursive: true));
 
   const w = 32, h = 16;

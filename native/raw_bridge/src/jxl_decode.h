@@ -1,11 +1,11 @@
 // Decodes the JPEG XL data in a DNG, as a bare codestream or in a container. Returns the colors
 // tagged in the stream, without conversion.
-#ifndef E4PIX_JXL_DECODE_H
-#define E4PIX_JXL_DECODE_H
+#ifndef LIGHTKILN_JXL_DECODE_H
+#define LIGHTKILN_JXL_DECODE_H
 
 #include "wide_dng.h"
 
-namespace e4pix
+namespace lightkiln
 {
     namespace wide
     {
@@ -27,6 +27,6 @@ namespace e4pix
         Status decode_jxl(const uint8_t *data, size_t size, const JxlImage &image, int threads,
                           const std::function<bool()> &cancelled, const JxlRow &on_row);
     } // namespace wide
-} // namespace e4pix
+} // namespace lightkiln
 
-#endif // E4PIX_JXL_DECODE_H
+#endif // LIGHTKILN_JXL_DECODE_H

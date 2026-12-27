@@ -1,11 +1,11 @@
 // Preview of the watermark border: it appears only on the watermark page, the line of text on the
 // border is laid out as in the export, and the export dialog says that it will be included.
-import 'package:e4pix/core/models/watermark_config.dart';
-import 'package:e4pix/render/export/exporter.dart';
-import 'package:e4pix/render/export/watermark_exporter.dart';
-import 'package:e4pix/state/providers.dart';
-import 'package:e4pix/widgets/export/export_dialog.dart';
-import 'package:e4pix/widgets/preview/watermark_preview.dart';
+import 'package:lightkiln/core/models/watermark_config.dart';
+import 'package:lightkiln/render/export/exporter.dart';
+import 'package:lightkiln/render/export/watermark_exporter.dart';
+import 'package:lightkiln/state/providers.dart';
+import 'package:lightkiln/widgets/export/export_dialog.dart';
+import 'package:lightkiln/widgets/preview/watermark_preview.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';

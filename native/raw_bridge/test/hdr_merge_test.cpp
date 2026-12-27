@@ -11,7 +11,7 @@
 #include <functional>
 #include <vector>
 
-using namespace e4pix::merge;
+using namespace lightkiln::merge;
 
 namespace
 {

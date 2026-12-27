@@ -5,9 +5,9 @@ import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
 
-import 'package:e4pix/native/raw_bridge.dart';
-import 'package:e4pix/render/export/exif_writer.dart';
-import 'package:e4pix/services/image/image_loader.dart';
+import 'package:lightkiln/native/raw_bridge.dart';
+import 'package:lightkiln/render/export/exif_writer.dart';
+import 'package:lightkiln/services/image/image_loader.dart';
 
 RawMetadata _shot({double shutter = 0, int iso = 0}) => RawMetadata(
   iso: iso,

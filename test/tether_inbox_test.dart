@@ -5,8 +5,8 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 
-import 'package:e4pix/services/tether/tether_inbox.dart';
-import 'package:e4pix/services/tether/tether_watcher.dart';
+import 'package:lightkiln/services/tether/tether_inbox.dart';
+import 'package:lightkiln/services/tether/tether_watcher.dart';
 
 import 'helpers/temp_dir.dart';
 
@@ -18,7 +18,7 @@ void main() {
   final now = DateTime(2026, 3, 4, 5, 6, 7);
 
   setUp(() {
-    root = Directory.systemTemp.createTempSync('e4pix_inbox_');
+    root = Directory.systemTemp.createTempSync('lightkiln_inbox_');
     saves = Directory(p.join(root.path, 'saves'))..createSync();
     saved = [];
     errors = [];

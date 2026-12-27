@@ -9,8 +9,8 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:ui' as ui;
 
-import 'package:e4pix/main.dart';
-import 'package:e4pix/state/providers.dart';
+import 'package:lightkiln/main.dart';
+import 'package:lightkiln/state/providers.dart';
 import 'package:easy_localization/easy_localization.dart' hide TextDirection;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -30,7 +30,7 @@ const _ratio = 2.0;
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  final temp = Directory.systemTemp.createTempSync('e4pix_readme_');
+  final temp = Directory.systemTemp.createTempSync('lightkiln_readme_');
   var code = 1;
   try {
     const name = _lang == 'zh_CN' ? 'screenshot_main.zh-CN.png' : 'screenshot_main.png';
@@ -75,7 +75,7 @@ Future<List<ui.Image>> _shoot(Directory temp) async {
         fallbackLocale: const Locale('en', 'US'),
         child: ValueListenableBuilder(
           valueListenable: window,
-          child: const E4pixApp(),
+          child: const LightkilnApp(),
           builder: (context, size, app) => MediaQuery(
             data: MediaQueryData(size: size, devicePixelRatio: _ratio),
             child: OverflowBox(

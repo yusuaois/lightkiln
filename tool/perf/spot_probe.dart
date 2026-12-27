@@ -18,7 +18,7 @@
 //                        separately)
 //   `found`              whether a source was found
 // Other keys go into the result unchanged.
-import 'package:e4pix/render/graph/v2/doc_executor.dart';
+import 'package:lightkiln/render/graph/v2/doc_executor.dart';
 
 List<Map<String, Object?>> spotSearchProbe() =>
     // ignore: invalid_use_of_visible_for_testing_member

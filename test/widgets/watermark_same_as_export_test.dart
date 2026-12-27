@@ -6,14 +6,14 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
-import 'package:e4pix/core/document/document.dart';
-import 'package:e4pix/core/models/watermark_config.dart';
-import 'package:e4pix/render/export/export_pixels.dart';
-import 'package:e4pix/render/export/watermark_exporter.dart';
-import 'package:e4pix/render/graph/shader_registry.dart';
-import 'package:e4pix/render/watermark_geometry.dart';
-import 'package:e4pix/state/providers.dart';
-import 'package:e4pix/widgets/preview/watermark_preview.dart';
+import 'package:lightkiln/core/document/document.dart';
+import 'package:lightkiln/core/models/watermark_config.dart';
+import 'package:lightkiln/render/export/export_pixels.dart';
+import 'package:lightkiln/render/export/watermark_exporter.dart';
+import 'package:lightkiln/render/graph/shader_registry.dart';
+import 'package:lightkiln/render/watermark_geometry.dart';
+import 'package:lightkiln/state/providers.dart';
+import 'package:lightkiln/widgets/preview/watermark_preview.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -45,7 +45,7 @@ void main() {
   late Directory dir;
   // The app asks only once where its folder is, so all tests share one.
   setUpAll(() {
-    dir = Directory.systemTemp.createTempSync('e4pix_watermark_');
+    dir = Directory.systemTemp.createTempSync('lightkiln_watermark_');
     final folder = Directory(p.join(dir.path, 'Lightkiln', 'custom_watermarks'))..createSync(recursive: true);
     // Custom background image: 400×100 with four vertical stripes in red, green, blue and white.
     final stripes = img.Image(width: 400, height: 100);

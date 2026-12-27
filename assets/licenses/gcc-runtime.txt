@@ -1,5 +1,5 @@
 libstdc++ and libgcc 13.2.0 (https://gcc.gnu.org). Parts of them are linked into
-e4pix_camera.exe, the program that connects cameras on Windows.
+lightkiln_camera.exe, the program that connects cameras on Windows.
 
 Copyright (C) Free Software Foundation, Inc.
 

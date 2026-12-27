@@ -27,13 +27,13 @@ import 'dart:ui' as ui;
 
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:e4pix/core/geometry/geometry_chain.dart';
-import 'package:e4pix/core/geometry/raster_frame.dart';
-import 'package:e4pix/core/geometry/vec.dart';
-import 'package:e4pix/render/dither.dart';
-import 'package:e4pix/render/graph/shader_registry.dart';
-import 'package:e4pix/render/graph/v2/doc_executor.dart';
-import 'package:e4pix/render/graph/v2/warp_pass.dart';
+import 'package:lightkiln/core/geometry/geometry_chain.dart';
+import 'package:lightkiln/core/geometry/raster_frame.dart';
+import 'package:lightkiln/core/geometry/vec.dart';
+import 'package:lightkiln/render/dither.dart';
+import 'package:lightkiln/render/graph/shader_registry.dart';
+import 'package:lightkiln/render/graph/v2/doc_executor.dart';
+import 'package:lightkiln/render/graph/v2/warp_pass.dart';
 
 import '../../helpers/render_helpers.dart';
 

@@ -1,10 +1,10 @@
 // Options of the HDR merge: a bottom sheet when narrow and a dialog when wide, with room for all
 // texts. Returns what was chosen and remembers it for the next time.
-import 'package:e4pix/core/theme/app_spacing.dart';
-import 'package:e4pix/core/theme/app_theme.dart';
-import 'package:e4pix/services/hdr/raw_merge_job.dart';
-import 'package:e4pix/state/providers.dart';
-import 'package:e4pix/widgets/develop/raw_merge_dialog.dart';
+import 'package:lightkiln/core/theme/app_spacing.dart';
+import 'package:lightkiln/core/theme/app_theme.dart';
+import 'package:lightkiln/services/hdr/raw_merge_job.dart';
+import 'package:lightkiln/state/providers.dart';
+import 'package:lightkiln/widgets/develop/raw_merge_dialog.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';

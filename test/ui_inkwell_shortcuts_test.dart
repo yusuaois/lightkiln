@@ -1,9 +1,9 @@
 // On Windows, after a click on a control in a panel, the shortcuts of the main screen (↓ / ↑ to
 // change photos, digits for the rating, `\` to compare) still reach DevelopScreen.
-import 'package:e4pix/core/keybindings/app_action.dart';
-import 'package:e4pix/core/keybindings/keybinding_service.dart';
-import 'package:e4pix/core/theme/app_theme.dart';
-import 'package:e4pix/widgets/develop/sections/shared.dart';
+import 'package:lightkiln/core/keybindings/app_action.dart';
+import 'package:lightkiln/core/keybindings/keybinding_service.dart';
+import 'package:lightkiln/core/theme/app_theme.dart';
+import 'package:lightkiln/widgets/develop/sections/shared.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';

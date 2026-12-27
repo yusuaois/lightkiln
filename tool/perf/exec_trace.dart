@@ -4,7 +4,7 @@
 // false and `gateCounters` is empty, so the other perf scripts still compile.
 //
 // ignore_for_file: invalid_use_of_visible_for_testing_member
-import 'package:e4pix/render/graph/v2/doc_executor.dart' show DocRenderExecutor;
+import 'package:lightkiln/render/graph/v2/doc_executor.dart' show DocRenderExecutor;
 
 /// Installs the trace hooks of the executor, or removes them with null.
 ///

@@ -3,9 +3,9 @@
 //
 // Needs the compiled native library and a set of bracketed RAW files, so environment variables
 // enable it, and it is skipped without them:
-//   E4PIX_RAW_LIB        path of the e4pix_raw library
-//   E4PIX_MERGE_SAMPLES  folder with one bracketed set; every RAW and DNG in it is merged
-//   E4PIX_MERGE_KEEP     optional, path where a copy of the merged file is kept
+//   LIGHTKILN_RAW_LIB        path of the lightkiln_raw library
+//   LIGHTKILN_MERGE_SAMPLES  folder with one bracketed set; every RAW and DNG in it is merged
+//   LIGHTKILN_MERGE_KEEP     optional, path where a copy of the merged file is kept
 //
 // Without real photos, the test program of native/raw_bridge can make a set: `merge_job_test write
 // <folder>`. For such a set, `merge_job_test verify <path of the kept copy>` checks the result
@@ -20,19 +20,19 @@ import 'package:ffi/ffi.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 
-import 'package:e4pix/core/geometry/source_info.dart';
-import 'package:e4pix/native/raw_bridge.dart';
-import 'package:e4pix/native/raw_bridge_bindings.dart';
-import 'package:e4pix/native/raw_merge.dart';
-import 'package:e4pix/native/raw_merge_bindings.dart';
-import 'package:e4pix/services/hdr/raw_merge_job.dart';
+import 'package:lightkiln/core/geometry/source_info.dart';
+import 'package:lightkiln/native/raw_bridge.dart';
+import 'package:lightkiln/native/raw_bridge_bindings.dart';
+import 'package:lightkiln/native/raw_merge.dart';
+import 'package:lightkiln/native/raw_merge_bindings.dart';
+import 'package:lightkiln/services/hdr/raw_merge_job.dart';
 
 void main() {
   String? env(String name, String defined) => Platform.environment[name] ?? (defined.isEmpty ? null : defined);
-  final lib = env('E4PIX_RAW_LIB', const String.fromEnvironment('E4PIX_RAW_LIB'));
-  final samples = env('E4PIX_MERGE_SAMPLES', const String.fromEnvironment('E4PIX_MERGE_SAMPLES'));
-  final keep = env('E4PIX_MERGE_KEEP', const String.fromEnvironment('E4PIX_MERGE_KEEP'));
-  final skip = lib == null || samples == null ? 'runs only with E4PIX_RAW_LIB and E4PIX_MERGE_SAMPLES set (needs the native library and a set of photos)' : null;
+  final lib = env('LIGHTKILN_RAW_LIB', const String.fromEnvironment('LIGHTKILN_RAW_LIB'));
+  final samples = env('LIGHTKILN_MERGE_SAMPLES', const String.fromEnvironment('LIGHTKILN_MERGE_SAMPLES'));
+  final keep = env('LIGHTKILN_MERGE_KEEP', const String.fromEnvironment('LIGHTKILN_MERGE_KEEP'));
+  final skip = lib == null || samples == null ? 'runs only with LIGHTKILN_RAW_LIB and LIGHTKILN_MERGE_SAMPLES set (needs the native library and a set of photos)' : null;
 
   const rawExt = {'.rw2', '.arw', '.cr2', '.cr3', '.nef', '.dng', '.orf', '.raf', '.rwl', '.pef'};
   late Directory dir;
@@ -41,7 +41,7 @@ void main() {
   setUp(() {
     if (skip != null) return;
     // Merge a copy in a temp folder, since the result is saved next to the first photo.
-    dir = Directory.systemTemp.createTempSync('e4pix_raw_merge_native_');
+    dir = Directory.systemTemp.createTempSync('lightkiln_raw_merge_native_');
     final photos = Directory(p.join(dir.path, 'photos'))..createSync();
     paths = [
       for (final f in Directory(samples!).listSync().whereType<File>())

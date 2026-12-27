@@ -12,12 +12,12 @@ import 'dart:ui' as ui;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:e4pix/core/document/document.dart';
-import 'package:e4pix/core/models/v1_document_interop.dart';
-import 'package:e4pix/render/dither.dart';
-import 'package:e4pix/render/graph/v2/doc_executor.dart';
-import 'package:e4pix/render/graph/v2/doc_purposes.dart';
-import 'package:e4pix/services/export/xmp_import.dart';
+import 'package:lightkiln/core/document/document.dart';
+import 'package:lightkiln/core/models/v1_document_interop.dart';
+import 'package:lightkiln/render/dither.dart';
+import 'package:lightkiln/render/graph/v2/doc_executor.dart';
+import 'package:lightkiln/render/graph/v2/doc_purposes.dart';
+import 'package:lightkiln/services/export/xmp_import.dart';
 
 import '../../helpers/m2_helpers.dart';
 import '../../helpers/render_helpers.dart';

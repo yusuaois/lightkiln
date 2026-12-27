@@ -16,18 +16,18 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:e4pix/core/document/document.dart';
-import 'package:e4pix/core/geometry/geometry_chain.dart';
-import 'package:e4pix/core/geometry/vec.dart';
-import 'package:e4pix/widgets/preview/brush_cursor.dart';
-import 'package:e4pix/core/geometry/view_transform.dart';
-import 'package:e4pix/core/models/lens_correction_params.dart';
-import 'package:e4pix/core/models/perspective_params.dart';
-import 'package:e4pix/render/graph/v2/doc_executor.dart';
-import 'package:e4pix/render/graph/v2/doc_purposes.dart';
-import 'package:e4pix/services/image/source_probe.dart';
-import 'package:e4pix/state/providers.dart';
-import 'package:e4pix/widgets/develop/sections/local/local_mask_overlay.dart';
+import 'package:lightkiln/core/document/document.dart';
+import 'package:lightkiln/core/geometry/geometry_chain.dart';
+import 'package:lightkiln/core/geometry/vec.dart';
+import 'package:lightkiln/widgets/preview/brush_cursor.dart';
+import 'package:lightkiln/core/geometry/view_transform.dart';
+import 'package:lightkiln/core/models/lens_correction_params.dart';
+import 'package:lightkiln/core/models/perspective_params.dart';
+import 'package:lightkiln/render/graph/v2/doc_executor.dart';
+import 'package:lightkiln/render/graph/v2/doc_purposes.dart';
+import 'package:lightkiln/services/image/source_probe.dart';
+import 'package:lightkiln/state/providers.dart';
+import 'package:lightkiln/widgets/develop/sections/local/local_mask_overlay.dart';
 
 import 'helpers/render_helpers.dart';
 import 'helpers/viewport_harness.dart';
@@ -54,7 +54,7 @@ void main() {
     SharedPreferences.setMockInitialValues({'sidecar_enabled': false});
     SourceProbe.debugClear();
     SourceProbe.debugOverride = (_) async => _grid;
-    dir = Directory.systemTemp.createTempSync('e4pix_brush_cursor_');
+    dir = Directory.systemTemp.createTempSync('lightkiln_brush_cursor_');
     c = ProviderContainer(
       overrides: [
         activeSourceInfoProvider.overrideWith((ref) => ref.watch(activeShotPathProvider) == null ? null : _grid),

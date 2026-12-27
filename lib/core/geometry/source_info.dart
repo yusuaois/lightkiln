@@ -62,10 +62,10 @@ final class SourceOrientation {
 /// Demosaic quality (`user_qual` of LibRaw), part of the source identity: PPG and AHD results of
 /// one RAW are different source images. The grid is the same, so geometry is not affected.
 abstract final class Demosaic {
-  /// `user_qual = 2`, for previews (`e4pix_decode_preview`).
+  /// `user_qual = 2`, for previews (`lightkiln_decode_preview`).
   static const ppg = 'ppg';
 
-  /// `user_qual = 3`, for full-size decoding (`e4pix_decode_full`).
+  /// `user_qual = 3`, for full-size decoding (`lightkiln_decode_full`).
   static const ahd = 'ahd';
 }
 

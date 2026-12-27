@@ -8,8 +8,8 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
-import 'package:e4pix/services/image/icc_to_srgb.dart';
-import 'package:e4pix/services/image/image_loader.dart';
+import 'package:lightkiln/services/image/icc_to_srgb.dart';
+import 'package:lightkiln/services/image/image_loader.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
@@ -76,7 +76,7 @@ void main() {
 
   for (final MapEntry(key: name, value: (profile, colors)) in cases.entries) {
     test('$name: full size and thumbnail in four formats', () async {
-      final dir = await Directory.systemTemp.createTemp('e4pix_icc_');
+      final dir = await Directory.systemTemp.createTemp('lightkiln_icc_');
       addTearDown(() => dir.delete(recursive: true));
       for (final MapEntry(key: format, value: write) in writers.entries) {
         final path = '${dir.path}${Platform.pathSeparator}photo.$format';

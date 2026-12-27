@@ -16,12 +16,12 @@ import 'dart:ui' as ui;
 
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:e4pix/core/document/document.dart';
-import 'package:e4pix/core/geometry/raster_frame.dart';
-import 'package:e4pix/core/geometry/vec.dart';
-import 'package:e4pix/render/graph/shader_registry.dart';
-import 'package:e4pix/render/raster/stroke_gate.dart';
-import 'package:e4pix/render/raster/stroke_rasterizer.dart';
+import 'package:lightkiln/core/document/document.dart';
+import 'package:lightkiln/core/geometry/raster_frame.dart';
+import 'package:lightkiln/core/geometry/vec.dart';
+import 'package:lightkiln/render/graph/shader_registry.dart';
+import 'package:lightkiln/render/raster/stroke_gate.dart';
+import 'package:lightkiln/render/raster/stroke_rasterizer.dart';
 
 import '../../helpers/auto_mask_reference.dart';
 import '../../helpers/render_helpers.dart';

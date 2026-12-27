@@ -16,8 +16,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:e4pix/state/providers.dart';
-import 'package:e4pix/widgets/preview/viewport_base_layer.dart';
+import 'package:lightkiln/state/providers.dart';
+import 'package:lightkiln/widgets/preview/viewport_base_layer.dart';
 
 class _Counting extends ViewportRenderNotifier {
   int attached = 0, detached = 0;

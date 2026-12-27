@@ -7,8 +7,8 @@
 import 'dart:math' as math;
 import 'dart:typed_data';
 
-import 'package:e4pix/render/graph/v2/edge_refine.dart';
-import 'package:e4pix/render/tiles/tile_id.dart';
+import 'package:lightkiln/render/graph/v2/edge_refine.dart';
+import 'package:lightkiln/render/tiles/tile_id.dart';
 
 /// Codes of a and b on [rect], a block of the coarse grid in cells.
 final class RefineCodes {

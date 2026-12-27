@@ -6,16 +6,16 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:e4pix/core/document/document.dart';
-import 'package:e4pix/core/registry/registry.dart';
-import 'package:e4pix/retouch/retouch_section.dart';
-import 'package:e4pix/screens/develop_screen.dart';
-import 'package:e4pix/state/providers.dart';
-import 'package:e4pix/widgets/develop/horizontal_adjustment_panel.dart';
-import 'package:e4pix/widgets/develop/sections/local/local_controls.dart';
-import 'package:e4pix/widgets/develop/sections/local/local_section.dart';
-import 'package:e4pix/widgets/develop/tracked_slider.dart';
-import 'package:e4pix/widgets/develop/vertical_adjustment_panel.dart';
+import 'package:lightkiln/core/document/document.dart';
+import 'package:lightkiln/core/registry/registry.dart';
+import 'package:lightkiln/retouch/retouch_section.dart';
+import 'package:lightkiln/screens/develop_screen.dart';
+import 'package:lightkiln/state/providers.dart';
+import 'package:lightkiln/widgets/develop/horizontal_adjustment_panel.dart';
+import 'package:lightkiln/widgets/develop/sections/local/local_controls.dart';
+import 'package:lightkiln/widgets/develop/sections/local/local_section.dart';
+import 'package:lightkiln/widgets/develop/tracked_slider.dart';
+import 'package:lightkiln/widgets/develop/vertical_adjustment_panel.dart';
 
 import '../helpers/develop_harness.dart';
 import '../helpers/translations.dart';

@@ -12,23 +12,23 @@ import 'package:image/image.dart' as img;
 import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 
-import 'package:e4pix/core/document/document.dart';
-import 'package:e4pix/core/geometry/vec.dart';
-import 'package:e4pix/core/models/export_config.dart';
-import 'package:e4pix/core/models/export_errors.dart';
-import 'package:e4pix/core/models/export_job.dart';
-import 'package:e4pix/core/models/watermark_config.dart';
-import 'package:e4pix/render/export/exporter.dart';
-import 'package:e4pix/render/graph/shader_registry.dart';
-import 'package:e4pix/render/graph/v2/doc_executor.dart';
-import 'package:e4pix/render/graph/v2/doc_graph.dart';
-import 'package:e4pix/render/graph/v2/doc_purposes.dart';
-import 'package:e4pix/services/app/user_error.dart';
-import 'package:e4pix/services/export/sidecar_service.dart';
-import 'package:e4pix/services/image/source_probe.dart';
-import 'package:e4pix/services/lut/lut_library.dart';
-import 'package:e4pix/services/notifications/export_notification_service.dart';
-import 'package:e4pix/state/providers.dart';
+import 'package:lightkiln/core/document/document.dart';
+import 'package:lightkiln/core/geometry/vec.dart';
+import 'package:lightkiln/core/models/export_config.dart';
+import 'package:lightkiln/core/models/export_errors.dart';
+import 'package:lightkiln/core/models/export_job.dart';
+import 'package:lightkiln/core/models/watermark_config.dart';
+import 'package:lightkiln/render/export/exporter.dart';
+import 'package:lightkiln/render/graph/shader_registry.dart';
+import 'package:lightkiln/render/graph/v2/doc_executor.dart';
+import 'package:lightkiln/render/graph/v2/doc_graph.dart';
+import 'package:lightkiln/render/graph/v2/doc_purposes.dart';
+import 'package:lightkiln/services/app/user_error.dart';
+import 'package:lightkiln/services/export/sidecar_service.dart';
+import 'package:lightkiln/services/image/source_probe.dart';
+import 'package:lightkiln/services/lut/lut_library.dart';
+import 'package:lightkiln/services/notifications/export_notification_service.dart';
+import 'package:lightkiln/state/providers.dart';
 
 import '../../helpers/doc_v2_samples.dart';
 import '../../helpers/render_helpers.dart';
@@ -48,7 +48,7 @@ void main() {
   });
 
   setUp(() {
-    dir = Directory.systemTemp.createTempSync('e4pix_export_missing_');
+    dir = Directory.systemTemp.createTempSync('lightkiln_export_missing_');
     out = Directory(p.join(dir.path, 'out'))..createSync();
     addTearDown(() => dir.deleteSync(recursive: true));
   });
@@ -475,7 +475,7 @@ void main() {
   });
 
   group('LUT', () {
-    const gone = 'e4pix_test_gone';
+    const gone = 'lightkiln_test_gone';
     const snapId = NodeId('h_l');
     const missing = DevelopParams(lutNameA: gone);
     late TestLut lut;

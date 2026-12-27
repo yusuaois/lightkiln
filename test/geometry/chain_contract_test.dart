@@ -17,13 +17,13 @@ import 'dart:ui' as ui;
 
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:e4pix/core/geometry/geometry_chain.dart';
-import 'package:e4pix/core/geometry/vec.dart';
-import 'package:e4pix/core/models/adjustment_params.dart';
-import 'package:e4pix/core/models/crop_params.dart';
-import 'package:e4pix/core/models/lens_correction_params.dart';
-import 'package:e4pix/core/models/perspective_params.dart';
-import 'package:e4pix/core/models/geometry_adapter.dart';
+import 'package:lightkiln/core/geometry/geometry_chain.dart';
+import 'package:lightkiln/core/geometry/vec.dart';
+import 'package:lightkiln/core/models/adjustment_params.dart';
+import 'package:lightkiln/core/models/crop_params.dart';
+import 'package:lightkiln/core/models/lens_correction_params.dart';
+import 'package:lightkiln/core/models/perspective_params.dart';
+import 'package:lightkiln/core/models/geometry_adapter.dart';
 
 // Not square, and coordinates up to 255 fit losslessly in an 8-bit channel.
 const int kW = 240;

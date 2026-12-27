@@ -3,7 +3,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import 'package:e4pix/services/feedback/log_redactor.dart';
+import 'package:lightkiln/services/feedback/log_redactor.dart';
 
 void main() {
   String redact(String s, {List<String> secrets = const [], List<String> addresses = const [], List<String> names = const []}) =>
@@ -161,7 +161,7 @@ void main() {
         '[Tether] Stopping session: ${path.substring(0, path.length - 4)}': 'Stopping session',
         '[LensfunDB] Skipped $path: XmlParserException: bad': 'bad',
         '[RawMerge] Could not clear leftover files: ${os(path)}': 'errno = 2',
-        '[Uncaught] ${os(path)}\n#0      _Load.run (package:e4pix/services/load.dart:12:3)': 'package:e4pix/services/load.dart:12:3',
+        '[Uncaught] ${os(path)}\n#0      _Load.run (package:lightkiln/services/load.dart:12:3)': 'package:lightkiln/services/load.dart:12:3',
       };
       lines.forEach((line, kept) {
         test('${path == win ? 'Windows' : 'Android'} ${line.substring(0, line.indexOf(']') + 1)} $kept', () {
@@ -184,7 +184,7 @@ void main() {
       '[RawMerge] 2 -> reference: [1.0002, 0.0001, -3.25]',
       "[ShaderRegistry] assets/shaders/core/scale_level.frag failed to load: Exception: Asset not found",
       '[RawMerge] Reference 2, exposures [1.0, 4.0], 0 not aligned',
-      '#12     RawUnsupportedCompressionException.throwIfUnsupported (package:e4pix/native/raw_bridge.dart:120:5)',
+      '#12     RawUnsupportedCompressionException.throwIfUnsupported (package:lightkiln/native/raw_bridge.dart:120:5)',
       '[SrService] Session ready. inputs=[input]',
       "[ExportQueue] type 'Null' is not a subtype of type 'String' in type cast",
     ]) {

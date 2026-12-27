@@ -12,10 +12,10 @@
 // Runs on the host with `flutter test`, and on Android with `flutter run`:
 //
 //   flutter run test/fs_rename_capability_test.dart -d <device> \
-//     --dart-define=E4PIX_FS_TEST_DIR=/storage/emulated/0/Download/e4pix_s6 \
-//     --dart-define=E4PIX_FS_RO_DIR=/system/etc
+//     --dart-define=LIGHTKILN_FS_TEST_DIR=/storage/emulated/0/Download/lightkiln_s6 \
+//     --dart-define=LIGHTKILN_FS_RO_DIR=/system/etc
 //
-// E4PIX_FS_TEST_DIR needs the "All files access" permission. E4PIX_FS_RO_DIR is a folder the app
+// LIGHTKILN_FS_TEST_DIR needs the "All files access" permission. LIGHTKILN_FS_RO_DIR is a folder the app
 // cannot write to.
 
 import 'dart:async';
@@ -25,8 +25,8 @@ import 'dart:isolate';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 
-const _testDirDefine = String.fromEnvironment('E4PIX_FS_TEST_DIR');
-const _roDirDefine = String.fromEnvironment('E4PIX_FS_RO_DIR');
+const _testDirDefine = String.fromEnvironment('LIGHTKILN_FS_TEST_DIR');
+const _roDirDefine = String.fromEnvironment('LIGHTKILN_FS_RO_DIR');
 
 void main() {
   late Directory dir;
@@ -39,7 +39,7 @@ void main() {
       if (!await base.exists()) await base.create();
       dir = await base.createTemp('cap_');
     } else {
-      dir = await Directory.systemTemp.createTemp('e4pix_fs_cap_');
+      dir = await Directory.systemTemp.createTemp('lightkiln_fs_cap_');
     }
   });
 
@@ -181,7 +181,7 @@ class _ReadOnlyDir {
 }
 
 /// Creates a folder this process cannot write to: an ACL that denies writes on Windows, chmod 555
-/// on POSIX, or an existing folder given in E4PIX_FS_RO_DIR (Android). Returns null when a probe
+/// on POSIX, or an existing folder given in LIGHTKILN_FS_RO_DIR (Android). Returns null when a probe
 /// shows that it is still writable, as for root.
 Future<_ReadOnlyDir?> _makeReadOnlyDir(Directory parent) async {
   if (_roDirDefine.isNotEmpty) {

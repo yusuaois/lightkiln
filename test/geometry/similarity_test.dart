@@ -2,8 +2,8 @@
 // to C when a radial gradient handle is dragged in output space.
 import 'dart:math' as math;
 
-import 'package:e4pix/core/geometry/similarity.dart';
-import 'package:e4pix/core/geometry/vec.dart';
+import 'package:lightkiln/core/geometry/similarity.dart';
+import 'package:lightkiln/core/geometry/vec.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 double _wrap(double a) => math.atan2(math.sin(a), math.cos(a));

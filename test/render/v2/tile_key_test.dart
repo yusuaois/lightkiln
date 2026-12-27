@@ -10,7 +10,7 @@
 // - Every other field must change at least one key, or be listed in [_inert] with the reason.
 // - In both cases, tiles with unchanged keys must render bit-identical before and after, which is
 //   checked by rendering. A normal run renders the first occurrence of each kind of field (object
-//   kind + key name) and every change that leaves all keys as they were; E4PIX_FULL_KEY_AUDIT=1
+//   kind + key name) and every change that leaves all keys as they were; LIGHTKILN_FULL_KEY_AUDIT=1
 //   renders every change.
 // - A geometry field (lens, perspective, orientation, crop) must change all keys of the images
 //   after warp.
@@ -25,15 +25,15 @@ import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:e4pix/core/document/document.dart';
-import 'package:e4pix/core/geometry/vec.dart';
-import 'package:e4pix/core/registry/retouch_tools.dart';
-import 'package:e4pix/persistence/codec_v2/codec_v2.dart';
-import 'package:e4pix/render/graph/shader_registry.dart';
-import 'package:e4pix/render/graph/v2/doc_executor.dart';
-import 'package:e4pix/render/graph/v2/doc_graph.dart';
-import 'package:e4pix/render/graph/v2/doc_purposes.dart';
-import 'package:e4pix/render/tiles/tile_id.dart';
+import 'package:lightkiln/core/document/document.dart';
+import 'package:lightkiln/core/geometry/vec.dart';
+import 'package:lightkiln/core/registry/retouch_tools.dart';
+import 'package:lightkiln/persistence/codec_v2/codec_v2.dart';
+import 'package:lightkiln/render/graph/shader_registry.dart';
+import 'package:lightkiln/render/graph/v2/doc_executor.dart';
+import 'package:lightkiln/render/graph/v2/doc_graph.dart';
+import 'package:lightkiln/render/graph/v2/doc_purposes.dart';
+import 'package:lightkiln/render/tiles/tile_id.dart';
 
 import '../../helpers/codec_field_audit.dart';
 import '../../helpers/doc_v2_samples.dart';
@@ -213,7 +213,7 @@ void main() {
       expect(r.unverifiable, isEmpty);
       expect(mutations.length, greaterThan(150));
 
-      final fullAudit = Platform.environment['E4PIX_FULL_KEY_AUDIT'] == '1';
+      final fullAudit = Platform.environment['LIGHTKILN_FULL_KEY_AUDIT'] == '1';
       final renderedKinds = <(FpKind, String)>{};
       final violations = <String>[];
       final inertSeen = <String>{};

@@ -5,8 +5,8 @@ you can edit, and fusing ordinary photos into a finished picture.
 
 ## The native library
 
-`native/raw_bridge/` builds `e4pix_raw`, a C library with a small interface
-([e4pix_raw.h](../native/raw_bridge/include/e4pix_raw.h)). It contains:
+`native/raw_bridge/` builds `lightkiln_raw`, a C library with a small interface
+([lightkiln_raw.h](../native/raw_bridge/include/lightkiln_raw.h)). It contains:
 
 - LibRaw, which reads and demosaics RAW files.
 - libjxl (decoder only), for DNG files with JPEG XL compression.
@@ -14,16 +14,16 @@ you can edit, and fusing ordinary photos into a finished picture.
 - The code of this project for wide-range DNG files and for merging.
 
 Dart calls it through `dart:ffi` ([raw_bridge.dart](../lib/native/raw_bridge.dart)). Each call runs in a background
-isolate. Memory from the library must be released by the library: use `e4pix_free_pixels` for pixels and
-`e4pix_free_result` for the rest.
+isolate. Memory from the library must be released by the library: use `lightkiln_free_pixels` for pixels and
+`lightkiln_free_result` for the rest.
 
 When you change a struct in the header, change the matching class in
 [raw_bridge_bindings.dart](../lib/native/raw_bridge_bindings.dart) in the same commit. New fields go at the end. For the
-merge structs, `e4pix_merge_sizeof` lets a test compare the sizes.
+merge structs, `lightkiln_merge_sizeof` lets a test compare the sizes.
 
 ## Decoding a RAW file
 
-`e4pix_decode_rgba8` returns the full-size picture as 8-bit sRGB:
+`lightkiln_decode_rgba8` returns the full-size picture as 8-bit sRGB:
 
 1. LibRaw unpacks the file, applies the white balance of the camera, and demosaics.
 1. LibRaw converts to linear sRGB with 16 bits, turned to the orientation of the camera. There is no automatic
@@ -100,7 +100,7 @@ reach the texture limit of the GPU earlier. The preview then uses a coarser whol
 
 ## Merging RAW files into a DNG
 
-You select two to `E4PIX_MERGE_MAX_FRAMES` bracketed RAW files. The result is a wide-range DNG next to the first photo.
+You select two to `LIGHTKILN_MERGE_MAX_FRAMES` bracketed RAW files. The result is a wide-range DNG next to the first photo.
 It opens like any other RAW file, and all adjustments stay available.
 
 `RawMergeJob` ([raw_merge_job.dart](../lib/services/hdr/raw_merge_job.dart)) runs these steps:
@@ -114,7 +114,7 @@ flowchart LR
   run --> rename["Rename the finished file"]
 ```
 
-1. **Check.** `e4pix_merge_probe` reads the headers. The files must have the same camera, size, and sensor layout.
+1. **Check.** `lightkiln_merge_probe` reads the headers. The files must have the same camera, size, and sensor layout.
    Sensors with four colors, stacked sensors, and files that are merged already are refused. The job estimates memory
    and disk space, and stops before it starts if there isn't enough. If all exposures are about equal, it asks whether
    to go on.

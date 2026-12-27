@@ -13,10 +13,10 @@ import 'package:image/image.dart' as img;
 import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 
-import 'package:e4pix/render/gpu_limits.dart';
-import 'package:e4pix/services/image/image_loader.dart';
-import 'package:e4pix/services/image/source_probe.dart';
-import 'package:e4pix/state/providers.dart';
+import 'package:lightkiln/render/gpu_limits.dart';
+import 'package:lightkiln/services/image/image_loader.dart';
+import 'package:lightkiln/services/image/source_probe.dart';
+import 'package:lightkiln/state/providers.dart';
 
 import 'fixtures/orientation/orientation_fixtures.dart';
 import 'helpers/develop_harness.dart';
@@ -92,7 +92,7 @@ void main() {
   };
   for (final MapEntry(key: ext, value: encode) in files.entries) {
     test('a .$ext that is too large opens reduced with the square still square, reports its original size, and probing gives the same size', () async {
-      final dir = Directory.systemTemp.createTempSync('e4pix_large_');
+      final dir = Directory.systemTemp.createTempSync('lightkiln_large_');
       addTearDown(() => deleteTempDir(dir));
       for (final (w, h, x, y, size) in [(200, 60, 120, 10, (100, 30)), (60, 200, 10, 120, (30, 100))]) {
         final path = p.join(dir.path, '$w.$ext');
@@ -164,7 +164,7 @@ void main() {
 
   test('the state holds the original size after opening, but not after leaving and coming back from the cache', () async {
     SharedPreferences.setMockInitialValues({'sidecar_enabled': false});
-    final dir = Directory.systemTemp.createTempSync('e4pix_large_');
+    final dir = Directory.systemTemp.createTempSync('lightkiln_large_');
     addTearDown(() => deleteTempDir(dir));
     final large = p.join(dir.path, 'large.png'), small = p.join(dir.path, 'small.png');
     File(large).writeAsBytesSync(img.encodePng(_picture(200, 50, 30, 5)));

@@ -15,19 +15,19 @@ import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:visibility_detector/visibility_detector.dart';
 
-import 'package:e4pix/core/document/document.dart';
-import 'package:e4pix/native/raw_bridge.dart';
-import 'package:e4pix/render/cache/lut_texture_cache.dart';
-import 'package:e4pix/services/ai/ai_color_service.dart';
-import 'package:e4pix/services/image/source_probe.dart';
-import 'package:e4pix/services/lens/lensfun_database.dart';
-import 'package:e4pix/services/lens/lensfun_xml.dart';
-import 'package:e4pix/state/providers.dart';
-import 'package:e4pix/widgets/ai/ai_suggestion_dialog.dart';
-import 'package:e4pix/widgets/develop/sections/lens/lens_section.dart';
-import 'package:e4pix/widgets/develop/sections/local/local_section.dart';
-import 'package:e4pix/widgets/develop/sections/lut/lut_section.dart';
-import 'package:e4pix/widgets/develop/sections/preset/preset_section.dart';
+import 'package:lightkiln/core/document/document.dart';
+import 'package:lightkiln/native/raw_bridge.dart';
+import 'package:lightkiln/render/cache/lut_texture_cache.dart';
+import 'package:lightkiln/services/ai/ai_color_service.dart';
+import 'package:lightkiln/services/image/source_probe.dart';
+import 'package:lightkiln/services/lens/lensfun_database.dart';
+import 'package:lightkiln/services/lens/lensfun_xml.dart';
+import 'package:lightkiln/state/providers.dart';
+import 'package:lightkiln/widgets/ai/ai_suggestion_dialog.dart';
+import 'package:lightkiln/widgets/develop/sections/lens/lens_section.dart';
+import 'package:lightkiln/widgets/develop/sections/local/local_section.dart';
+import 'package:lightkiln/widgets/develop/sections/lut/lut_section.dart';
+import 'package:lightkiln/widgets/develop/sections/preset/preset_section.dart';
 
 import '../helpers/develop_harness.dart';
 import '../helpers/test_lut.dart';
@@ -88,7 +88,7 @@ void main() {
     SharedPreferences.setMockInitialValues({'sidecar_enabled': false});
     PackageInfo.setMockInitialValues(
       appName: 'Lightkiln',
-      packageName: 'e4pix',
+      packageName: 'lightkiln',
       version: '0',
       buildNumber: '0',
       buildSignature: '',
@@ -120,7 +120,7 @@ void main() {
       ];
     });
     addTearDown(() => messenger.setMockMethodCallHandler(picker, null));
-    final dir = Directory.systemTemp.createTempSync('e4pix_waiting_');
+    final dir = Directory.systemTemp.createTempSync('lightkiln_waiting_');
     addTearDown(() => dir.deleteSync(recursive: true));
     a = p.join(dir.path, 'a.jpg');
     b = p.join(dir.path, 'b.jpg');

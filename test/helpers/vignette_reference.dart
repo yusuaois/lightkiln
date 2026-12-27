@@ -3,9 +3,9 @@
 import 'dart:math' as math;
 import 'dart:typed_data';
 
-import 'package:e4pix/core/document/document.dart';
-import 'package:e4pix/core/geometry/geometry_chain.dart';
-import 'package:e4pix/core/models/lens_correction_params.dart';
+import 'package:lightkiln/core/document/document.dart';
+import 'package:lightkiln/core/geometry/geometry_chain.dart';
+import 'package:lightkiln/core/models/lens_correction_params.dart';
 
 import 'image_metrics.dart';
 

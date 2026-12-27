@@ -5,10 +5,10 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
-import 'package:e4pix/services/app/update_download.dart';
-import 'package:e4pix/services/app/update_installer.dart';
-import 'package:e4pix/services/app/update_service.dart';
-import 'package:e4pix/state/providers.dart';
+import 'package:lightkiln/services/app/update_download.dart';
+import 'package:lightkiln/services/app/update_installer.dart';
+import 'package:lightkiln/services/app/update_service.dart';
+import 'package:lightkiln/state/providers.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -77,7 +77,7 @@ void main() {
   Future<void> start({String version = '3.0.0'}) async {
     PackageInfo.setMockInitialValues(
       appName: 'Lightkiln',
-      packageName: 'e4pix',
+      packageName: 'lightkiln',
       version: version,
       buildNumber: '1',
       buildSignature: '',
@@ -89,7 +89,7 @@ void main() {
 
   setUp(() {
     SharedPreferences.setMockInitialValues({});
-    dir = Directory.systemTemp.createTempSync('e4pix_update_state_');
+    dir = Directory.systemTemp.createTempSync('lightkiln_update_state_');
     addTearDown(() => dir.deleteSync(recursive: true));
     release = {
       'tag_name': 'v3.0.1',

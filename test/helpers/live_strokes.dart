@@ -4,10 +4,10 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
-import 'package:e4pix/core/document/document.dart';
-import 'package:e4pix/core/geometry/vec.dart';
-import 'package:e4pix/core/registry/registry.dart';
-import 'package:e4pix/state/providers.dart';
+import 'package:lightkiln/core/document/document.dart';
+import 'package:lightkiln/core/geometry/vec.dart';
+import 'package:lightkiln/core/registry/registry.dart';
+import 'package:lightkiln/state/providers.dart';
 
 /// The first [n] points of a stroke, as a view of the same buffer like the sampler hands them over.
 Stroke strokePrefix(Stroke s, int n) => s.copyWith(

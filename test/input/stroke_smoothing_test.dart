@@ -9,10 +9,10 @@ import 'package:flutter/foundation.dart' show TargetPlatform, debugDefaultTarget
 import 'package:flutter/gestures.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:e4pix/core/document/document.dart';
-import 'package:e4pix/core/geometry/vec.dart';
-import 'package:e4pix/input/stroke_input_sampler.dart';
-import 'package:e4pix/input/stroke_smoother.dart';
+import 'package:lightkiln/core/document/document.dart';
+import 'package:lightkiln/core/geometry/vec.dart';
+import 'package:lightkiln/input/stroke_input_sampler.dart';
+import 'package:lightkiln/input/stroke_smoother.dart';
 
 Vec2? _same(Offset d) => Vec2(d.dx, d.dy);
 

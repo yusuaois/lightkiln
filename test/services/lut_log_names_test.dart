@@ -2,9 +2,9 @@
 // so that the problem report can recognize and remove it.
 import 'dart:io';
 
-import 'package:e4pix/render/cache/lut_texture_cache.dart';
-import 'package:e4pix/services/feedback/log_redactor.dart';
-import 'package:e4pix/services/lut/lut_library.dart';
+import 'package:lightkiln/render/cache/lut_texture_cache.dart';
+import 'package:lightkiln/services/feedback/log_redactor.dart';
+import 'package:lightkiln/services/lut/lut_library.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart' show MethodChannel;
 import 'package:flutter_test/flutter_test.dart';
@@ -17,7 +17,7 @@ void main() {
   late DebugPrintCallback print;
 
   setUp(() async {
-    dir = await Directory.systemTemp.createTemp('e4pix_lut_log_');
+    dir = await Directory.systemTemp.createTemp('lightkiln_lut_log_');
     lines = [];
     print = debugPrint;
     debugPrint = (message, {wrapWidth}) => lines.add(message ?? '');

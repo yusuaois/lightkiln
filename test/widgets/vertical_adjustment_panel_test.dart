@@ -13,12 +13,12 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 
-import 'package:e4pix/core/document/document.dart';
-import 'package:e4pix/retouch/retouch_tool_state.dart';
-import 'package:e4pix/services/image/source_probe.dart';
-import 'package:e4pix/state/providers.dart';
-import 'package:e4pix/widgets/develop/tool_icons.dart';
-import 'package:e4pix/widgets/develop/vertical_adjustment_panel.dart';
+import 'package:lightkiln/core/document/document.dart';
+import 'package:lightkiln/retouch/retouch_tool_state.dart';
+import 'package:lightkiln/services/image/source_probe.dart';
+import 'package:lightkiln/state/providers.dart';
+import 'package:lightkiln/widgets/develop/tool_icons.dart';
+import 'package:lightkiln/widgets/develop/vertical_adjustment_panel.dart';
 
 const _grid = SourceInfo(800, 600);
 const _localId = NodeId('l_a');
@@ -31,7 +31,7 @@ void main() {
     SharedPreferences.setMockInitialValues({'sidecar_enabled': false});
     SourceProbe.debugClear();
     SourceProbe.debugOverride = (_) async => _grid;
-    dir = Directory.systemTemp.createTempSync('e4pix_vertical_panel_');
+    dir = Directory.systemTemp.createTempSync('lightkiln_vertical_panel_');
     c = ProviderContainer(
       overrides: [
         activeSourceInfoProvider.overrideWith((ref) => ref.watch(activeShotPathProvider) == null ? null : _grid),

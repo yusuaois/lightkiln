@@ -4,10 +4,10 @@
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
-import 'package:e4pix/core/document/document.dart';
-import 'package:e4pix/core/geometry/preview_zoom.dart';
-import 'package:e4pix/retouch/retouch_tool_state.dart';
-import 'package:e4pix/state/providers.dart';
+import 'package:lightkiln/core/document/document.dart';
+import 'package:lightkiln/core/geometry/preview_zoom.dart';
+import 'package:lightkiln/retouch/retouch_tool_state.dart';
+import 'package:lightkiln/state/providers.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';

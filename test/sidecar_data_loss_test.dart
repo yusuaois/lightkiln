@@ -11,18 +11,18 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:e4pix/core/models/adjustment_params.dart';
-import 'package:e4pix/core/models/local_adjustment.dart';
-import 'package:e4pix/core/models/mask_shape.dart';
-import 'package:e4pix/core/models/tethered_shot.dart';
-import 'package:e4pix/services/export/sidecar_service.dart';
+import 'package:lightkiln/core/models/adjustment_params.dart';
+import 'package:lightkiln/core/models/local_adjustment.dart';
+import 'package:lightkiln/core/models/mask_shape.dart';
+import 'package:lightkiln/core/models/tethered_shot.dart';
+import 'package:lightkiln/services/export/sidecar_service.dart';
 
 void main() {
   late Directory dir;
   late String rawPath;
 
   setUp(() async {
-    dir = await Directory.systemTemp.createTemp('e4pix_sidecar_test_');
+    dir = await Directory.systemTemp.createTemp('lightkiln_sidecar_test_');
     rawPath = '${dir.path}${Platform.pathSeparator}IMG_0001.ARW';
   });
 

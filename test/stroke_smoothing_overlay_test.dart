@@ -21,24 +21,24 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 
-import 'package:e4pix/core/document/document.dart';
-import 'package:e4pix/core/geometry/geometry_chain.dart';
-import 'package:e4pix/core/geometry/vec.dart';
-import 'package:e4pix/core/geometry/view_transform.dart';
-import 'package:e4pix/core/models/lens_correction_params.dart';
-import 'package:e4pix/core/registry/registry.dart';
-import 'package:e4pix/retouch/retouch_overlay.dart';
-import 'package:e4pix/retouch/retouch_section.dart';
-import 'package:e4pix/retouch/retouch_tool_state.dart';
-import 'package:e4pix/services/image/source_probe.dart';
-import 'package:e4pix/state/providers.dart';
-import 'package:e4pix/widgets/develop/sections/local/history_restore_section.dart';
-import 'package:e4pix/widgets/develop/sections/local/local_controls.dart';
-import 'package:e4pix/widgets/develop/sections/local/local_mask_overlay.dart';
-import 'package:e4pix/widgets/develop/sections/local/local_section.dart';
-import 'package:e4pix/widgets/develop/sections/local/preset_brush_section.dart';
-import 'package:e4pix/widgets/develop/sections/shared.dart';
-import 'package:e4pix/widgets/preview/brush_cursor.dart';
+import 'package:lightkiln/core/document/document.dart';
+import 'package:lightkiln/core/geometry/geometry_chain.dart';
+import 'package:lightkiln/core/geometry/vec.dart';
+import 'package:lightkiln/core/geometry/view_transform.dart';
+import 'package:lightkiln/core/models/lens_correction_params.dart';
+import 'package:lightkiln/core/registry/registry.dart';
+import 'package:lightkiln/retouch/retouch_overlay.dart';
+import 'package:lightkiln/retouch/retouch_section.dart';
+import 'package:lightkiln/retouch/retouch_tool_state.dart';
+import 'package:lightkiln/services/image/source_probe.dart';
+import 'package:lightkiln/state/providers.dart';
+import 'package:lightkiln/widgets/develop/sections/local/history_restore_section.dart';
+import 'package:lightkiln/widgets/develop/sections/local/local_controls.dart';
+import 'package:lightkiln/widgets/develop/sections/local/local_mask_overlay.dart';
+import 'package:lightkiln/widgets/develop/sections/local/local_section.dart';
+import 'package:lightkiln/widgets/develop/sections/local/preset_brush_section.dart';
+import 'package:lightkiln/widgets/develop/sections/shared.dart';
+import 'package:lightkiln/widgets/preview/brush_cursor.dart';
 
 import 'helpers/fake_viewport.dart';
 import 'helpers/roboto.dart';
@@ -63,7 +63,7 @@ void main() {
       SharedPreferences.setMockInitialValues({'sidecar_enabled': false});
       SourceProbe.debugClear();
       SourceProbe.debugOverride = (_) async => _grid;
-      dir = Directory.systemTemp.createTempSync('e4pix_smoothing_');
+      dir = Directory.systemTemp.createTempSync('lightkiln_smoothing_');
       c = ProviderContainer(
         overrides: [
           activeSourceInfoProvider.overrideWith((ref) => ref.watch(activeShotPathProvider) == null ? null : _grid),

@@ -7,7 +7,7 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:e4pix/core/lut/cube_lut.dart';
+import 'package:lightkiln/core/lut/cube_lut.dart';
 
 import 'helpers/damage.dart';
 import 'helpers/temp_dir.dart';
@@ -16,7 +16,7 @@ void main() {
   late File file;
   setUp(() async {
     TestWidgetsFlutterBinding.ensureInitialized();
-    final dir = await Directory.systemTemp.createTemp('e4pix_cube_');
+    final dir = await Directory.systemTemp.createTemp('lightkiln_cube_');
     addTearDown(() => deleteTempDir(dir));
     file = File('${dir.path}/a.cube');
   });

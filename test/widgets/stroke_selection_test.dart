@@ -8,15 +8,15 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:e4pix/core/document/document.dart';
-import 'package:e4pix/core/geometry/vec.dart';
-import 'package:e4pix/core/registry/registry.dart';
-import 'package:e4pix/state/providers.dart';
-import 'package:e4pix/widgets/develop/sections/local/local_controls.dart';
-import 'package:e4pix/widgets/develop/sections/local/local_section.dart';
-import 'package:e4pix/widgets/develop/sections/local/preset_brush_section.dart';
-import 'package:e4pix/widgets/develop/sections/local/stroke_edit_controls.dart';
-import 'package:e4pix/widgets/develop/sections/shared.dart';
+import 'package:lightkiln/core/document/document.dart';
+import 'package:lightkiln/core/geometry/vec.dart';
+import 'package:lightkiln/core/registry/registry.dart';
+import 'package:lightkiln/state/providers.dart';
+import 'package:lightkiln/widgets/develop/sections/local/local_controls.dart';
+import 'package:lightkiln/widgets/develop/sections/local/local_section.dart';
+import 'package:lightkiln/widgets/develop/sections/local/preset_brush_section.dart';
+import 'package:lightkiln/widgets/develop/sections/local/stroke_edit_controls.dart';
+import 'package:lightkiln/widgets/develop/sections/shared.dart';
 
 import '../helpers/develop_harness.dart';
 import '../helpers/translations.dart';

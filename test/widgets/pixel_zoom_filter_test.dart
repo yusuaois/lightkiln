@@ -6,13 +6,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:e4pix/core/document/document.dart';
-import 'package:e4pix/core/geometry/preview_zoom.dart';
-import 'package:e4pix/render/tiles/tile_id.dart';
-import 'package:e4pix/state/providers.dart';
-import 'package:e4pix/widgets/preview/hi_res_tile_grid_layer.dart';
-import 'package:e4pix/widgets/preview/mask_hint_layer.dart';
-import 'package:e4pix/widgets/preview/viewport_base_layer.dart';
+import 'package:lightkiln/core/document/document.dart';
+import 'package:lightkiln/core/geometry/preview_zoom.dart';
+import 'package:lightkiln/render/tiles/tile_id.dart';
+import 'package:lightkiln/state/providers.dart';
+import 'package:lightkiln/widgets/preview/hi_res_tile_grid_layer.dart';
+import 'package:lightkiln/widgets/preview/mask_hint_layer.dart';
+import 'package:lightkiln/widgets/preview/viewport_base_layer.dart';
 
 const _output = SourceInfo(1600, 1200);
 const _display = Size(400, 300);

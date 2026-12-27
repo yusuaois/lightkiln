@@ -28,12 +28,12 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 
-import 'package:e4pix/core/document/document.dart';
-import 'package:e4pix/core/geometry/preview_zoom.dart';
-import 'package:e4pix/services/image/source_probe.dart';
-import 'package:e4pix/state/providers.dart';
-import 'package:e4pix/widgets/develop/sections/local/local_mask_overlay.dart';
-import 'package:e4pix/widgets/preview/preview_area.dart';
+import 'package:lightkiln/core/document/document.dart';
+import 'package:lightkiln/core/geometry/preview_zoom.dart';
+import 'package:lightkiln/services/image/source_probe.dart';
+import 'package:lightkiln/state/providers.dart';
+import 'package:lightkiln/widgets/develop/sections/local/local_mask_overlay.dart';
+import 'package:lightkiln/widgets/preview/preview_area.dart';
 
 import '../helpers/temp_dir.dart';
 
@@ -62,7 +62,7 @@ void main() {
     SharedPreferences.setMockInitialValues({'sidecar_enabled': false});
     SourceProbe.debugClear();
     SourceProbe.debugOverride = (_) async => _grid;
-    dir = Directory.systemTemp.createTempSync('e4pix_zoom_view_');
+    dir = Directory.systemTemp.createTempSync('lightkiln_zoom_view_');
     c = ProviderContainer(
       overrides: [
         activeSourceInfoProvider.overrideWith(

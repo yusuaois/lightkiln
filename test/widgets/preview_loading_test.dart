@@ -4,8 +4,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:e4pix/state/providers.dart';
-import 'package:e4pix/widgets/preview/preview_area.dart';
+import 'package:lightkiln/state/providers.dart';
+import 'package:lightkiln/widgets/preview/preview_area.dart';
 
 import '../helpers/develop_harness.dart';
 

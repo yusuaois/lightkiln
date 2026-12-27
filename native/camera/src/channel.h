@@ -3,8 +3,8 @@
  *
  * channel_wpd.cpp uses the camera channel of Windows, test/fake_camera.c is a fake camera that
  * answers according to the protocol. Return values are GP_OK or GP_ERROR_… */
-#ifndef E4PIX_CHANNEL_H
-#define E4PIX_CHANNEL_H
+#ifndef LIGHTKILN_CHANNEL_H
+#define LIGHTKILN_CHANNEL_H
 
 #include <stddef.h>
 #include <stdint.h>

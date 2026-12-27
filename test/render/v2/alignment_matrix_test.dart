@@ -10,7 +10,7 @@
 // Geometries: 4 orientations × 4 flips × straighten {0°, 7.5°} × crop {full, off-center} ×
 // perspective {none, trapezoid} × lens {none, barrel, pincushion, mustache} = 512. The default run
 // is a stratified sample of 96: 32 groups of lens × perspective × orientation, each with 3 rotating
-// choices of flip, straighten and crop. E4PIX_FULL_MATRIX=1 runs all 512.
+// choices of flip, straighten and crop. LIGHTKILN_FULL_MATRIX=1 runs all 512.
 //
 // For each geometry G1:
 // 1. Create annotations on A through the user's path (display coordinates → ViewTransform →
@@ -37,16 +37,16 @@ import 'dart:ui' as ui;
 
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:e4pix/core/document/document.dart';
-import 'package:e4pix/core/geometry/geometry_chain.dart';
-import 'package:e4pix/core/geometry/vec.dart';
-import 'package:e4pix/core/geometry/view_transform.dart';
-import 'package:e4pix/core/models/lens_correction_params.dart';
-import 'package:e4pix/core/models/perspective_params.dart';
-import 'package:e4pix/core/registry/registry.dart';
-import 'package:e4pix/render/graph/shader_registry.dart';
-import 'package:e4pix/render/graph/v2/doc_executor.dart';
-import 'package:e4pix/render/graph/v2/doc_purposes.dart';
+import 'package:lightkiln/core/document/document.dart';
+import 'package:lightkiln/core/geometry/geometry_chain.dart';
+import 'package:lightkiln/core/geometry/vec.dart';
+import 'package:lightkiln/core/geometry/view_transform.dart';
+import 'package:lightkiln/core/models/lens_correction_params.dart';
+import 'package:lightkiln/core/models/perspective_params.dart';
+import 'package:lightkiln/core/registry/registry.dart';
+import 'package:lightkiln/render/graph/shader_registry.dart';
+import 'package:lightkiln/render/graph/v2/doc_executor.dart';
+import 'package:lightkiln/render/graph/v2/doc_purposes.dart';
 
 import '../../helpers/alignment_v2_helpers.dart';
 import '../../helpers/render_helpers.dart';
@@ -255,7 +255,7 @@ List<Vec2> isoPoints(Uint8List cov, int w, int h) {
 void main() {
   late ShaderRegistry shaders;
   late CoordImages images;
-  final full = Platform.environment['E4PIX_FULL_MATRIX'] == '1';
+  final full = Platform.environment['LIGHTKILN_FULL_MATRIX'] == '1';
   final configs = full ? allConfigs() : dailyConfigs();
 
   setUpAll(() async {

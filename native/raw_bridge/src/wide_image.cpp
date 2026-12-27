@@ -27,7 +27,7 @@ namespace
 
         Table()
         {
-            const double unit = 65535 / perceptual(e4pix::wide::kTop);
+            const double unit = 65535 / perceptual(lightkiln::wide::kTop);
             slope = static_cast<float>(12.92 * unit);
             const int count = static_cast<int>(sizeof(value) / sizeof(value[0]));
             for (int i = 0; i < count; i++)
@@ -42,7 +42,7 @@ namespace
             // Negative values and NaN return here.
             if (!(linear > 0))
                 return 0;
-            if (linear >= e4pix::wide::kTop)
+            if (linear >= lightkiln::wide::kTop)
                 return 65535;
             if (linear <= kLinearEnd)
                 return static_cast<uint16_t>(linear * slope + 0.5f);
@@ -87,7 +87,7 @@ namespace
     }
 } // namespace
 
-namespace e4pix
+namespace lightkiln
 {
     namespace wide
     {
@@ -131,4 +131,4 @@ namespace e4pix
             });
         }
     } // namespace wide
-} // namespace e4pix
+} // namespace lightkiln

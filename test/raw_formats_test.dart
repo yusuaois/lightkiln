@@ -1,7 +1,7 @@
 // Format names for people: every importable format has one, all RAW formats are called RAW,
 // spellings of one format share a name, and case does not matter. The list on the start page has
 // every importable format, each only once.
-import 'package:e4pix/core/constants/raw_formats.dart';
+import 'package:lightkiln/core/constants/raw_formats.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {

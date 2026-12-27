@@ -26,21 +26,21 @@ import 'dart:ui' as ui;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:e4pix/core/document/document.dart';
-import 'package:e4pix/core/geometry/geometry_chain.dart';
-import 'package:e4pix/core/geometry/vec.dart';
-import 'package:e4pix/core/models/lens_correction_params.dart';
-import 'package:e4pix/core/models/perspective_params.dart';
-import 'package:e4pix/core/registry/registry.dart';
-import 'package:e4pix/render/graph/gpu_pacer.dart';
-import 'package:e4pix/render/graph/shader_registry.dart';
-import 'package:e4pix/render/graph/v2/doc_executor.dart';
-import 'package:e4pix/render/graph/v2/doc_graph.dart';
-import 'package:e4pix/render/graph/v2/doc_purposes.dart';
-import 'package:e4pix/render/thumbnail_renderer.dart';
-import 'package:e4pix/render/tiles/tile_cache.dart';
-import 'package:e4pix/render/tiles/tile_id.dart';
-import 'package:e4pix/state/providers.dart'
+import 'package:lightkiln/core/document/document.dart';
+import 'package:lightkiln/core/geometry/geometry_chain.dart';
+import 'package:lightkiln/core/geometry/vec.dart';
+import 'package:lightkiln/core/models/lens_correction_params.dart';
+import 'package:lightkiln/core/models/perspective_params.dart';
+import 'package:lightkiln/core/registry/registry.dart';
+import 'package:lightkiln/render/graph/gpu_pacer.dart';
+import 'package:lightkiln/render/graph/shader_registry.dart';
+import 'package:lightkiln/render/graph/v2/doc_executor.dart';
+import 'package:lightkiln/render/graph/v2/doc_graph.dart';
+import 'package:lightkiln/render/graph/v2/doc_purposes.dart';
+import 'package:lightkiln/render/thumbnail_renderer.dart';
+import 'package:lightkiln/render/tiles/tile_cache.dart';
+import 'package:lightkiln/render/tiles/tile_id.dart';
+import 'package:lightkiln/state/providers.dart'
     show DecodedImageState, ImageNotifier, imageNotifierProvider, renderCacheProvider, shaderRegistryProvider;
 
 import '../../helpers/doc_v2_samples.dart';

@@ -8,9 +8,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 
-import 'package:e4pix/services/export/sidecar_service.dart';
-import 'package:e4pix/services/image/source_probe.dart';
-import 'package:e4pix/state/providers.dart';
+import 'package:lightkiln/services/export/sidecar_service.dart';
+import 'package:lightkiln/services/image/source_probe.dart';
+import 'package:lightkiln/state/providers.dart';
 
 /// The test provides the decoded image. After a photo change it stays that of the previous photo
 /// until the new one is decoded.
@@ -42,7 +42,7 @@ void main() {
     SharedPreferences.setMockInitialValues({});
     SourceProbe.debugClear();
     SourceProbe.debugOverride = (_) async => null;
-    dir = Directory.systemTemp.createTempSync('e4pix_switch_source_');
+    dir = Directory.systemTemp.createTempSync('lightkiln_switch_source_');
     c = ProviderContainer(overrides: [imageNotifierProvider.overrideWith(_Decoded.new)]);
     c.listen(documentProvider, (_, _) {});
     addTearDown(() {

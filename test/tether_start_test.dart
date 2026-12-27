@@ -7,9 +7,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 
-import 'package:e4pix/services/camera/camera_controller.dart';
-import 'package:e4pix/services/notifications/tether_notification_service.dart';
-import 'package:e4pix/state/providers.dart';
+import 'package:lightkiln/services/camera/camera_controller.dart';
+import 'package:lightkiln/services/notifications/tether_notification_service.dart';
+import 'package:lightkiln/state/providers.dart';
 
 import 'helpers/fake_camera.dart';
 import 'helpers/temp_dir.dart';
@@ -23,7 +23,7 @@ void main() {
     SharedPreferences.setMockInitialValues({'sidecar_enabled': false});
     TetherNotificationService.debugDisabled = true;
     addTearDown(() => TetherNotificationService.debugDisabled = false);
-    dir = Directory.systemTemp.createTempSync('e4pix_tether_start_');
+    dir = Directory.systemTemp.createTempSync('lightkiln_tether_start_');
     addTearDown(() => deleteTempDir(dir));
     c = ProviderContainer();
     addTearDown(c.dispose);

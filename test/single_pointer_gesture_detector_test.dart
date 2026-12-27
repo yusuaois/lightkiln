@@ -12,8 +12,8 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:e4pix/input/stroke_gestures.dart';
-import 'package:e4pix/utils/single_pointer_gesture_detector.dart';
+import 'package:lightkiln/input/stroke_gestures.dart';
+import 'package:lightkiln/utils/single_pointer_gesture_detector.dart';
 
 Widget _host(List<String> log, {Set<PointerDeviceKind>? devices}) => Directionality(
   textDirection: TextDirection.ltr,

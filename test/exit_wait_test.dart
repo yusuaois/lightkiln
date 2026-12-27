@@ -12,13 +12,13 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 
-import 'package:e4pix/core/document/document.dart';
-import 'package:e4pix/services/camera/camera_controller.dart';
-import 'package:e4pix/services/export/sidecar_service.dart';
-import 'package:e4pix/services/image/source_probe.dart';
-import 'package:e4pix/services/notifications/tether_notification_service.dart';
-import 'package:e4pix/state/providers.dart';
-import 'package:e4pix/widgets/app/app_exit_guard.dart';
+import 'package:lightkiln/core/document/document.dart';
+import 'package:lightkiln/services/camera/camera_controller.dart';
+import 'package:lightkiln/services/export/sidecar_service.dart';
+import 'package:lightkiln/services/image/source_probe.dart';
+import 'package:lightkiln/services/notifications/tether_notification_service.dart';
+import 'package:lightkiln/state/providers.dart';
+import 'package:lightkiln/widgets/app/app_exit_guard.dart';
 
 import 'helpers/temp_dir.dart';
 
@@ -62,7 +62,7 @@ void main() {
     SourceProbe.debugClear();
     SourceProbe.debugOverride = (_) async => _grid;
     addTearDown(() => SourceProbe.debugOverride = null);
-    dir = Directory.systemTemp.createTempSync('e4pix_exit_tether_');
+    dir = Directory.systemTemp.createTempSync('lightkiln_exit_tether_');
     photo = p.join(dir.path, 'a.jpg');
     c = ProviderContainer(
       overrides: [

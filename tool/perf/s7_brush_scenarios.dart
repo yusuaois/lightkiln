@@ -3199,7 +3199,7 @@ Future<Map<String, Object?>> _cpuProfile(int t0, int t1) async {
     final period = s.samplePeriod ?? 1000;
     double ms(int n) => _r(n * period / 1000);
     final all = [for (var i = 0; i < fns.length; i++) i];
-    final ours = all.where((i) => incl[i] > 0 && libOf(i).startsWith('package:e4pix/')).toList()
+    final ours = all.where((i) => incl[i] > 0 && libOf(i).startsWith('package:lightkiln/')).toList()
       ..sort((a, b) => incl[b].compareTo(incl[a]));
     // Time of the perf script itself (timers, synthetic events), reported separately from the busy
     // time.
@@ -3216,7 +3216,7 @@ Future<Map<String, Object?>> _cpuProfile(int t0, int t1) async {
       'busyMs': ms(total),
       'harnessTimersMs': ms(harness),
       // Name, inclusive / self (ms).
-      'e4pixInclusive': [
+      'lightkilnInclusive': [
         for (final i in ours.take(45)) '${libOf(i).split('/').last.replaceAll('.dart', '')}:${nameOf(i)} ${ms(incl[i])} / ${ms(self[i])}',
       ],
       'topSelf': [for (final i in bySelf.take(18)) '${nameOf(i)} ${ms(self[i])}'],

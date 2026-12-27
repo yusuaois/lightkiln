@@ -51,7 +51,7 @@
   "cameraUsbTimeout": "USB 探测超时",
   "cameraAndroidOnly": "此控制器仅支持 Android",
   "cameraEventChannelError": "事件通道错误：{}",
-  "cameraHelperMissing": "缺少 e4pix_camera.exe，请重新下载安装包",
+  "cameraHelperMissing": "缺少 lightkiln_camera.exe，请重新下载安装包",
   "cameraGphoto2Missing": "未找到 gphoto2，请先安装",
   "cameraNoMediaFeature": "系统缺少媒体功能，请在系统设置的「可选功能」中安装「媒体功能包」",
   "cameraBusy": "相机正被其他软件占用，请关闭后重试",

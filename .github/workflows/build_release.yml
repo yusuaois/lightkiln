@@ -176,7 +176,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: camera-helper
-          path: build/camera/e4pix_camera.exe
+          path: build/camera/lightkiln_camera.exe
           if-no-files-found: error
 
   build-windows:
@@ -324,7 +324,7 @@ jobs:
 
           # These two are opened by name at run time, so linuxdeploy cannot see them. The engine that opens them ends up
           # in usr/lib and looks only there.
-          LIBRARIES=(--library "$APPDIR/lib/libe4pix_raw.so" --library "$APPDIR/lib/libonnxruntime.so.1.22.0")
+          LIBRARIES=(--library "$APPDIR/lib/liblightkiln_raw.so" --library "$APPDIR/lib/libonnxruntime.so.1.22.0")
 
           # Run linuxdeploy (fallback to --appimage-extract-and-run if FUSE unavailable)
           "$LINUXDEPLOY" --appdir "$APPDIR" \
@@ -420,9 +420,9 @@ jobs:
               [ -e "$f" ] || { echo "::error::missing $f"; exit 1; }
             done
           }
-          need "$BUNDLE/lib/libe4pix_raw.so" "$BUNDLE/lib/libonnxruntime.so.1.22.0"
+          need "$BUNDLE/lib/liblightkiln_raw.so" "$BUNDLE/lib/libonnxruntime.so.1.22.0"
           "$IMAGE" --appimage-extract > /dev/null
-          need squashfs-root/usr/lib/libe4pix_raw.so squashfs-root/usr/lib/libonnxruntime.so.1.22.0 \
+          need squashfs-root/usr/lib/liblightkiln_raw.so squashfs-root/usr/lib/libonnxruntime.so.1.22.0 \
             squashfs-root/usr/bin/data/icudtl.dat squashfs-root/usr/bin/lib/libapp.so
 
           # A working build stays open until timeout ends it (exit code 124). Exiting on its own or an engine that does
@@ -491,19 +491,19 @@ jobs:
           cmake --build build/macos_framework/build --config Release -j$(sysctl -n hw.logicalcpu)
 
           # Locate the built dylib
-          DYLIB=$(find build/macos_framework/build -name "libe4pix_raw.dylib" -type f | head -1)
+          DYLIB=$(find build/macos_framework/build -name "liblightkiln_raw.dylib" -type f | head -1)
 
           # Create .framework bundle structure
-          FW="build/macos_framework/e4pix_raw.framework"
+          FW="build/macos_framework/lightkiln_raw.framework"
           mkdir -p "$FW/Versions/A/Resources"
 
-          cp "$DYLIB" "$FW/Versions/A/e4pix_raw"
+          cp "$DYLIB" "$FW/Versions/A/lightkiln_raw"
 
-          install_name_tool -id "@rpath/e4pix_raw.framework/e4pix_raw" \
-            "$FW/Versions/A/e4pix_raw"
+          install_name_tool -id "@rpath/lightkiln_raw.framework/lightkiln_raw" \
+            "$FW/Versions/A/lightkiln_raw"
 
           ln -sf A "$FW/Versions/Current"
-          ln -sf Versions/Current/e4pix_raw "$FW/e4pix_raw"
+          ln -sf Versions/Current/lightkiln_raw "$FW/lightkiln_raw"
           ln -sf Versions/Current/Resources "$FW/Resources"
 
           cat > "$FW/Versions/A/Resources/Info.plist" << 'PLIST'
@@ -512,17 +512,17 @@ jobs:
           <plist version="1.0">
           <dict>
               <key>CFBundleDevelopmentRegion</key> <string>en</string>
-              <key>CFBundleExecutable</key>          <string>e4pix_raw</string>
+              <key>CFBundleExecutable</key>          <string>lightkiln_raw</string>
               <key>CFBundleIdentifier</key>          <string>com.lightkiln.lightkiln.raw</string>
               <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
-              <key>CFBundleName</key>                <string>e4pix_raw</string>
+              <key>CFBundleName</key>                <string>lightkiln_raw</string>
               <key>CFBundlePackageType</key>         <string>FMWK</string>
               <key>CFBundleVersion</key>             <string>1.0</string>
           </dict>
           </plist>
           PLIST
 
-          echo "Framework built: $(file "$FW/Versions/A/e4pix_raw")"
+          echo "Framework built: $(file "$FW/Versions/A/lightkiln_raw")"
 
       - name: 🏗️ Build macOS Release
         run: flutter build macos --release
@@ -548,13 +548,13 @@ jobs:
           APP="build/macos/Build/Products/Release/Lightkiln.app"
           FRAMEWORKS="$APP/Contents/Frameworks"
           mkdir -p "$FRAMEWORKS"
-          cp -R build/macos_framework/e4pix_raw.framework "$FRAMEWORKS/"
+          cp -R build/macos_framework/lightkiln_raw.framework "$FRAMEWORKS/"
           cp build/onnxruntime/libonnxruntime.*.dylib "$FRAMEWORKS/"
 
           # Adding files to the .app breaks Xcode's signature, and macOS then calls a downloaded copy damaged and
           # refuses to open it. Sign again from the inside out, ad hoc: there is no developer certificate.
           codesign --force --sign - "$FRAMEWORKS"/libonnxruntime.*.dylib
-          codesign --force --sign - "$FRAMEWORKS/e4pix_raw.framework"
+          codesign --force --sign - "$FRAMEWORKS/lightkiln_raw.framework"
           codesign --force --sign - --entitlements macos/Runner/Release.entitlements "$APP"
 
       - name: 🧪 Check the macOS App
@@ -575,7 +575,7 @@ jobs:
             '  for (int i = 1; i < c; i++) if (!dlopen(v[i], RTLD_NOW)) { puts(dlerror()); return 1; }' \
             '  return 0;' '}' > try_open.c
           clang try_open.c -o try_open -Wl,-rpath,"$APP/Contents/Frameworks"
-          ./try_open "$APP/Contents/Frameworks/e4pix_raw.framework/e4pix_raw" libonnxruntime.1.22.0.dylib
+          ./try_open "$APP/Contents/Frameworks/lightkiln_raw.framework/lightkiln_raw" libonnxruntime.1.22.0.dylib
 
           # A working build stays open. Exiting within 20 seconds is a failure.
           "$APP/Contents/MacOS/Lightkiln" > run-macos.log 2>&1 &

@@ -6,7 +6,7 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
-import 'package:e4pix/services/image/icc_to_srgb.dart';
+import 'package:lightkiln/services/image/icc_to_srgb.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'helpers/icc_samples.dart';

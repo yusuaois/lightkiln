@@ -19,7 +19,7 @@
 #include <cstdint>
 #include <new>
 
-namespace e4pix
+namespace lightkiln
 {
 #ifdef _WIN32
     namespace
@@ -232,4 +232,4 @@ namespace e4pix
         return static_cast<int64_t>(std::min<uint64_t>(bytes, INT64_MAX));
     }
 #endif
-} // namespace e4pix
+} // namespace lightkiln

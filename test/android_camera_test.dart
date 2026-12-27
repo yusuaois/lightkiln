@@ -2,8 +2,8 @@
 // session that is slow to stop does not affect the next one. The plugin and the camera are fakes.
 import 'dart:async';
 
-import 'package:e4pix/services/camera/camera_controller.dart';
-import 'package:e4pix/services/camera/libgphoto2_android_controller.dart';
+import 'package:lightkiln/services/camera/camera_controller.dart';
+import 'package:lightkiln/services/camera/libgphoto2_android_controller.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 

@@ -27,7 +27,7 @@
 #include <thread>
 #include <vector>
 
-using namespace e4pix::wide;
+using namespace lightkiln::wide;
 
 // Counts the memory allocated by this program: every block has its size stored in front.
 namespace
@@ -286,7 +286,7 @@ namespace
             const std::vector<uint8_t> preview(static_cast<size_t>(48) * 32 * 3, 128);
             const Meta meta = meta_for(width, height, preview, 48, 32);
             // A path with non-ASCII characters.
-            const std::string path = temp_path("e4pix-宽-test.dng");
+            const std::string path = temp_path("lightkiln-宽-test.dng");
             CHECK(write_file(path, meta, rgb) == Status::ok);
             // Close the reader before deleting: Windows cannot delete an open file.
             {
@@ -307,7 +307,7 @@ namespace
                 std::printf("   %d x %d: %llu bytes, %.2f bytes per pixel\n", width, height, static_cast<unsigned long long>(file.size()),
                             static_cast<double>(file.size()) / (static_cast<double>(width) * height));
             }
-            CHECK(e4pix::File::remove(path.c_str()));
+            CHECK(lightkiln::File::remove(path.c_str()));
         }
     }
 
@@ -327,7 +327,7 @@ namespace
         const std::vector<float> rgb = random_image(width, height, rng);
         const std::vector<uint8_t> preview(static_cast<size_t>(16) * 16 * 3, 7);
         const Meta meta = meta_for(width, height, preview, 16, 16);
-        const std::string path = temp_path("e4pix-wide-refuse.dng");
+        const std::string path = temp_path("lightkiln-wide-refuse.dng");
         {
             // Destroyed before it is complete: no file is left.
             Writer writer;
@@ -878,11 +878,11 @@ namespace
             const int width = 300, height = 280;
             const std::vector<float> rgb = random_image(width, height, rng);
             const std::vector<uint8_t> preview(static_cast<size_t>(32) * 24 * 3, 90);
-            const std::string path = temp_path("e4pix-wide-fuzz.dng");
+            const std::string path = temp_path("lightkiln-wide-fuzz.dng");
             CHECK(write_file(path, meta_for(width, height, preview, 32, 24), rgb) == Status::ok);
             files.emplace_back();
             CHECK(load(path, files.back()));
-            e4pix::File::remove(path.c_str());
+            lightkiln::File::remove(path.c_str());
         }
         // Other layouts.
         for (int k = 0; k < 6; k++)
@@ -949,8 +949,8 @@ namespace
                     layout.tiled ? 1 : 0, layout.block_width, layout.block_height, layout.big_endian ? 1 : 0, layout.blocks());
         if (status != Status::ok)
             return 1;
-        e4pix::File out;
-        if (!out.open(out_path, e4pix::File::Mode::create) || !out.write_at(0, rgb.data(), rgb.size() * sizeof(float)))
+        lightkiln::File out;
+        if (!out.open(out_path, lightkiln::File::Mode::create) || !out.write_at(0, rgb.data(), rgb.size() * sizeof(float)))
             return 1;
         return 0;
     }

@@ -10,13 +10,13 @@
 import 'dart:math' as math;
 import 'dart:ui' show Offset;
 
-import 'package:e4pix/brushes/clone_stamp/clone_stamp_model.dart';
-import 'package:e4pix/core/document/document.dart' as v2;
-import 'package:e4pix/core/geometry/vec.dart' show Vec2;
-import 'package:e4pix/core/models/adjustment_params.dart';
-import 'package:e4pix/core/models/local_adjustment.dart';
-import 'package:e4pix/core/models/local_params.dart';
-import 'package:e4pix/core/models/mask_shape.dart';
+import 'package:lightkiln/brushes/clone_stamp/clone_stamp_model.dart';
+import 'package:lightkiln/core/document/document.dart' as v2;
+import 'package:lightkiln/core/geometry/vec.dart' show Vec2;
+import 'package:lightkiln/core/models/adjustment_params.dart';
+import 'package:lightkiln/core/models/local_adjustment.dart';
+import 'package:lightkiln/core/models/local_params.dart';
+import 'package:lightkiln/core/models/mask_shape.dart';
 
 /// xorshift32 generator, independent of `Random` in dart:math, whose implementation may change with
 /// the SDK.

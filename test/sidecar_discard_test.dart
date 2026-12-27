@@ -16,14 +16,14 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 
-import 'package:e4pix/core/document/document.dart';
-import 'package:e4pix/core/models/adjustment_params.dart';
-import 'package:e4pix/core/models/tethered_shot.dart';
-import 'package:e4pix/persistence/sidecar_envelope.dart';
-import 'package:e4pix/services/export/sidecar_service.dart';
-import 'package:e4pix/services/image/source_probe.dart';
-import 'package:e4pix/state/providers.dart';
-import 'package:e4pix/widgets/develop/develop_misc_widgets.dart';
+import 'package:lightkiln/core/document/document.dart';
+import 'package:lightkiln/core/models/adjustment_params.dart';
+import 'package:lightkiln/core/models/tethered_shot.dart';
+import 'package:lightkiln/persistence/sidecar_envelope.dart';
+import 'package:lightkiln/services/export/sidecar_service.dart';
+import 'package:lightkiln/services/image/source_probe.dart';
+import 'package:lightkiln/state/providers.dart';
+import 'package:lightkiln/widgets/develop/develop_misc_widgets.dart';
 
 import 'helpers/sidecar_helpers.dart';
 
@@ -44,7 +44,7 @@ void main() {
     SourceProbe.debugClear();
     SourceProbe.debugOverride = (_) async => const SourceInfo(600, 400);
     addTearDown(() => SourceProbe.debugOverride = null);
-    dir = await Directory.systemTemp.createTemp('e4pix_sidecar_discard_');
+    dir = await Directory.systemTemp.createTemp('lightkiln_sidecar_discard_');
     c = ProviderContainer(
       overrides: [
         activeSourceInfoProvider.overrideWith(

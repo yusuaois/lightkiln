@@ -11,10 +11,10 @@
 //   histogram_panel.dart or stays empty.
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import 'package:e4pix/render/graph/gpu_pacer.dart';
-import 'package:e4pix/render/tiles/tile_cache.dart';
-import 'package:e4pix/state/providers.dart';
-import 'package:e4pix/widgets/develop/histogram_panel.dart';
+import 'package:lightkiln/render/graph/gpu_pacer.dart';
+import 'package:lightkiln/render/tiles/tile_cache.dart';
+import 'package:lightkiln/state/providers.dart';
+import 'package:lightkiln/widgets/develop/histogram_panel.dart';
 
 /// Applies the switches for comparison. [cfg] is the runtime configuration (`S8_WORK/config.json`),
 /// whose values take precedence over compile-time ones.

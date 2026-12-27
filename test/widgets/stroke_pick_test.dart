@@ -7,11 +7,11 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:e4pix/core/document/document.dart';
-import 'package:e4pix/core/geometry/vec.dart';
-import 'package:e4pix/state/providers.dart';
-import 'package:e4pix/widgets/develop/sections/local/local_mask_overlay.dart';
-import 'package:e4pix/widgets/develop/sections/local/stroke_outline.dart';
+import 'package:lightkiln/core/document/document.dart';
+import 'package:lightkiln/core/geometry/vec.dart';
+import 'package:lightkiln/state/providers.dart';
+import 'package:lightkiln/widgets/develop/sections/local/local_mask_overlay.dart';
+import 'package:lightkiln/widgets/develop/sections/local/stroke_outline.dart';
 
 import '../helpers/develop_harness.dart';
 import '../helpers/fake_viewport.dart';

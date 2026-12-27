@@ -10,10 +10,10 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 
-import 'package:e4pix/services/camera/camera_controller.dart';
-import 'package:e4pix/services/camera/gphoto2_camera_controller.dart';
-import 'package:e4pix/services/notifications/tether_notification_service.dart';
-import 'package:e4pix/state/providers.dart';
+import 'package:lightkiln/services/camera/camera_controller.dart';
+import 'package:lightkiln/services/camera/gphoto2_camera_controller.dart';
+import 'package:lightkiln/services/notifications/tether_notification_service.dart';
+import 'package:lightkiln/state/providers.dart';
 
 import 'helpers/temp_dir.dart';
 
@@ -39,7 +39,7 @@ printf half > tmpfileHalf00
 while :; do sleep 0.05; done
 ''';
 
-/// A fake e4pix_camera: takes a photo for each `capture` line and exits on `quit` or when stdin
+/// A fake lightkiln_camera: takes a photo for each `capture` line and exits on `quit` or when stdin
 /// closes. Logs its arguments and the lines it receives to the log file next to it.
 const _fakeHelper = r'''#!/bin/sh
 here=${0%/*}
@@ -83,7 +83,7 @@ void main() {
   late File log;
 
   setUp(() {
-    root = Directory.systemTemp.createTempSync('e4pix_gphoto2_');
+    root = Directory.systemTemp.createTempSync('lightkiln_gphoto2_');
     saves = Directory(p.join(root.path, 'saves'))..createSync();
     log = File(p.join(root.path, 'log'));
     addTearDown(() => deleteTempDir(root));
@@ -297,7 +297,7 @@ void main() {
       }, skip: here);
     });
 
-    final helper = File('build/camera/test/e4pix_camera').absolute;
+    final helper = File('build/camera/test/lightkiln_camera').absolute;
     test('the real helper with the fake camera: detect, take a photo, unplug and plug in again, stop', () async {
       final camera = Directory(p.join(root.path, 'camera'))..createSync();
       final fake = {'FAKE_DIR': camera.path, 'FAKE_BRAND': 'panasonic', 'FAKE_FILES': 'JPG,RW2'};
@@ -399,7 +399,7 @@ void main() {
 
     test('the helper is looked up next to Lightkiln', () async {
       await controller(bundled: true).detectCameras();
-      expect(ran.single, [p.join(p.dirname(Platform.resolvedExecutable), 'e4pix_camera.exe'), '--auto-detect']);
+      expect(ran.single, [p.join(p.dirname(Platform.resolvedExecutable), 'lightkiln_camera.exe'), '--auto-detect']);
     });
 
     test('without gphoto2 in PATH other locations are tried and the one found is used from then on; with none, it is reported as not installed', () async {

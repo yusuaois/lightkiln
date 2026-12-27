@@ -1,8 +1,8 @@
 // How the last runs ended, as recorded by Android: sorted into the log where it happened, with
 // personal data removed.
-import 'package:e4pix/services/debug/debug_log_service.dart';
-import 'package:e4pix/services/feedback/exit_reasons.dart';
-import 'package:e4pix/services/feedback/feedback_log.dart';
+import 'package:lightkiln/services/debug/debug_log_service.dart';
+import 'package:lightkiln/services/feedback/exit_reasons.dart';
+import 'package:lightkiln/services/feedback/feedback_log.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';

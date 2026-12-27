@@ -3,8 +3,8 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:e4pix/services/hdr/hdr_merge_job.dart';
-import 'package:e4pix/widgets/develop/hdr_merge_dialog.dart';
+import 'package:lightkiln/services/hdr/hdr_merge_job.dart';
+import 'package:lightkiln/widgets/develop/hdr_merge_dialog.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 

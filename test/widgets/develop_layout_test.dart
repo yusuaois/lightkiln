@@ -3,14 +3,14 @@
 // and leaving it restores the previous state.
 import 'dart:io';
 
-import 'package:e4pix/state/providers.dart';
-import 'package:e4pix/widgets/app/format_label.dart';
-import 'package:e4pix/widgets/develop/histogram_panel.dart';
-import 'package:e4pix/widgets/develop/horizontal_adjustment_panel.dart';
-import 'package:e4pix/widgets/develop/sections/light/curve_micro_bar.dart';
-import 'package:e4pix/widgets/develop/sections/light/curve_section.dart';
-import 'package:e4pix/widgets/develop/vertical_adjustment_panel.dart';
-import 'package:e4pix/widgets/tether/tether_widgets.dart';
+import 'package:lightkiln/state/providers.dart';
+import 'package:lightkiln/widgets/app/format_label.dart';
+import 'package:lightkiln/widgets/develop/histogram_panel.dart';
+import 'package:lightkiln/widgets/develop/horizontal_adjustment_panel.dart';
+import 'package:lightkiln/widgets/develop/sections/light/curve_micro_bar.dart';
+import 'package:lightkiln/widgets/develop/sections/light/curve_section.dart';
+import 'package:lightkiln/widgets/develop/vertical_adjustment_panel.dart';
+import 'package:lightkiln/widgets/tether/tether_widgets.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';

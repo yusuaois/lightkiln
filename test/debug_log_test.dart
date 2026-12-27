@@ -10,8 +10,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 
-import 'package:e4pix/screens/debug_log_screen.dart';
-import 'package:e4pix/services/debug/debug_log_service.dart';
+import 'package:lightkiln/screens/debug_log_screen.dart';
+import 'package:lightkiln/services/debug/debug_log_service.dart';
 
 import 'helpers/temp_dir.dart';
 
@@ -21,7 +21,7 @@ void main() {
   late File log;
 
   setUp(() {
-    dir = Directory.systemTemp.createTempSync('e4pix_debug_log_');
+    dir = Directory.systemTemp.createTempSync('lightkiln_debug_log_');
     log = File(p.join(dir.path, 'debug_log.txt'));
     addTearDown(() => deleteTempDir(dir));
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(

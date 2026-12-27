@@ -4,17 +4,17 @@
 // also appears only once without shooting info and for a photo that cannot be opened.
 import 'dart:ui' as ui;
 
-import 'package:e4pix/core/models/tethered_shot.dart';
-import 'package:e4pix/core/theme/app_theme.dart';
-import 'package:e4pix/native/raw_bridge.dart';
-import 'package:e4pix/render/graph/shader_registry.dart';
-import 'package:e4pix/services/debug/debug_log_service.dart';
-import 'package:e4pix/state/providers.dart';
-import 'package:e4pix/widgets/app/file_name_text.dart';
-import 'package:e4pix/widgets/app/image_info_bar.dart';
-import 'package:e4pix/widgets/develop/develop_misc_widgets.dart';
-import 'package:e4pix/widgets/develop/develop_top_bar.dart';
-import 'package:e4pix/widgets/develop/histogram_info_combo.dart';
+import 'package:lightkiln/core/models/tethered_shot.dart';
+import 'package:lightkiln/core/theme/app_theme.dart';
+import 'package:lightkiln/native/raw_bridge.dart';
+import 'package:lightkiln/render/graph/shader_registry.dart';
+import 'package:lightkiln/services/debug/debug_log_service.dart';
+import 'package:lightkiln/state/providers.dart';
+import 'package:lightkiln/widgets/app/file_name_text.dart';
+import 'package:lightkiln/widgets/app/image_info_bar.dart';
+import 'package:lightkiln/widgets/develop/develop_misc_widgets.dart';
+import 'package:lightkiln/widgets/develop/develop_top_bar.dart';
+import 'package:lightkiln/widgets/develop/histogram_info_combo.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';

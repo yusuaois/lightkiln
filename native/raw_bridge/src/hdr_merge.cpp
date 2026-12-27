@@ -11,7 +11,7 @@
 #include <thread>
 #include <vector>
 
-namespace e4pix
+namespace lightkiln
 {
     namespace merge
     {
@@ -1121,4 +1121,4 @@ namespace e4pix
             return top;
         }
     } // namespace merge
-} // namespace e4pix
+} // namespace lightkiln

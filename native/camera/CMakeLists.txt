@@ -1,11 +1,11 @@
-# e4pix_camera: libgphoto2's ptp2 driver, sending and receiving through src/channel.h.
+# lightkiln_camera: libgphoto2's ptp2 driver, sending and receiving through src/channel.h.
 # build.sh is the usual way to build it. To build only against the fake camera and run the tests (Linux):
 #   cmake -S . -B build && cmake --build build && ctest --test-dir build
 # MSVC cannot compile libgphoto2. On Windows, use the gcc of MinGW.
 #
 # src/transport.c and src/compat/ replace libgphoto2's usb.c, its port locks and its driver loading.
 cmake_minimum_required(VERSION 3.24)
-project(e4pix_camera C CXX)
+project(lightkiln_camera C CXX)
 if(MSVC)
   message(FATAL_ERROR "libgphoto2 needs GCC")
 endif()
@@ -60,17 +60,17 @@ target_compile_options(camera_helper PRIVATE -Wall $<$<PLATFORM_ID:Windows>:-Wno
 target_link_libraries(camera_helper PUBLIC gphoto2_ptp2)
 
 if(WIN32)
-  add_executable(e4pix_camera src/channel_wpd.cpp)
-  target_link_libraries(e4pix_camera camera_helper gphoto2_ptp2 ole32 uuid ws2_32 -static -s)
-  # Runs on the fake camera and is not released: cmake --build build --target e4pix_camera_fake
-  add_executable(e4pix_camera_fake EXCLUDE_FROM_ALL src/channel_wpd.cpp test/fake_wpd.cpp test/fake_camera.c)
-  target_link_libraries(e4pix_camera_fake camera_helper gphoto2_ptp2 ole32 uuid ws2_32 pthread -static)
+  add_executable(lightkiln_camera src/channel_wpd.cpp)
+  target_link_libraries(lightkiln_camera camera_helper gphoto2_ptp2 ole32 uuid ws2_32 -static -s)
+  # Runs on the fake camera and is not released: cmake --build build --target lightkiln_camera_fake
+  add_executable(lightkiln_camera_fake EXCLUDE_FROM_ALL src/channel_wpd.cpp test/fake_wpd.cpp test/fake_camera.c)
+  target_link_libraries(lightkiln_camera_fake camera_helper gphoto2_ptp2 ole32 uuid ws2_32 pthread -static)
   set_source_files_properties(test/fake_wpd.cpp test/fake_camera.c PROPERTIES COMPILE_DEFINITIONS
     "channel_list=fake_list;channel_open=fake_open;channel_close=fake_close;channel_lost=fake_lost;channel_run=fake_run;channel_event=fake_event;channel_dropped=fake_dropped;channel_wait=fake_wait;channel_wake=fake_wake")
 else()
-  add_executable(e4pix_camera test/fake_camera.c)
-  target_link_libraries(e4pix_camera camera_helper gphoto2_ptp2 m pthread)
+  add_executable(lightkiln_camera test/fake_camera.c)
+  target_link_libraries(lightkiln_camera camera_helper gphoto2_ptp2 m pthread)
   enable_testing()
-  add_test(NAME fake_camera COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/test/run.py $<TARGET_FILE:e4pix_camera>)
+  add_test(NAME fake_camera COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/test/run.py $<TARGET_FILE:lightkiln_camera>)
 endif()
-target_compile_options(e4pix_camera PRIVATE -Wall)
+target_compile_options(lightkiln_camera PRIVATE -Wall)

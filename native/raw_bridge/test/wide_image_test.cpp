@@ -10,7 +10,7 @@
 #include <string>
 #include <vector>
 
-using namespace e4pix::wide;
+using namespace lightkiln::wide;
 
 namespace
 {
@@ -202,12 +202,12 @@ namespace
 int main()
 {
     test_encode();
-    const std::string path = temp_path("e4pix_wide_image_test.dng");
-    e4pix::File::remove(path.c_str());
+    const std::string path = temp_path("lightkiln_wide_image_test.dng");
+    lightkiln::File::remove(path.c_str());
     CHECK(write(path, value));
     test_develop(path);
     CHECK(write(path, clipped_value));
     test_clipped(path);
-    e4pix::File::remove(path.c_str());
+    lightkiln::File::remove(path.c_str());
     return check_summary();
 }

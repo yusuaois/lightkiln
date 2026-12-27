@@ -17,16 +17,16 @@ import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 
-import 'package:e4pix/core/document/document.dart';
-import 'package:e4pix/render/graph/shader_registry.dart';
-import 'package:e4pix/render/graph/v2/doc_purposes.dart';
-import 'package:e4pix/services/ai/ai_color_service.dart';
-import 'package:e4pix/services/image/source_probe.dart';
-import 'package:e4pix/services/local/canonical_guide.dart';
-import 'package:e4pix/services/local/segmentation_service.dart';
-import 'package:e4pix/services/local/smart_region_service.dart';
-import 'package:e4pix/state/providers.dart';
-import 'package:e4pix/widgets/develop/develop_misc_widgets.dart';
+import 'package:lightkiln/core/document/document.dart';
+import 'package:lightkiln/render/graph/shader_registry.dart';
+import 'package:lightkiln/render/graph/v2/doc_purposes.dart';
+import 'package:lightkiln/services/ai/ai_color_service.dart';
+import 'package:lightkiln/services/image/source_probe.dart';
+import 'package:lightkiln/services/local/canonical_guide.dart';
+import 'package:lightkiln/services/local/segmentation_service.dart';
+import 'package:lightkiln/services/local/smart_region_service.dart';
+import 'package:lightkiln/state/providers.dart';
+import 'package:lightkiln/widgets/develop/develop_misc_widgets.dart';
 
 import 'helpers/doc_v2_samples.dart';
 import 'helpers/render_helpers.dart';
@@ -114,7 +114,7 @@ void main() {
     SharedPreferences.setMockInitialValues({'sidecar_enabled': false});
     SourceProbe.debugClear();
     SourceProbe.debugOverride = (_) async => _grid;
-    dir = Directory.systemTemp.createTempSync('e4pix_late_results_');
+    dir = Directory.systemTemp.createTempSync('lightkiln_late_results_');
     String photo(String name) => (File(p.join(dir.path, name))..writeAsBytesSync([0, 1, 2, 3])).path;
     a = photo('a.jpg');
     b = photo('b.jpg');

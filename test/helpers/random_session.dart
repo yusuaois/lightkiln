@@ -2,19 +2,19 @@
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
-import 'package:e4pix/core/color/color_distance.dart';
-import 'package:e4pix/core/document/document.dart';
-import 'package:e4pix/core/geometry/geometry_chain.dart';
-import 'package:e4pix/core/geometry/vec.dart';
-import 'package:e4pix/core/models/grain_params.dart';
-import 'package:e4pix/core/models/hsl_bands.dart';
-import 'package:e4pix/core/models/perspective_params.dart';
-import 'package:e4pix/core/models/rgb_curves.dart';
-import 'package:e4pix/core/models/tone_curve.dart';
-import 'package:e4pix/core/registry/retouch_tools.dart';
-import 'package:e4pix/render/graph/v2/doc_executor.dart';
-import 'package:e4pix/render/graph/v2/doc_purposes.dart';
-import 'package:e4pix/render/tiles/tile_id.dart';
+import 'package:lightkiln/core/color/color_distance.dart';
+import 'package:lightkiln/core/document/document.dart';
+import 'package:lightkiln/core/geometry/geometry_chain.dart';
+import 'package:lightkiln/core/geometry/vec.dart';
+import 'package:lightkiln/core/models/grain_params.dart';
+import 'package:lightkiln/core/models/hsl_bands.dart';
+import 'package:lightkiln/core/models/perspective_params.dart';
+import 'package:lightkiln/core/models/rgb_curves.dart';
+import 'package:lightkiln/core/models/tone_curve.dart';
+import 'package:lightkiln/core/registry/retouch_tools.dart';
+import 'package:lightkiln/render/graph/v2/doc_executor.dart';
+import 'package:lightkiln/render/graph/v2/doc_purposes.dart';
+import 'package:lightkiln/render/tiles/tile_id.dart';
 
 import 'doc_v2_samples.dart';
 import 'live_strokes.dart';

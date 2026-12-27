@@ -3,14 +3,14 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:e4pix/core/theme/app_theme.dart';
-import 'package:e4pix/screens/feedback_screen.dart';
-import 'package:e4pix/services/debug/debug_log_service.dart';
-import 'package:e4pix/services/feedback/feedback_log.dart';
-import 'package:e4pix/services/feedback/feedback_report.dart';
-import 'package:e4pix/state/providers.dart';
-import 'package:e4pix/widgets/settings/about_tiles.dart';
-import 'package:e4pix/widgets/settings/debug_tiles.dart';
+import 'package:lightkiln/core/theme/app_theme.dart';
+import 'package:lightkiln/screens/feedback_screen.dart';
+import 'package:lightkiln/services/debug/debug_log_service.dart';
+import 'package:lightkiln/services/feedback/feedback_log.dart';
+import 'package:lightkiln/services/feedback/feedback_report.dart';
+import 'package:lightkiln/state/providers.dart';
+import 'package:lightkiln/widgets/settings/about_tiles.dart';
+import 'package:lightkiln/widgets/settings/debug_tiles.dart';
 import 'package:file_picker/file_picker.dart';
 // ignore: implementation_imports
 import 'package:file_picker/src/platform/file_picker_platform_interface.dart';
@@ -78,7 +78,7 @@ void main() {
   setUp(() async {
     loadTranslations('zh-CN');
     SharedPreferences.setMockInitialValues({});
-    dir = Directory.systemTemp.createTempSync('e4pix_feedback_');
+    dir = Directory.systemTemp.createTempSync('lightkiln_feedback_');
     Directory(p.join(dir.path, 'Downloads')).createSync();
     Directory(p.join(dir.path, 'Documents')).createSync();
     addTearDown(() => dir.deleteSync(recursive: true));
@@ -102,7 +102,7 @@ void main() {
     });
     mock(
       const MethodChannel('dev.fluttercommunity.plus/package_info'),
-      (_) => {'appName': 'Lightkiln', 'packageName': 'e4pix', 'version': '3.0.0', 'buildNumber': '99'},
+      (_) => {'appName': 'Lightkiln', 'packageName': 'lightkiln', 'version': '3.0.0', 'buildNumber': '99'},
     );
 
     final before = FilePickerPlatform.instance;

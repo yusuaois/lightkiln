@@ -1,17 +1,17 @@
 // Reads a real RAW file with the real native library. Skipped unless this is set:
-//   E4PIX_RAW_SAMPLE  path of a RAW file
+//   LIGHTKILN_RAW_SAMPLE  path of a RAW file
 //
 // RawBridge finds the library by its platform name. Build the app first, then add the folder of the
-// e4pix_raw library to PATH (LD_LIBRARY_PATH on Linux).
+// lightkiln_raw library to PATH (LD_LIBRARY_PATH on Linux).
 
 import 'dart:io';
 
-import 'package:e4pix/native/raw_bridge.dart';
+import 'package:lightkiln/native/raw_bridge.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  final path = Platform.environment['E4PIX_RAW_SAMPLE'] ?? '';
-  final skip = File(path).existsSync() ? null : 'runs only with E4PIX_RAW_SAMPLE set to the path of a RAW file (the e4pix_raw library must be found too)';
+  final path = Platform.environment['LIGHTKILN_RAW_SAMPLE'] ?? '';
+  final skip = File(path).existsSync() ? null : 'runs only with LIGHTKILN_RAW_SAMPLE set to the path of a RAW file (the lightkiln_raw library must be found too)';
 
   test('LibRaw version is reachable', () {
     final v = RawBridge.libRawVersion();

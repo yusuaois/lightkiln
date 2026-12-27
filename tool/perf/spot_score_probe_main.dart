@@ -9,11 +9,11 @@ import 'dart:isolate';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
-import 'package:e4pix/core/document/node_id.dart';
-import 'package:e4pix/core/document/stroke.dart';
-import 'package:e4pix/core/geometry/raster_frame.dart';
-import 'package:e4pix/core/geometry/vec.dart';
-import 'package:e4pix/retouch/spot_heal_search.dart';
+import 'package:lightkiln/core/document/node_id.dart';
+import 'package:lightkiln/core/document/stroke.dart';
+import 'package:lightkiln/core/geometry/raster_frame.dart';
+import 'package:lightkiln/core/geometry/vec.dart';
+import 'package:lightkiln/retouch/spot_heal_search.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 

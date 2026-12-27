@@ -8,11 +8,11 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 
-import 'package:e4pix/native/raw_merge.dart';
-import 'package:e4pix/services/hdr/gray_level.dart';
-import 'package:e4pix/services/hdr/hdr_merge_job.dart';
-import 'package:e4pix/services/hdr/raw_merge_job.dart';
-import 'package:e4pix/services/sr/sr_service.dart';
+import 'package:lightkiln/native/raw_merge.dart';
+import 'package:lightkiln/services/hdr/gray_level.dart';
+import 'package:lightkiln/services/hdr/hdr_merge_job.dart';
+import 'package:lightkiln/services/hdr/raw_merge_job.dart';
+import 'package:lightkiln/services/sr/sr_service.dart';
 
 import 'helpers/fake_raw_merge.dart';
 
@@ -27,7 +27,7 @@ void main() {
   const shifted = [1.0, 0.0, 3.0, 0.0, 1.0, -2.0, 0.0, 0.0, 1.0];
 
   setUp(() {
-    dir = Directory.systemTemp.createTempSync('e4pix_raw_merge_');
+    dir = Directory.systemTemp.createTempSync('lightkiln_raw_merge_');
     Directory(p.join(dir.path, 'photos')).createSync();
     native = FakeRawMergeNative();
     aligned = [shifted, identity, identity];

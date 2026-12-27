@@ -12,12 +12,12 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 
-import 'package:e4pix/core/document/document.dart';
-import 'package:e4pix/persistence/asset_store.dart';
-import 'package:e4pix/persistence/codec_v2/codec_v2.dart';
-import 'package:e4pix/services/export/sidecar_service.dart';
-import 'package:e4pix/services/image/source_probe.dart';
-import 'package:e4pix/state/providers.dart';
+import 'package:lightkiln/core/document/document.dart';
+import 'package:lightkiln/persistence/asset_store.dart';
+import 'package:lightkiln/persistence/codec_v2/codec_v2.dart';
+import 'package:lightkiln/services/export/sidecar_service.dart';
+import 'package:lightkiln/services/image/source_probe.dart';
+import 'package:lightkiln/state/providers.dart';
 
 import 'helpers/damage.dart';
 import 'helpers/document_samples.dart';
@@ -33,7 +33,7 @@ void main() {
   late Directory dir;
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
-    dir = await Directory.systemTemp.createTemp('e4pix_damaged_sidecar_');
+    dir = await Directory.systemTemp.createTemp('lightkiln_damaged_sidecar_');
   });
   tearDown(() async {
     SourceProbe.debugOverride = null;

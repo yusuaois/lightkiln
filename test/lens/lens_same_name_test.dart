@@ -1,7 +1,7 @@
 // When the database has a lens with exactly this name, only that one counts, whether or not its
 // calibration covers the camera. The lenses are made up, so the database is not needed.
 
-import 'package:e4pix/services/lens/lens_match.dart';
+import 'package:lightkiln/services/lens/lens_match.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 LensfunLens _lens(String model, double crop, {String mount = 'Foo R'}) =>

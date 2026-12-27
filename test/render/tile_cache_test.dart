@@ -7,10 +7,10 @@ import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:e4pix/core/document/document.dart';
-import 'package:e4pix/core/geometry/vec.dart';
-import 'package:e4pix/render/tiles/tile_cache.dart';
-import 'package:e4pix/render/tiles/tile_id.dart';
+import 'package:lightkiln/core/document/document.dart';
+import 'package:lightkiln/core/geometry/vec.dart';
+import 'package:lightkiln/render/tiles/tile_cache.dart';
+import 'package:lightkiln/render/tiles/tile_id.dart';
 
 /// Solid [w]×[h] image with [v] in the R channel, so that a readback tells which image it is.
 ui.Image _image(int w, int h, [int v = 0]) {

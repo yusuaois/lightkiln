@@ -22,13 +22,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import 'package:e4pix/core/document/document.dart';
-import 'package:e4pix/retouch/retouch_section.dart';
-import 'package:e4pix/retouch/retouch_tool_state.dart';
-import 'package:e4pix/state/providers.dart';
-import 'package:e4pix/widgets/app/stylus_mode_guard.dart';
-import 'package:e4pix/widgets/develop/sections/local/local_controls.dart';
-import 'package:e4pix/widgets/develop/sections/local/pressure_controls.dart';
+import 'package:lightkiln/core/document/document.dart';
+import 'package:lightkiln/retouch/retouch_section.dart';
+import 'package:lightkiln/retouch/retouch_tool_state.dart';
+import 'package:lightkiln/state/providers.dart';
+import 'package:lightkiln/widgets/app/stylus_mode_guard.dart';
+import 'package:lightkiln/widgets/develop/sections/local/local_controls.dart';
+import 'package:lightkiln/widgets/develop/sections/local/pressure_controls.dart';
 
 final _controls = find.byKey(const ValueKey('pressureControls'));
 final _sizeSwitch = find.byKey(const ValueKey('pressureSize'));

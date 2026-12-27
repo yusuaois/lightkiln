@@ -16,7 +16,7 @@ typedef StartProcess =
       Map<String, String>? environment,
     });
 
-/// Tethering on desktop: the installed `gphoto2` on Linux and macOS, the bundled `e4pix_camera.exe`
+/// Tethering on desktop: the installed `gphoto2` on Linux and macOS, the bundled `lightkiln_camera.exe`
 /// (`native/camera`) on Windows.
 ///
 /// Both have the same arguments and output. They differ in how they stop and release the shutter,
@@ -41,7 +41,7 @@ class Gphoto2CameraController implements CameraController {
     ];
   }
 
-  static const _helper = 'e4pix_camera.exe';
+  static const _helper = 'lightkiln_camera.exe';
 
   /// An app opened from Finder does not have the Homebrew folders in its PATH.
   static const _homebrew = ['/opt/homebrew/bin/gphoto2', '/usr/local/bin/gphoto2'];

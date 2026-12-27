@@ -82,13 +82,13 @@ if(NOT onnxruntime_v2_bundled_libraries)
 endif()
 # The plugin opens it by this name. Update the name when onnxruntime changes version. Checks the file to install, not
 # the output folder.
-set(E4PIX_ORT_SO "")
+set(LIGHTKILN_ORT_SO "")
 foreach(lib IN LISTS PLUGIN_BUNDLED_LIBRARIES)
   if(lib MATCHES "/libonnxruntime\\.so\\.1\\.22\\.0$" AND EXISTS "${lib}")
-    set(E4PIX_ORT_SO "${lib}")
+    set(LIGHTKILN_ORT_SO "${lib}")
   endif()
 endforeach()
-if(NOT E4PIX_ORT_SO)
+if(NOT LIGHTKILN_ORT_SO)
   message(FATAL_ERROR
     "libonnxruntime.so.1.22.0 is not among the plugin libraries to install; SAM and "
     "super-resolution would fail to load. Check onnxruntime_v2's "
@@ -148,7 +148,7 @@ if(NOT CMAKE_BUILD_TYPE MATCHES "Debug")
     COMPONENT Runtime)
 endif()
 
-add_subdirectory("${CMAKE_SOURCE_DIR}/../native/raw_bridge" "${CMAKE_BINARY_DIR}/e4pix_raw")
-install(TARGETS e4pix_raw
+add_subdirectory("${CMAKE_SOURCE_DIR}/../native/raw_bridge" "${CMAKE_BINARY_DIR}/lightkiln_raw")
+install(TARGETS lightkiln_raw
         LIBRARY DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"
         COMPONENT Runtime)

@@ -1,12 +1,12 @@
 // File with access by position. Paths are UTF-8 (converted to wide characters on Windows), offsets
 // have 64 bits. Several threads may call read_at at the same time.
-#ifndef E4PIX_FILE_IO_H
-#define E4PIX_FILE_IO_H
+#ifndef LIGHTKILN_FILE_IO_H
+#define LIGHTKILN_FILE_IO_H
 
 #include <cstddef>
 #include <cstdint>
 
-namespace e4pix
+namespace lightkiln
 {
     class File
     {
@@ -45,6 +45,6 @@ namespace e4pix
         int fd_ = -1;
 #endif
     };
-} // namespace e4pix
+} // namespace lightkiln
 
-#endif // E4PIX_FILE_IO_H
+#endif // LIGHTKILN_FILE_IO_H

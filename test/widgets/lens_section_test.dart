@@ -13,18 +13,18 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 
-import 'package:e4pix/core/document/document.dart';
-import 'package:e4pix/core/models/lens_correction_params.dart';
-import 'package:e4pix/core/theme/app_theme.dart';
-import 'package:e4pix/native/raw_bridge.dart';
-import 'package:e4pix/services/image/source_probe.dart';
-import 'package:e4pix/services/lens/lens_match.dart';
-import 'package:e4pix/services/lens/lensfun_database.dart';
-import 'package:e4pix/services/lens/lensfun_xml.dart';
-import 'package:e4pix/state/providers.dart';
-import 'package:e4pix/widgets/develop/sections/lens/lens_section.dart';
-import 'package:e4pix/widgets/develop/sections/shared.dart';
-import 'package:e4pix/widgets/develop/tracked_slider.dart';
+import 'package:lightkiln/core/document/document.dart';
+import 'package:lightkiln/core/models/lens_correction_params.dart';
+import 'package:lightkiln/core/theme/app_theme.dart';
+import 'package:lightkiln/native/raw_bridge.dart';
+import 'package:lightkiln/services/image/source_probe.dart';
+import 'package:lightkiln/services/lens/lens_match.dart';
+import 'package:lightkiln/services/lens/lensfun_database.dart';
+import 'package:lightkiln/services/lens/lensfun_xml.dart';
+import 'package:lightkiln/state/providers.dart';
+import 'package:lightkiln/widgets/develop/sections/lens/lens_section.dart';
+import 'package:lightkiln/widgets/develop/sections/shared.dart';
+import 'package:lightkiln/widgets/develop/tracked_slider.dart';
 
 import '../helpers/translations.dart';
 
@@ -132,7 +132,7 @@ void main() {
     SourceProbe.debugClear();
     SourceProbe.debugOverride = (_) async => _grid;
     addTearDown(() => SourceProbe.debugOverride = null);
-    dir = Directory.systemTemp.createTempSync('e4pix_lens_section_');
+    dir = Directory.systemTemp.createTempSync('lightkiln_lens_section_');
     addTearDown(() => dir.deleteSync(recursive: true));
     data = await parse(_library());
     broken = false;

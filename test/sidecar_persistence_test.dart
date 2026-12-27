@@ -17,14 +17,14 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 
-import 'package:e4pix/core/constants/raw_formats.dart';
-import 'package:e4pix/core/models/adjustment_params.dart';
-import 'package:e4pix/core/models/local_adjustment.dart';
-import 'package:e4pix/core/models/mask_shape.dart';
-import 'package:e4pix/core/models/tethered_shot.dart';
-import 'package:e4pix/persistence/sidecar_envelope.dart';
-import 'package:e4pix/services/export/sidecar_service.dart';
-import 'package:e4pix/state/params/sidecar_writer.dart';
+import 'package:lightkiln/core/constants/raw_formats.dart';
+import 'package:lightkiln/core/models/adjustment_params.dart';
+import 'package:lightkiln/core/models/local_adjustment.dart';
+import 'package:lightkiln/core/models/mask_shape.dart';
+import 'package:lightkiln/core/models/tethered_shot.dart';
+import 'package:lightkiln/persistence/sidecar_envelope.dart';
+import 'package:lightkiln/services/export/sidecar_service.dart';
+import 'package:lightkiln/state/params/sidecar_writer.dart';
 
 void main() {
   late Directory dir;
@@ -32,7 +32,7 @@ void main() {
   late String sidecar;
 
   setUp(() async {
-    dir = await Directory.systemTemp.createTemp('e4pix_sidecar_v2_');
+    dir = await Directory.systemTemp.createTemp('lightkiln_sidecar_v2_');
     rawPath = p.join(dir.path, 'IMG_0001.ARW');
     sidecar = SidecarService.sidecarPath(rawPath);
   });

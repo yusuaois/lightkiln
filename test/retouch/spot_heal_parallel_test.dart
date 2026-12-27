@@ -7,7 +7,7 @@
 // and long strokes with many points, at edges and corners, and with reduced frames, whose pixels
 // are coarser than C. Images: synthetic photo-like ones, a flat one (all candidates tie, so the top
 // 5 depend only on the scan order) and a half flat one. Blocks of a real photo are added when
-// `E4PIX_PHOTO` is the path of one. That group is skipped without it.
+// `LIGHTKILN_PHOTO` is the path of one. That group is skipped without it.
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
@@ -15,16 +15,16 @@ import 'dart:ui' as ui;
 
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:e4pix/core/document/stroke.dart';
-import 'package:e4pix/core/geometry/raster_frame.dart';
-import 'package:e4pix/core/geometry/vec.dart';
-import 'package:e4pix/render/tiles/tile_id.dart';
-import 'package:e4pix/retouch/spot_heal_search.dart';
+import 'package:lightkiln/core/document/stroke.dart';
+import 'package:lightkiln/core/geometry/raster_frame.dart';
+import 'package:lightkiln/core/geometry/vec.dart';
+import 'package:lightkiln/render/tiles/tile_id.dart';
+import 'package:lightkiln/retouch/spot_heal_search.dart';
 
 import '../helpers/doc_v2_samples.dart';
 import '../helpers/spot_heal_search_6da6d55.dart';
 
-final _photoPath = Platform.environment['E4PIX_PHOTO'] ?? '';
+final _photoPath = Platform.environment['LIGHTKILN_PHOTO'] ?? '';
 
 /// An image (the pixels of the search frame) and the C range it covers.
 class _Img {

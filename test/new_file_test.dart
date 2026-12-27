@@ -5,11 +5,11 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 
-import 'package:e4pix/persistence/new_file.dart';
+import 'package:lightkiln/persistence/new_file.dart';
 
 void main() {
   late Directory dir;
-  setUp(() => dir = Directory.systemTemp.createTempSync('e4pix_new_file_'));
+  setUp(() => dir = Directory.systemTemp.createTempSync('lightkiln_new_file_'));
   tearDown(() => dir.deleteSync(recursive: true));
 
   Future<File> create(String base, String content, {String? into, Future<bool> Function(String)? isTaken}) =>

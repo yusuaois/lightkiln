@@ -10,11 +10,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 
-import 'package:e4pix/core/document/document.dart';
-import 'package:e4pix/core/models/crop_params.dart';
-import 'package:e4pix/core/models/tethered_shot.dart';
-import 'package:e4pix/services/image/source_probe.dart';
-import 'package:e4pix/state/providers.dart';
+import 'package:lightkiln/core/document/document.dart';
+import 'package:lightkiln/core/models/crop_params.dart';
+import 'package:lightkiln/core/models/tethered_shot.dart';
+import 'package:lightkiln/services/image/source_probe.dart';
+import 'package:lightkiln/state/providers.dart';
 
 const _grid = SourceInfo(600, 400);
 
@@ -45,7 +45,7 @@ void main() {
     SourceProbe.debugOverride = (_) async => _grid;
     final delay = RenderScheduler.handsOffDelay;
     RenderScheduler.handsOffDelay = const Duration(milliseconds: 150);
-    dir = await Directory.systemTemp.createTemp('e4pix_new_shot_');
+    dir = await Directory.systemTemp.createTemp('lightkiln_new_shot_');
     ai = _AutoAI();
     thumbnails = [];
     TetheredShot.debugThumbnailGate = (path, _) async => thumbnails.add(p.basename(path));

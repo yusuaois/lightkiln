@@ -1,7 +1,7 @@
 // Picking photos on a Linux desktop that has no service for file dialogs.
 import 'dart:io';
 
-import 'package:e4pix/widgets/app/import_photos.dart';
+import 'package:lightkiln/widgets/app/import_photos.dart';
 // ignore: implementation_imports
 import 'package:file_picker/src/platform/file_picker_platform_interface.dart';
 import 'package:flutter/material.dart';

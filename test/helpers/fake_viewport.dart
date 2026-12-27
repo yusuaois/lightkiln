@@ -10,8 +10,8 @@ import 'dart:ui' as ui;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import 'package:e4pix/core/document/document.dart';
-import 'package:e4pix/state/providers.dart';
+import 'package:lightkiln/core/document/document.dart';
+import 'package:lightkiln/state/providers.dart';
 
 class FakeViewport extends ViewportRenderNotifier {
   static FakeViewport of(ProviderContainer c) => c.read(viewportRenderProvider.notifier) as FakeViewport;

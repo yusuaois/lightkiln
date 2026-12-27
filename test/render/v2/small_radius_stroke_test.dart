@@ -19,7 +19,7 @@
 // Also for strokes of 0.1 layer pixels on a tile edge: tiles match the whole image and cached
 // matches cold.
 //
-// `E4PIX_SMALL_RADIUS_FIGURE=<directory>` also writes enlarged figures there
+// `LIGHTKILN_SMALL_RADIUS_FIGURE=<directory>` also writes enlarged figures there
 // (small_radius_h1.0.png, …_h0.7.png, …_lod.png).
 import 'dart:io';
 import 'dart:math' as math;
@@ -28,15 +28,15 @@ import 'dart:ui' as ui;
 
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:e4pix/core/document/document.dart';
-import 'package:e4pix/core/geometry/raster_frame.dart';
-import 'package:e4pix/core/geometry/vec.dart';
-import 'package:e4pix/render/graph/shader_registry.dart';
-import 'package:e4pix/render/graph/v2/doc_executor.dart';
-import 'package:e4pix/render/graph/v2/doc_purposes.dart';
-import 'package:e4pix/render/raster/stroke_rasterizer.dart';
-import 'package:e4pix/render/tiles/tile_cache.dart';
-import 'package:e4pix/render/tiles/tile_id.dart';
+import 'package:lightkiln/core/document/document.dart';
+import 'package:lightkiln/core/geometry/raster_frame.dart';
+import 'package:lightkiln/core/geometry/vec.dart';
+import 'package:lightkiln/render/graph/shader_registry.dart';
+import 'package:lightkiln/render/graph/v2/doc_executor.dart';
+import 'package:lightkiln/render/graph/v2/doc_purposes.dart';
+import 'package:lightkiln/render/raster/stroke_rasterizer.dart';
+import 'package:lightkiln/render/tiles/tile_cache.dart';
+import 'package:lightkiln/render/tiles/tile_id.dart';
 
 import '../../helpers/doc_v2_samples.dart';
 import '../../helpers/render_helpers.dart';
@@ -412,8 +412,8 @@ void main() {
     }
   });
 
-  test('enlarged figures (E4PIX_SMALL_RADIUS_FIGURE)', () async {
-    final dir = Platform.environment['E4PIX_SMALL_RADIUS_FIGURE'];
+  test('enlarged figures (LIGHTKILN_SMALL_RADIUS_FIGURE)', () async {
+    final dir = Platform.environment['LIGHTKILN_SMALL_RADIUS_FIGURE'];
     if (dir == null) return;
     const radii = [0.1, 0.2, 0.3, 0.5, 1.0, 2.0, 4.0];
     const cropW = 56, cropH = 26, zoom = 6, pad = 8, labelW = 64, labelH = 22;

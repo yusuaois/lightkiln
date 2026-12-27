@@ -14,10 +14,10 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import 'package:e4pix/core/document/document.dart';
-import 'package:e4pix/render/graph/shader_registry.dart';
-import 'package:e4pix/services/image/source_probe.dart';
-import 'package:e4pix/state/providers.dart';
+import 'package:lightkiln/core/document/document.dart';
+import 'package:lightkiln/render/graph/shader_registry.dart';
+import 'package:lightkiln/services/image/source_probe.dart';
+import 'package:lightkiln/state/providers.dart';
 
 import 'helpers/doc_v2_samples.dart';
 import 'helpers/render_helpers.dart';
@@ -77,7 +77,7 @@ void main() {
         return support;
       },
     );
-    final dir = Directory.systemTemp.createTempSync('e4pix_switch_lut_');
+    final dir = Directory.systemTemp.createTempSync('lightkiln_switch_lut_');
     addTearDown(() => deleteTempDir(dir));
     final c = ProviderContainer(
       overrides: [

@@ -4,17 +4,17 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:e4pix/core/document/document.dart';
-import 'package:e4pix/native/raw_bridge.dart';
-import 'package:e4pix/native/raw_merge.dart';
-import 'package:e4pix/persistence/codec_v2/sidecar_v2_io.dart';
-import 'package:e4pix/render/source_pixels.dart';
-import 'package:e4pix/services/hdr/raw_merge_auto.dart';
-import 'package:e4pix/services/hdr/raw_merge_job.dart';
-import 'package:e4pix/services/image/image_loader.dart';
-import 'package:e4pix/services/image/raw_full_decode.dart';
-import 'package:e4pix/services/image/source_probe.dart';
-import 'package:e4pix/state/providers.dart';
+import 'package:lightkiln/core/document/document.dart';
+import 'package:lightkiln/native/raw_bridge.dart';
+import 'package:lightkiln/native/raw_merge.dart';
+import 'package:lightkiln/persistence/codec_v2/sidecar_v2_io.dart';
+import 'package:lightkiln/render/source_pixels.dart';
+import 'package:lightkiln/services/hdr/raw_merge_auto.dart';
+import 'package:lightkiln/services/hdr/raw_merge_job.dart';
+import 'package:lightkiln/services/image/image_loader.dart';
+import 'package:lightkiln/services/image/raw_full_decode.dart';
+import 'package:lightkiln/services/image/source_probe.dart';
+import 'package:lightkiln/state/providers.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
@@ -46,7 +46,7 @@ void main() {
     Map<String, Object> prefs = const {},
   }) async {
     native = FakeRawMergeNative();
-    final dir = temp = Directory.systemTemp.createTempSync('e4pix_raw_merge_');
+    final dir = temp = Directory.systemTemp.createTempSync('lightkiln_raw_merge_');
     addTearDown(() => dir.deleteSync(recursive: true));
     memory = null;
     aligned = true;

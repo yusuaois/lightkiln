@@ -1,5 +1,5 @@
 // Names of keys in the settings and in tooltips.
-import 'package:e4pix/core/keybindings/app_action.dart';
+import 'package:lightkiln/core/keybindings/app_action.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 

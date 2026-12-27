@@ -31,7 +31,7 @@
 // - Lens vignetting is corrected in linear light. Both sides are compared without it
 //   (removeEncodedVignette), so the geometry fixtures keep the global check.
 //
-// E4PIX_M2_ONLY=<name,name> runs only these fixtures. E4PIX_M2_OUT=<directory> writes a PNG "golden
+// LIGHTKILN_M2_ONLY=<name,name> runs only these fixtures. LIGHTKILN_M2_OUT=<directory> writes a PNG "golden
 // | new | difference ×4" for each fixture.
 
 import 'dart:io';
@@ -42,15 +42,15 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
 import 'package:path/path.dart' as p;
 
-import 'package:e4pix/core/document/document.dart';
-import 'package:e4pix/core/geometry/geometry_chain.dart' show CropBox, OrientGeometry;
-import 'package:e4pix/core/geometry/vec.dart';
-import 'package:e4pix/core/models/grain_params.dart';
-import 'package:e4pix/core/registry/registry.dart' show BrushToolPreset;
-import 'package:e4pix/render/graph/shader_registry.dart';
-import 'package:e4pix/render/graph/v2/doc_executor.dart';
-import 'package:e4pix/render/graph/v2/doc_purposes.dart';
-import 'package:e4pix/services/export/sidecar_service.dart';
+import 'package:lightkiln/core/document/document.dart';
+import 'package:lightkiln/core/geometry/geometry_chain.dart' show CropBox, OrientGeometry;
+import 'package:lightkiln/core/geometry/vec.dart';
+import 'package:lightkiln/core/models/grain_params.dart';
+import 'package:lightkiln/core/registry/registry.dart' show BrushToolPreset;
+import 'package:lightkiln/render/graph/shader_registry.dart';
+import 'package:lightkiln/render/graph/v2/doc_executor.dart';
+import 'package:lightkiln/render/graph/v2/doc_purposes.dart';
+import 'package:lightkiln/services/export/sidecar_service.dart';
 
 import '../../fixtures/sidecar_v1/golden_source.dart';
 import '../../helpers/image_metrics.dart';
@@ -112,7 +112,7 @@ void main() {
   late ui.Image noise;
   late ui.Image flat;
   late ui.Image gray;
-  final outDir = Platform.environment['E4PIX_M2_OUT'];
+  final outDir = Platform.environment['LIGHTKILN_M2_OUT'];
 
   setUpAll(() async {
     shaders = await loadShaderRegistry();
@@ -150,9 +150,9 @@ void main() {
     return out;
   }
 
-  // E4PIX_M2_ONLY=<name,name> runs only these fixtures. On Windows flutter.bat goes through cmd,
+  // LIGHTKILN_M2_ONLY=<name,name> runs only these fixtures. On Windows flutter.bat goes through cmd,
   // where a --name regex cannot use |.
-  final only = Platform.environment['E4PIX_M2_ONLY']?.split(',').toSet();
+  final only = Platform.environment['LIGHTKILN_M2_ONLY']?.split(',').toSet();
   for (final name in v1FixtureNames()) {
     if (only != null && !only.contains(name)) continue;
     test(name, () async {
@@ -445,7 +445,7 @@ void main() {
           }
           u = math.min(u, best);
           perGroup.add('${best.toStringAsFixed(3)} (${marks.length} marks, difference at full coverage $df)');
-          final dbg = Platform.environment['E4PIX_M2_FOOTPRINT'];
+          final dbg = Platform.environment['LIGHTKILN_M2_FOOTPRINT'];
           if (dbg != null) {
             final o = img.Image(width: w, height: h);
             for (var i = 0; i < w * h; i++) {

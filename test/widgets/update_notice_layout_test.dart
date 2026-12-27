@@ -10,14 +10,14 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import 'package:e4pix/core/theme/app_theme.dart';
-import 'package:e4pix/screens/develop_screen.dart';
-import 'package:e4pix/services/app/update_service.dart';
-import 'package:e4pix/services/camera/camera_controller.dart';
-import 'package:e4pix/state/providers.dart';
-import 'package:e4pix/widgets/app/changelog_dialog.dart';
-import 'package:e4pix/widgets/app/update_notice.dart';
-import 'package:e4pix/widgets/preview/preview_area.dart';
+import 'package:lightkiln/core/theme/app_theme.dart';
+import 'package:lightkiln/screens/develop_screen.dart';
+import 'package:lightkiln/services/app/update_service.dart';
+import 'package:lightkiln/services/camera/camera_controller.dart';
+import 'package:lightkiln/state/providers.dart';
+import 'package:lightkiln/widgets/app/changelog_dialog.dart';
+import 'package:lightkiln/widgets/app/update_notice.dart';
+import 'package:lightkiln/widgets/preview/preview_area.dart';
 
 import '../helpers/fake_camera.dart';
 import '../helpers/translations.dart';
@@ -56,7 +56,7 @@ void main() {
     SharedPreferences.setMockInitialValues({});
     PackageInfo.setMockInitialValues(
       appName: 'Lightkiln',
-      packageName: 'e4pix',
+      packageName: 'lightkiln',
       version: '3.0.0',
       buildNumber: '1',
       buildSignature: '',

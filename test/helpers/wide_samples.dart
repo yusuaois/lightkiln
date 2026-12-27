@@ -2,12 +2,12 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
-import 'package:e4pix/core/document/document.dart';
-import 'package:e4pix/render/graph/shader_registry.dart';
-import 'package:e4pix/render/graph/v2/doc_executor.dart';
-import 'package:e4pix/render/graph/v2/passes.dart';
-import 'package:e4pix/render/source_pixels.dart';
-import 'package:e4pix/render/source_pyramid.dart';
+import 'package:lightkiln/core/document/document.dart';
+import 'package:lightkiln/render/graph/shader_registry.dart';
+import 'package:lightkiln/render/graph/v2/doc_executor.dart';
+import 'package:lightkiln/render/graph/v2/passes.dart';
+import 'package:lightkiln/render/source_pixels.dart';
+import 'package:lightkiln/render/source_pyramid.dart';
 
 /// Largest value a wide-range image can store (TOP in `core/wide.frag`).
 final double kWideTop = 1.055 * math.pow(16, 1 / 2.4) - 0.055;

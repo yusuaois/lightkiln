@@ -4,9 +4,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:e4pix/core/models/watermark_config.dart';
-import 'package:e4pix/state/providers.dart';
-import 'package:e4pix/widgets/develop/horizontal_adjustment_panel.dart';
+import 'package:lightkiln/core/models/watermark_config.dart';
+import 'package:lightkiln/state/providers.dart';
+import 'package:lightkiln/widgets/develop/horizontal_adjustment_panel.dart';
 
 import '../helpers/develop_harness.dart';
 

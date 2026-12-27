@@ -13,12 +13,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import 'package:e4pix/core/document/document.dart';
-import 'package:e4pix/core/keybindings/develop_key_handler.dart';
-import 'package:e4pix/core/registry/registry.dart';
-import 'package:e4pix/state/providers.dart';
-import 'package:e4pix/widgets/develop/sections/local/local_mask_overlay.dart';
-import 'package:e4pix/widgets/develop/sections/local/preset_brush_section.dart';
+import 'package:lightkiln/core/document/document.dart';
+import 'package:lightkiln/core/keybindings/develop_key_handler.dart';
+import 'package:lightkiln/core/registry/registry.dart';
+import 'package:lightkiln/state/providers.dart';
+import 'package:lightkiln/widgets/develop/sections/local/local_mask_overlay.dart';
+import 'package:lightkiln/widgets/develop/sections/local/preset_brush_section.dart';
 
 LocalAdjustment _local(String id, {String? preset, double param = 0}) => LocalAdjustment(
   id: NodeId(id),

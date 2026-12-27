@@ -53,16 +53,16 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 
-import 'package:e4pix/core/document/document.dart';
-import 'package:e4pix/core/geometry/geometry_chain.dart' show CropBox;
-import 'package:e4pix/core/models/watermark_config.dart';
-import 'package:e4pix/native/raw_bridge.dart';
-import 'package:e4pix/persistence/migrations/v1_to_v2.dart';
-import 'package:e4pix/persistence/sidecar_envelope.dart';
-import 'package:e4pix/render/export/exporter.dart';
-import 'package:e4pix/render/gpu_warmup.dart';
-import 'package:e4pix/render/graph/shader_registry.dart';
-import 'package:e4pix/services/image/source_probe.dart';
+import 'package:lightkiln/core/document/document.dart';
+import 'package:lightkiln/core/geometry/geometry_chain.dart' show CropBox;
+import 'package:lightkiln/core/models/watermark_config.dart';
+import 'package:lightkiln/native/raw_bridge.dart';
+import 'package:lightkiln/persistence/migrations/v1_to_v2.dart';
+import 'package:lightkiln/persistence/sidecar_envelope.dart';
+import 'package:lightkiln/render/export/exporter.dart';
+import 'package:lightkiln/render/gpu_warmup.dart';
+import 'package:lightkiln/render/graph/shader_registry.dart';
+import 'package:lightkiln/services/image/source_probe.dart';
 
 import 'exec_trace.dart';
 import 'synthetic_doc.dart';
@@ -138,7 +138,7 @@ Future<void> probe() async {
   installGpuFrameHook();
   final shaders = await ShaderRegistry.load(ShaderId.all);
   if (shaders.failures.isNotEmpty) throw StateError('failed to load shaders: ${shaders.failures}');
-  final outDir = Directory.systemTemp.createTempSync('e4pix_export_perf_');
+  final outDir = Directory.systemTemp.createTempSync('lightkiln_export_perf_');
   final libraw = SourceProbe.librawVersion();
   // Time each request with a history restore takes to prepare child executions: synchronous and
   // total microseconds, and whether it reads the snapshot picture.

@@ -11,17 +11,17 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
 import 'package:path/path.dart' as p;
 
-import 'package:e4pix/core/geometry/source_info.dart';
-import 'package:e4pix/native/raw_bridge.dart';
-import 'package:e4pix/render/source_pixels.dart';
-import 'package:e4pix/services/hdr/hdr_fusion_service.dart';
-import 'package:e4pix/services/hdr/hdr_isolate.dart';
-import 'package:e4pix/services/hdr/hdr_merge_job.dart';
-import 'package:e4pix/services/hdr/image_alignment_service.dart';
-import 'package:e4pix/services/image/image_loader.dart';
-import 'package:e4pix/services/image/raw_full_decode.dart';
-import 'package:e4pix/services/image/source_probe.dart';
-import 'package:e4pix/services/sr/sr_service.dart';
+import 'package:lightkiln/core/geometry/source_info.dart';
+import 'package:lightkiln/native/raw_bridge.dart';
+import 'package:lightkiln/render/source_pixels.dart';
+import 'package:lightkiln/services/hdr/hdr_fusion_service.dart';
+import 'package:lightkiln/services/hdr/hdr_isolate.dart';
+import 'package:lightkiln/services/hdr/hdr_merge_job.dart';
+import 'package:lightkiln/services/hdr/image_alignment_service.dart';
+import 'package:lightkiln/services/image/image_loader.dart';
+import 'package:lightkiln/services/image/raw_full_decode.dart';
+import 'package:lightkiln/services/image/source_probe.dart';
+import 'package:lightkiln/services/sr/sr_service.dart';
 
 const _w = 8, _h = 4;
 
@@ -87,7 +87,7 @@ void main() {
   late _Decoder decoder;
 
   setUp(() {
-    dir = Directory.systemTemp.createTempSync('e4pix_hdr_job_');
+    dir = Directory.systemTemp.createTempSync('lightkiln_hdr_job_');
     decoder = _Decoder();
     SourceProbe.debugClear();
     SourceProbe.debugOverride = (_) async => null;

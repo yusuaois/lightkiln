@@ -1,7 +1,7 @@
 // Portrait: the curve overlay covers the whole preview area and gives way when something else that
 // uses the area opens. The back button closes the topmost one first, one at a time.
-import 'package:e4pix/state/providers.dart';
-import 'package:e4pix/widgets/develop/sections/light/curve_overlay.dart';
+import 'package:lightkiln/state/providers.dart';
+import 'package:lightkiln/widgets/develop/sections/light/curve_overlay.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 

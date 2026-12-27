@@ -1,10 +1,10 @@
 // Typing in the side panel on a landscape phone: when the keyboard leaves too little height, the
 // histogram block makes room first, and the field being edited stays above the keyboard.
-import 'package:e4pix/core/models/watermark_config.dart';
-import 'package:e4pix/state/providers.dart';
-import 'package:e4pix/widgets/develop/develop_top_bar.dart';
-import 'package:e4pix/widgets/develop/histogram_panel.dart';
-import 'package:e4pix/widgets/develop/horizontal_adjustment_panel.dart';
+import 'package:lightkiln/core/models/watermark_config.dart';
+import 'package:lightkiln/state/providers.dart';
+import 'package:lightkiln/widgets/develop/develop_top_bar.dart';
+import 'package:lightkiln/widgets/develop/histogram_panel.dart';
+import 'package:lightkiln/widgets/develop/horizontal_adjustment_panel.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 

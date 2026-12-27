@@ -13,7 +13,7 @@ documents or previews.
 flowchart LR
   cam[Camera] -->|USB| lib{Platform}
   lib -->|Android| jni[libgphoto2 in the app]
-  lib -->|Windows| exe[e4pix_camera.exe]
+  lib -->|Windows| exe[lightkiln_camera.exe]
   lib -->|Linux, macOS| gp[gphoto2 from the system]
   exe --> inbox[TetherInbox]
   gp --> inbox
@@ -73,7 +73,7 @@ builds them again.
 ### Windows
 
 libgphoto2 needs a different USB driver on Windows, and installing one takes the camera away from Windows itself.
-`e4pix_camera.exe` ([native/camera](../native/camera)) avoids this. It contains the PTP code of libgphoto2, but sends
+`lightkiln_camera.exe` ([native/camera](../native/camera)) avoids this. It contains the PTP code of libgphoto2, but sends
 the commands through Windows Portable Devices (WPD), which works without a driver or administrator rights.
 
 - [main.c](../native/camera/src/main.c) is the program: the session, the event loop, saving, and reconnecting.
@@ -93,17 +93,17 @@ can't claim it, and the app says so.
 
 ## The protocol of the helper
 
-`e4pix_camera.exe` takes the arguments of `gphoto2` and prints the same kind of output, so `Gphoto2CameraController`
+`lightkiln_camera.exe` takes the arguments of `gphoto2` and prints the same kind of output, so `Gphoto2CameraController`
 ([gphoto2_camera_controller.dart](../lib/services/camera/gphoto2_camera_controller.dart)) handles both:
 
 ```bash
-e4pix_camera --auto-detect
-e4pix_camera --port usb:04da,2382 --capture-tethered --filename %f.%C
+lightkiln_camera --auto-detect
+lightkiln_camera --port usb:04da,2382 --capture-tethered --filename %f.%C
 ```
 
 It saves into the current folder. The differences:
 
-| | `gphoto2` | `e4pix_camera.exe` |
+| | `gphoto2` | `lightkiln_camera.exe` |
 |---|---|---|
 | Take a photo | The signal SIGUSR1 | The line `capture` on standard input |
 | Stop | The signal SIGINT | Close standard input, or the line `quit` |

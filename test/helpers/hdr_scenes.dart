@@ -5,8 +5,8 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui';
 
-import 'package:e4pix/services/hdr/image_warper.dart';
-import 'package:e4pix/services/hdr/transform_estimator.dart';
+import 'package:lightkiln/services/hdr/image_warper.dart';
+import 'package:lightkiln/services/hdr/transform_estimator.dart';
 
 const identity3 = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
 

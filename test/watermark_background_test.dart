@@ -1,5 +1,5 @@
 // The text and logo of the watermark stand out from a new background color.
-import 'package:e4pix/core/models/watermark_config.dart';
+import 'package:lightkiln/core/models/watermark_config.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 

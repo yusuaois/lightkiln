@@ -4,11 +4,11 @@
 
 import 'dart:math' as math;
 
-import 'package:e4pix/core/geometry/geometry_chain.dart';
-import 'package:e4pix/core/geometry/vec.dart';
-import 'package:e4pix/services/lens/lens_fit.dart';
-import 'package:e4pix/services/lens/lens_match.dart';
-import 'package:e4pix/services/lens/lensfun_xml.dart';
+import 'package:lightkiln/core/geometry/geometry_chain.dart';
+import 'package:lightkiln/core/geometry/vec.dart';
+import 'package:lightkiln/services/lens/lens_fit.dart';
+import 'package:lightkiln/services/lens/lens_match.dart';
+import 'package:lightkiln/services/lens/lensfun_xml.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 /// 24 MP, a half diagonal of 3606 pixels.

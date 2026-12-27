@@ -7,11 +7,11 @@ import 'dart:ui' as ui;
 import 'package:flutter/rendering.dart' show Matrix4;
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:e4pix/core/document/document.dart';
-import 'package:e4pix/core/geometry/vec.dart';
-import 'package:e4pix/render/hi_res/hi_res_tiles.dart';
-import 'package:e4pix/render/tiles/stroke_index.dart';
-import 'package:e4pix/render/tiles/tile_id.dart';
+import 'package:lightkiln/core/document/document.dart';
+import 'package:lightkiln/core/geometry/vec.dart';
+import 'package:lightkiln/render/hi_res/hi_res_tiles.dart';
+import 'package:lightkiln/render/tiles/stroke_index.dart';
+import 'package:lightkiln/render/tiles/tile_id.dart';
 
 import '../helpers/damage.dart';
 

@@ -1,5 +1,5 @@
 // Native decoding errors as Dart exceptions. An unsupported compression
-// (E4PIX_ERR_UNSUPPORTED_COMPRESSION = -1003) becomes RawUnsupportedCompressionException with the
+// (LIGHTKILN_ERR_UNSUPPORTED_COMPRESSION = -1003) becomes RawUnsupportedCompressionException with the
 // name of the compression, any other error code RawDecodeException.
 //
 // No built native library is needed: the structs are allocated in Dart and filled as the native
@@ -11,12 +11,12 @@ import 'dart:io';
 import 'package:ffi/ffi.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:e4pix/native/raw_bridge.dart';
-import 'package:e4pix/native/raw_bridge_bindings.dart';
+import 'package:lightkiln/native/raw_bridge.dart';
+import 'package:lightkiln/native/raw_bridge_bindings.dart';
 
 /// What set_error leaves on the native side: an error code and a message ending in 0.
-Pointer<E4pixDecodeResult> _failed(int code, String message) {
-  final ptr = calloc<E4pixDecodeResult>();
+Pointer<LightkilnDecodeResult> _failed(int code, String message) {
+  final ptr = calloc<LightkilnDecodeResult>();
   ptr.ref.errorCode = code;
   final units = message.codeUnits;
   for (var i = 0; i < units.length; i++) {
@@ -30,7 +30,7 @@ void main() {
     const name = 'JPEG XL mosaic DNG';
     final ptr = _failed(kRawErrUnsupportedCompression, name);
     addTearDown(() => calloc.free(ptr));
-    expect(kRawErrUnsupportedCompression, -1003, reason: 'same as E4PIX_ERR_UNSUPPORTED_COMPRESSION in e4pix_raw.h');
+    expect(kRawErrUnsupportedCompression, -1003, reason: 'same as LIGHTKILN_ERR_UNSUPPORTED_COMPRESSION in lightkiln_raw.h');
     expect(
       () => RawBridge.debugConvertResult(ptr.ref),
       throwsA(
@@ -63,7 +63,7 @@ void main() {
 
   test('invalid numbers in a photo count as absent: non-finite shutter, aperture or focal length, or a time after the year 9999', () {
     RawMetadata read({double value = 0, int timestamp = 0}) {
-      final ptr = calloc<E4pixDecodeResult>();
+      final ptr = calloc<LightkilnDecodeResult>();
       addTearDown(() => calloc.free(ptr));
       ptr.ref
         ..shutter = value
@@ -88,13 +88,13 @@ void main() {
   });
 
   test('cancel: the error code matches the native source, and the 8-bit entry checks for a cancel after every step and registers LibRaw with the token', () {
-    final header = File('native/raw_bridge/include/e4pix_raw.h').readAsStringSync();
-    final m = RegExp(r'#define\s+E4PIX_ERR_CANCELLED\s+\((-?\d+)\)').firstMatch(header);
+    final header = File('native/raw_bridge/include/lightkiln_raw.h').readAsStringSync();
+    final m = RegExp(r'#define\s+LIGHTKILN_ERR_CANCELLED\s+\((-?\d+)\)').firstMatch(header);
     expect(m, isNotNull);
     expect(int.parse(m!.group(1)!), kRawErrCancelled);
     expect(kRawErrCancelled, isNot(kRawErrUnsupportedCompression));
-    final source = File('native/raw_bridge/src/e4pix_raw.cpp').readAsStringSync();
-    final a = source.indexOf('E4pixDecodeResult *decode_rgba8_internal(');
+    final source = File('native/raw_bridge/src/lightkiln_raw.cpp').readAsStringSync();
+    final a = source.indexOf('LightkilnDecodeResult *decode_rgba8_internal(');
     final b = source.indexOf('extern "C"', a);
     expect(a, greaterThan(0));
     final body = source.substring(a, b);
@@ -113,11 +113,11 @@ void main() {
   });
 
   test('the error codes in the native source match the Dart constants, and every entry that decodes pixels checks the compression first', () {
-    final header = File('native/raw_bridge/include/e4pix_raw.h').readAsStringSync();
-    final m = RegExp(r'#define\s+E4PIX_ERR_UNSUPPORTED_COMPRESSION\s+\((-?\d+)\)').firstMatch(header);
+    final header = File('native/raw_bridge/include/lightkiln_raw.h').readAsStringSync();
+    final m = RegExp(r'#define\s+LIGHTKILN_ERR_UNSUPPORTED_COMPRESSION\s+\((-?\d+)\)').firstMatch(header);
     expect(m, isNotNull);
     expect(int.parse(m!.group(1)!), kRawErrUnsupportedCompression);
-    final source = File('native/raw_bridge/src/e4pix_raw.cpp').readAsStringSync();
+    final source = File('native/raw_bridge/src/lightkiln_raw.cpp').readAsStringSync();
     // decode_internal (shared by preview_fast, preview and full), decode_rgba8_internal (direct
     // 8-bit output) and read_lens_metadata each check once before unpack.
     expect('if (reject_unsupported_compression(raw, result))'.allMatches(source).length, 3);
@@ -126,7 +126,7 @@ void main() {
     // unpack.
     final merge = File('native/raw_bridge/src/merge_job.cpp').readAsStringSync();
     expect('raw.unpack()'.allMatches(merge).length, 1);
-    final check = merge.indexOf('fail(info, E4PIX_ERR_UNSUPPORTED_COMPRESSION, name);');
+    final check = merge.indexOf('fail(info, LIGHTKILN_ERR_UNSUPPORTED_COMPRESSION, name);');
     final open = merge.indexOf('if (!open_and_check(raw, path, stream, info))', check);
     expect(check, greaterThan(0));
     expect(open, greaterThan(check));

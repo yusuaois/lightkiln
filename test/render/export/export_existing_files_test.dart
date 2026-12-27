@@ -8,8 +8,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
 import 'package:path/path.dart' as p;
 
-import 'package:e4pix/render/export/exporter.dart';
-import 'package:e4pix/render/graph/shader_registry.dart';
+import 'package:lightkiln/render/export/exporter.dart';
+import 'package:lightkiln/render/graph/shader_registry.dart';
 
 import '../../helpers/render_helpers.dart';
 
@@ -23,7 +23,7 @@ void main() {
   setUpAll(() async => shaders = await loadShaderRegistry());
 
   setUp(() {
-    dir = Directory.systemTemp.createTempSync('e4pix_export_names_');
+    dir = Directory.systemTemp.createTempSync('lightkiln_export_names_');
     photo = File(p.join(dir.path, 'IMG_0001.JPG'));
     original = img.encodeJpg(img.Image(width: 24, height: 16)..clear(img.ColorRgb8(90, 120, 60)));
     photo.writeAsBytesSync(original);

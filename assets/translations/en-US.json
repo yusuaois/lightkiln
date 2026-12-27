@@ -51,7 +51,7 @@
   "cameraUsbTimeout": "USB detection timed out",
   "cameraAndroidOnly": "This controller only supports Android",
   "cameraEventChannelError": "Event channel error: {}",
-  "cameraHelperMissing": "e4pix_camera.exe is missing. Download Lightkiln again.",
+  "cameraHelperMissing": "lightkiln_camera.exe is missing. Download Lightkiln again.",
   "cameraGphoto2Missing": "gphoto2 not found. Install it first.",
   "cameraNoMediaFeature": "Windows is missing its media features. Install the Media Feature Pack under Optional features in Windows Settings.",
   "cameraBusy": "The camera is in use by another app. Close it and try again.",

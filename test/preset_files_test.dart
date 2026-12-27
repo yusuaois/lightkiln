@@ -21,17 +21,17 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import 'package:e4pix/core/document/document.dart';
-import 'package:e4pix/core/models/adjustment_params.dart';
-import 'package:e4pix/core/models/v1_document_interop.dart';
-import 'package:e4pix/render/thumbnail_renderer.dart';
-import 'package:e4pix/services/app/assets_init.dart';
-import 'package:e4pix/services/export/xmp_export.dart';
-import 'package:e4pix/services/export/xmp_import.dart';
-import 'package:e4pix/services/lens/lensfun_database.dart';
-import 'package:e4pix/state/providers.dart';
-import 'package:e4pix/utils/documents_folder.dart';
-import 'package:e4pix/widgets/develop/sections/preset/preset_section.dart';
+import 'package:lightkiln/core/document/document.dart';
+import 'package:lightkiln/core/models/adjustment_params.dart';
+import 'package:lightkiln/core/models/v1_document_interop.dart';
+import 'package:lightkiln/render/thumbnail_renderer.dart';
+import 'package:lightkiln/services/app/assets_init.dart';
+import 'package:lightkiln/services/export/xmp_export.dart';
+import 'package:lightkiln/services/export/xmp_import.dart';
+import 'package:lightkiln/services/lens/lensfun_database.dart';
+import 'package:lightkiln/state/providers.dart';
+import 'package:lightkiln/utils/documents_folder.dart';
+import 'package:lightkiln/widgets/develop/sections/preset/preset_section.dart';
 
 import 'helpers/damage.dart';
 
@@ -109,7 +109,7 @@ void main() {
   late String dir;
 
   setUp(() async {
-    docs = await Directory.systemTemp.createTemp('e4pix_preset_files_');
+    docs = await Directory.systemTemp.createTemp('lightkiln_preset_files_');
     dir = p.join(docs.path, 'presets');
     await Directory(dir).create();
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
@@ -128,7 +128,7 @@ void main() {
   Future<(PresetNotifier, ProviderContainer)> launch(String version, {_ShownDocument? shown}) async {
     PackageInfo.setMockInitialValues(
       appName: 'Lightkiln',
-      packageName: 'e4pix',
+      packageName: 'lightkiln',
       version: version,
       buildNumber: '0',
       buildSignature: '',
@@ -265,7 +265,7 @@ void main() {
       final target = Directory(p.join(docs.path, 'released'))..createSync();
       PackageInfo.setMockInitialValues(
         appName: 'Lightkiln',
-        packageName: 'e4pix',
+        packageName: 'lightkiln',
         version: 'A',
         buildNumber: '1',
         buildSignature: '',
@@ -318,7 +318,7 @@ void main() {
       Future<void> release({Set<String> deleted = const {}}) async {
         PackageInfo.setMockInitialValues(
           appName: 'Lightkiln',
-          packageName: 'e4pix',
+          packageName: 'lightkiln',
           version: 'B',
           buildNumber: '1',
           buildSignature: '',
@@ -527,7 +527,7 @@ void main() {
     Future<ReleaseResult> release(String version) {
       PackageInfo.setMockInitialValues(
         appName: 'Lightkiln',
-        packageName: 'e4pix',
+        packageName: 'lightkiln',
         version: version,
         buildNumber: '0',
         buildSignature: '',

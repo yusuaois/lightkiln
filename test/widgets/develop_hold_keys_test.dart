@@ -3,8 +3,8 @@
 // on while held.
 import 'dart:io';
 
-import 'package:e4pix/core/models/watermark_config.dart';
-import 'package:e4pix/state/providers.dart';
+import 'package:lightkiln/core/models/watermark_config.dart';
+import 'package:lightkiln/state/providers.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';

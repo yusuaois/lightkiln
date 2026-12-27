@@ -10,12 +10,12 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 
-import 'package:e4pix/core/document/document.dart';
-import 'package:e4pix/retouch/retouch_overlay.dart';
-import 'package:e4pix/retouch/retouch_tool_state.dart';
-import 'package:e4pix/services/image/source_probe.dart';
-import 'package:e4pix/state/providers.dart';
-import 'package:e4pix/widgets/develop/sections/local/local_mask_overlay.dart';
+import 'package:lightkiln/core/document/document.dart';
+import 'package:lightkiln/retouch/retouch_overlay.dart';
+import 'package:lightkiln/retouch/retouch_tool_state.dart';
+import 'package:lightkiln/services/image/source_probe.dart';
+import 'package:lightkiln/state/providers.dart';
+import 'package:lightkiln/widgets/develop/sections/local/local_mask_overlay.dart';
 
 import 'helpers/fake_viewport.dart';
 
@@ -45,7 +45,7 @@ void main() {
     SourceProbe.debugClear();
     SourceProbe.debugOverride = (_) async => _grid;
     addTearDown(() => SourceProbe.debugOverride = null);
-    final dir = Directory.systemTemp.createTempSync('e4pix_mid_stroke_');
+    final dir = Directory.systemTemp.createTempSync('lightkiln_mid_stroke_');
     addTearDown(() => dir.deleteSync(recursive: true));
     a = p.join(dir.path, 'a.jpg');
     b = p.join(dir.path, 'b.jpg');

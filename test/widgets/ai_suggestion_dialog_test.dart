@@ -3,12 +3,12 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:e4pix/core/models/adjustment_params.dart';
-import 'package:e4pix/core/models/local_params.dart';
-import 'package:e4pix/core/models/mask_shape.dart';
-import 'package:e4pix/core/theme/app_theme.dart';
-import 'package:e4pix/services/ai/ai_color_service.dart';
-import 'package:e4pix/widgets/ai/ai_suggestion_dialog.dart';
+import 'package:lightkiln/core/models/adjustment_params.dart';
+import 'package:lightkiln/core/models/local_params.dart';
+import 'package:lightkiln/core/models/mask_shape.dart';
+import 'package:lightkiln/core/theme/app_theme.dart';
+import 'package:lightkiln/services/ai/ai_color_service.dart';
+import 'package:lightkiln/widgets/ai/ai_suggestion_dialog.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -131,7 +131,7 @@ void main() {
           await tester.pump(const Duration(seconds: 1));
           expect(find.byType(AISuggestionDialog), findsNothing);
 
-          final dir = Directory.systemTemp.createTempSync('e4pix_ai');
+          final dir = Directory.systemTemp.createTempSync('lightkiln_ai');
           addTearDown(() => dir.deleteSync(recursive: true));
           final file = File('${dir.path}/photo.jpg')..writeAsBytesSync([1, 2, 3]);
           photo.complete(file.path);
@@ -151,7 +151,7 @@ void main() {
   testWidgets('Cancel while the provider is thinking ends the request', (tester) async {
     loadTranslations('en-US');
     SharedPreferences.setMockInitialValues({'ai_key_anthropic': 'k'});
-    final dir = Directory.systemTemp.createTempSync('e4pix_ai');
+    final dir = Directory.systemTemp.createTempSync('lightkiln_ai');
     addTearDown(() => dir.deleteSync(recursive: true));
     final client = _Waiting();
     await tester.pumpWidget(

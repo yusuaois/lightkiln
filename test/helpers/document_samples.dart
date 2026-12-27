@@ -4,20 +4,20 @@
 import 'dart:typed_data';
 import 'dart:ui' show Rect;
 
-import 'package:e4pix/core/document/document.dart';
-import 'package:e4pix/core/geometry/geometry_chain.dart';
-import 'package:e4pix/core/geometry/raster_frame.dart';
-import 'package:e4pix/core/geometry/vec.dart';
-import 'package:e4pix/core/models/grain_params.dart';
-import 'package:e4pix/core/models/hsl_bands.dart';
-import 'package:e4pix/core/models/lens_correction_params.dart';
-import 'package:e4pix/core/models/perspective_params.dart';
-import 'package:e4pix/core/models/rgb_curves.dart';
-import 'package:e4pix/core/models/tethered_shot.dart';
-import 'package:e4pix/core/models/tone_curve.dart';
-import 'package:e4pix/core/registry/registry.dart';
-import 'package:e4pix/persistence/asset_store.dart';
-import 'package:e4pix/persistence/codec_v2/codec_v2.dart';
+import 'package:lightkiln/core/document/document.dart';
+import 'package:lightkiln/core/geometry/geometry_chain.dart';
+import 'package:lightkiln/core/geometry/raster_frame.dart';
+import 'package:lightkiln/core/geometry/vec.dart';
+import 'package:lightkiln/core/models/grain_params.dart';
+import 'package:lightkiln/core/models/hsl_bands.dart';
+import 'package:lightkiln/core/models/lens_correction_params.dart';
+import 'package:lightkiln/core/models/perspective_params.dart';
+import 'package:lightkiln/core/models/rgb_curves.dart';
+import 'package:lightkiln/core/models/tethered_shot.dart';
+import 'package:lightkiln/core/models/tone_curve.dart';
+import 'package:lightkiln/core/registry/registry.dart';
+import 'package:lightkiln/persistence/asset_store.dart';
+import 'package:lightkiln/persistence/codec_v2/codec_v2.dart';
 
 const kSampleSource = SourceInfo(
   6000,
@@ -263,5 +263,5 @@ SidecarV2 sampleFile() => SidecarV2(
   document: sampleDocument(),
   rating: 3,
   flag: ShotFlag.pick,
-  writer: RawJson(const {'app': 'e4pix-test', 'at': '2026-11-02T00:00:00.000Z'}),
+  writer: RawJson(const {'app': 'lightkiln-test', 'at': '2026-11-02T00:00:00.000Z'}),
 );

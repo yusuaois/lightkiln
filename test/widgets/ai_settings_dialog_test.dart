@@ -1,10 +1,10 @@
 // The AI settings: "Suggest automatically while tethering" takes effect at once wherever it is
 // switched, the chosen model is the one that is used, and nothing is saved without "Save".
-import 'package:e4pix/services/ai/ai_providers.dart';
-import 'package:e4pix/services/ai/ai_settings.dart';
-import 'package:e4pix/state/providers.dart';
-import 'package:e4pix/widgets/ai/ai_settings_dialog.dart';
-import 'package:e4pix/widgets/settings/ai_tiles.dart';
+import 'package:lightkiln/services/ai/ai_providers.dart';
+import 'package:lightkiln/services/ai/ai_settings.dart';
+import 'package:lightkiln/state/providers.dart';
+import 'package:lightkiln/widgets/ai/ai_settings_dialog.dart';
+import 'package:lightkiln/widgets/settings/ai_tiles.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';

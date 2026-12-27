@@ -21,13 +21,13 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:e4pix/core/geometry/geometry_chain.dart' show kWarpNewtonIterations;
-import 'package:e4pix/persistence/codec_v2/fingerprint.dart';
-import 'package:e4pix/render/graph/shader_registry.dart';
-import 'package:e4pix/render/graph/v2/mask_fold.dart';
-import 'package:e4pix/render/graph/v2/named_uniforms.dart';
-import 'package:e4pix/render/raster/stroke_rasterizer.dart';
-import 'package:e4pix/render/tone_curve.dart';
+import 'package:lightkiln/core/geometry/geometry_chain.dart' show kWarpNewtonIterations;
+import 'package:lightkiln/persistence/codec_v2/fingerprint.dart';
+import 'package:lightkiln/render/graph/shader_registry.dart';
+import 'package:lightkiln/render/graph/v2/mask_fold.dart';
+import 'package:lightkiln/render/graph/v2/named_uniforms.dart';
+import 'package:lightkiln/render/raster/stroke_rasterizer.dart';
+import 'package:lightkiln/render/tone_curve.dart';
 
 import 'helpers/codec_field_audit.dart';
 import 'helpers/shader_division_scan.dart';

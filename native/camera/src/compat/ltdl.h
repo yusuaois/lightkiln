@@ -1,7 +1,7 @@
 /* libgphoto2 loads drivers at run time with libltdl. Here the single driver and port type are
  * linked in, so looking them up by name is enough. */
-#ifndef E4PIX_LTDL_H
-#define E4PIX_LTDL_H
+#ifndef LIGHTKILN_LTDL_H
+#define LIGHTKILN_LTDL_H
 
 typedef void *lt_dlhandle, *lt_ptr;
 

@@ -20,16 +20,16 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 
-import 'package:e4pix/core/document/document.dart';
-import 'package:e4pix/core/geometry/vec.dart';
-import 'package:e4pix/services/export/sidecar_service.dart';
-import 'package:e4pix/services/image/source_probe.dart';
-import 'package:e4pix/state/providers.dart';
-import 'package:e4pix/widgets/app/app_exit_guard.dart';
-import 'package:e4pix/widgets/develop/sections/light/curve_section.dart';
-import 'package:e4pix/widgets/develop/sections/local/local_mask_overlay.dart';
-import 'package:e4pix/widgets/develop/tracked_slider.dart';
-import 'package:e4pix/widgets/preview/crop_overlay.dart';
+import 'package:lightkiln/core/document/document.dart';
+import 'package:lightkiln/core/geometry/vec.dart';
+import 'package:lightkiln/services/export/sidecar_service.dart';
+import 'package:lightkiln/services/image/source_probe.dart';
+import 'package:lightkiln/state/providers.dart';
+import 'package:lightkiln/widgets/app/app_exit_guard.dart';
+import 'package:lightkiln/widgets/develop/sections/light/curve_section.dart';
+import 'package:lightkiln/widgets/develop/sections/local/local_mask_overlay.dart';
+import 'package:lightkiln/widgets/develop/tracked_slider.dart';
+import 'package:lightkiln/widgets/preview/crop_overlay.dart';
 
 import 'helpers/temp_dir.dart';
 
@@ -54,7 +54,7 @@ void main() {
     SharedPreferences.setMockInitialValues({});
     SourceProbe.debugClear();
     SourceProbe.debugOverride = (_) async => _grid;
-    dir = Directory.systemTemp.createTempSync('e4pix_drag_unmount_');
+    dir = Directory.systemTemp.createTempSync('lightkiln_drag_unmount_');
     c = ProviderContainer(
       overrides: [
         activeSourceInfoProvider.overrideWith(

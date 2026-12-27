@@ -1,8 +1,8 @@
 // The zoom readout at the bottom left: appears only when zoomed in, a tap on it returns to fit, and
 // a double tap does nothing else.
-import 'package:e4pix/core/document/document.dart';
-import 'package:e4pix/state/providers.dart';
-import 'package:e4pix/widgets/preview/zoom_readout.dart';
+import 'package:lightkiln/core/document/document.dart';
+import 'package:lightkiln/state/providers.dart';
+import 'package:lightkiln/widgets/preview/zoom_readout.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';

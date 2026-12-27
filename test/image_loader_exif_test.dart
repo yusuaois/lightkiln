@@ -10,8 +10,8 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:e4pix/core/geometry/source_info.dart';
-import 'package:e4pix/services/image/image_loader.dart';
+import 'package:lightkiln/core/geometry/source_info.dart';
+import 'package:lightkiln/services/image/image_loader.dart';
 
 import 'fixtures/orientation/orientation_fixtures.dart';
 import 'helpers/damage.dart';
@@ -93,7 +93,7 @@ void main() {
   });
 
   test('decodeFull: S0 is the decoded grid (upright size for a JPEG), and the source description follows the flutter-codec convention', () async {
-    final dir = await Directory.systemTemp.createTemp('e4pix_exif_');
+    final dir = await Directory.systemTemp.createTemp('lightkiln_exif_');
     addTearDown(() => dir.delete(recursive: true));
     final path = '${dir.path}${Platform.pathSeparator}o6.jpg';
     await File(path).writeAsBytes(_bytes('o6.jpg'));

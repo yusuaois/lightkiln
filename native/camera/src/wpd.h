@@ -1,7 +1,7 @@
 /* The interfaces and constants of WPD that are used here, from PortableDevice.h,
  * PortableDeviceApi.h and WpdMtpExtensions.h of the Windows SDK. MinGW does not have them. */
-#ifndef E4PIX_WPD_H
-#define E4PIX_WPD_H
+#ifndef LIGHTKILN_WPD_H
+#define LIGHTKILN_WPD_H
 
 #include <windows.h>
 #include <portabledevicetypes.h>

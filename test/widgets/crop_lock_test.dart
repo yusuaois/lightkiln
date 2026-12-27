@@ -1,14 +1,14 @@
 // Crop: once an aspect ratio is chosen, every drag keeps it. Only the free option allows any shape.
 import 'dart:math' as math;
 
-import 'package:e4pix/core/document/document.dart';
-import 'package:e4pix/core/geometry/geometry_chain.dart';
-import 'package:e4pix/core/geometry/vec.dart';
-import 'package:e4pix/core/models/crop_params.dart';
-import 'package:e4pix/core/models/crop_ratio.dart';
-import 'package:e4pix/core/models/geometry_adapter.dart';
-import 'package:e4pix/core/models/v1_document_interop.dart';
-import 'package:e4pix/state/providers.dart';
+import 'package:lightkiln/core/document/document.dart';
+import 'package:lightkiln/core/geometry/geometry_chain.dart';
+import 'package:lightkiln/core/geometry/vec.dart';
+import 'package:lightkiln/core/models/crop_params.dart';
+import 'package:lightkiln/core/models/crop_ratio.dart';
+import 'package:lightkiln/core/models/geometry_adapter.dart';
+import 'package:lightkiln/core/models/v1_document_interop.dart';
+import 'package:lightkiln/state/providers.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';

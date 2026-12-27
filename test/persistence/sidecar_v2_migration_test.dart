@@ -16,13 +16,13 @@ import 'dart:ui' show Rect;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
 
-import 'package:e4pix/core/document/document.dart';
-import 'package:e4pix/core/geometry/geometry_chain.dart';
-import 'package:e4pix/core/geometry/vec.dart';
-import 'package:e4pix/core/registry/registry.dart';
-import 'package:e4pix/persistence/codec_v2/codec_v2.dart';
-import 'package:e4pix/persistence/migrations/v1_to_v2.dart';
-import 'package:e4pix/persistence/sidecar_envelope.dart';
+import 'package:lightkiln/core/document/document.dart';
+import 'package:lightkiln/core/geometry/geometry_chain.dart';
+import 'package:lightkiln/core/geometry/vec.dart';
+import 'package:lightkiln/core/registry/registry.dart';
+import 'package:lightkiln/persistence/codec_v2/codec_v2.dart';
+import 'package:lightkiln/persistence/migrations/v1_to_v2.dart';
+import 'package:lightkiln/persistence/sidecar_envelope.dart';
 
 import '../helpers/sidecar_v2_helpers.dart';
 

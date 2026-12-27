@@ -9,10 +9,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:e4pix/core/document/document.dart';
-import 'package:e4pix/render/graph/shader_registry.dart';
-import 'package:e4pix/state/providers.dart';
-import 'package:e4pix/widgets/develop/histogram_panel.dart';
+import 'package:lightkiln/core/document/document.dart';
+import 'package:lightkiln/render/graph/shader_registry.dart';
+import 'package:lightkiln/state/providers.dart';
+import 'package:lightkiln/widgets/develop/histogram_panel.dart';
 
 import '../helpers/render_helpers.dart';
 

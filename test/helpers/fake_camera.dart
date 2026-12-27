@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:e4pix/services/camera/camera_controller.dart';
+import 'package:lightkiln/services/camera/camera_controller.dart';
 
 /// Fake camera. [found] is the connected camera, [error] is thrown when probing, and [hold] delays
 /// the answer until it completes. Tests send events to [events].

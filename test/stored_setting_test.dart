@@ -9,11 +9,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import 'package:e4pix/core/keybindings/app_action.dart';
-import 'package:e4pix/core/models/watermark_config.dart';
-import 'package:e4pix/render/cache/decoded_image_cache.dart';
-import 'package:e4pix/state/providers.dart';
-import 'package:e4pix/state/stored_setting.dart';
+import 'package:lightkiln/core/keybindings/app_action.dart';
+import 'package:lightkiln/core/models/watermark_config.dart';
+import 'package:lightkiln/render/cache/decoded_image_cache.dart';
+import 'package:lightkiln/state/providers.dart';
+import 'package:lightkiln/state/stored_setting.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();

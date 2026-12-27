@@ -1,12 +1,12 @@
-#ifndef E4PIX_THREADS_H
-#define E4PIX_THREADS_H
+#ifndef LIGHTKILN_THREADS_H
+#define LIGHTKILN_THREADS_H
 
 #include <cstddef>
 #include <exception>
 #include <thread>
 #include <vector>
 
-namespace e4pix
+namespace lightkiln
 {
     // Runs work(thread index) on count threads including the calling one, and returns when all are
     // done. Uses fewer when threads cannot be started.
@@ -26,6 +26,6 @@ namespace e4pix
         for (std::thread &t : pool)
             t.join();
     }
-} // namespace e4pix
+} // namespace lightkiln
 
-#endif // E4PIX_THREADS_H
+#endif // LIGHTKILN_THREADS_H

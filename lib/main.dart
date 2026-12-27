@@ -1,13 +1,13 @@
 import 'dart:async';
 
-import 'package:e4pix/services/app/preferences_file.dart';
-import 'package:e4pix/services/app/third_party_licenses.dart';
-import 'package:e4pix/services/app/upgrade_backup.dart';
-import 'package:e4pix/services/debug/debug_log_service.dart';
-import 'package:e4pix/services/hdr/raw_merge_job.dart';
-import 'package:e4pix/services/notifications/notification_manager.dart';
-import 'package:e4pix/widgets/app/app_exit_guard.dart';
-import 'package:e4pix/widgets/app/stylus_mode_guard.dart';
+import 'package:lightkiln/services/app/preferences_file.dart';
+import 'package:lightkiln/services/app/third_party_licenses.dart';
+import 'package:lightkiln/services/app/upgrade_backup.dart';
+import 'package:lightkiln/services/debug/debug_log_service.dart';
+import 'package:lightkiln/services/hdr/raw_merge_job.dart';
+import 'package:lightkiln/services/notifications/notification_manager.dart';
+import 'package:lightkiln/widgets/app/app_exit_guard.dart';
+import 'package:lightkiln/widgets/app/stylus_mode_guard.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import './core/theme/app_theme.dart';
@@ -52,7 +52,7 @@ void main() async {
           supportedLocales: const [Locale('en', 'US'), Locale('zh', 'CN')],
           path: 'assets/translations',
           fallbackLocale: const Locale('en', 'US'),
-          child: const E4pixApp(),
+          child: const LightkilnApp(),
         ),
       ),
     ),
@@ -61,8 +61,8 @@ void main() async {
   unawaited(WidgetsBinding.instance.waitUntilFirstFrameRasterized.then((_) => RawMergeJob.clearLeftovers()));
 }
 
-class E4pixApp extends ConsumerWidget {
-  const E4pixApp({super.key});
+class LightkilnApp extends ConsumerWidget {
+  const LightkilnApp({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {

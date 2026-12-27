@@ -13,9 +13,9 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
-import 'package:e4pix/core/document/document.dart';
-import 'package:e4pix/persistence/asset_store.dart';
-import 'package:e4pix/persistence/codec_v2/codec_v2.dart';
+import 'package:lightkiln/core/document/document.dart';
+import 'package:lightkiln/persistence/asset_store.dart';
+import 'package:lightkiln/persistence/codec_v2/codec_v2.dart';
 
 import 'document_samples.dart';
 

@@ -12,8 +12,8 @@
 
 namespace
 {
-    using e4pix::wide::JxlRow;
-    using e4pix::wide::Status;
+    using lightkiln::wide::JxlRow;
+    using lightkiln::wide::Status;
 
     // Memory available to the decoder: a fixed part plus a part per pixel.
     constexpr uint64_t kBaseBytes = uint64_t(64) << 20, kBytesPerPixel = 96;
@@ -78,7 +78,7 @@ namespace
             if (const JxlParallelRetCode code = init(decoder, count))
                 return code;
             std::atomic<uint64_t> next{begin};
-            e4pix::run_threads(count, [&](size_t thread) {
+            lightkiln::run_threads(count, [&](size_t thread) {
                 for (;;)
                 {
                     const uint64_t i = next.fetch_add(1);
@@ -96,7 +96,7 @@ namespace
     void give_row(void *on_row, size_t x, size_t y, size_t n, const void *rgb) { (*static_cast<const JxlRow *>(on_row))(x, y, n, rgb); }
 } // namespace
 
-namespace e4pix
+namespace lightkiln
 {
     namespace wide
     {
@@ -167,4 +167,4 @@ namespace e4pix
             }
         }
     } // namespace wide
-} // namespace e4pix
+} // namespace lightkiln

@@ -3,12 +3,12 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:e4pix/core/theme/app_theme.dart';
-import 'package:e4pix/services/camera/camera_controller.dart';
-import 'package:e4pix/services/notifications/tether_notification_service.dart';
-import 'package:e4pix/state/providers.dart';
-import 'package:e4pix/widgets/tether/camera_picker_dialog.dart';
-import 'package:e4pix/widgets/tether/camera_shutter_button.dart';
+import 'package:lightkiln/core/theme/app_theme.dart';
+import 'package:lightkiln/services/camera/camera_controller.dart';
+import 'package:lightkiln/services/notifications/tether_notification_service.dart';
+import 'package:lightkiln/state/providers.dart';
+import 'package:lightkiln/widgets/tether/camera_picker_dialog.dart';
+import 'package:lightkiln/widgets/tether/camera_shutter_button.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -109,7 +109,7 @@ void main() {
     }
 
     testWidgets('tapping the start button: connects at once with a default folder set, and gives no more notices while connected', (tester) async {
-      final folder = Directory.systemTemp.createTempSync('e4pix_camera_');
+      final folder = Directory.systemTemp.createTempSync('lightkiln_camera_');
       addTearDown(() => deleteTempDir(folder));
       await open(tester, folder: folder.path);
       await plug(tester);

@@ -5,7 +5,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:e4pix/render/cache/lut_texture_cache.dart';
+import 'package:lightkiln/render/cache/lut_texture_cache.dart';
 
 import 'helpers/test_lut.dart';
 

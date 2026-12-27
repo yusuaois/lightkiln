@@ -1,9 +1,9 @@
-// Shared by e4pix_raw.cpp and merge_job.cpp: cancel token, decoder, opening files, kind of a photo
+// Shared by lightkiln_raw.cpp and merge_job.cpp: cancel token, decoder, opening files, kind of a photo
 // for merging.
-#ifndef E4PIX_RAW_INTERNAL_H
-#define E4PIX_RAW_INTERNAL_H
+#ifndef LIGHTKILN_RAW_INTERNAL_H
+#define LIGHTKILN_RAW_INTERNAL_H
 
-#include "e4pix_raw.h"
+#include "lightkiln_raw.h"
 
 #include <libraw/libraw.h>
 
@@ -13,16 +13,16 @@
 #include <mutex>
 #include <string>
 
-// Cancel token (e4pix_raw.h). Other threads set requested. raw is the LibRaw object that decodes
+// Cancel token (lightkiln_raw.h). Other threads set requested. raw is the LibRaw object that decodes
 // with this token, guarded by mutex.
-struct E4pixCancel
+struct LightkilnCancel
 {
     std::atomic<int> requested{0};
     std::mutex mutex;
     LibRaw *raw = nullptr;
 };
 
-namespace e4pix
+namespace lightkiln
 {
     namespace internal
     {
@@ -31,18 +31,18 @@ namespace e4pix
         // steps of PPG, and per band in AHD.
         inline int cancel_progress_cb(void *data, enum LibRaw_progress, int, int)
         {
-            auto *c = static_cast<E4pixCancel *>(data);
+            auto *c = static_cast<LightkilnCancel *>(data);
             return c && c->requested.load(std::memory_order_relaxed) ? 1 : 0;
         }
 
-        // Registers LibRaw with the token during a decode. e4pix_cancel_request then calls
+        // Registers LibRaw with the token during a decode. lightkiln_cancel_request then calls
         // setCancelFlag, which the row loops of unpack check (unpack calls the progress callback
         // only at its start and end). Must unregister before LibRaw is destroyed, so declare it
         // after that.
         struct CancelScope
         {
-            E4pixCancel *c;
-            CancelScope(E4pixCancel *cancel, LibRaw &raw) : c(cancel)
+            LightkilnCancel *c;
+            CancelScope(LightkilnCancel *cancel, LibRaw &raw) : c(cancel)
             {
                 if (!c)
                     return;
@@ -99,13 +99,13 @@ namespace e4pix
         }
 
         // Opens a RAW file for raw. Returns false on failure, with the reason in result.
-        bool open_raw(Raw &raw, const char *path, RawStream &stream, E4pixDecodeResult *result);
+        bool open_raw(Raw &raw, const char *path, RawStream &stream, LightkilnDecodeResult *result);
 
         // Returns the name of the compression in English when there is no decoder for it, otherwise
         // nullptr. Call it after open_raw.
         const char *missing_decoder(LibRaw &raw);
 
-        // Kind of a photo for merging (E4PIX_MERGE_KIND_*), only by the nature of its data:
+        // Kind of a photo for merging (LIGHTKILN_MERGE_KIND_*), only by the nature of its data:
         //
         //   filters   mosaic pattern (0 = none)
         //   colors    number of channels
@@ -116,6 +116,6 @@ namespace e4pix
         //   floating  raw data is floating point
         int merge_kind(unsigned filters, int colors, bool layered, bool diagonal, bool square, bool dng, bool floating);
     } // namespace internal
-} // namespace e4pix
+} // namespace lightkiln
 
-#endif // E4PIX_RAW_INTERNAL_H
+#endif // LIGHTKILN_RAW_INTERNAL_H

@@ -6,11 +6,11 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:e4pix/core/constants/hdr_constants.dart';
-import 'package:e4pix/services/hdr/gray_level.dart';
-import 'package:e4pix/services/hdr/image_alignment_service.dart';
-import 'package:e4pix/services/hdr/image_warper.dart';
-import 'package:e4pix/services/hdr/transform_estimator.dart';
+import 'package:lightkiln/core/constants/hdr_constants.dart';
+import 'package:lightkiln/services/hdr/gray_level.dart';
+import 'package:lightkiln/services/hdr/image_alignment_service.dart';
+import 'package:lightkiln/services/hdr/image_warper.dart';
+import 'package:lightkiln/services/hdr/transform_estimator.dart';
 
 import 'helpers/hdr_scenes.dart';
 

@@ -6,7 +6,7 @@
 // change the app.
 import 'dart:convert';
 
-import 'package:e4pix/main.dart' as app;
+import 'package:lightkiln/main.dart' as app;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/widgets.dart';
 

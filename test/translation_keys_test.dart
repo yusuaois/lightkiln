@@ -4,8 +4,8 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:e4pix/core/models/hsl_bands.dart';
-import 'package:e4pix/widgets/develop/tool_icons.dart';
+import 'package:lightkiln/core/models/hsl_bands.dart';
+import 'package:lightkiln/widgets/develop/tool_icons.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 

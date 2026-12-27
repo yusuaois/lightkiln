@@ -13,7 +13,7 @@ import 'package:http/testing.dart';
 import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 
-import 'package:e4pix/services/lens/lensfun_update_service.dart';
+import 'package:lightkiln/services/lens/lensfun_update_service.dart';
 
 import '../helpers/temp_dir.dart';
 
@@ -24,7 +24,7 @@ void main() {
   setUp(() async {
     TestWidgetsFlutterBinding.ensureInitialized();
     SharedPreferences.setMockInitialValues({});
-    base = await Directory.systemTemp.createTemp('e4pix_lens_update_');
+    base = await Directory.systemTemp.createTemp('lightkiln_lens_update_');
     addTearDown(() => deleteTempDir(base));
     library = Directory(p.join(base.path, 'lensfun'))..createSync();
     const channel = MethodChannel('plugins.flutter.io/path_provider');

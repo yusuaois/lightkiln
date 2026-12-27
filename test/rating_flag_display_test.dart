@@ -14,15 +14,15 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 
-import 'package:e4pix/core/document/document.dart';
-import 'package:e4pix/core/models/tethered_shot.dart';
-import 'package:e4pix/core/theme/app_colors.dart';
-import 'package:e4pix/persistence/codec_v2/codec_v2.dart';
-import 'package:e4pix/services/export/sidecar_service.dart';
-import 'package:e4pix/services/image/source_probe.dart';
-import 'package:e4pix/state/providers.dart';
-import 'package:e4pix/widgets/develop/develop_misc_widgets.dart';
-import 'package:e4pix/widgets/tether/tether_widgets.dart';
+import 'package:lightkiln/core/document/document.dart';
+import 'package:lightkiln/core/models/tethered_shot.dart';
+import 'package:lightkiln/core/theme/app_colors.dart';
+import 'package:lightkiln/persistence/codec_v2/codec_v2.dart';
+import 'package:lightkiln/services/export/sidecar_service.dart';
+import 'package:lightkiln/services/image/source_probe.dart';
+import 'package:lightkiln/state/providers.dart';
+import 'package:lightkiln/widgets/develop/develop_misc_widgets.dart';
+import 'package:lightkiln/widgets/tether/tether_widgets.dart';
 
 void main() {
   late Directory dir;
@@ -34,7 +34,7 @@ void main() {
     // source size).
     SourceProbe.debugClear();
     SourceProbe.debugOverride = (_) async => const SourceInfo(600, 400);
-    dir = Directory.systemTemp.createTempSync('e4pix_rating_flag_');
+    dir = Directory.systemTemp.createTempSync('lightkiln_rating_flag_');
     // An override simulates the end of decoding. Really decoding the fake bytes in the background
     // would keep the file open at the end, so that the temp folder could not be deleted.
     c = ProviderContainer(

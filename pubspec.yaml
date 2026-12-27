@@ -1,4 +1,4 @@
-name: e4pix
+name: lightkiln
 description: "Lightkiln - A high-performance camera tethering and RAW image adjustment workflow editor built with Flutter."
 publish_to: "none"
 version: 2.10.1+97

@@ -1,8 +1,8 @@
-import 'package:e4pix/core/models/hsl_bands.dart';
-import 'package:e4pix/core/models/crop_params.dart';
-import 'package:e4pix/core/models/grain_params.dart';
-import 'package:e4pix/core/models/lens_correction_params.dart';
-import 'package:e4pix/core/models/perspective_params.dart';
+import 'package:lightkiln/core/models/hsl_bands.dart';
+import 'package:lightkiln/core/models/crop_params.dart';
+import 'package:lightkiln/core/models/grain_params.dart';
+import 'package:lightkiln/core/models/lens_correction_params.dart';
+import 'package:lightkiln/core/models/perspective_params.dart';
 import 'package:flutter/foundation.dart';
 
 import '../../brushes/shared/stamp/stamp_mark.dart';

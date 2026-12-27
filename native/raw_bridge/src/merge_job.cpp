@@ -10,8 +10,8 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #endif
-#define E4PIX_BUILDING_DLL
-#include "e4pix_raw.h"
+#define LIGHTKILN_BUILDING_DLL
+#include "lightkiln_raw.h"
 #include "raw_internal.h"
 
 #include "file_io.h"
@@ -29,33 +29,33 @@
 #include <string>
 #include <vector>
 
-namespace merge = e4pix::merge;
-namespace wide = e4pix::wide;
+namespace merge = lightkiln::merge;
+namespace wide = lightkiln::wide;
 
-int e4pix::internal::merge_kind(unsigned filters, int colors, bool layered, bool diagonal, bool square, bool dng,
+int lightkiln::internal::merge_kind(unsigned filters, int colors, bool layered, bool diagonal, bool square, bool dng,
                                 bool floating)
 {
     if (floating)
-        return E4PIX_MERGE_KIND_FLOAT;
+        return LIGHTKILN_MERGE_KIND_FLOAT;
     if (layered)
-        return E4PIX_MERGE_KIND_LAYERED;
+        return LIGHTKILN_MERGE_KIND_LAYERED;
     if (diagonal)
-        return E4PIX_MERGE_KIND_DIAGONAL;
+        return LIGHTKILN_MERGE_KIND_DIAGONAL;
     if (!square)
-        return E4PIX_MERGE_KIND_NON_SQUARE;
+        return LIGHTKILN_MERGE_KIND_NON_SQUARE;
     if (filters)
-        return colors == 3 ? E4PIX_MERGE_KIND_MOSAIC : E4PIX_MERGE_KIND_FOUR_COLOR;
+        return colors == 3 ? LIGHTKILN_MERGE_KIND_MOSAIC : LIGHTKILN_MERGE_KIND_FOUR_COLOR;
     if (colors == 1)
-        return E4PIX_MERGE_KIND_MONO;
+        return LIGHTKILN_MERGE_KIND_MONO;
     if (colors == 3)
-        return dng ? E4PIX_MERGE_KIND_LINEAR : E4PIX_MERGE_KIND_DOWNSIZED;
-    return E4PIX_MERGE_KIND_FOUR_COLOR;
+        return dng ? LIGHTKILN_MERGE_KIND_LINEAR : LIGHTKILN_MERGE_KIND_DOWNSIZED;
+    return LIGHTKILN_MERGE_KIND_FOUR_COLOR;
 }
 
 namespace
 {
-    using e4pix::internal::CancelScope;
-    using e4pix::internal::RawStream;
+    using lightkiln::internal::CancelScope;
+    using lightkiln::internal::RawStream;
 
     constexpr int kOutOfMemory = LIBRAW_UNSUFFICIENT_MEMORY;
     constexpr int kGrayLevels = 2;
@@ -76,7 +76,7 @@ namespace
     static_assert(sizeof(std::atomic<int32_t>) == sizeof(int32_t), "progress slots are plain int32");
     std::atomic<int32_t> &slot(int32_t &value) { return *reinterpret_cast<std::atomic<int32_t> *>(&value); }
 
-    void report(E4pixMergeProgress *progress, int32_t stage, int32_t done, int32_t total)
+    void report(LightkilnMergeProgress *progress, int32_t stage, int32_t done, int32_t total)
     {
         if (!progress)
             return;
@@ -85,7 +85,7 @@ namespace
         slot(progress->stage).store(stage, std::memory_order_relaxed);
     }
 
-    bool cancelled(const E4pixCancel *cancel)
+    bool cancelled(const LightkilnCancel *cancel)
     {
         return cancel && cancel->requested.load(std::memory_order_relaxed) != 0;
     }
@@ -230,7 +230,7 @@ namespace
         std::vector<uint16_t> cell_max;
     };
 
-    class MergeRaw : public e4pix::internal::Raw
+    class MergeRaw : public lightkiln::internal::Raw
     {
       public:
         Measured measured;
@@ -364,7 +364,7 @@ namespace
     int kind_of(LibRaw &raw)
     {
         const auto &d = raw.imgdata;
-        return e4pix::internal::merge_kind(d.idata.filters, d.idata.colors, d.idata.is_foveon != 0,
+        return lightkiln::internal::merge_kind(d.idata.filters, d.idata.colors, d.idata.is_foveon != 0,
                                            raw.get_internal_data_pointer()->internal_output_params.fuji_width != 0,
                                            std::fabs(d.sizes.pixel_aspect - 1.0) < 1e-3, d.idata.dng_version != 0,
                                            raw.is_floating_point() != 0);
@@ -374,17 +374,17 @@ namespace
     {
         switch (kind)
         {
-        case E4PIX_MERGE_KIND_FOUR_COLOR:
+        case LIGHTKILN_MERGE_KIND_FOUR_COLOR:
             return "Sensors with four filter colors cannot be merged";
-        case E4PIX_MERGE_KIND_LAYERED:
+        case LIGHTKILN_MERGE_KIND_LAYERED:
             return "Layered sensors cannot be merged";
-        case E4PIX_MERGE_KIND_DIAGONAL:
+        case LIGHTKILN_MERGE_KIND_DIAGONAL:
             return "Sensors with diagonal pixels cannot be merged";
-        case E4PIX_MERGE_KIND_DOWNSIZED:
+        case LIGHTKILN_MERGE_KIND_DOWNSIZED:
             return "RAW files downsized in the camera cannot be merged";
-        case E4PIX_MERGE_KIND_NON_SQUARE:
+        case LIGHTKILN_MERGE_KIND_NON_SQUARE:
             return "Files with non-square pixels cannot be merged";
-        case E4PIX_MERGE_KIND_FLOAT:
+        case LIGHTKILN_MERGE_KIND_FLOAT:
             return "Floating-point DNG files cannot be merged";
         default:
             return nullptr;
@@ -402,7 +402,7 @@ namespace
         return id.filters ? h : 0;
     }
 
-    void fill_info(LibRaw &raw, E4pixMergeInfo *info)
+    void fill_info(LibRaw &raw, LightkilnMergeInfo *info)
     {
         const auto &d = raw.imgdata;
         info->timestamp = static_cast<int64_t>(d.other.timestamp);
@@ -422,11 +422,11 @@ namespace
 
     // Opens the file and determines its kind. Returns false when it is not supported, with the
     // reason in info.
-    bool open_and_check(e4pix::internal::Raw &raw, const char *path, RawStream &stream, E4pixMergeInfo *info)
+    bool open_and_check(lightkiln::internal::Raw &raw, const char *path, RawStream &stream, LightkilnMergeInfo *info)
     {
-        E4pixDecodeResult opened;
+        LightkilnDecodeResult opened;
         std::memset(&opened, 0, sizeof(opened));
-        if (!e4pix::internal::open_raw(raw, path, stream, &opened))
+        if (!lightkiln::internal::open_raw(raw, path, stream, &opened))
         {
             fail(info, opened.error_code, opened.error_message);
             return false;
@@ -434,33 +434,33 @@ namespace
         fill_info(raw, info);
         if (const char *text = kind_text(info->kind))
         {
-            fail(info, E4PIX_ERR_MERGE_KIND, text);
+            fail(info, LIGHTKILN_ERR_MERGE_KIND, text);
             return false;
         }
-        if (const char *name = e4pix::internal::missing_decoder(raw))
+        if (const char *name = lightkiln::internal::missing_decoder(raw))
         {
-            fail(info, E4PIX_ERR_UNSUPPORTED_COMPRESSION, name);
+            fail(info, LIGHTKILN_ERR_UNSUPPORTED_COMPRESSION, name);
             return false;
         }
         if (info->width < merge::kCell || info->height < merge::kCell)
         {
-            fail(info, E4PIX_ERR_MERGE_ARGUMENT, "Image is too small");
+            fail(info, LIGHTKILN_ERR_MERGE_ARGUMENT, "Image is too small");
             return false;
         }
         return true;
     }
 
-    int32_t libraw_failure(E4pixMergeInfo *info, int code, const E4pixCancel *cancel)
+    int32_t libraw_failure(LightkilnMergeInfo *info, int code, const LightkilnCancel *cancel)
     {
         if (code == LIBRAW_CANCELLED_BY_CALLBACK || cancelled(cancel))
-            return fail(info, E4PIX_ERR_CANCELLED, "Cancelled");
+            return fail(info, LIGHTKILN_ERR_CANCELLED, "Cancelled");
         return fail(info, code, libraw_strerror(code));
     }
 
     class FileSource : public merge::PixelSource
     {
       public:
-        const e4pix::File *file = nullptr;
+        const lightkiln::File *file = nullptr;
         int width = 0;
         bool read(int x, int y, int w, int h, uint16_t *dst) override
         {
@@ -477,9 +477,9 @@ namespace
     };
 } // namespace
 
-struct E4pixMergeFrame
+struct LightkilnMergeFrame
 {
-    E4pixMergeInfo info;
+    LightkilnMergeInfo info;
     int width = 0, height = 0;
     int kind = 0;
     // Whether the mosaic pattern is larger than 2 × 2.
@@ -509,7 +509,7 @@ struct E4pixMergeFrame
     std::vector<uint16_t> gray[kGrayLevels];
     int gray_w[kGrayLevels] = {0, 0}, gray_h[kGrayLevels] = {0, 0};
     std::string temp_path;
-    e4pix::File file;
+    lightkiln::File file;
     mutable FileSource source;
 };
 
@@ -517,12 +517,12 @@ namespace
 {
     // Goes through the decoded image of LibRaw: writes the temporary file and makes the small image
     // at 1/4 size and the gray images.
-    int32_t store(MergeRaw &raw, E4pixMergeFrame &f, const E4pixCancel *cancel, E4pixMergeProgress *progress)
+    int32_t store(MergeRaw &raw, LightkilnMergeFrame &f, const LightkilnCancel *cancel, LightkilnMergeProgress *progress)
     {
         const int w = f.width, h = f.height;
         const size_t sw = static_cast<size_t>(w);
         const int cw = merge::cells(w), ch = merge::cells(h);
-        const bool single = f.kind == E4PIX_MERGE_KIND_MONO;
+        const bool single = f.kind == LIGHTKILN_MERGE_KIND_MONO;
         constexpr int kChunk = 64;
         std::vector<uint16_t> chunk(sw * 3 * kChunk);
         std::vector<uint32_t> sums(static_cast<size_t>(cw) * 3, 0);
@@ -553,8 +553,8 @@ namespace
             if (y % kChunk == 0)
             {
                 if (cancelled(cancel))
-                    return E4PIX_ERR_CANCELLED;
-                report(progress, E4PIX_MERGE_STAGE_STORE, y, h);
+                    return LIGHTKILN_ERR_CANCELLED;
+                report(progress, LIGHTKILN_MERGE_STAGE_STORE, y, h);
             }
             const ushort(*row)[4] = image + static_cast<size_t>(y) * sw;
             uint16_t *out = chunk.data() + static_cast<size_t>(y % kChunk) * sw * 3;
@@ -591,17 +591,17 @@ namespace
                 const int y0 = y - y % kChunk;
                 const size_t bytes = static_cast<size_t>(y - y0 + 1) * sw * 3 * sizeof(uint16_t);
                 if (!f.file.write_at(static_cast<uint64_t>(y0) * sw * 6, chunk.data(), bytes))
-                    return E4PIX_ERR_MERGE_IO;
+                    return LIGHTKILN_ERR_MERGE_IO;
             }
         }
         f.mean = green * f.scale[1] / (static_cast<double>(cw) * ch);
-        report(progress, E4PIX_MERGE_STAGE_STORE, h, h);
+        report(progress, LIGHTKILN_MERGE_STAGE_STORE, h, h);
         return 0;
     }
 
-    int32_t decode_frame(const char *path, E4pixMergeFrame &f, E4pixCancel *cancel, E4pixMergeProgress *progress)
+    int32_t decode_frame(const char *path, LightkilnMergeFrame &f, LightkilnCancel *cancel, LightkilnMergeProgress *progress)
     {
-        E4pixMergeInfo *info = &f.info;
+        LightkilnMergeInfo *info = &f.info;
         RawStream stream;
         // The decoder object takes several hundred KB, more than the stack of a calling thread may
         // have, so it goes on the heap.
@@ -609,10 +609,10 @@ namespace
         MergeRaw &raw = *holder;
         CancelScope scope(cancel, raw);
         if (!open_and_check(raw, path, stream, info))
-            return cancelled(cancel) ? fail(info, E4PIX_ERR_CANCELLED, "Cancelled") : info->error_code;
+            return cancelled(cancel) ? fail(info, LIGHTKILN_ERR_CANCELLED, "Cancelled") : info->error_code;
         f.kind = info->kind;
         f.large_pattern = raw.imgdata.idata.filters != 0 && raw.imgdata.idata.filters < 1000;
-        const bool single = f.kind == E4PIX_MERGE_KIND_MONO;
+        const bool single = f.kind == LIGHTKILN_MERGE_KIND_MONO;
 
         auto &p = raw.imgdata.params;
         p.highlight = 1;
@@ -639,11 +639,11 @@ namespace
         raw.get_decoder_info(&decoder);
         f.fixed_maximum = (decoder.decoder_flags & LIBRAW_DECODER_FIXEDMAXC) != 0;
 
-        report(progress, E4PIX_MERGE_STAGE_UNPACK, 0, 0);
+        report(progress, LIGHTKILN_MERGE_STAGE_UNPACK, 0, 0);
         int code = raw.unpack();
         if (code != LIBRAW_SUCCESS)
             return libraw_failure(info, code, cancel);
-        report(progress, E4PIX_MERGE_STAGE_DEVELOP, 0, 0);
+        report(progress, LIGHTKILN_MERGE_STAGE_DEVELOP, 0, 0);
         code = raw.dcraw_process();
         if (code != LIBRAW_SUCCESS)
             return libraw_failure(info, code, cancel);
@@ -694,12 +694,12 @@ namespace
         f.histogram.swap(m.histogram);
         f.cell_max.swap(m.cell_max);
 
-        if (!f.file.open(f.temp_path.c_str(), e4pix::File::Mode::create))
-            return fail(info, E4PIX_ERR_MERGE_IO, "Cannot create the temporary file");
+        if (!f.file.open(f.temp_path.c_str(), lightkiln::File::Mode::create))
+            return fail(info, LIGHTKILN_ERR_MERGE_IO, "Cannot create the temporary file");
         f.source.file = &f.file;
         f.source.width = f.width;
         code = store(raw, f, cancel, progress);
-        if (code == E4PIX_ERR_CANCELLED)
+        if (code == LIGHTKILN_ERR_CANCELLED)
             return fail(info, code, "Cancelled");
         if (code != 0)
             return fail(info, code, "Cannot write the temporary file");
@@ -725,21 +725,21 @@ namespace
     }
 
     template <class T>
-    int32_t make_plan(const E4pixMergeFrame *const *frames, int count, const double *matrices, Plan &plan, T *out)
+    int32_t make_plan(const LightkilnMergeFrame *const *frames, int count, const double *matrices, Plan &plan, T *out)
     {
         if (!frames || count < 1 || count > merge::kMaxFrames)
-            return fail(out, E4PIX_ERR_MERGE_ARGUMENT, "Between 1 and 9 frames are needed");
+            return fail(out, LIGHTKILN_ERR_MERGE_ARGUMENT, "Between 1 and 9 frames are needed");
         for (int i = 0; i < count; i++)
             if (!frames[i])
-                return fail(out, E4PIX_ERR_MERGE_ARGUMENT, "Missing frame");
-        const E4pixMergeFrame &first = *frames[0];
+                return fail(out, LIGHTKILN_ERR_MERGE_ARGUMENT, "Missing frame");
+        const LightkilnMergeFrame &first = *frames[0];
         for (int i = 1; i < count; i++)
         {
-            const E4pixMergeFrame &f = *frames[i];
+            const LightkilnMergeFrame &f = *frames[i];
             if (f.kind != first.kind || f.width != first.width || f.height != first.height ||
                 f.info.pattern != first.info.pattern || std::strcmp(f.info.make, first.info.make) != 0 ||
                 std::strcmp(f.info.model, first.info.model) != 0)
-                return fail(out, E4PIX_ERR_MERGE_MISMATCH, "The photos differ in camera, size or sensor layout");
+                return fail(out, LIGHTKILN_ERR_MERGE_MISMATCH, "The photos differ in camera, size or sensor layout");
         }
 
         // Sort by exposure from the capture data when every frame has a shutter speed, otherwise by
@@ -757,7 +757,7 @@ namespace
 
         // Saturation level: the lower one of the level in the file and the pile-up measured on the
         // longest frame.
-        const E4pixMergeFrame &longest = *frames[order[count - 1]];
+        const LightkilnMergeFrame &longest = *frames[order[count - 1]];
         double pile[3];
         for (int c = 0; c < 3; c++)
         {
@@ -767,7 +767,7 @@ namespace
         }
         for (int i = 0; i < count; i++)
         {
-            const E4pixMergeFrame &f = *frames[i];
+            const LightkilnMergeFrame &f = *frames[i];
             merge::Frame &m = plan.frames[i];
             m.pixels = &f.source;
             m.thumb = f.thumb.data();
@@ -797,7 +797,7 @@ namespace
             if (!(ratio > 0))
                 ratio = key(a) > 0 ? key(b) / key(a) : 0;
             if (!(ratio > 0) || !std::isfinite(ratio))
-                return fail(out, E4PIX_ERR_MERGE_MISMATCH, "The exposure of the photos cannot be compared");
+                return fail(out, LIGHTKILN_ERR_MERGE_MISMATCH, "The exposure of the photos cannot be compared");
             step[k] = ratio;
         }
         plan.exposure[order[middle]] = 1;
@@ -848,7 +848,7 @@ namespace
 
     // A normal decode lowers the full scale to the largest value in the data when that is 0.75–1 of
     // it. Returns by how much this brightens the picture.
-    double tighten(const E4pixMergeFrame &f)
+    double tighten(const LightkilnMergeFrame &f)
     {
         if (f.fixed_maximum || !(f.data_maximum > 0.75 * f.maximum) || !(f.data_maximum < f.maximum))
             return 1;
@@ -861,7 +861,7 @@ namespace
     // Clips before reducing and before interpolating: a mosaic pixel gives only the channel it
     // recorded. In the other order, highlights next to dark detail would turn magenta, with red and
     // blue clipped but green not.
-    int32_t preview(const E4pixMergeFrame &f, double gain, const E4pixCancel *cancel, std::vector<uint8_t> &out,
+    int32_t preview(const LightkilnMergeFrame &f, double gain, const LightkilnCancel *cancel, std::vector<uint8_t> &out,
                     int &out_w, int &out_h)
     {
         const int w = f.width, h = f.height;
@@ -912,10 +912,10 @@ namespace
         for (int y0 = 0; y0 < h; y0 += kChunk)
         {
             if (cancelled(cancel))
-                return E4PIX_ERR_CANCELLED;
+                return LIGHTKILN_ERR_CANCELLED;
             const int rows = std::min(kChunk, h - y0);
             if (!f.file.read_at(static_cast<uint64_t>(y0) * sw * 6, chunk.data(), static_cast<size_t>(rows) * sw * 6))
-                return E4PIX_ERR_MERGE_IO;
+                return LIGHTKILN_ERR_MERGE_IO;
             for (int y = y0; y < y0 + rows; y++)
             {
                 const uint16_t *t = chunk.data() + static_cast<size_t>(y - y0) * sw * 3;
@@ -984,16 +984,16 @@ namespace
         wide::Writer &writer_;
     };
 
-    int32_t run(const E4pixMergeFrame *const *frames, int count, const double *matrices, int deghost, int threads,
-                const char *output_path, E4pixCancel *cancel, E4pixMergeProgress *progress, E4pixMergeResult *result)
+    int32_t run(const LightkilnMergeFrame *const *frames, int count, const double *matrices, int deghost, int threads,
+                const char *output_path, LightkilnCancel *cancel, LightkilnMergeProgress *progress, LightkilnMergeResult *result)
     {
-        report(progress, E4PIX_MERGE_STAGE_PREPARE, 0, 0);
+        report(progress, LIGHTKILN_MERGE_STAGE_PREPARE, 0, 0);
         Plan plan;
         if (make_plan(frames, count, matrices, plan, result) != 0)
             return result->error_code;
         if (!output_path || deghost < 0 || deghost > 3)
-            return fail(result, E4PIX_ERR_MERGE_ARGUMENT, "Bad argument");
-        const E4pixMergeFrame &ref = *frames[plan.reference];
+            return fail(result, LIGHTKILN_ERR_MERGE_ARGUMENT, "Bad argument");
+        const LightkilnMergeFrame &ref = *frames[plan.reference];
 
         // Divide by 2ⁿ before storing, so that the full scale of the shortest frame is within 1.
         double least = 1;
@@ -1006,7 +1006,7 @@ namespace
         wide::Meta meta;
         const int32_t drawn = preview(ref, gain, cancel, first_look, meta.preview_width, meta.preview_height);
         if (drawn != 0)
-            return fail(result, drawn, drawn == E4PIX_ERR_CANCELLED ? "Cancelled" : "Cannot read a temporary file");
+            return fail(result, drawn, drawn == LIGHTKILN_ERR_CANCELLED ? "Cancelled" : "Cannot read a temporary file");
         meta.preview = first_look.data();
         meta.width = ref.width;
         meta.height = ref.height;
@@ -1033,7 +1033,7 @@ namespace
         options.height = ref.height;
         options.reference = plan.reference;
         options.deghost = static_cast<merge::Deghost>(deghost);
-        const int reach = ref.kind != E4PIX_MERGE_KIND_MOSAIC ? kReachPlain
+        const int reach = ref.kind != LIGHTKILN_MERGE_KIND_MOSAIC ? kReachPlain
                           : ref.large_pattern                 ? kReachWide
                                                               : kReachMosaic;
         options.clip_grow_cells = (reach + merge::kCell - 1) / merge::kCell + 1;
@@ -1048,11 +1048,11 @@ namespace
         wide::Writer writer;
         const wide::Status opened = writer.open(output_path, meta);
         if (opened != wide::Status::ok)
-            return fail(result, opened == wide::Status::out_of_memory ? kOutOfMemory : E4PIX_ERR_MERGE_IO,
+            return fail(result, opened == wide::Status::out_of_memory ? kOutOfMemory : LIGHTKILN_ERR_MERGE_IO,
                         "Cannot create the output file");
         TileSink sink(writer);
         merge::Result merged;
-        report(progress, E4PIX_MERGE_STAGE_MERGE, 0, ref.height);
+        report(progress, LIGHTKILN_MERGE_STAGE_MERGE, 0, ref.height);
         const merge::Status status =
             merge::merge(plan.frames, count, options, sink, cancel ? &cancel->requested : nullptr,
                          progress ? &slot(progress->done) : nullptr, &merged);
@@ -1062,25 +1062,25 @@ namespace
             switch (status)
             {
             case merge::Status::cancelled:
-                return fail(result, E4PIX_ERR_CANCELLED, "Cancelled");
+                return fail(result, LIGHTKILN_ERR_CANCELLED, "Cancelled");
             case merge::Status::out_of_memory:
                 return fail(result, kOutOfMemory, "Out of memory");
             case merge::Status::read_failed:
-                return fail(result, E4PIX_ERR_MERGE_IO, "Cannot read a temporary file");
+                return fail(result, LIGHTKILN_ERR_MERGE_IO, "Cannot read a temporary file");
             case merge::Status::write_failed:
-                return fail(result, E4PIX_ERR_MERGE_IO, "Cannot write the output file");
+                return fail(result, LIGHTKILN_ERR_MERGE_IO, "Cannot write the output file");
             default:
-                return fail(result, E4PIX_ERR_MERGE_ARGUMENT, "Bad argument");
+                return fail(result, LIGHTKILN_ERR_MERGE_ARGUMENT, "Bad argument");
             }
         }
-        report(progress, E4PIX_MERGE_STAGE_FINISH, ref.height, ref.height);
+        report(progress, LIGHTKILN_MERGE_STAGE_FINISH, ref.height, ref.height);
         if (cancelled(cancel))
         {
             writer.abandon();
-            return fail(result, E4PIX_ERR_CANCELLED, "Cancelled");
+            return fail(result, LIGHTKILN_ERR_CANCELLED, "Cancelled");
         }
         if (writer.finish() != wide::Status::ok)
-            return fail(result, E4PIX_ERR_MERGE_IO, "Cannot write the output file");
+            return fail(result, LIGHTKILN_ERR_MERGE_IO, "Cannot write the output file");
 
         std::copy(merged.histogram, merged.histogram + merge::kHistBins, result->histogram);
         for (int i = 0; i < count; i++)
@@ -1096,35 +1096,35 @@ namespace
     }
 } // namespace
 
-static_assert(E4PIX_MERGE_MAX_FRAMES == merge::kMaxFrames, "frame limit");
-static_assert(E4PIX_MERGE_HIST_BINS == merge::kHistBins, "histogram bins");
-static_assert(sizeof(E4pixMergeInfo) == 560 && sizeof(E4pixMergeProgress) == 16, "layout");
-static_assert(sizeof(E4pixMergePlan) == 376 && sizeof(E4pixMergeResult) == 1944, "layout");
+static_assert(LIGHTKILN_MERGE_MAX_FRAMES == merge::kMaxFrames, "frame limit");
+static_assert(LIGHTKILN_MERGE_HIST_BINS == merge::kHistBins, "histogram bins");
+static_assert(sizeof(LightkilnMergeInfo) == 560 && sizeof(LightkilnMergeProgress) == 16, "layout");
+static_assert(sizeof(LightkilnMergePlan) == 376 && sizeof(LightkilnMergeResult) == 1944, "layout");
 
-extern "C" int64_t e4pix_free_space(const char *dir)
+extern "C" int64_t lightkiln_free_space(const char *dir)
 {
-    return e4pix::File::free_space(dir);
+    return lightkiln::File::free_space(dir);
 }
 
-extern "C" int32_t e4pix_merge_sizeof(int32_t which)
+extern "C" int32_t lightkiln_merge_sizeof(int32_t which)
 {
-    static const size_t kSizes[4] = {sizeof(E4pixMergeInfo), sizeof(E4pixMergeProgress), sizeof(E4pixMergePlan),
-                                     sizeof(E4pixMergeResult)};
+    static const size_t kSizes[4] = {sizeof(LightkilnMergeInfo), sizeof(LightkilnMergeProgress), sizeof(LightkilnMergePlan),
+                                     sizeof(LightkilnMergeResult)};
     return which >= 0 && which < 4 ? static_cast<int32_t>(kSizes[which]) : 0;
 }
 
-extern "C" int32_t e4pix_merge_probe(const char *path, E4pixMergeInfo *info)
+extern "C" int32_t lightkiln_merge_probe(const char *path, LightkilnMergeInfo *info)
 {
     if (!info)
-        return E4PIX_ERR_MERGE_ARGUMENT;
+        return LIGHTKILN_ERR_MERGE_ARGUMENT;
     std::memset(info, 0, sizeof(*info));
     if (!path)
-        return fail(info, E4PIX_ERR_MERGE_ARGUMENT, "Bad argument");
+        return fail(info, LIGHTKILN_ERR_MERGE_ARGUMENT, "Bad argument");
     try
     {
         RawStream stream;
-        const std::unique_ptr<e4pix::internal::Raw> holder(new e4pix::internal::Raw);
-        e4pix::internal::Raw &raw = *holder;
+        const std::unique_ptr<lightkiln::internal::Raw> holder(new lightkiln::internal::Raw);
+        lightkiln::internal::Raw &raw = *holder;
         open_and_check(raw, path, stream, info);
         return info->error_code;
     }
@@ -1134,22 +1134,22 @@ extern "C" int32_t e4pix_merge_probe(const char *path, E4pixMergeInfo *info)
     }
 }
 
-extern "C" E4pixMergeFrame *e4pix_merge_decode(const char *path, const char *temp_path, E4pixCancel *cancel,
-                                               E4pixMergeProgress *progress, E4pixMergeInfo *info)
+extern "C" LightkilnMergeFrame *lightkiln_merge_decode(const char *path, const char *temp_path, LightkilnCancel *cancel,
+                                               LightkilnMergeProgress *progress, LightkilnMergeInfo *info)
 {
     if (!info)
         return nullptr;
     std::memset(info, 0, sizeof(*info));
     if (!path || !temp_path)
     {
-        fail(info, E4PIX_ERR_MERGE_ARGUMENT, "Bad argument");
+        fail(info, LIGHTKILN_ERR_MERGE_ARGUMENT, "Bad argument");
         return nullptr;
     }
-    E4pixMergeFrame *frame = nullptr;
+    LightkilnMergeFrame *frame = nullptr;
     int32_t code;
     try
     {
-        frame = new E4pixMergeFrame();
+        frame = new LightkilnMergeFrame();
         std::memset(&frame->info, 0, sizeof(frame->info));
         frame->temp_path = temp_path;
         code = decode_frame(path, *frame, cancel, progress);
@@ -1166,36 +1166,36 @@ extern "C" E4pixMergeFrame *e4pix_merge_decode(const char *path, const char *tem
     *info = frame->info;
     if (code != 0)
     {
-        e4pix_merge_frame_free(frame);
+        lightkiln_merge_frame_free(frame);
         return nullptr;
     }
     return frame;
 }
 
-extern "C" void e4pix_merge_frame_free(E4pixMergeFrame *frame)
+extern "C" void lightkiln_merge_frame_free(LightkilnMergeFrame *frame)
 {
     if (!frame)
         return;
     const bool created = frame->file.is_open();
     frame->file.close();
     if (created)
-        e4pix::File::remove(frame->temp_path.c_str());
+        lightkiln::File::remove(frame->temp_path.c_str());
     delete frame;
 }
 
-extern "C" int32_t e4pix_merge_gray_size(const E4pixMergeFrame *frame, int32_t level, int32_t *width, int32_t *height)
+extern "C" int32_t lightkiln_merge_gray_size(const LightkilnMergeFrame *frame, int32_t level, int32_t *width, int32_t *height)
 {
     if (!frame || !width || !height || level < 0 || level >= kGrayLevels)
-        return E4PIX_ERR_MERGE_ARGUMENT;
+        return LIGHTKILN_ERR_MERGE_ARGUMENT;
     *width = frame->gray_w[level];
     *height = frame->gray_h[level];
     return 0;
 }
 
-extern "C" int32_t e4pix_merge_gray(const E4pixMergeFrame *frame, int32_t level, float gain, uint8_t *out)
+extern "C" int32_t lightkiln_merge_gray(const LightkilnMergeFrame *frame, int32_t level, float gain, uint8_t *out)
 {
     if (!frame || !out || level < 0 || level >= kGrayLevels || !(gain > 0))
-        return E4PIX_ERR_MERGE_ARGUMENT;
+        return LIGHTKILN_ERR_MERGE_ARGUMENT;
     const std::vector<uint16_t> &gray = frame->gray[level];
     const float k = gain / 65535.0f;
     for (size_t i = 0; i < gray.size(); i++)
@@ -1203,10 +1203,10 @@ extern "C" int32_t e4pix_merge_gray(const E4pixMergeFrame *frame, int32_t level,
     return 0;
 }
 
-extern "C" int32_t e4pix_merge_plan(const E4pixMergeFrame *const *frames, int32_t count, E4pixMergePlan *out)
+extern "C" int32_t lightkiln_merge_plan(const LightkilnMergeFrame *const *frames, int32_t count, LightkilnMergePlan *out)
 {
     if (!out)
-        return E4PIX_ERR_MERGE_ARGUMENT;
+        return LIGHTKILN_ERR_MERGE_ARGUMENT;
     std::memset(out, 0, sizeof(*out));
     try
     {
@@ -1227,12 +1227,12 @@ extern "C" int32_t e4pix_merge_plan(const E4pixMergeFrame *const *frames, int32_
     }
 }
 
-extern "C" int32_t e4pix_merge_run(const E4pixMergeFrame *const *frames, int32_t count, const double *matrices,
-                                   int32_t deghost, int32_t threads, const char *output_path, E4pixCancel *cancel,
-                                   E4pixMergeProgress *progress, E4pixMergeResult *result)
+extern "C" int32_t lightkiln_merge_run(const LightkilnMergeFrame *const *frames, int32_t count, const double *matrices,
+                                   int32_t deghost, int32_t threads, const char *output_path, LightkilnCancel *cancel,
+                                   LightkilnMergeProgress *progress, LightkilnMergeResult *result)
 {
     if (!result)
-        return E4PIX_ERR_MERGE_ARGUMENT;
+        return LIGHTKILN_ERR_MERGE_ARGUMENT;
     std::memset(result, 0, sizeof(*result));
     try
     {

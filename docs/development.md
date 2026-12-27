@@ -57,13 +57,13 @@ much slower in a debug build, so judge speed only with `--profile` or `--release
 
 ### Linux
 
-Nothing else is needed. CMake builds the native library `libe4pix_raw.so` together with the app. The result is in
+Nothing else is needed. CMake builds the native library `liblightkiln_raw.so` together with the app. The result is in
 `build/linux/x64/release/bundle/`.
 
 ### Windows
 
 The native library is built with the app. If CMake finds LibRaw in vcpkg, it uses that one instead of the submodule. The
-program for tethering, `e4pix_camera.exe`, isn't part of this build, because libgphoto2 needs GCC. Without it the build
+program for tethering, `lightkiln_camera.exe`, isn't part of this build, because libgphoto2 needs GCC. Without it the build
 prints a warning, and everything except the camera connection works. To build it, run this on Ubuntu 24.04 or in WSL,
 and then build the app again:
 
@@ -83,7 +83,7 @@ again.
 
 The native library must be a framework, and the Flutter build doesn't create it. The job `build-macos` in
 [build_release.yml](../.github/workflows/build_release.yml) has the steps: build `native/raw_bridge` with CMake, put the
-result into `e4pix_raw.framework`, build the app, copy the framework and the ONNX Runtime library into the app, and sign
+result into `lightkiln_raw.framework`, build the app, copy the framework and the ONNX Runtime library into the app, and sign
 it again.
 
 ## Why versions are fixed

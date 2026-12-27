@@ -5,7 +5,7 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:e4pix/services/app/system_info.dart';
+import 'package:lightkiln/services/app/system_info.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();

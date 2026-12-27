@@ -4,10 +4,10 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
-import 'package:e4pix/core/models/adjustment_params.dart';
-import 'package:e4pix/services/ai/ai_color_service.dart';
-import 'package:e4pix/services/ai/ai_providers.dart';
-import 'package:e4pix/services/ai/ai_settings.dart';
+import 'package:lightkiln/core/models/adjustment_params.dart';
+import 'package:lightkiln/services/ai/ai_color_service.dart';
+import 'package:lightkiln/services/ai/ai_providers.dart';
+import 'package:lightkiln/services/ai/ai_settings.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';

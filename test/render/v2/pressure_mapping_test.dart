@@ -14,7 +14,7 @@
 // - A stroke with radii from 0.1 to 2 to 0.1 layer pixels and flow 0.3, returning over itself or
 //   not: compares drawing at L2 with drawing at L0 and downsampling (prints only, no limit).
 //
-// `E4PIX_PRESSURE_FIGURE=<directory>` also writes figures there: pressure_thin_over.png for the
+// `LIGHTKILN_PRESSURE_FIGURE=<directory>` also writes figures there: pressure_thin_over.png for the
 // last item, and pressure_modes_1to1.png and pressure_modes_fit.png for the options.
 import 'dart:io';
 import 'dart:math' as math;
@@ -24,17 +24,17 @@ import 'dart:ui' as ui;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img_pkg;
 
-import 'package:e4pix/core/document/document.dart';
-import 'package:e4pix/core/geometry/raster_frame.dart';
-import 'package:e4pix/core/geometry/vec.dart';
-import 'package:e4pix/core/registry/registry.dart';
-import 'package:e4pix/render/export/exporter.dart';
-import 'package:e4pix/render/graph/shader_registry.dart';
-import 'package:e4pix/render/graph/v2/doc_executor.dart';
-import 'package:e4pix/render/graph/v2/doc_purposes.dart';
-import 'package:e4pix/render/raster/stroke_rasterizer.dart';
-import 'package:e4pix/render/tiles/tile_cache.dart';
-import 'package:e4pix/render/tiles/tile_id.dart';
+import 'package:lightkiln/core/document/document.dart';
+import 'package:lightkiln/core/geometry/raster_frame.dart';
+import 'package:lightkiln/core/geometry/vec.dart';
+import 'package:lightkiln/core/registry/registry.dart';
+import 'package:lightkiln/render/export/exporter.dart';
+import 'package:lightkiln/render/graph/shader_registry.dart';
+import 'package:lightkiln/render/graph/v2/doc_executor.dart';
+import 'package:lightkiln/render/graph/v2/doc_purposes.dart';
+import 'package:lightkiln/render/raster/stroke_rasterizer.dart';
+import 'package:lightkiln/render/tiles/tile_cache.dart';
+import 'package:lightkiln/render/tiles/tile_id.dart';
 
 import '../../helpers/doc_v2_samples.dart';
 import '../../helpers/render_helpers.dart';
@@ -479,7 +479,7 @@ void main() {
       panels.add((back ? 'back' : 'fwd', down, direct));
     }
 
-    final dir = Platform.environment['E4PIX_PRESSURE_FIGURE'];
+    final dir = Platform.environment['LIGHTKILN_PRESSURE_FIGURE'];
     if (dir == null) return;
     // Side by side at 4× zoom, two rows per kind: downsampled from L0 above, drawn at L2 below.
     const w2 = w ~/ 4, h2 = h ~/ 4, zoom = 4, pad = 6;
@@ -501,8 +501,8 @@ void main() {
     File('$dir/pressure_thin_over.png').writeAsBytesSync(img_pkg.encodePng(fig));
   });
 
-  test('figures (E4PIX_PRESSURE_FIGURE): size only / flow only / both × two minimums (rows), γ = 0.5 / 1 / 2 (columns)', () async {
-    final dir = Platform.environment['E4PIX_PRESSURE_FIGURE'];
+  test('figures (LIGHTKILN_PRESSURE_FIGURE): size only / flow only / both × two minimums (rows), γ = 0.5 / 1 / 2 (columns)', () async {
+    final dir = Platform.environment['LIGHTKILN_PRESSURE_FIGURE'];
     if (dir == null) return;
     // Cells of 300 × 110 C pixels with a straight line above and a curve below, pressure 0 → 1 from
     // left to right, and flow = 1 like the local brush.

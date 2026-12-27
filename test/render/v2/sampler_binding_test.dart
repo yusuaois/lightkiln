@@ -13,15 +13,15 @@ import 'dart:ui' as ui;
 
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:e4pix/core/document/document.dart';
-import 'package:e4pix/core/registry/local_params.dart';
-import 'package:e4pix/render/graph/shader_registry.dart';
-import 'package:e4pix/render/develop_uniforms.dart';
-import 'package:e4pix/render/graph/v2/mask_fold.dart';
-import 'package:e4pix/render/graph/v2/named_uniforms.dart';
-import 'package:e4pix/render/tiles/tile_id.dart';
-import 'package:e4pix/render/tone_curve.dart';
-import 'package:e4pix/render/graph/v2/passes.dart';
+import 'package:lightkiln/core/document/document.dart';
+import 'package:lightkiln/core/registry/local_params.dart';
+import 'package:lightkiln/render/graph/shader_registry.dart';
+import 'package:lightkiln/render/develop_uniforms.dart';
+import 'package:lightkiln/render/graph/v2/mask_fold.dart';
+import 'package:lightkiln/render/graph/v2/named_uniforms.dart';
+import 'package:lightkiln/render/tiles/tile_id.dart';
+import 'package:lightkiln/render/tone_curve.dart';
+import 'package:lightkiln/render/graph/v2/passes.dart';
 
 import '../../helpers/render_helpers.dart';
 

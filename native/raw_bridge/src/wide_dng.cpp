@@ -12,7 +12,7 @@
 #include <memory>
 #include <new>
 
-namespace e4pix
+namespace lightkiln
 {
     namespace wide
     {
@@ -1373,4 +1373,4 @@ namespace e4pix
             return static_cast<Status>(status.load());
         }
     } // namespace wide
-} // namespace e4pix
+} // namespace lightkiln

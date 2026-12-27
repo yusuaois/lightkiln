@@ -24,10 +24,10 @@ import 'dart:ui' as ui;
 
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:e4pix/render/graph/shader_registry.dart';
-import 'package:e4pix/render/graph/v2/named_uniforms.dart';
-import 'package:e4pix/render/graph/v2/passes.dart';
-import 'package:e4pix/retouch/heal_tool.dart';
+import 'package:lightkiln/render/graph/shader_registry.dart';
+import 'package:lightkiln/render/graph/v2/named_uniforms.dart';
+import 'package:lightkiln/render/graph/v2/passes.dart';
+import 'package:lightkiln/retouch/heal_tool.dart';
 
 import '../../helpers/render_helpers.dart';
 

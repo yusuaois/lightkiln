@@ -14,11 +14,11 @@ class AppInfo {
   /// github.com/owner/repo
   static const String repoDisplay = 'github.com/$repoOwner/$repoName';
 
-  static const _testReleaseApi = String.fromEnvironment('E4PIX_UPDATE_API');
+  static const _testReleaseApi = String.fromEnvironment('LIGHTKILN_UPDATE_API');
 
   /// Whether a test server is used for updates.
   ///
-  /// Set with `--dart-define=E4PIX_UPDATE_API=http://127.0.0.1:8000/latest`; it must answer in the
+  /// Set with `--dart-define=LIGHTKILN_UPDATE_API=http://127.0.0.1:8000/latest`; it must answer in the
   /// format of GitHub. Only then may the download address be plain http.
   static const bool testRelease = _testReleaseApi != '';
 

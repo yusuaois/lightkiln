@@ -218,7 +218,7 @@ build_libgphoto2() {
         if [ -f "$cfg" ]; then
             cat >> "$cfg" <<EOF
 
-/* === e4pix: Android USB FD support === */
+/* === lightkiln: Android USB FD support === */
 #define HAVE_ANDROID 1
 #define HAVE_LIBUSB_WRAP_SYS_DEVICE 1
 #define HAVE_LIBUSB_OPTION_NO_DEVICE_DISCOVERY 1

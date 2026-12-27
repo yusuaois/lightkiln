@@ -1,11 +1,11 @@
 // Wide-range linear DNG → "wide image" for rendering: upright, white balance, linear sRGB, encoded,
 // split into high and low bytes.
-#ifndef E4PIX_WIDE_IMAGE_H
-#define E4PIX_WIDE_IMAGE_H
+#ifndef LIGHTKILN_WIDE_IMAGE_H
+#define LIGHTKILN_WIDE_IMAGE_H
 
 #include "wide_dng.h"
 
-namespace e4pix
+namespace lightkiln
 {
     namespace wide
     {
@@ -36,6 +36,6 @@ namespace e4pix
         Status develop(const Bytes &file, const Layout &layout, const Look &look, int threads,
                        const std::function<bool()> &cancelled, uint8_t *out);
     } // namespace wide
-} // namespace e4pix
+} // namespace lightkiln
 
-#endif // E4PIX_WIDE_IMAGE_H
+#endif // LIGHTKILN_WIDE_IMAGE_H

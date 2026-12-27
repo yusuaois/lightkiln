@@ -1,5 +1,5 @@
 // Loads the real shader registry for tests.
-import 'package:e4pix/render/graph/shader_registry.dart';
+import 'package:lightkiln/render/graph/shader_registry.dart';
 
 /// Loads the shaders of all nodes. flutter_tester can load and run a FragmentProgram.
 Future<ShaderRegistry> loadShaderRegistry() async {

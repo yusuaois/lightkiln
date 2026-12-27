@@ -133,7 +133,7 @@ const int _kUnrasterizableWidth = 65536;
 /// result may then be wrong.
 bool get debugFailingDeferredPasses => debugFailDeferredPass != null;
 
-const Symbol _kDeferredPassSink = #e4pixDeferredPassSink;
+const Symbol _kDeferredPassSink = #lightkilnDeferredPassSink;
 
 /// Runs [body] and adds a clone of every `deferred` result made in it to [sink], whose owner
 /// disposes them after checking.

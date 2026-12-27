@@ -1,13 +1,13 @@
 // The value of a slider. A double tap on it resets to the default, and does nothing where there is
 // no default.
-import 'package:e4pix/core/document/document.dart';
-import 'package:e4pix/core/models/v1_document_interop.dart';
-import 'package:e4pix/core/registry/local_params.dart';
-import 'package:e4pix/core/theme/neutral_slider.dart';
-import 'package:e4pix/retouch/retouch_tool_state.dart';
-import 'package:e4pix/state/providers.dart';
-import 'package:e4pix/widgets/develop/sections/local/local_section.dart';
-import 'package:e4pix/widgets/develop/sections/shared.dart';
+import 'package:lightkiln/core/document/document.dart';
+import 'package:lightkiln/core/models/v1_document_interop.dart';
+import 'package:lightkiln/core/registry/local_params.dart';
+import 'package:lightkiln/core/theme/neutral_slider.dart';
+import 'package:lightkiln/retouch/retouch_tool_state.dart';
+import 'package:lightkiln/state/providers.dart';
+import 'package:lightkiln/widgets/develop/sections/local/local_section.dart';
+import 'package:lightkiln/widgets/develop/sections/shared.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';

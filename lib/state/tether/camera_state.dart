@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:e4pix/services/notifications/tether_notification_service.dart';
+import 'package:lightkiln/services/notifications/tether_notification_service.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 

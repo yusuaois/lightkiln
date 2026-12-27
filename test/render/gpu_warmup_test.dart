@@ -7,8 +7,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart' show Size;
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:e4pix/render/gpu_warmup.dart';
-import 'package:e4pix/state/providers.dart';
+import 'package:lightkiln/render/gpu_warmup.dart';
+import 'package:lightkiln/state/providers.dart';
 
 import '../helpers/doc_v2_samples.dart';
 import '../helpers/viewport_harness.dart';

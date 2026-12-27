@@ -22,7 +22,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:e4pix/input/stroke_gestures.dart';
+import 'package:lightkiln/input/stroke_gestures.dart';
 
 class _Log {
   int viewerStart = 0;

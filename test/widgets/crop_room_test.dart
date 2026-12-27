@@ -1,11 +1,11 @@
 // Cropping in the vertical layout: the panel below shrinks to its lowest to leave room for the
 // photo, and returns to its previous height afterwards.
-import 'package:e4pix/core/models/crop_ratio.dart';
-import 'package:e4pix/core/document/document.dart';
-import 'package:e4pix/state/providers.dart';
-import 'package:e4pix/widgets/develop/histogram_panel.dart';
-import 'package:e4pix/widgets/develop/vertical_adjustment_panel.dart';
-import 'package:e4pix/widgets/preview/crop_panel.dart';
+import 'package:lightkiln/core/models/crop_ratio.dart';
+import 'package:lightkiln/core/document/document.dart';
+import 'package:lightkiln/state/providers.dart';
+import 'package:lightkiln/widgets/develop/histogram_panel.dart';
+import 'package:lightkiln/widgets/develop/vertical_adjustment_panel.dart';
+import 'package:lightkiln/widgets/preview/crop_panel.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 

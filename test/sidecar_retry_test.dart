@@ -13,11 +13,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 
-import 'package:e4pix/core/document/document.dart';
-import 'package:e4pix/core/models/tethered_shot.dart';
-import 'package:e4pix/services/export/sidecar_service.dart';
-import 'package:e4pix/services/image/source_probe.dart';
-import 'package:e4pix/state/providers.dart';
+import 'package:lightkiln/core/document/document.dart';
+import 'package:lightkiln/core/models/tethered_shot.dart';
+import 'package:lightkiln/services/export/sidecar_service.dart';
+import 'package:lightkiln/services/image/source_probe.dart';
+import 'package:lightkiln/state/providers.dart';
 
 const _grid = SourceInfo(600, 400);
 
@@ -197,7 +197,7 @@ void main() {
       SharedPreferences.setMockInitialValues({});
       SourceProbe.debugClear();
       SourceProbe.debugOverride = (_) async => _grid;
-      dir = Directory.systemTemp.createTempSync('e4pix_sidecar_retry_');
+      dir = Directory.systemTemp.createTempSync('lightkiln_sidecar_retry_');
       c = ProviderContainer(
         overrides: [
           activeSourceInfoProvider.overrideWith((ref) => ref.watch(activeShotPathProvider) == null ? null : _grid),

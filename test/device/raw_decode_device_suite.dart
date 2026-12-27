@@ -16,8 +16,8 @@
 
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:e4pix/native/raw_bridge.dart';
-import 'package:e4pix/services/app/user_error.dart';
+import 'package:lightkiln/native/raw_bridge.dart';
+import 'package:lightkiln/services/app/user_error.dart';
 
 const _unsupported = String.fromEnvironment('RAW_UNSUPPORTED');
 const _supported = String.fromEnvironment('RAW_SUPPORTED');

@@ -17,8 +17,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 
-import 'package:e4pix/render/cache/decoded_image_cache.dart';
-import 'package:e4pix/state/providers.dart';
+import 'package:lightkiln/render/cache/decoded_image_cache.dart';
+import 'package:lightkiln/state/providers.dart';
 
 import 'helpers/viewport_harness.dart' show pumpFrame;
 
@@ -52,7 +52,7 @@ void main() {
 
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
-    dir = await Directory.systemTemp.createTemp('e4pix_decoded_cache_');
+    dir = await Directory.systemTemp.createTemp('lightkiln_decoded_cache_');
     disposals = Map<ui.Image, int>.identity();
     ui.Image.onDispose = (img) {
       disposals[img] = (disposals[img] ?? 0) + 1;

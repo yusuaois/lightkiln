@@ -1,16 +1,16 @@
 // Common edits of a document (document_edits.dart) and the conversion from and to the v1 global
 // parameters and local adjustments (v1_document_interop.dart, v1_locals.dart). The UI changes
 // documents only through them.
-import 'package:e4pix/core/document/document.dart';
-import 'package:e4pix/core/geometry/geometry_chain.dart';
-import 'package:e4pix/core/geometry/vec.dart';
-import 'package:e4pix/core/models/adjustment_params.dart';
-import 'package:e4pix/core/models/crop_params.dart';
-import 'package:e4pix/core/models/local_adjustment.dart' as v1;
-import 'package:e4pix/core/models/mask_shape.dart' as v1;
-import 'package:e4pix/core/registry/registry.dart';
-import 'package:e4pix/persistence/migrations/v1_locals.dart';
-import 'package:e4pix/core/models/v1_document_interop.dart';
+import 'package:lightkiln/core/document/document.dart';
+import 'package:lightkiln/core/geometry/geometry_chain.dart';
+import 'package:lightkiln/core/geometry/vec.dart';
+import 'package:lightkiln/core/models/adjustment_params.dart';
+import 'package:lightkiln/core/models/crop_params.dart';
+import 'package:lightkiln/core/models/local_adjustment.dart' as v1;
+import 'package:lightkiln/core/models/mask_shape.dart' as v1;
+import 'package:lightkiln/core/registry/registry.dart';
+import 'package:lightkiln/persistence/migrations/v1_locals.dart';
+import 'package:lightkiln/core/models/v1_document_interop.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 const _src = SourceInfo(600, 400);

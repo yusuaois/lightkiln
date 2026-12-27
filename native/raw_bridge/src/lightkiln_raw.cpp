@@ -5,8 +5,8 @@
 #include <string>
 #endif
 
-#define E4PIX_BUILDING_DLL
-#include "e4pix_raw.h"
+#define LIGHTKILN_BUILDING_DLL
+#include "lightkiln_raw.h"
 #include "jxl_decode.h"
 #include "raw_internal.h"
 #include "wide_image.h"
@@ -28,17 +28,17 @@
 
 namespace
 {
-    using e4pix::internal::CancelScope;
-    using e4pix::internal::Raw;
+    using lightkiln::internal::CancelScope;
+    using lightkiln::internal::Raw;
 
     // ---- Memory and errors ----
-    E4pixDecodeResult *alloc_result()
+    LightkilnDecodeResult *alloc_result()
     {
-        auto *r = static_cast<E4pixDecodeResult *>(std::calloc(1, sizeof(E4pixDecodeResult)));
+        auto *r = static_cast<LightkilnDecodeResult *>(std::calloc(1, sizeof(LightkilnDecodeResult)));
         return r;
     }
 
-    void set_error(E4pixDecodeResult *r, int code, const char *msg)
+    void set_error(LightkilnDecodeResult *r, int code, const char *msg)
     {
         r->error_code = code != 0 ? code : -1;
         if (msg)
@@ -50,7 +50,7 @@ namespace
 
     // The file cannot be opened (missing, no permission, storage unavailable): report the reason
     // given by the system.
-    void set_open_error(E4pixDecodeResult *r, int err)
+    void set_open_error(LightkilnDecodeResult *r, int err)
     {
         char msg[sizeof(r->error_message)];
         std::snprintf(msg, sizeof(msg), "Cannot open file: %s (errno %d)",
@@ -95,7 +95,7 @@ namespace
 
     // The decoder object takes several hundred KB, more than the stack of a calling thread may
     // have, so it goes on the heap. Returns null on failure, with the reason in [result].
-    std::unique_ptr<Raw> new_raw(E4pixDecodeResult *result)
+    std::unique_ptr<Raw> new_raw(LightkilnDecodeResult *result)
     {
         try
         {
@@ -126,7 +126,7 @@ namespace
     }
 
     // Opens a RAW file for [raw]. Returns false on failure, with the reason in [result].
-    bool open_file(Raw &raw, const char *path, RawStream &stream, E4pixDecodeResult *result)
+    bool open_file(Raw &raw, const char *path, RawStream &stream, LightkilnDecodeResult *result)
     {
         if (!path || !*path)
         {
@@ -182,7 +182,7 @@ namespace
             set_error(result, err, libraw_strerror(err));
             return false;
         }
-        e4pix::internal::extend_curve(raw.imgdata.color.curve);
+        lightkiln::internal::extend_curve(raw.imgdata.color.curve);
         raw.use_jxl(path);
         return true;
     }
@@ -217,24 +217,24 @@ namespace
     }
 
     // Returns true when the compression of the file is not supported, and writes that to [result]
-    // (E4PIX_ERR_UNSUPPORTED_COMPRESSION with its name). The caller then need not unpack.
-    bool reject_unsupported_compression(LibRaw &raw, E4pixDecodeResult *result)
+    // (LIGHTKILN_ERR_UNSUPPORTED_COMPRESSION with its name). The caller then need not unpack.
+    bool reject_unsupported_compression(LibRaw &raw, LightkilnDecodeResult *result)
     {
         const char *compression = unsupported_compression(raw);
         if (!compression)
             return false;
-        set_error(result, E4PIX_ERR_UNSUPPORTED_COMPRESSION, compression);
+        set_error(result, LIGHTKILN_ERR_UNSUPPORTED_COMPRESSION, compression);
         return true;
     }
 
-    // Whether the file is a wide-range linear DNG (see E4pixDecodeResult::wide).
+    // Whether the file is a wide-range linear DNG (see LightkilnDecodeResult::wide).
     bool is_wide(LibRaw &raw)
     {
         const auto &d = raw.imgdata.idata;
         return raw.is_floating_point() && d.dng_version && !d.filters && d.colors == 3;
     }
 
-    void copy_metadata(LibRaw &raw, E4pixDecodeResult *r)
+    void copy_metadata(LibRaw &raw, LightkilnDecodeResult *r)
     {
         const auto &d = raw.imgdata;
 
@@ -259,7 +259,7 @@ namespace
             r->cam_mul[i] = d.color.cam_mul[i];
         }
 
-        // Correction of lateral chromatic aberration. It is set by e4pix_set_ca_correction as
+        // Correction of lateral chromatic aberration. It is set by lightkiln_set_ca_correction as
         // params.aber[] and is not part of the metadata.
         r->ca_red = 0.0f;
         r->ca_blue = 0.0f;
@@ -292,7 +292,7 @@ namespace
         r->wide = is_wide(raw);
     }
 
-    // ---- Correction of lateral chromatic aberration, shared by e4pix_set_ca_correction and decode_internal ----
+    // ---- Correction of lateral chromatic aberration, shared by lightkiln_set_ca_correction and decode_internal ----
     static float s_ca_red = 0.0f;
     static float s_ca_blue = 0.0f;
     static bool s_ca_enabled = false;
@@ -319,10 +319,10 @@ namespace
     // Fills the size of S0, the grid of canonical space: the output of a full-size decode, upright
     // by flip. Call it after open_file and before unpack.
     //
-    // Uses the parameters of e4pix_decode_preview and e4pix_decode_full, so the size matches their
+    // Uses the parameters of lightkiln_decode_preview and lightkiln_decode_full, so the size matches their
     // output. Does not set aber, which does not change the size. Set aber only after open_file, or
     // open_datastream truncates width and height to even numbers.
-    void fill_s0(LibRaw &raw, E4pixDecodeResult *r)
+    void fill_s0(LibRaw &raw, LightkilnDecodeResult *r)
     {
         configure_for_develop(raw, /*half_size=*/false, /*output_bps=*/16, /*quality=*/0);
         int w = 0, h = 0, colors = 0, bps = 0;
@@ -332,7 +332,7 @@ namespace
     }
 
     // ---- Decode ----
-    E4pixDecodeResult *decode_internal(const char *path, bool half_size, int output_bps, int quality)
+    LightkilnDecodeResult *decode_internal(const char *path, bool half_size, int output_bps, int quality)
     {
         auto *result = alloc_result();
         if (!result)
@@ -423,9 +423,9 @@ namespace
     }
 
     // Reads the pixels itself. Color and orientation come from LibRaw for the same file.
-    void decode_wide(const char *path, LibRaw &raw, E4pixCancel *cancel, E4pixDecodeResult *result)
+    void decode_wide(const char *path, LibRaw &raw, LightkilnCancel *cancel, LightkilnDecodeResult *result)
     {
-        using namespace e4pix::wide;
+        using namespace lightkiln::wide;
         const auto &d = raw.imgdata;
         Look look;
         look.left = d.sizes.left_margin;
@@ -452,7 +452,7 @@ namespace
         if (status == Status::ok)
         {
             pixels.reset(static_cast<uint8_t *>(std::malloc(bytes)));
-            const int threads = e4pix::internal::decode_threads();
+            const int threads = lightkiln::internal::decode_threads();
             const auto cancelled = [cancel] { return cancel && cancel->requested.load() != 0; };
             status = pixels ? develop(file, layout, look, threads, cancelled, pixels.get()) : Status::out_of_memory;
         }
@@ -461,13 +461,13 @@ namespace
         case Status::ok:
             break;
         case Status::cancelled:
-            return set_error(result, E4PIX_ERR_CANCELLED, "Cancelled");
+            return set_error(result, LIGHTKILN_ERR_CANCELLED, "Cancelled");
         case Status::out_of_memory:
             return set_error(result, -1002, "Out of memory reading pixels");
         case Status::io_failed:
             return set_error(result, LIBRAW_IO_ERROR, "Cannot read file");
         case Status::unsupported:
-            return set_error(result, E4PIX_ERR_UNSUPPORTED_COMPRESSION, "floating point DNG");
+            return set_error(result, LIGHTKILN_ERR_UNSUPPORTED_COMPRESSION, "floating point DNG");
         default:
             return set_error(result, LIBRAW_DATA_ERROR, "Damaged floating point DNG");
         }
@@ -499,9 +499,9 @@ namespace
     }
 
     // Decodes an embedded JPEG XL preview into upright 8-bit RGB.
-    void decode_jxl_thumb(LibRaw &raw, E4pixDecodeResult *result)
+    void decode_jxl_thumb(LibRaw &raw, LightkilnDecodeResult *result)
     {
-        using namespace e4pix::wide;
+        using namespace lightkiln::wide;
         constexpr size_t kMaxPixels = size_t(1) << 27;
         const auto &thumb = raw.imgdata.thumbnail;
         const size_t width = thumb.twidth, height = thumb.theight, pixels = width * height;
@@ -513,7 +513,7 @@ namespace
         };
         const JxlImage image = {static_cast<int>(width), static_cast<int>(height), false, 8};
         if (!result->pixels || decode_jxl(reinterpret_cast<const uint8_t *>(thumb.thumb), thumb.tlength, image,
-                                          e4pix::internal::decode_threads(), nullptr, put) != Status::ok)
+                                          lightkiln::internal::decode_threads(), nullptr, put) != Status::ok)
             return set_error(result, LIBRAW_UNSUPPORTED_THUMBNAIL, libraw_strerror(LIBRAW_UNSUPPORTED_THUMBNAIL));
         result->is_embedded_thumb = 1;
         result->width = static_cast<int32_t>(flip & 4 ? height : width);
@@ -534,9 +534,9 @@ namespace
     // decode_internal needs 22, because it has two copies of 6. The caller gets only the address,
     // without another copy.
     //
-    // For cancellation see E4pixCancel in e4pix_raw.h. It is checked before every step, and LibRaw
+    // For cancellation see LightkilnCancel in lightkiln_raw.h. It is checked before every step, and LibRaw
     // returns LIBRAW_CANCELLED_BY_CALLBACK at its own checkpoints.
-    E4pixDecodeResult *decode_rgba8_internal(const char *path, int quality, const uint8_t *lut, E4pixCancel *cancel)
+    LightkilnDecodeResult *decode_rgba8_internal(const char *path, int quality, const uint8_t *lut, LightkilnCancel *cancel)
     {
         auto *result = alloc_result();
         if (!result)
@@ -553,12 +553,12 @@ namespace
             return result;
         Raw &raw = *holder;
         CancelScope scope(cancel, raw); // declared after raw, so that it is destroyed first
-        // Report every cancellation as E4PIX_ERR_CANCELLED, also LIBRAW_CANCELLED_BY_CALLBACK from
+        // Report every cancellation as LIGHTKILN_ERR_CANCELLED, also LIBRAW_CANCELLED_BY_CALLBACK from
         // LibRaw.
         auto cancelled = [&](int err) {
             if (err != LIBRAW_CANCELLED_BY_CALLBACK && !scope.requested())
                 return false;
-            set_error(result, E4PIX_ERR_CANCELLED, "Cancelled");
+            set_error(result, LIGHTKILN_ERR_CANCELLED, "Cancelled");
             return true;
         };
         if (cancelled(LIBRAW_SUCCESS))
@@ -708,12 +708,12 @@ namespace
 
 } // namespace
 
-int e4pix::internal::decode_threads()
+int lightkiln::internal::decode_threads()
 {
     return static_cast<int>(std::min(std::max(std::thread::hardware_concurrency(), 1u), 8u));
 }
 
-void e4pix::internal::Raw::use_jxl(const char *path)
+void lightkiln::internal::Raw::use_jxl(const char *path)
 {
     const auto &d = imgdata.idata;
     const char *decoder = unpack_function_name();
@@ -724,9 +724,9 @@ void e4pix::internal::Raw::use_jxl(const char *path)
 }
 
 // LibRaw has already allocated image: as wide as the visible area, 4 values per pixel, all 0.
-void e4pix::internal::Raw::load_jxl()
+void lightkiln::internal::Raw::load_jxl()
 {
-    using namespace e4pix::wide;
+    using namespace lightkiln::wide;
     const auto &size = imgdata.sizes;
     const int left = size.left_margin, top = size.top_margin, width = size.width, height = size.height;
     FileBytes file;
@@ -771,18 +771,18 @@ void e4pix::internal::Raw::load_jxl()
     }
 }
 
-bool e4pix::internal::open_raw(Raw &raw, const char *path, RawStream &stream, E4pixDecodeResult *result)
+bool lightkiln::internal::open_raw(Raw &raw, const char *path, RawStream &stream, LightkilnDecodeResult *result)
 {
     return open_file(raw, path, stream, result);
 }
 
-const char *e4pix::internal::missing_decoder(LibRaw &raw)
+const char *lightkiln::internal::missing_decoder(LibRaw &raw)
 {
     return unsupported_compression(raw);
 }
 
 // [jxl]: also consider JPEG XL when choosing the largest thumbnail.
-static E4pixDecodeResult *extract_thumb(const char *path, bool jxl)
+static LightkilnDecodeResult *extract_thumb(const char *path, bool jxl)
 {
     auto *result = alloc_result();
     if (!result)
@@ -858,47 +858,47 @@ static E4pixDecodeResult *extract_thumb(const char *path, bool jxl)
     return result;
 }
 
-extern "C" E4pixDecodeResult *e4pix_extract_thumb(const char *path)
+extern "C" LightkilnDecodeResult *lightkiln_extract_thumb(const char *path)
 {
     auto *result = extract_thumb(path, /*jxl=*/true);
     if (!result || result->error_code != LIBRAW_UNSUPPORTED_THUMBNAIL)
         return result;
     // The largest one cannot be decoded: choose again without JPEG XL.
-    e4pix_free_result(result);
+    lightkiln_free_result(result);
     return extract_thumb(path, /*jxl=*/false);
 }
 
-extern "C" E4pixDecodeResult *e4pix_decode_preview_fast(const char *path)
+extern "C" LightkilnDecodeResult *lightkiln_decode_preview_fast(const char *path)
 {
-    fprintf(stderr, "[e4pix] preview_fast called\n");
+    fprintf(stderr, "[lightkiln] preview_fast called\n");
     fflush(stderr);
     return decode_internal(path, /*half_size=*/true, /*bps=*/16, /*quality=*/0);
 }
 
-extern "C" E4pixDecodeResult *e4pix_decode_preview(const char *path)
+extern "C" LightkilnDecodeResult *lightkiln_decode_preview(const char *path)
 {
-    fprintf(stderr, "[e4pix] preview called\n");
+    fprintf(stderr, "[lightkiln] preview called\n");
     fflush(stderr);
     return decode_internal(path, /*half_size=*/false, /*bps=*/16, /*quality=*/0);
 }
 
-extern "C" E4pixDecodeResult *e4pix_decode_full(const char *path)
+extern "C" LightkilnDecodeResult *lightkiln_decode_full(const char *path)
 {
     return decode_internal(path, /*half_size=*/false, /*bps=*/16, /*quality=*/1);
 }
 
-extern "C" E4pixDecodeResult *e4pix_decode_rgba8(const char *path, int32_t quality, const uint8_t *lut,
-                                                 E4pixCancel *cancel)
+extern "C" LightkilnDecodeResult *lightkiln_decode_rgba8(const char *path, int32_t quality, const uint8_t *lut,
+                                                 LightkilnCancel *cancel)
 {
     return decode_rgba8_internal(path, quality, lut, cancel);
 }
 
-extern "C" E4pixCancel *e4pix_cancel_new(void)
+extern "C" LightkilnCancel *lightkiln_cancel_new(void)
 {
-    return new (std::nothrow) E4pixCancel();
+    return new (std::nothrow) LightkilnCancel();
 }
 
-extern "C" void e4pix_cancel_request(E4pixCancel *cancel)
+extern "C" void lightkiln_cancel_request(LightkilnCancel *cancel)
 {
     if (!cancel)
         return;
@@ -908,17 +908,17 @@ extern "C" void e4pix_cancel_request(E4pixCancel *cancel)
         cancel->raw->setCancelFlag();
 }
 
-extern "C" void e4pix_cancel_free(E4pixCancel *cancel)
+extern "C" void lightkiln_cancel_free(LightkilnCancel *cancel)
 {
     delete cancel;
 }
 
-extern "C" void e4pix_free_pixels(void *pixels)
+extern "C" void lightkiln_free_pixels(void *pixels)
 {
     std::free(pixels);
 }
 
-extern "C" E4pixDecodeResult *e4pix_read_metadata(const char *path)
+extern "C" LightkilnDecodeResult *lightkiln_read_metadata(const char *path)
 {
     auto *result = alloc_result();
     if (!result)
@@ -945,7 +945,7 @@ extern "C" E4pixDecodeResult *e4pix_read_metadata(const char *path)
     return result;
 }
 
-extern "C" void e4pix_free_result(E4pixDecodeResult *result)
+extern "C" void lightkiln_free_result(LightkilnDecodeResult *result)
 {
     if (!result)
         return;
@@ -958,7 +958,7 @@ extern "C" void e4pix_free_result(E4pixDecodeResult *result)
 }
 
 // ---- Correction of lateral chromatic aberration (global aber[], used by all later decodes) ----
-extern "C" void e4pix_set_ca_correction(int enabled, float ca_red, float ca_blue)
+extern "C" void lightkiln_set_ca_correction(int enabled, float ca_red, float ca_blue)
 {
     s_ca_enabled = (enabled != 0);
     s_ca_red = ca_red;
@@ -966,7 +966,7 @@ extern "C" void e4pix_set_ca_correction(int enabled, float ca_red, float ca_blue
 }
 
 // ---- Lens metadata, without decoding pixels ----
-extern "C" E4pixDecodeResult *e4pix_read_lens_metadata(const char *path)
+extern "C" LightkilnDecodeResult *lightkiln_read_lens_metadata(const char *path)
 {
     auto *result = alloc_result();
     if (!result)
@@ -1008,7 +1008,7 @@ extern "C" E4pixDecodeResult *e4pix_read_lens_metadata(const char *path)
     return result;
 }
 
-extern "C" const char *e4pix_libraw_version(void)
+extern "C" const char *lightkiln_libraw_version(void)
 {
     return LibRaw::version();
 }

@@ -12,13 +12,13 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 
-import 'package:e4pix/core/document/document.dart';
-import 'package:e4pix/core/geometry/vec.dart';
-import 'package:e4pix/persistence/codec_v2/sidecar_v2.dart';
-import 'package:e4pix/persistence/codec_v2/sidecar_v2_io.dart';
-import 'package:e4pix/persistence/sidecar_envelope.dart';
-import 'package:e4pix/services/image/source_probe.dart';
-import 'package:e4pix/state/providers.dart';
+import 'package:lightkiln/core/document/document.dart';
+import 'package:lightkiln/core/geometry/vec.dart';
+import 'package:lightkiln/persistence/codec_v2/sidecar_v2.dart';
+import 'package:lightkiln/persistence/codec_v2/sidecar_v2_io.dart';
+import 'package:lightkiln/persistence/sidecar_envelope.dart';
+import 'package:lightkiln/services/image/source_probe.dart';
+import 'package:lightkiln/state/providers.dart';
 
 /// The grid now decoded from the photo, unlike the recorded 602×400.
 const _actual = SourceInfo(600, 400);
@@ -34,7 +34,7 @@ void main() {
     SharedPreferences.setMockInitialValues({});
     SourceProbe.debugClear();
     SourceProbe.debugOverride = (_) async => _actual;
-    dir = await Directory.systemTemp.createTemp('e4pix_mismatch_');
+    dir = await Directory.systemTemp.createTemp('lightkiln_mismatch_');
     c = ProviderContainer(
       overrides: [
         activeSourceInfoProvider.overrideWith(

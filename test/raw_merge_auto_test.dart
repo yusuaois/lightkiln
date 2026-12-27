@@ -4,9 +4,9 @@ import 'dart:math' as math;
 
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:e4pix/core/document/document.dart';
-import 'package:e4pix/render/tone_curve.dart';
-import 'package:e4pix/services/hdr/raw_merge_auto.dart';
+import 'package:lightkiln/core/document/document.dart';
+import 'package:lightkiln/render/tone_curve.dart';
+import 'package:lightkiln/services/hdr/raw_merge_auto.dart';
 
 /// The log2 luminance is a sum of normal distributions, each with a share, a center and a spread.
 /// Bin i (1–192) covers 1/8 stop from −16 + (i − 1) / 8.

@@ -2,7 +2,7 @@
 // area, alignment to physical pixels.
 import 'dart:math' as math;
 
-import 'package:e4pix/core/geometry/preview_zoom.dart';
+import 'package:lightkiln/core/geometry/preview_zoom.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 

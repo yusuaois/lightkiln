@@ -10,7 +10,7 @@
 //
 // The file name does not end in _test.dart on purpose: `flutter test` already runs these files one
 // by one. A device cannot read the environment variables of the host, so the alignment matrix runs
-// its everyday 96 cases (E4PIX_FULL_MATRIX works on the host only).
+// its everyday 96 cases (LIGHTKILN_FULL_MATRIX works on the host only).
 //
 // SUITE is a comma-separated list. Without it everything runs.
 //   sampler      Which image and texel each sampler reads, on coordinate images.

@@ -1,4 +1,4 @@
-import 'package:e4pix/state/providers.dart';
+import 'package:lightkiln/state/providers.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 

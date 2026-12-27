@@ -16,12 +16,12 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 
-import 'package:e4pix/core/document/document.dart';
-import 'package:e4pix/core/geometry/raster_frame.dart';
-import 'package:e4pix/core/models/tethered_shot.dart';
-import 'package:e4pix/persistence/asset_store.dart';
-import 'package:e4pix/persistence/codec_v2/codec_v2.dart';
-import 'package:e4pix/persistence/sidecar_io_types.dart';
+import 'package:lightkiln/core/document/document.dart';
+import 'package:lightkiln/core/geometry/raster_frame.dart';
+import 'package:lightkiln/core/models/tethered_shot.dart';
+import 'package:lightkiln/persistence/asset_store.dart';
+import 'package:lightkiln/persistence/codec_v2/codec_v2.dart';
+import 'package:lightkiln/persistence/sidecar_io_types.dart';
 
 import '../helpers/document_samples.dart';
 import '../helpers/sidecar_helpers.dart';
@@ -33,7 +33,7 @@ void main() {
   late File sidecar;
 
   setUp(() {
-    dir = Directory.systemTemp.createTempSync('e4pix_v2_io_');
+    dir = Directory.systemTemp.createTempSync('lightkiln_v2_io_');
     raw = p.join(dir.path, 'IMG_0001.ARW');
     sidecar = File(SidecarV2Io.sidecarPath(raw));
   });
@@ -312,7 +312,7 @@ void main() {
   group('v1 files', () {
     group('backup', () {
     late Directory dir;
-    setUp(() => dir = Directory.systemTemp.createTempSync('e4pix_v2_m3_'));
+    setUp(() => dir = Directory.systemTemp.createTempSync('lightkiln_v2_m3_'));
     tearDown(() => dir.deleteSync(recursive: true));
 
     for (final name in ['everything', 'tolerant_unknowns', 'local_sam_lenscorrected']) {
@@ -417,7 +417,7 @@ void main() {
       final overlay = (marks['dodge_burn'] as List).where((m) => m['mode'] == 'overlay').toList();
       expect(overlay, hasLength(1));
 
-      final dir = Directory.systemTemp.createTempSync('e4pix_v2_m4_');
+      final dir = Directory.systemTemp.createTempSync('lightkiln_v2_m4_');
       addTearDown(() => dir.deleteSync(recursive: true));
       final raw = p.join(dir.path, 'IMG.ARW');
       File(SidecarV2Io.sidecarPath(raw)).writeAsBytesSync(v1FixtureBytes('tolerant_unknowns'));
@@ -451,7 +451,7 @@ void main() {
     });
 
   test('reading v1: failures are classified as before (damaged JSON → corrupt, wrong structure → invalidContent)', () async {
-    final dir = Directory.systemTemp.createTempSync('e4pix_v2_read_');
+    final dir = Directory.systemTemp.createTempSync('lightkiln_v2_read_');
     addTearDown(() => dir.deleteSync(recursive: true));
     final raw = p.join(dir.path, 'IMG.ARW');
     final sidecar = File(SidecarV2Io.sidecarPath(raw));

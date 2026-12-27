@@ -2,13 +2,13 @@
 // cover all parameters of the develop panels.
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:e4pix/core/document/document.dart';
-import 'package:e4pix/core/models/grain_params.dart';
-import 'package:e4pix/core/models/hsl_bands.dart';
-import 'package:e4pix/core/models/rgb_curves.dart';
-import 'package:e4pix/core/models/sync_options.dart';
-import 'package:e4pix/core/models/tone_curve.dart';
-import 'package:e4pix/core/models/v1_document_interop.dart';
+import 'package:lightkiln/core/document/document.dart';
+import 'package:lightkiln/core/models/grain_params.dart';
+import 'package:lightkiln/core/models/hsl_bands.dart';
+import 'package:lightkiln/core/models/rgb_curves.dart';
+import 'package:lightkiln/core/models/sync_options.dart';
+import 'package:lightkiln/core/models/tone_curve.dart';
+import 'package:lightkiln/core/models/v1_document_interop.dart';
 
 const _plain = EditDocument(source: SourceInfo(800, 600));
 

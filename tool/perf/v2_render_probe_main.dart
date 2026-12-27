@@ -36,16 +36,16 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 
-import 'package:e4pix/core/document/document.dart';
-import 'package:e4pix/core/models/adjustment_params.dart';
-import 'package:e4pix/native/raw_bridge.dart';
-import 'package:e4pix/persistence/migrations/v1_to_v2.dart';
-import 'package:e4pix/persistence/sidecar_envelope.dart';
-import 'package:e4pix/render/gpu_warmup.dart';
-import 'package:e4pix/render/graph/shader_registry.dart';
-import 'package:e4pix/render/graph/v2/doc_executor.dart';
-import 'package:e4pix/render/graph/v2/doc_purposes.dart';
-import 'package:e4pix/render/raw_to_ui_image.dart';
+import 'package:lightkiln/core/document/document.dart';
+import 'package:lightkiln/core/models/adjustment_params.dart';
+import 'package:lightkiln/native/raw_bridge.dart';
+import 'package:lightkiln/persistence/migrations/v1_to_v2.dart';
+import 'package:lightkiln/persistence/sidecar_envelope.dart';
+import 'package:lightkiln/render/gpu_warmup.dart';
+import 'package:lightkiln/render/graph/shader_registry.dart';
+import 'package:lightkiln/render/graph/v2/doc_executor.dart';
+import 'package:lightkiln/render/graph/v2/doc_purposes.dart';
+import 'package:lightkiln/render/raw_to_ui_image.dart';
 
 import 'synthetic_doc.dart';
 

@@ -7,9 +7,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:e4pix/core/models/adjustment_params.dart';
-import 'package:e4pix/services/sr/sr_service.dart';
-import 'package:e4pix/widgets/develop/sections/sr/sr_section.dart';
+import 'package:lightkiln/core/models/adjustment_params.dart';
+import 'package:lightkiln/services/sr/sr_service.dart';
+import 'package:lightkiln/widgets/develop/sections/sr/sr_section.dart';
 
 import '../helpers/translations.dart';
 

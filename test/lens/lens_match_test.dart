@@ -3,8 +3,8 @@
 // The expected results were computed separately with Lensfun's algorithm for commit 698a39ee of the
 // submodule assets/lensfun. After an update, check the table again for new and renamed lenses.
 
-import 'package:e4pix/services/lens/lens_match.dart';
-import 'package:e4pix/services/lens/lensfun_xml.dart';
+import 'package:lightkiln/services/lens/lens_match.dart';
+import 'package:lightkiln/services/lens/lensfun_xml.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 const _noLens = 'no such lens', _noCamera = 'no such camera';

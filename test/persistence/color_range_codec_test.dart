@@ -5,10 +5,10 @@ import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:e4pix/core/color/color_distance.dart';
-import 'package:e4pix/core/document/document.dart';
-import 'package:e4pix/core/registry/registry.dart';
-import 'package:e4pix/persistence/codec_v2/codec_v2.dart';
+import 'package:lightkiln/core/color/color_distance.dart';
+import 'package:lightkiln/core/document/document.dart';
+import 'package:lightkiln/core/registry/registry.dart';
+import 'package:lightkiln/persistence/codec_v2/codec_v2.dart';
 
 import '../helpers/codec_v2_helpers.dart';
 import '../helpers/document_samples.dart';

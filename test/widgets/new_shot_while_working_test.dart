@@ -9,11 +9,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 
-import 'package:e4pix/core/document/document.dart';
-import 'package:e4pix/core/models/crop_params.dart';
-import 'package:e4pix/core/models/v1_document_interop.dart';
-import 'package:e4pix/screens/develop_screen.dart';
-import 'package:e4pix/state/providers.dart';
+import 'package:lightkiln/core/document/document.dart';
+import 'package:lightkiln/core/models/crop_params.dart';
+import 'package:lightkiln/core/models/v1_document_interop.dart';
+import 'package:lightkiln/screens/develop_screen.dart';
+import 'package:lightkiln/state/providers.dart';
 
 import '../helpers/develop_harness.dart';
 import '../helpers/fake_viewport.dart';

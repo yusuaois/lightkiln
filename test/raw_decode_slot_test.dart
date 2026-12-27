@@ -28,14 +28,14 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 
-import 'package:e4pix/core/geometry/source_info.dart';
-import 'package:e4pix/native/raw_bridge.dart';
-import 'package:e4pix/render/cache/decoded_image_cache.dart';
-import 'package:e4pix/render/export/exporter.dart';
-import 'package:e4pix/render/source_pixels.dart';
-import 'package:e4pix/services/image/image_loader.dart';
-import 'package:e4pix/services/image/raw_full_decode.dart';
-import 'package:e4pix/state/providers.dart';
+import 'package:lightkiln/core/geometry/source_info.dart';
+import 'package:lightkiln/native/raw_bridge.dart';
+import 'package:lightkiln/render/cache/decoded_image_cache.dart';
+import 'package:lightkiln/render/export/exporter.dart';
+import 'package:lightkiln/render/source_pixels.dart';
+import 'package:lightkiln/services/image/image_loader.dart';
+import 'package:lightkiln/services/image/raw_full_decode.dart';
+import 'package:lightkiln/state/providers.dart';
 
 import 'helpers/render_helpers.dart';
 
@@ -395,7 +395,7 @@ void main() {
 
   test('Exporter.exportDocument decodes through the same slot', () async {
     final shaders = await loadShaderRegistry();
-    final dir = await Directory.systemTemp.createTemp('e4pix_slot_export_');
+    final dir = await Directory.systemTemp.createTemp('lightkiln_slot_export_');
     addTearDown(() async {
       try {
         await dir.delete(recursive: true);

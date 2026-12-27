@@ -9,9 +9,9 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:e4pix/core/geometry/vec.dart';
-import 'package:e4pix/render/tiles/tile_id.dart';
-import 'package:e4pix/widgets/preview/mask_hint_layer.dart';
+import 'package:lightkiln/core/geometry/vec.dart';
+import 'package:lightkiln/render/tiles/tile_id.dart';
+import 'package:lightkiln/widgets/preview/mask_hint_layer.dart';
 
 Future<ui.Image> _solid(int w, int h) async {
   final rec = ui.PictureRecorder();

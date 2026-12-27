@@ -66,7 +66,7 @@ class RawMetadata {
 
   /// Size of the canonical grid, null when unknown.
   ///
-  /// For RAW the size of a full, oriented decode (`s0_width / s0_height` of `e4pix_raw`), for
+  /// For RAW the size of a full, oriented decode (`s0_width / s0_height` of `lightkiln_raw`), for
   /// standard images that of the decoded `ui.Image`.
   final int? s0Width;
   final int? s0Height;
@@ -164,8 +164,8 @@ class RawMetadata {
 
   /// Source description of a RAW. Null without the canonical size or when this is not a RAW.
   ///
-  /// Demosaic quality: [Demosaic.ppg] for `e4pix_decode_preview`, [Demosaic.ahd] for
-  /// `e4pix_decode_full`, none for [wide].
+  /// Demosaic quality: [Demosaic.ppg] for `lightkiln_decode_preview`, [Demosaic.ahd] for
+  /// `lightkiln_decode_full`, none for [wide].
   SourceInfo? rawSourceInfo({
     required String librawVersion,
     required String demosaic,
@@ -275,10 +275,10 @@ class RawDecodeException implements Exception {
   String toString() => 'RawDecodeException($code): $message';
 }
 
-/// `E4PIX_ERR_UNSUPPORTED_COMPRESSION` (native/raw_bridge/include/e4pix_raw.h).
+/// `LIGHTKILN_ERR_UNSUPPORTED_COMPRESSION` (native/raw_bridge/include/lightkiln_raw.h).
 const int kRawErrUnsupportedCompression = -1003;
 
-/// `E4PIX_ERR_CANCELLED` (native/raw_bridge/include/e4pix_raw.h).
+/// `LIGHTKILN_ERR_CANCELLED` (native/raw_bridge/include/lightkiln_raw.h).
 const int kRawErrCancelled = -1005;
 
 /// Thrown when [RawBridge.decodeRgba8] was cancelled by its [RawDecodeCancel].
@@ -289,7 +289,7 @@ class RawDecodeCancelled implements Exception {
   String toString() => 'RawDecodeCancelled';
 }
 
-/// Cancels one full-size decode (`E4pixCancel` on the native side).
+/// Cancels one full-size decode (`LightkilnCancel` on the native side).
 ///
 /// A decode is one synchronous native call in a background isolate, which Dart cannot stop. After
 /// [cancel] it ends at its next checkpoint, frees its memory, and [RawBridge.decodeRgba8] throws
@@ -352,19 +352,19 @@ class RawBridge {
 
   static DynamicLibrary _openLibrary({bool log = true}) {
     if (Platform.isWindows) {
-      if (log) debugPrint('[RawBridge] Opening e4pix_raw.dll');
-      return DynamicLibrary.open('e4pix_raw.dll');
+      if (log) debugPrint('[RawBridge] Opening lightkiln_raw.dll');
+      return DynamicLibrary.open('lightkiln_raw.dll');
     } else if (Platform.isMacOS) {
-      if (log) debugPrint('[RawBridge] Opening e4pix_raw.framework');
+      if (log) debugPrint('[RawBridge] Opening lightkiln_raw.framework');
       return DynamicLibrary.open(
-        '@executable_path/../Frameworks/e4pix_raw.framework/e4pix_raw',
+        '@executable_path/../Frameworks/lightkiln_raw.framework/lightkiln_raw',
       );
     } else if (Platform.isLinux) {
-      if (log) debugPrint('[RawBridge] Opening libe4pix_raw.so');
-      return DynamicLibrary.open('libe4pix_raw.so');
+      if (log) debugPrint('[RawBridge] Opening liblightkiln_raw.so');
+      return DynamicLibrary.open('liblightkiln_raw.so');
     } else if (Platform.isAndroid) {
-      if (log) debugPrint('[RawBridge] Opening libe4pix_raw.so (Android)');
-      return DynamicLibrary.open('libe4pix_raw.so');
+      if (log) debugPrint('[RawBridge] Opening liblightkiln_raw.so (Android)');
+      return DynamicLibrary.open('liblightkiln_raw.so');
     }
     throw UnsupportedError(
       'Platform ${Platform.operatingSystem} not supported',
@@ -419,7 +419,7 @@ class RawBridge {
     return r;
   }
 
-  /// Function that frees [RawNativeRgba8.address] (`e4pix_free_pixels`).
+  /// Function that frees [RawNativeRgba8.address] (`lightkiln_free_pixels`).
   static Pointer<NativeFinalizerFunction> get freePixels => _ensureLoaded().freePixels;
 
   /// Returns null when cancelled.
@@ -429,7 +429,7 @@ class RawBridge {
     final sw = Stopwatch()..start();
     final pathPtr = path.toNativeUtf8();
     final lut = malloc<Uint8>(65536);
-    Pointer<E4pixDecodeResult>? resultPtr;
+    Pointer<LightkilnDecodeResult>? resultPtr;
     try {
       lut.asTypedList(65536).setAll(0, srgbLut16To8);
       resultPtr = b.decodeRgba8(pathPtr, ahd ? 1 : 0, lut, Pointer<Void>.fromAddress(cancelToken));
@@ -443,7 +443,7 @@ class RawBridge {
       // Errors are thrown here; metadata is read as usual.
       final meta = _convertResult(r, isMetadataOnly: true).metadata;
       if (r.channels != (meta.wide ? 8 : 4) || r.bitsPerChannel != 8 || r.pixels == nullptr) {
-        throw StateError('e4pix_decode_rgba8 returned ${r.channels} channels with ${r.bitsPerChannel} bits');
+        throw StateError('lightkiln_decode_rgba8 returned ${r.channels} channels with ${r.bitsPerChannel} bits');
       }
       final out = RawNativeRgba8(address: r.pixels.address, width: r.width, height: r.height, metadata: meta);
       // The pixels are handed over: clear the pointer so that freeResult does not free them.
@@ -503,7 +503,7 @@ class RawBridge {
       DebugLogService.setupIsolateLogging(logFilePath: logPath);
       final b = _ensureLoaded();
       final pathPtr = path.toNativeUtf8();
-      Pointer<E4pixDecodeResult>? resultPtr;
+      Pointer<LightkilnDecodeResult>? resultPtr;
       try {
         resultPtr = b.readLensMetadata(pathPtr);
         return _convertResult(resultPtr.ref, isMetadataOnly: true);
@@ -519,7 +519,7 @@ class RawBridge {
     DebugLogService.setupIsolateLogging(logFilePath: logFilePath);
     final b = _ensureLoaded();
     final pathPtr = path.toNativeUtf8();
-    Pointer<E4pixDecodeResult>? resultPtr;
+    Pointer<LightkilnDecodeResult>? resultPtr;
     try {
       resultPtr = b.extractThumb(pathPtr);
       return _convertResult(resultPtr.ref, isThumb: true);
@@ -538,7 +538,7 @@ class RawBridge {
     final b = _ensureLoaded();
     final sw = Stopwatch()..start();
     final pathPtr = path.toNativeUtf8();
-    Pointer<E4pixDecodeResult>? resultPtr;
+    Pointer<LightkilnDecodeResult>? resultPtr;
     try {
       resultPtr = switch (mode) {
         _DecodeMode.previewFast => b.decodePreviewFast(pathPtr),
@@ -563,10 +563,10 @@ class RawBridge {
 
   /// Converts a native result like the decode functions do, for tests.
   @visibleForTesting
-  static RawDecodedImage debugConvertResult(E4pixDecodeResult r) => _convertResult(r, isMetadataOnly: true);
+  static RawDecodedImage debugConvertResult(LightkilnDecodeResult r) => _convertResult(r, isMetadataOnly: true);
 
   static RawDecodedImage _convertResult(
-    E4pixDecodeResult r, {
+    LightkilnDecodeResult r, {
     bool isThumb = false,
     bool isMetadataOnly = false,
   }) {

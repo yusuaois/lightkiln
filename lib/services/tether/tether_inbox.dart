@@ -6,7 +6,7 @@ import 'package:path/path.dart' as p;
 import '../../persistence/codec_v2/sidecar_v2_io.dart';
 import '../../persistence/new_file.dart';
 
-/// Inbox for tethered downloads: the download process (`gphoto2`, `e4pix_camera`) saves only here,
+/// Inbox for tethered downloads: the download process (`gphoto2`, `lightkiln_camera`) saves only here,
 /// and finished files are moved to the destination folder.
 ///
 /// Saving directly to the destination, `gphoto2` stops at an existing name to ask about

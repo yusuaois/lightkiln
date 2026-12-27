@@ -25,12 +25,12 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 
-import 'package:e4pix/core/constants/raw_formats.dart';
-import 'package:e4pix/core/document/document.dart';
-import 'package:e4pix/core/models/sync_options.dart';
-import 'package:e4pix/persistence/codec_v2/sidecar_v2_io.dart';
-import 'package:e4pix/services/image/source_probe.dart';
-import 'package:e4pix/state/providers.dart';
+import 'package:lightkiln/core/constants/raw_formats.dart';
+import 'package:lightkiln/core/document/document.dart';
+import 'package:lightkiln/core/models/sync_options.dart';
+import 'package:lightkiln/persistence/codec_v2/sidecar_v2_io.dart';
+import 'package:lightkiln/services/image/source_probe.dart';
+import 'package:lightkiln/state/providers.dart';
 
 const _groups = 4;
 const _seeds = int.fromEnvironment('DRAG_SEEDS', defaultValue: 160);
@@ -117,7 +117,7 @@ class _Walk {
   String? waiting;
   bool keepsHistory = true;
 
-  late final dir = Directory.systemTemp.createTempSync('e4pix_drag_random_');
+  late final dir = Directory.systemTemp.createTempSync('lightkiln_drag_random_');
   late final c = ProviderContainer(
     overrides: [
       activeSourceInfoProvider.overrideWith((ref) {

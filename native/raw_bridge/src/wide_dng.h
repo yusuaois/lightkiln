@@ -6,8 +6,8 @@
 // Reader (probe, scan): knows only the layout of the pixels (blocks, compression, predictor, bits,
 // black and white level). LibRaw reads color matrix, white balance and capture data from the same
 // file. With JPEG XL, integer LinearRaw is supported too.
-#ifndef E4PIX_WIDE_DNG_H
-#define E4PIX_WIDE_DNG_H
+#ifndef LIGHTKILN_WIDE_DNG_H
+#define LIGHTKILN_WIDE_DNG_H
 
 #include "file_io.h"
 
@@ -17,7 +17,7 @@
 #include <string>
 #include <vector>
 
-namespace e4pix
+namespace lightkiln
 {
     namespace wide
     {
@@ -194,6 +194,6 @@ namespace e4pix
         uint16_t to_half(float value);
         float from_half(uint16_t half);
     } // namespace wide
-} // namespace e4pix
+} // namespace lightkiln
 
-#endif // E4PIX_WIDE_DNG_H
+#endif // LIGHTKILN_WIDE_DNG_H

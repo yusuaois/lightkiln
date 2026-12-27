@@ -7,7 +7,7 @@
 //   jxl_test dump <path> <output>       write the main image as float32 (little-endian, row-major,
 //                                       RGB)
 #include "check.h"
-#include "e4pix_raw.h"
+#include "lightkiln_raw.h"
 #include "jxl_decode.h"
 #include "wide_dng.h"
 
@@ -27,7 +27,7 @@
 #include <string>
 #include <vector>
 
-using namespace e4pix::wide;
+using namespace lightkiln::wide;
 
 namespace
 {
@@ -58,8 +58,8 @@ namespace
 
     bool save(const std::string &path, const Buffer &data)
     {
-        e4pix::File f;
-        return f.open(path.c_str(), e4pix::File::Mode::create) && f.write_at(0, data.data(), data.size());
+        lightkiln::File f;
+        return f.open(path.c_str(), lightkiln::File::Mode::create) && f.write_at(0, data.data(), data.size());
     }
 
     bool load(const std::string &path, Buffer &data)
@@ -835,7 +835,7 @@ namespace
         }
     };
 
-    Result take(E4pixDecodeResult *r)
+    Result take(LightkilnDecodeResult *r)
     {
         Result out;
         out.error = r->error_code;
@@ -847,7 +847,7 @@ namespace
         out.format = r->thumb_format;
         if (r->pixels)
             out.pixels.assign(r->pixels, r->pixels + r->pixels_size);
-        e4pix_free_result(r);
+        lightkiln_free_result(r);
         return out;
     }
 
@@ -863,13 +863,13 @@ namespace
         return table;
     }
 
-    Result rgba8(const std::string &path, E4pixCancel *cancel = nullptr) { return take(e4pix_decode_rgba8(path.c_str(), 0, lut().data(), cancel)); }
+    Result rgba8(const std::string &path, LightkilnCancel *cancel = nullptr) { return take(lightkiln_decode_rgba8(path.c_str(), 0, lut().data(), cancel)); }
 
     // Lossless JPEG XL and uncompressed data decode to the same.
     void test_same_as_plain()
     {
         SECTION("same as plain");
-        const std::string path = temp_path("e4pix_jxl.dng");
+        const std::string path = temp_path("lightkiln_jxl.dng");
         for (const bool floating : {false, true})
             for (const int margin : {0, 10})
             {
@@ -935,7 +935,7 @@ namespace
     void test_merge_decode()
     {
         SECTION("merge decode");
-        const std::string path = temp_path("e4pix_jxl.dng"), merged = temp_path("e4pix_jxl.merged.dng");
+        const std::string path = temp_path("lightkiln_jxl.dng"), merged = temp_path("lightkiln_jxl.merged.dng");
         const Picture p = picture(300, 200, false, 16);
         Buffer files[2];
         for (int jxl = 0; jxl < 2; jxl++)
@@ -943,20 +943,20 @@ namespace
             Dng how;
             how.jxl = jxl == 1;
             CHECK(save(path, make_dng(p, how)));
-            E4pixMergeFrame *frames[2];
+            LightkilnMergeFrame *frames[2];
             for (int i = 0; i < 2; i++)
             {
-                const std::string values = temp_path(i == 0 ? "e4pix_jxl.0" : "e4pix_jxl.1");
-                E4pixMergeInfo info;
-                CHECK(e4pix_merge_probe(path.c_str(), &info) == 0);
-                frames[i] = e4pix_merge_decode(path.c_str(), values.c_str(), nullptr, nullptr, &info);
+                const std::string values = temp_path(i == 0 ? "lightkiln_jxl.0" : "lightkiln_jxl.1");
+                LightkilnMergeInfo info;
+                CHECK(lightkiln_merge_probe(path.c_str(), &info) == 0);
+                frames[i] = lightkiln_merge_decode(path.c_str(), values.c_str(), nullptr, nullptr, &info);
                 CHECK(frames[i] != nullptr);
             }
-            E4pixMergeResult result;
-            CHECK_OP(e4pix_merge_run(frames, 2, nullptr, 0, 1, merged.c_str(), nullptr, nullptr, &result), ==, 0);
+            LightkilnMergeResult result;
+            CHECK_OP(lightkiln_merge_run(frames, 2, nullptr, 0, 1, merged.c_str(), nullptr, nullptr, &result), ==, 0);
             CHECK(load(merged, files[jxl]));
-            for (E4pixMergeFrame *frame : frames)
-                e4pix_merge_frame_free(frame);
+            for (LightkilnMergeFrame *frame : frames)
+                lightkiln_merge_frame_free(frame);
         }
         CHECK(!files[0].empty());
         CHECK(files[0] == files[1]);
@@ -967,7 +967,7 @@ namespace
     void test_api_errors()
     {
         SECTION("api errors");
-        const std::string path = temp_path("e4pix_jxl.dng");
+        const std::string path = temp_path("lightkiln_jxl.dng");
         for (const bool floating : {false, true})
         {
             const Picture p = picture(300, 200, floating, 16);
@@ -981,25 +981,25 @@ namespace
             std::fill_n(bad.begin() + static_cast<std::ptrdiff_t>(layout.offsets[5]) + 16, 60, uint8_t(0xff));
             CHECK(save(path, bad));
             const Result broken = rgba8(path);
-            CHECK(broken.error != 0 && broken.error != E4PIX_ERR_UNSUPPORTED_COMPRESSION);
+            CHECK(broken.error != 0 && broken.error != LIGHTKILN_ERR_UNSUPPORTED_COMPRESSION);
             CHECK(broken.pixels.empty());
             CHECK(save(path, good));
             CHECK_OP(rgba8(path).error, ==, 0);
 
             // A cancelled token.
-            E4pixCancel *cancel = e4pix_cancel_new();
-            e4pix_cancel_request(cancel);
-            CHECK_OP(rgba8(path, cancel).error, ==, E4PIX_ERR_CANCELLED);
-            e4pix_cancel_free(cancel);
+            LightkilnCancel *cancel = lightkiln_cancel_new();
+            lightkiln_cancel_request(cancel);
+            CHECK_OP(rgba8(path, cancel).error, ==, LIGHTKILN_ERR_CANCELLED);
+            lightkiln_cancel_free(cancel);
         }
         // With a mosaic: the error names what is not supported, and the size is still available.
         Dng how;
         how.mosaic = true;
         CHECK(save(path, make_dng(picture(300, 200, false, 16), how)));
         const Result mosaic = rgba8(path);
-        CHECK_OP(mosaic.error, ==, E4PIX_ERR_UNSUPPORTED_COMPRESSION);
+        CHECK_OP(mosaic.error, ==, LIGHTKILN_ERR_UNSUPPORTED_COMPRESSION);
         CHECK(mosaic.message == "JPEG XL mosaic DNG");
-        const Result metadata = take(e4pix_read_metadata(path.c_str()));
+        const Result metadata = take(lightkiln_read_metadata(path.c_str()));
         CHECK_OP(metadata.error, ==, 0);
         CHECK_OP(metadata.width, ==, 300);
         std::remove(path.c_str());
@@ -1008,7 +1008,7 @@ namespace
     void test_thumb()
     {
         SECTION("thumb");
-        const std::string path = temp_path("e4pix_jxl.dng");
+        const std::string path = temp_path("lightkiln_jxl.dng");
         const Picture p = picture(300, 200, false, 16), small = picture(150, 100, false, 8);
         const Buffer bytes(small.rgb.begin(), small.rgb.end());
         Dng how;
@@ -1017,7 +1017,7 @@ namespace
         how.preview_height = small.height;
         const auto thumb = [&] {
             CHECK(save(path, make_dng(p, how)));
-            return take(e4pix_extract_thumb(path.c_str()));
+            return take(lightkiln_extract_thumb(path.c_str()));
         };
         // JPEG XL only, and with a second small one, where the larger is taken.
         for (const bool another : {false, true})
@@ -1048,7 +1048,7 @@ namespace
     void test_thumb_orientation()
     {
         SECTION("thumb orientation");
-        const std::string path = temp_path("e4pix_jxl.dng");
+        const std::string path = temp_path("lightkiln_jxl.dng");
         const Picture small = picture(150, 100, false, 8);
         for (const bool wide : {false, true})
             for (const bool plain : {false, true})
@@ -1064,8 +1064,8 @@ namespace
                     CHECK(save(path, make_dng(picture(300, 200, wide, 16), how)));
                     const Buffer stored = plain ? small_rgb() : Buffer(small.rgb.begin(), small.rgb.end());
                     const int w = plain ? 16 : small.width, h = plain ? 12 : small.height;
-                    CHECK_OP(take(e4pix_read_metadata(path.c_str())).wide, ==, wide ? 1 : 0);
-                    const Result got = take(e4pix_extract_thumb(path.c_str()));
+                    CHECK_OP(take(lightkiln_read_metadata(path.c_str())).wide, ==, wide ? 1 : 0);
+                    const Result got = take(lightkiln_extract_thumb(path.c_str()));
                     CHECK_OP(got.error, ==, 0);
                     CHECK_OP(got.format, ==, 0);
                     CHECK_OP(got.width, ==, turn > 4 ? h : w);
@@ -1126,7 +1126,7 @@ namespace
         Buffer source;
         if (!load(from, source) || source.size() < 100)
             return 1;
-        const std::string path = temp_path(("e4pix_jxl_fuzz_" + std::to_string(seed) + ".dng").c_str());
+        const std::string path = temp_path(("lightkiln_jxl_fuzz_" + std::to_string(seed) + ".dng").c_str());
         Rng rng(seed);
         int opened = 0, refused = 0;
         double slowest = 0;
@@ -1148,7 +1148,7 @@ namespace
             if (!save(path, data))
                 return 1;
             const auto start = std::chrono::steady_clock::now();
-            const Result results[] = {rgba8(path), take(e4pix_extract_thumb(path.c_str())), take(e4pix_read_metadata(path.c_str()))};
+            const Result results[] = {rgba8(path), take(lightkiln_extract_thumb(path.c_str())), take(lightkiln_read_metadata(path.c_str()))};
             const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
             if (seconds > slowest)
             {

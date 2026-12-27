@@ -3,12 +3,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:e4pix/core/models/export_config.dart';
-import 'package:e4pix/core/models/export_job.dart';
-import 'package:e4pix/render/export/exporter.dart';
-import 'package:e4pix/state/providers.dart';
-import 'package:e4pix/widgets/develop/develop_top_bar.dart';
-import 'package:e4pix/widgets/export/export_queue_panel.dart';
+import 'package:lightkiln/core/models/export_config.dart';
+import 'package:lightkiln/core/models/export_job.dart';
+import 'package:lightkiln/render/export/exporter.dart';
+import 'package:lightkiln/state/providers.dart';
+import 'package:lightkiln/widgets/develop/develop_top_bar.dart';
+import 'package:lightkiln/widgets/export/export_queue_panel.dart';
 
 import '../helpers/develop_harness.dart';
 import '../helpers/translations.dart';

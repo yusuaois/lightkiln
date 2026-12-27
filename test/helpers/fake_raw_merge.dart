@@ -5,9 +5,9 @@ import 'dart:typed_data';
 
 import 'package:path/path.dart' as p;
 
-import 'package:e4pix/native/raw_bridge.dart';
-import 'package:e4pix/native/raw_merge.dart';
-import 'package:e4pix/services/hdr/raw_merge_job.dart';
+import 'package:lightkiln/native/raw_bridge.dart';
+import 'package:lightkiln/native/raw_merge.dart';
+import 'package:lightkiln/services/hdr/raw_merge_job.dart';
 
 const kFakeRawWidth = 6000, kFakeRawHeight = 4000;
 

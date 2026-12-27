@@ -51,36 +51,36 @@ import 'package:vm_service/vm_service.dart' hide Timeline;
 // ignore: depend_on_referenced_packages
 import 'package:vm_service/vm_service_io.dart';
 
-import 'package:e4pix/core/document/document.dart';
-import 'package:e4pix/core/geometry/geometry_chain.dart';
-import 'package:e4pix/core/geometry/vec.dart';
-import 'package:e4pix/core/geometry/view_transform.dart';
-import 'package:e4pix/core/models/lens_correction_params.dart';
-import 'package:e4pix/core/models/perspective_params.dart';
-import 'package:e4pix/core/models/v1_document_interop.dart';
-import 'package:e4pix/core/registry/retouch_tools.dart';
-import 'package:e4pix/main.dart' show E4pixApp;
-import 'package:e4pix/persistence/migrations/v1_to_v2.dart';
-import 'package:e4pix/persistence/sidecar_envelope.dart';
-import 'package:e4pix/render/graph/intermediate_format.dart' show debugPassTrace;
-import 'package:e4pix/render/graph/v2/doc_executor.dart'
+import 'package:lightkiln/core/document/document.dart';
+import 'package:lightkiln/core/geometry/geometry_chain.dart';
+import 'package:lightkiln/core/geometry/vec.dart';
+import 'package:lightkiln/core/geometry/view_transform.dart';
+import 'package:lightkiln/core/models/lens_correction_params.dart';
+import 'package:lightkiln/core/models/perspective_params.dart';
+import 'package:lightkiln/core/models/v1_document_interop.dart';
+import 'package:lightkiln/core/registry/retouch_tools.dart';
+import 'package:lightkiln/main.dart' show LightkilnApp;
+import 'package:lightkiln/persistence/migrations/v1_to_v2.dart';
+import 'package:lightkiln/persistence/sidecar_envelope.dart';
+import 'package:lightkiln/render/graph/intermediate_format.dart' show debugPassTrace;
+import 'package:lightkiln/render/graph/v2/doc_executor.dart'
     show CanonicalSource, DocRenderExecutor, DocRenderRequest, LiveSession, TileBatchStats;
-import 'package:e4pix/render/graph/v2/doc_lod.dart' show wholeImageLod;
-import 'package:e4pix/render/graph/v2/doc_purposes.dart' show DocPurpose;
-import 'package:e4pix/render/hi_res/hi_res_tiles.dart' show visibleTiles;
-import 'package:e4pix/render/raster/stroke_rasterizer.dart' show StrokeRasterizer;
-import 'package:e4pix/render/tiles/tile_cache.dart' show CacheKind, CachePriority, TileCache;
-import 'package:e4pix/render/tiles/tile_id.dart' show TileId, TileLayer;
+import 'package:lightkiln/render/graph/v2/doc_lod.dart' show wholeImageLod;
+import 'package:lightkiln/render/graph/v2/doc_purposes.dart' show DocPurpose;
+import 'package:lightkiln/render/hi_res/hi_res_tiles.dart' show visibleTiles;
+import 'package:lightkiln/render/raster/stroke_rasterizer.dart' show StrokeRasterizer;
+import 'package:lightkiln/render/tiles/tile_cache.dart' show CacheKind, CachePriority, TileCache;
+import 'package:lightkiln/render/tiles/tile_id.dart' show TileId, TileLayer;
 import 'package:image/image.dart' as img;
-import 'package:e4pix/utils/monotonic.dart';
-import 'package:e4pix/retouch/retouch_overlay.dart';
-import 'package:e4pix/retouch/retouch_tool_state.dart';
-import 'package:e4pix/screens/settings_screen.dart';
-import 'package:e4pix/services/debug/debug_log_service.dart';
-import 'package:e4pix/services/notifications/notification_manager.dart';
-import 'package:e4pix/state/providers.dart';
-import 'package:e4pix/widgets/develop/sections/local/local_mask_overlay.dart';
-import 'package:e4pix/widgets/preview/viewport_base_layer.dart';
+import 'package:lightkiln/utils/monotonic.dart';
+import 'package:lightkiln/retouch/retouch_overlay.dart';
+import 'package:lightkiln/retouch/retouch_tool_state.dart';
+import 'package:lightkiln/screens/settings_screen.dart';
+import 'package:lightkiln/services/debug/debug_log_service.dart';
+import 'package:lightkiln/services/notifications/notification_manager.dart';
+import 'package:lightkiln/state/providers.dart';
+import 'package:lightkiln/widgets/develop/sections/local/local_mask_overlay.dart';
+import 'package:lightkiln/widgets/preview/viewport_base_layer.dart';
 
 import 'exec_trace.dart';
 import 's8_cache_stats.dart';
@@ -1752,7 +1752,7 @@ Future<void> main() async {
           supportedLocales: const [Locale('en', 'US'), Locale('zh', 'CN')],
           path: 'assets/translations',
           fallbackLocale: const Locale('en', 'US'),
-          child: const E4pixApp(),
+          child: const LightkilnApp(),
         ),
       ),
     ),

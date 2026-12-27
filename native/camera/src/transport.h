@@ -1,5 +1,5 @@
-#ifndef E4PIX_TRANSPORT_H
-#define E4PIX_TRANSPORT_H
+#ifndef LIGHTKILN_TRANSPORT_H
+#define LIGHTKILN_TRANSPORT_H
 
 #include <stdint.h>
 

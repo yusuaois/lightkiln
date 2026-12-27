@@ -3,18 +3,18 @@
 // them, and closes the message after a while.
 import 'dart:io';
 
-import 'package:e4pix/core/document/document.dart';
-import 'package:e4pix/core/geometry/geometry_chain.dart';
-import 'package:e4pix/core/models/export_config.dart';
-import 'package:e4pix/core/models/export_job.dart';
-import 'package:e4pix/core/models/watermark_config.dart';
-import 'package:e4pix/native/raw_bridge.dart';
-import 'package:e4pix/render/export/exporter.dart';
-import 'package:e4pix/services/notifications/export_notification_service.dart';
-import 'package:e4pix/services/sr/sr_service.dart';
-import 'package:e4pix/state/providers.dart';
-import 'package:e4pix/widgets/export/export_dialog.dart';
-import 'package:e4pix/widgets/export/export_queue_panel.dart';
+import 'package:lightkiln/core/document/document.dart';
+import 'package:lightkiln/core/geometry/geometry_chain.dart';
+import 'package:lightkiln/core/models/export_config.dart';
+import 'package:lightkiln/core/models/export_job.dart';
+import 'package:lightkiln/core/models/watermark_config.dart';
+import 'package:lightkiln/native/raw_bridge.dart';
+import 'package:lightkiln/render/export/exporter.dart';
+import 'package:lightkiln/services/notifications/export_notification_service.dart';
+import 'package:lightkiln/services/sr/sr_service.dart';
+import 'package:lightkiln/state/providers.dart';
+import 'package:lightkiln/widgets/export/export_dialog.dart';
+import 'package:lightkiln/widgets/export/export_queue_panel.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:file_picker/src/platform/file_picker_platform_interface.dart';
 import 'package:flutter/material.dart';
@@ -92,7 +92,7 @@ void main() {
 
   testWidgets('remembers the last format and folder; does not start from a folder that is gone', (tester) async {
     final h = await DevelopHarness.pump(tester);
-    final out = Directory.systemTemp.createTempSync('e4pix_out_');
+    final out = Directory.systemTemp.createTempSync('lightkiln_out_');
     picker.folder = out.path;
     await export(tester, h, format: 'JPEG');
     expect(h.c.read(exportFormatProvider), ExportFormat.jpeg);

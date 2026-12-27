@@ -11,8 +11,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 
-import 'package:e4pix/core/models/tethered_shot.dart';
-import 'package:e4pix/state/providers.dart';
+import 'package:lightkiln/core/models/tethered_shot.dart';
+import 'package:lightkiln/state/providers.dart';
 
 import '../helpers/develop_harness.dart';
 

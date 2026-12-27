@@ -1,5 +1,5 @@
-import 'package:e4pix/core/models/tone_curve.dart';
-import 'package:e4pix/widgets/develop/sections/light/curve_gesture_utils.dart';
+import 'package:lightkiln/core/models/tone_curve.dart';
+import 'package:lightkiln/widgets/develop/sections/light/curve_gesture_utils.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 

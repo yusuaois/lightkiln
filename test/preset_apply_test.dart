@@ -20,23 +20,23 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import 'package:e4pix/brushes/clone_stamp/clone_stamp_model.dart';
-import 'package:e4pix/core/document/document.dart' show EditDocument, SourceInfo;
-import 'package:e4pix/core/models/adjustment_params.dart';
-import 'package:e4pix/core/models/crop_params.dart';
-import 'package:e4pix/core/models/grain_params.dart';
-import 'package:e4pix/core/models/hsl_bands.dart';
-import 'package:e4pix/core/models/lens_correction_params.dart';
-import 'package:e4pix/core/models/local_adjustment.dart';
-import 'package:e4pix/core/models/mask_shape.dart';
-import 'package:e4pix/core/models/perspective_params.dart';
-import 'package:e4pix/core/models/rgb_curves.dart';
-import 'package:e4pix/core/models/tone_curve.dart';
-import 'package:e4pix/core/models/v1_document_interop.dart';
-import 'package:e4pix/persistence/migrations/v1_to_v2.dart';
-import 'package:e4pix/persistence/tolerant_json.dart';
-import 'package:e4pix/services/image/source_probe.dart';
-import 'package:e4pix/state/providers.dart';
+import 'package:lightkiln/brushes/clone_stamp/clone_stamp_model.dart';
+import 'package:lightkiln/core/document/document.dart' show EditDocument, SourceInfo;
+import 'package:lightkiln/core/models/adjustment_params.dart';
+import 'package:lightkiln/core/models/crop_params.dart';
+import 'package:lightkiln/core/models/grain_params.dart';
+import 'package:lightkiln/core/models/hsl_bands.dart';
+import 'package:lightkiln/core/models/lens_correction_params.dart';
+import 'package:lightkiln/core/models/local_adjustment.dart';
+import 'package:lightkiln/core/models/mask_shape.dart';
+import 'package:lightkiln/core/models/perspective_params.dart';
+import 'package:lightkiln/core/models/rgb_curves.dart';
+import 'package:lightkiln/core/models/tone_curve.dart';
+import 'package:lightkiln/core/models/v1_document_interop.dart';
+import 'package:lightkiln/persistence/migrations/v1_to_v2.dart';
+import 'package:lightkiln/persistence/tolerant_json.dart';
+import 'package:lightkiln/services/image/source_probe.dart';
+import 'package:lightkiln/state/providers.dart';
 
 /// Global parameters a .xmp preset can express (the fields mapped by XmpImport.parse). curves holds
 /// only master, red, green and blue, and grain only amount; they are compared below.
@@ -203,14 +203,14 @@ void main() {
   late _TrackedActivePath activePath;
 
   setUp(() async {
-    docs = await Directory.systemTemp.createTemp('e4pix_preset_test_');
+    docs = await Directory.systemTemp.createTemp('lightkiln_preset_test_');
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(pathProvider, (_) async => docs.path);
     // Auto-save is off: only the change of the document matters here, no sidecar is written.
     SharedPreferences.setMockInitialValues({'sidecar_enabled': false});
     PackageInfo.setMockInitialValues(
       appName: 'Lightkiln',
-      packageName: 'e4pix',
+      packageName: 'lightkiln',
       version: 'test',
       buildNumber: '0',
       buildSignature: '',

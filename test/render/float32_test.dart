@@ -14,8 +14,8 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:e4pix/core/registry/local_params.dart';
-import 'package:e4pix/render/float32.dart';
+import 'package:lightkiln/core/registry/local_params.dart';
+import 'package:lightkiln/render/float32.dart';
 
 /// Reference: every step goes through a Float32List and is rounded to float32.
 final _r = Float32List(3);

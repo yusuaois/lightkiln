@@ -1,8 +1,8 @@
 // The crop frame can be grabbed from both sides of its lines, also where they lie on the edge of
 // the photo, and a small frame can still be moved.
-import 'package:e4pix/core/document/document.dart';
-import 'package:e4pix/core/models/crop_params.dart';
-import 'package:e4pix/state/providers.dart';
+import 'package:lightkiln/core/document/document.dart';
+import 'package:lightkiln/core/models/crop_params.dart';
+import 'package:lightkiln/state/providers.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 

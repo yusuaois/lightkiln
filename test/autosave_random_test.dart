@@ -32,13 +32,13 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 
-import 'package:e4pix/core/document/document.dart';
-import 'package:e4pix/core/models/sync_options.dart';
-import 'package:e4pix/core/models/tethered_shot.dart';
-import 'package:e4pix/persistence/codec_v2/sidecar_v2_io.dart';
-import 'package:e4pix/services/export/sidecar_service.dart';
-import 'package:e4pix/services/image/source_probe.dart';
-import 'package:e4pix/state/providers.dart';
+import 'package:lightkiln/core/document/document.dart';
+import 'package:lightkiln/core/models/sync_options.dart';
+import 'package:lightkiln/core/models/tethered_shot.dart';
+import 'package:lightkiln/persistence/codec_v2/sidecar_v2_io.dart';
+import 'package:lightkiln/services/export/sidecar_service.dart';
+import 'package:lightkiln/services/image/source_probe.dart';
+import 'package:lightkiln/state/providers.dart';
 
 import 'helpers/sidecar_helpers.dart';
 
@@ -82,7 +82,7 @@ class _Walk {
   final math.Random random;
   final log = <String>[];
 
-  late final root = Directory.systemTemp.createTempSync('e4pix_autosave_random_');
+  late final root = Directory.systemTemp.createTempSync('lightkiln_autosave_random_');
 
   /// A drive that can be unplugged. While it is, its content is in [away].
   late final card = Directory(p.join(root.path, 'card'))..createSync();

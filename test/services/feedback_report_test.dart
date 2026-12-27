@@ -3,9 +3,9 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:e4pix/services/debug/debug_log_service.dart';
-import 'package:e4pix/services/feedback/feedback_report.dart';
-import 'package:e4pix/services/feedback/log_redactor.dart';
+import 'package:lightkiln/services/debug/debug_log_service.dart';
+import 'package:lightkiln/services/feedback/feedback_report.dart';
+import 'package:lightkiln/services/feedback/log_redactor.dart';
 
 void main() {
   const info = 'Lightkiln 3.0.0 (98)\nWindows 11 24H2 (26100)';

@@ -6,11 +6,11 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:ui' as ui;
 
-import 'package:e4pix/core/models/tethered_shot.dart';
-import 'package:e4pix/screens/folder_import_screen.dart';
-import 'package:e4pix/state/providers.dart';
-import 'package:e4pix/widgets/app/file_name_text.dart';
-import 'package:e4pix/widgets/app/format_label.dart';
+import 'package:lightkiln/core/models/tethered_shot.dart';
+import 'package:lightkiln/screens/folder_import_screen.dart';
+import 'package:lightkiln/state/providers.dart';
+import 'package:lightkiln/widgets/app/file_name_text.dart';
+import 'package:lightkiln/widgets/app/format_label.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -43,7 +43,7 @@ void main() {
   }) async {
     tester.view.physicalSize = const Size(700, 600) * tester.view.devicePixelRatio;
     addTearDown(tester.view.resetPhysicalSize);
-    dir = Directory.systemTemp.createTempSync('e4pix_folder_import_');
+    dir = Directory.systemTemp.createTempSync('lightkiln_folder_import_');
     addTearDown(() => deleteTempDir(dir));
     for (final MapEntry(key: name, value: bytes) in files.entries) {
       File(p.join(dir.path, name)).writeAsBytesSync(bytes);

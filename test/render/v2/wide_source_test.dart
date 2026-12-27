@@ -16,7 +16,7 @@
 // - When the whole layer does not fit in a texture, tiles drawn in batches and the live picture are
 //   bit-identical to one that fits.
 //
-// Other render tests can also run on wide-range photos, with the environment variable `E4PIX_WIDE`
+// Other render tests can also run on wide-range photos, with the environment variable `LIGHTKILN_WIDE`
 // (see `doc_v2_samples.dart`).
 import 'dart:math' as math;
 import 'dart:ui' as ui;
@@ -24,17 +24,17 @@ import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:e4pix/core/document/document.dart';
-import 'package:e4pix/core/geometry/vec.dart';
-import 'package:e4pix/core/registry/registry.dart';
-import 'package:e4pix/render/gpu_limits.dart';
-import 'package:e4pix/render/graph/shader_registry.dart';
-import 'package:e4pix/render/graph/v2/doc_executor.dart';
-import 'package:e4pix/render/graph/v2/doc_purposes.dart';
-import 'package:e4pix/render/graph/v2/passes.dart';
-import 'package:e4pix/render/source_pixels.dart';
-import 'package:e4pix/render/tiles/tile_cache.dart';
-import 'package:e4pix/render/tiles/tile_id.dart';
+import 'package:lightkiln/core/document/document.dart';
+import 'package:lightkiln/core/geometry/vec.dart';
+import 'package:lightkiln/core/registry/registry.dart';
+import 'package:lightkiln/render/gpu_limits.dart';
+import 'package:lightkiln/render/graph/shader_registry.dart';
+import 'package:lightkiln/render/graph/v2/doc_executor.dart';
+import 'package:lightkiln/render/graph/v2/doc_purposes.dart';
+import 'package:lightkiln/render/graph/v2/passes.dart';
+import 'package:lightkiln/render/source_pixels.dart';
+import 'package:lightkiln/render/tiles/tile_cache.dart';
+import 'package:lightkiln/render/tiles/tile_id.dart';
 
 import '../../helpers/doc_v2_samples.dart';
 import '../../helpers/live_strokes.dart';

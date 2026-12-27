@@ -5,10 +5,10 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
 
-import 'package:e4pix/core/models/lens_correction_params.dart';
-import 'package:e4pix/services/lens/lens_match.dart';
-import 'package:e4pix/services/lens/lensfun_database.dart';
-import 'package:e4pix/services/lens/lensfun_xml.dart';
+import 'package:lightkiln/core/models/lens_correction_params.dart';
+import 'package:lightkiln/services/lens/lens_match.dart';
+import 'package:lightkiln/services/lens/lensfun_database.dart';
+import 'package:lightkiln/services/lens/lensfun_xml.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 
@@ -162,7 +162,7 @@ void main() {
 
   group('reading the database', () {
     late Directory dir;
-    setUp(() => dir = Directory.systemTemp.createTempSync('e4pix_lens_db_'));
+    setUp(() => dir = Directory.systemTemp.createTempSync('lightkiln_lens_db_'));
     tearDown(() => dir.deleteSync(recursive: true));
 
     void write(String name, String lens, {String mount = 'Test'}) => File(p.join(dir.path, name)).writeAsStringSync('''

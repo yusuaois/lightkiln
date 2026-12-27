@@ -4,9 +4,9 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:archive/archive.dart';
-import 'package:e4pix/services/lens/lensfun_database.dart';
-import 'package:e4pix/services/lens/lensfun_update_service.dart';
-import 'package:e4pix/widgets/settings/about_tiles.dart';
+import 'package:lightkiln/services/lens/lensfun_database.dart';
+import 'package:lightkiln/services/lens/lensfun_update_service.dart';
+import 'package:lightkiln/widgets/settings/about_tiles.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -30,7 +30,7 @@ void main() {
   setUp(() {
     loadTranslations('zh-CN');
     SharedPreferences.setMockInitialValues({});
-    dir = Directory.systemTemp.createTempSync('e4pix_lens_');
+    dir = Directory.systemTemp.createTempSync('lightkiln_lens_');
     const paths = MethodChannel('plugins.flutter.io/path_provider');
     final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     messenger.setMockMethodCallHandler(paths, (_) async => dir.path);

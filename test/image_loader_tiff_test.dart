@@ -17,7 +17,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
 
-import 'package:e4pix/services/image/image_loader.dart';
+import 'package:lightkiln/services/image/image_loader.dart';
 
 import 'fixtures/orientation/orientation_fixtures.dart';
 import 'helpers/damage.dart';
@@ -127,7 +127,7 @@ void main() {
   }
 
   test('Android: reading a file at full size and as a thumbnail also uses package:image', () async {
-    final dir = await Directory.systemTemp.createTemp('e4pix_tiff_');
+    final dir = await Directory.systemTemp.createTemp('lightkiln_tiff_');
     addTearDown(() => dir.delete(recursive: true));
     final path = '${dir.path}${Platform.pathSeparator}o6.tif';
     await File(path).writeAsBytes(_bytes('o6.tif'));

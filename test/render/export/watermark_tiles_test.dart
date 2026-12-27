@@ -27,14 +27,14 @@ import 'package:flutter/material.dart' show BoxShadow, Color, Colors;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 
-import 'package:e4pix/core/document/document.dart';
-import 'package:e4pix/core/models/watermark_config.dart';
-import 'package:e4pix/render/export/export_pixels.dart';
-import 'package:e4pix/render/export/exporter.dart';
-import 'package:e4pix/render/export/watermark_exporter.dart';
-import 'package:e4pix/render/gpu_limits.dart';
-import 'package:e4pix/render/graph/shader_registry.dart';
-import 'package:e4pix/render/watermark_geometry.dart';
+import 'package:lightkiln/core/document/document.dart';
+import 'package:lightkiln/core/models/watermark_config.dart';
+import 'package:lightkiln/render/export/export_pixels.dart';
+import 'package:lightkiln/render/export/exporter.dart';
+import 'package:lightkiln/render/export/watermark_exporter.dart';
+import 'package:lightkiln/render/gpu_limits.dart';
+import 'package:lightkiln/render/graph/shader_registry.dart';
+import 'package:lightkiln/render/watermark_geometry.dart';
 
 import '../../helpers/doc_v2_samples.dart';
 import '../../helpers/render_helpers.dart';
@@ -415,7 +415,7 @@ void main() {
 
     setUpAll(() async {
       shaders = await loadShaderRegistry();
-      tmp = Directory.systemTemp.createTempSync('e4pix_export_wm_');
+      tmp = Directory.systemTemp.createTempSync('lightkiln_export_wm_');
       input = p.join(tmp.path, 'in.png');
       final src = await photoLikeSource(iw, ih, sensorNoise: 3);
       final png = await src.toByteData(format: ui.ImageByteFormat.png);

@@ -4,9 +4,9 @@
 
 import 'dart:math' as math;
 
-import 'package:e4pix/services/lens/lens_fit.dart';
-import 'package:e4pix/services/lens/lens_match.dart';
-import 'package:e4pix/services/lens/lensfun_xml.dart';
+import 'package:lightkiln/services/lens/lens_fit.dart';
+import 'package:lightkiln/services/lens/lens_match.dart';
+import 'package:lightkiln/services/lens/lensfun_xml.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 const _w = 1500.0, _h = 1000.0;

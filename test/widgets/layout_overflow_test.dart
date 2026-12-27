@@ -12,38 +12,38 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 
-import 'package:e4pix/core/document/document.dart';
-import 'package:e4pix/core/geometry/vec.dart';
-import 'package:e4pix/core/models/adjustment_params.dart';
-import 'package:e4pix/core/models/export_config.dart';
-import 'package:e4pix/core/models/export_job.dart';
-import 'package:e4pix/core/models/hsl_bands.dart';
-import 'package:e4pix/core/models/lens_correction_params.dart';
-import 'package:e4pix/core/models/perspective_params.dart';
-import 'package:e4pix/core/models/tethered_shot.dart';
-import 'package:e4pix/core/models/v1_document_interop.dart';
-import 'package:e4pix/core/models/watermark_config.dart';
-import 'package:e4pix/render/export/exporter.dart';
-import 'package:e4pix/retouch/retouch_tool_state.dart';
-import 'package:e4pix/screens/debug_log_screen.dart';
-import 'package:e4pix/screens/develop_screen.dart';
-import 'package:e4pix/screens/feedback_screen.dart';
-import 'package:e4pix/screens/keybinding_settings_screen.dart';
-import 'package:e4pix/screens/settings_screen.dart';
-import 'package:e4pix/services/ai/ai_color_service.dart';
-import 'package:e4pix/services/debug/debug_log_service.dart';
-import 'package:e4pix/services/lut/lut_library.dart';
-import 'package:e4pix/services/tether/tether_watcher.dart';
-import 'package:e4pix/state/providers.dart';
-import 'package:e4pix/widgets/ai/ai_settings_dialog.dart';
-import 'package:e4pix/widgets/ai/ai_suggestion_dialog.dart';
-import 'package:e4pix/widgets/develop/horizontal_adjustment_panel.dart';
-import 'package:e4pix/widgets/develop/sections/history_panel_sheet.dart';
-import 'package:e4pix/widgets/develop/sections/preset/preset_section.dart';
-import 'package:e4pix/widgets/develop/vertical_adjustment_panel.dart';
-import 'package:e4pix/widgets/export/export_dialog.dart';
-import 'package:e4pix/widgets/export/export_queue_panel.dart';
-import 'package:e4pix/widgets/preview/preview_area.dart';
+import 'package:lightkiln/core/document/document.dart';
+import 'package:lightkiln/core/geometry/vec.dart';
+import 'package:lightkiln/core/models/adjustment_params.dart';
+import 'package:lightkiln/core/models/export_config.dart';
+import 'package:lightkiln/core/models/export_job.dart';
+import 'package:lightkiln/core/models/hsl_bands.dart';
+import 'package:lightkiln/core/models/lens_correction_params.dart';
+import 'package:lightkiln/core/models/perspective_params.dart';
+import 'package:lightkiln/core/models/tethered_shot.dart';
+import 'package:lightkiln/core/models/v1_document_interop.dart';
+import 'package:lightkiln/core/models/watermark_config.dart';
+import 'package:lightkiln/render/export/exporter.dart';
+import 'package:lightkiln/retouch/retouch_tool_state.dart';
+import 'package:lightkiln/screens/debug_log_screen.dart';
+import 'package:lightkiln/screens/develop_screen.dart';
+import 'package:lightkiln/screens/feedback_screen.dart';
+import 'package:lightkiln/screens/keybinding_settings_screen.dart';
+import 'package:lightkiln/screens/settings_screen.dart';
+import 'package:lightkiln/services/ai/ai_color_service.dart';
+import 'package:lightkiln/services/debug/debug_log_service.dart';
+import 'package:lightkiln/services/lut/lut_library.dart';
+import 'package:lightkiln/services/tether/tether_watcher.dart';
+import 'package:lightkiln/state/providers.dart';
+import 'package:lightkiln/widgets/ai/ai_settings_dialog.dart';
+import 'package:lightkiln/widgets/ai/ai_suggestion_dialog.dart';
+import 'package:lightkiln/widgets/develop/horizontal_adjustment_panel.dart';
+import 'package:lightkiln/widgets/develop/sections/history_panel_sheet.dart';
+import 'package:lightkiln/widgets/develop/sections/preset/preset_section.dart';
+import 'package:lightkiln/widgets/develop/vertical_adjustment_panel.dart';
+import 'package:lightkiln/widgets/export/export_dialog.dart';
+import 'package:lightkiln/widgets/export/export_queue_panel.dart';
+import 'package:lightkiln/widgets/preview/preview_area.dart';
 
 import '../helpers/develop_harness.dart';
 import '../helpers/doc_v2_samples.dart';
@@ -86,7 +86,7 @@ class _Bench {
     if (!await loadPlainFonts(t)) return;
     PackageInfo.setMockInitialValues(
       appName: 'Lightkiln',
-      packageName: 'e4pix',
+      packageName: 'lightkiln',
       version: '3.0.0',
       buildNumber: '1',
       buildSignature: '',

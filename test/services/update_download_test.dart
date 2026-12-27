@@ -4,8 +4,8 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
-import 'package:e4pix/services/app/update_download.dart';
-import 'package:e4pix/services/app/update_service.dart';
+import 'package:lightkiln/services/app/update_download.dart';
+import 'package:lightkiln/services/app/update_service.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 
@@ -72,7 +72,7 @@ void main() {
   }
 
   setUp(() async {
-    dir = Directory(p.join(Directory.systemTemp.createTempSync('e4pix_update_').path, '更新 1'));
+    dir = Directory(p.join(Directory.systemTemp.createTempSync('lightkiln_update_').path, '更新 1'));
     final random = Random(1);
     bytes = Uint8List.fromList(List.generate(3 << 20, (_) => random.nextInt(256)));
     ranges = [];

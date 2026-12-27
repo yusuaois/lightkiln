@@ -9,16 +9,16 @@ import 'dart:ui' as ui;
 
 import 'package:image/image.dart' as img;
 
-import 'package:e4pix/core/document/document.dart';
+import 'package:lightkiln/core/document/document.dart';
 
-import 'package:e4pix/brushes/clone_stamp/clone_stamp_model.dart';
-import 'package:e4pix/brushes/dodge_burn/dodge_burn_model.dart';
-import 'package:e4pix/brushes/shared/stamp/stamp_mark.dart';
-import 'package:e4pix/brushes/sponge/sponge_model.dart';
-import 'package:e4pix/core/geometry/geometry_chain.dart' show CropBox;
-import 'package:e4pix/core/models/adjustment_params.dart';
-import 'package:e4pix/core/models/local_adjustment.dart' as v1m;
-import 'package:e4pix/core/models/local_params.dart';
+import 'package:lightkiln/brushes/clone_stamp/clone_stamp_model.dart';
+import 'package:lightkiln/brushes/dodge_burn/dodge_burn_model.dart';
+import 'package:lightkiln/brushes/shared/stamp/stamp_mark.dart';
+import 'package:lightkiln/brushes/sponge/sponge_model.dart';
+import 'package:lightkiln/core/geometry/geometry_chain.dart' show CropBox;
+import 'package:lightkiln/core/models/adjustment_params.dart';
+import 'package:lightkiln/core/models/local_adjustment.dart' as v1m;
+import 'package:lightkiln/core/models/local_params.dart';
 
 import '../fixtures/sidecar_v1/golden_source.dart';
 import 'image_metrics.dart';

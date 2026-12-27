@@ -13,8 +13,8 @@ import 'dart:math' as math;
 
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:e4pix/render/graph/v2/detail_kernels.dart';
-import 'package:e4pix/render/graph/v2/doc_graph.dart';
+import 'package:lightkiln/render/graph/v2/detail_kernels.dart';
+import 'package:lightkiln/render/graph/v2/doc_graph.dart';
 
 double _response(List<double> half, double omega) {
   var h = half[0];

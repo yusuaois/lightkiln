@@ -9,17 +9,17 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 
-import 'package:e4pix/core/document/document.dart';
-import 'package:e4pix/core/models/export_config.dart';
-import 'package:e4pix/core/models/export_job.dart';
-import 'package:e4pix/render/export/exporter.dart';
-import 'package:e4pix/services/app/update_service.dart';
-import 'package:e4pix/services/export/sidecar_service.dart';
-import 'package:e4pix/services/image/source_probe.dart';
-import 'package:e4pix/services/tether/tether_watcher.dart';
-import 'package:e4pix/state/providers.dart';
-import 'package:e4pix/widgets/app/app_exit_guard.dart';
-import 'package:e4pix/widgets/app/update_notice.dart';
+import 'package:lightkiln/core/document/document.dart';
+import 'package:lightkiln/core/models/export_config.dart';
+import 'package:lightkiln/core/models/export_job.dart';
+import 'package:lightkiln/render/export/exporter.dart';
+import 'package:lightkiln/services/app/update_service.dart';
+import 'package:lightkiln/services/export/sidecar_service.dart';
+import 'package:lightkiln/services/image/source_probe.dart';
+import 'package:lightkiln/services/tether/tether_watcher.dart';
+import 'package:lightkiln/state/providers.dart';
+import 'package:lightkiln/widgets/app/app_exit_guard.dart';
+import 'package:lightkiln/widgets/app/update_notice.dart';
 
 const _grid = SourceInfo(800, 600);
 const _asset = UpdateAsset(name: 'setup.exe', url: 'https://example.com/setup.exe', size: 1, sha256: '');
@@ -69,7 +69,7 @@ void main() {
     SharedPreferences.setMockInitialValues({'skip_exit_confirm': true});
     SourceProbe.debugClear();
     SourceProbe.debugOverride = (_) async => _grid;
-    dir = Directory.systemTemp.createTempSync('e4pix_update_flow_');
+    dir = Directory.systemTemp.createTempSync('lightkiln_update_flow_');
     photo = p.join(dir.path, 'a.jpg');
     installs = [];
     exits = 0;

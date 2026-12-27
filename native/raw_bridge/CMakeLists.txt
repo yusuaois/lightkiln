@@ -1,12 +1,12 @@
 cmake_minimum_required(VERSION 3.16)
-project(e4pix_raw VERSION 0.1.0 LANGUAGES C CXX)
+project(lightkiln_raw VERSION 0.1.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_VISIBILITY_PRESET hidden)
 set(CMAKE_VISIBILITY_INLINES_HIDDEN ON)
 
-message(STATUS "==== e4pix_raw build ====")
+message(STATUS "==== lightkiln_raw build ====")
 message(STATUS "  CMAKE_SOURCE_DIR         = ${CMAKE_SOURCE_DIR}")
 message(STATUS "  CMAKE_CURRENT_SOURCE_DIR = ${CMAKE_CURRENT_SOURCE_DIR}")
 
@@ -118,7 +118,7 @@ endif()
 # libdeflate (zlib compression and decompression), from third_party/libdeflate on every platform, never the system's
 # ============================================================================
 set(DEFLATE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/../../third_party/libdeflate")
-add_library(e4pix_deflate STATIC
+add_library(lightkiln_deflate STATIC
     ${DEFLATE_PATH}/lib/adler32.c
     ${DEFLATE_PATH}/lib/deflate_compress.c
     ${DEFLATE_PATH}/lib/deflate_decompress.c
@@ -128,8 +128,8 @@ add_library(e4pix_deflate STATIC
     ${DEFLATE_PATH}/lib/arm/cpu_features.c
     ${DEFLATE_PATH}/lib/x86/cpu_features.c
 )
-target_include_directories(e4pix_deflate PUBLIC ${DEFLATE_PATH})
-set_target_properties(e4pix_deflate PROPERTIES
+target_include_directories(lightkiln_deflate PUBLIC ${DEFLATE_PATH})
+set_target_properties(lightkiln_deflate PROPERTIES
     C_STANDARD 11
     C_STANDARD_REQUIRED ON
     C_VISIBILITY_PRESET hidden
@@ -137,8 +137,8 @@ set_target_properties(e4pix_deflate PROPERTIES
 )
 if(MSVC)
     # MSVC defines __STDC_NO_ATOMICS__ only in C11 mode. Without it lib_common.h includes <stdatomic.h>.
-    target_compile_options(e4pix_deflate PRIVATE /std:c11 /wd4244 /wd4267 /wd4127)
-    target_compile_definitions(e4pix_deflate PRIVATE _CRT_SECURE_NO_WARNINGS)
+    target_compile_options(lightkiln_deflate PRIVATE /std:c11 /wd4244 /wd4267 /wd4127)
+    target_compile_definitions(lightkiln_deflate PRIVATE _CRT_SECURE_NO_WARNINGS)
 endif()
 
 # ============================================================================
@@ -157,7 +157,7 @@ foreach(_dep highway/CMakeLists.txt brotli/CMakeLists.txt skcms/skcms.h)
     endif()
 endforeach()
 # A function, so that these variables stay unchanged for the other projects.
-function(e4pix_add_jxl)
+function(lightkiln_add_jxl)
     set(CMAKE_POLICY_DEFAULT_CMP0077 NEW)
     set(BUILD_SHARED_LIBS OFF)
     set(BUILD_TESTING OFF)
@@ -173,13 +173,13 @@ function(e4pix_add_jxl)
     endforeach()
     add_subdirectory("${JXL_PATH}" libjxl EXCLUDE_FROM_ALL)
 endfunction()
-e4pix_add_jxl()
+lightkiln_add_jxl()
 
 # ============================================================================
 # The bridge library
 # ============================================================================
-add_library(e4pix_raw SHARED
-    src/e4pix_raw.cpp
+add_library(lightkiln_raw SHARED
+    src/lightkiln_raw.cpp
     src/file_io.cpp
     src/hdr_merge.cpp
     src/jxl_decode.cpp
@@ -188,15 +188,15 @@ add_library(e4pix_raw SHARED
     src/wide_image.cpp
 )
 
-target_include_directories(e4pix_raw PUBLIC
+target_include_directories(lightkiln_raw PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/include
 )
 
 if(MSVC)
     # Newer MSVC initializes std::mutex at compile time, which crashes on the first lock with an older msvcp140.dll
     # (before 14.40). This keeps the initialization at run time.
-    target_compile_definitions(e4pix_raw PRIVATE _CRT_SECURE_NO_WARNINGS _DISABLE_CONSTEXPR_MUTEX_CONSTRUCTOR)
-    target_compile_options(e4pix_raw PRIVATE /utf-8 /wd4005)
+    target_compile_definitions(lightkiln_raw PRIVATE _CRT_SECURE_NO_WARNINGS _DISABLE_CONSTEXPR_MUTEX_CONSTRUCTOR)
+    target_compile_options(lightkiln_raw PRIVATE /utf-8 /wd4005)
 endif()
 
 # Merges must be bit-identical everywhere, so the compiler must not fuse multiply and add.
@@ -205,35 +205,35 @@ if(NOT MSVC)
 endif()
 
 find_package(Threads REQUIRED)
-target_link_libraries(e4pix_raw PRIVATE ${LIBRAW_LIB} e4pix_deflate jxl_dec Threads::Threads)
+target_link_libraries(lightkiln_raw PRIVATE ${LIBRAW_LIB} lightkiln_deflate jxl_dec Threads::Threads)
 # libdeflate marks its functions as visible. Keep them out of the exports of this library, because another library may
 # bring its own copy.
 if(UNIX AND NOT APPLE)
-    target_link_options(e4pix_raw PRIVATE "LINKER:--exclude-libs,libe4pix_deflate.a")
+    target_link_options(lightkiln_raw PRIVATE "LINKER:--exclude-libs,liblightkiln_deflate.a")
 endif()
 
 # logcat
 if(ANDROID)
-    target_link_libraries(e4pix_raw PRIVATE log)
+    target_link_libraries(lightkiln_raw PRIVATE log)
 endif()
 
-set_target_properties(e4pix_raw PROPERTIES OUTPUT_NAME "e4pix_raw")
+set_target_properties(lightkiln_raw PROPERTIES OUTPUT_NAME "lightkiln_raw")
 
 if(WIN32 AND NOT ANDROID)
-    set(e4pix_raw_bundled_libraries
-        $<TARGET_FILE:e4pix_raw>
+    set(lightkiln_raw_bundled_libraries
+        $<TARGET_FILE:lightkiln_raw>
         ${LIBRAW_RUNTIME_DLLS}
         PARENT_SCOPE
     )
 endif()
 
 # ============================================================================
-# Native tests: configure with -DE4PIX_RAW_TESTS=ON, run with ctest --output-on-failure
+# Native tests: configure with -DLIGHTKILN_RAW_TESTS=ON, run with ctest --output-on-failure
 # ============================================================================
-option(E4PIX_RAW_TESTS "Build the native tests of e4pix_raw" OFF)
-if(E4PIX_RAW_TESTS)
+option(LIGHTKILN_RAW_TESTS "Build the native tests of lightkiln_raw" OFF)
+if(LIGHTKILN_RAW_TESTS)
     enable_testing()
-    function(e4pix_raw_test name)
+    function(lightkiln_raw_test name)
         add_executable(${name} test/${name}.cpp ${ARGN})
         target_include_directories(${name} PRIVATE
             ${CMAKE_CURRENT_SOURCE_DIR}/include
@@ -247,23 +247,23 @@ if(E4PIX_RAW_TESTS)
         add_test(NAME ${name} COMMAND ${name})
     endfunction()
 
-    e4pix_raw_test(deflate_test)
-    target_link_libraries(deflate_test PRIVATE e4pix_deflate)
+    lightkiln_raw_test(deflate_test)
+    target_link_libraries(deflate_test PRIVATE lightkiln_deflate)
 
-    e4pix_raw_test(hdr_merge_test src/hdr_merge.cpp)
+    lightkiln_raw_test(hdr_merge_test src/hdr_merge.cpp)
     target_link_libraries(hdr_merge_test PRIVATE Threads::Threads)
 
-    e4pix_raw_test(wide_dng_test src/wide_dng.cpp src/jxl_decode.cpp src/file_io.cpp)
-    target_link_libraries(wide_dng_test PRIVATE e4pix_deflate jxl_dec Threads::Threads)
+    lightkiln_raw_test(wide_dng_test src/wide_dng.cpp src/jxl_decode.cpp src/file_io.cpp)
+    target_link_libraries(wide_dng_test PRIVATE lightkiln_deflate jxl_dec Threads::Threads)
 
-    e4pix_raw_test(wide_image_test src/wide_image.cpp src/wide_dng.cpp src/jxl_decode.cpp src/file_io.cpp)
-    target_link_libraries(wide_image_test PRIVATE e4pix_deflate jxl_dec Threads::Threads)
+    lightkiln_raw_test(wide_image_test src/wide_image.cpp src/wide_dng.cpp src/jxl_decode.cpp src/file_io.cpp)
+    target_link_libraries(wide_image_test PRIVATE lightkiln_deflate jxl_dec Threads::Threads)
 
     # Uses the exported C interface, as Dart does, and compiles its own copy of the reader to check the results.
-    e4pix_raw_test(merge_job_test src/wide_dng.cpp src/jxl_decode.cpp src/file_io.cpp)
-    target_link_libraries(merge_job_test PRIVATE e4pix_raw ${LIBRAW_LIB} e4pix_deflate jxl_dec Threads::Threads)
+    lightkiln_raw_test(merge_job_test src/wide_dng.cpp src/jxl_decode.cpp src/file_io.cpp)
+    target_link_libraries(merge_job_test PRIVATE lightkiln_raw ${LIBRAW_LIB} lightkiln_deflate jxl_dec Threads::Threads)
 
     # Makes its tiles with libjxl's encoder, so it links all of jxl. The released library has no encoder.
-    e4pix_raw_test(jxl_test src/wide_dng.cpp src/jxl_decode.cpp src/file_io.cpp)
-    target_link_libraries(jxl_test PRIVATE e4pix_raw e4pix_deflate jxl Threads::Threads)
+    lightkiln_raw_test(jxl_test src/wide_dng.cpp src/jxl_decode.cpp src/file_io.cpp)
+    target_link_libraries(jxl_test PRIVATE lightkiln_raw lightkiln_deflate jxl Threads::Threads)
 endif()

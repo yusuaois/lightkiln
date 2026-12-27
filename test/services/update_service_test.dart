@@ -1,7 +1,7 @@
 import 'dart:io';
 
-import 'package:e4pix/services/app/update_http.dart';
-import 'package:e4pix/services/app/update_service.dart';
+import 'package:lightkiln/services/app/update_http.dart';
+import 'package:lightkiln/services/app/update_service.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 UpdateAsset asset(String name) => UpdateAsset(name: name, url: 'https://example.com/$name', size: 1);

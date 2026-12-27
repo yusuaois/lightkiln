@@ -45,7 +45,7 @@ Comparisons between levels allow a tolerance, because a preview works on fewer p
 
 **Key tests.** [tile_key_test.dart](../test/render/v2/tile_key_test.dart) changes every field that the encoder writes,
 one at a time, and checks that the cache key changes. If a field really has no effect on a picture, it is listed with a
-reason. By default the test renders a sample of the changes. With the environment variable `E4PIX_FULL_KEY_AUDIT=1` it
+reason. By default the test renders a sample of the changes. With the environment variable `LIGHTKILN_FULL_KEY_AUDIT=1` it
 renders all of them.
 
 **Source rules.** [architecture_test.dart](../test/architecture_test.dart) searches the source for forms that are
@@ -55,15 +55,15 @@ which several shaders share are identical.
 **Before and after.** If a change must not alter any pixel, record a baseline first:
 
 ```bash
-E4PIX_BASELINE=/tmp/baseline.json fvm flutter test test/render/v2/pixel_baseline_test.dart   # writes the file
+LIGHTKILN_BASELINE=/tmp/baseline.json fvm flutter test test/render/v2/pixel_baseline_test.dart   # writes the file
 # make the change
-E4PIX_BASELINE=/tmp/baseline.json fvm flutter test test/render/v2/pixel_baseline_test.dart   # compares
+LIGHTKILN_BASELINE=/tmp/baseline.json fvm flutter test test/render/v2/pixel_baseline_test.dart   # compares
 ```
 
 The hashes are valid only for one machine and one Flutter version. Don't commit the file.
 
 To run the tests that use the sample photos with a [wide-range source](render-pipeline.md#wide-range-photos), set
-`E4PIX_WIDE` to a factor such as `2`.
+`LIGHTKILN_WIDE` to a factor such as `2`.
 
 ## Random tests
 
@@ -113,23 +113,23 @@ app, so that the native library exists.
 
 | Test | Parameters |
 |---|---|
-| [raw_bridge_smoke_test.dart](../test/raw_bridge_smoke_test.dart) | `E4PIX_RAW_SAMPLE`: one RAW file. The folder with the native library must be in `LD_LIBRARY_PATH`, or in `PATH` on Windows |
-| [raw_bridge_s0_test.dart](../test/raw_bridge_s0_test.dart) | `E4PIX_RAW_LIB`: path of the native library. `E4PIX_RAW_SAMPLES`: a folder with RAW files |
-| [raw_merge_native_test.dart](../test/raw_merge_native_test.dart) | `E4PIX_RAW_LIB`, and `E4PIX_MERGE_SAMPLES`: a folder with one bracketed series |
+| [raw_bridge_smoke_test.dart](../test/raw_bridge_smoke_test.dart) | `LIGHTKILN_RAW_SAMPLE`: one RAW file. The folder with the native library must be in `LD_LIBRARY_PATH`, or in `PATH` on Windows |
+| [raw_bridge_s0_test.dart](../test/raw_bridge_s0_test.dart) | `LIGHTKILN_RAW_LIB`: path of the native library. `LIGHTKILN_RAW_SAMPLES`: a folder with RAW files |
+| [raw_merge_native_test.dart](../test/raw_merge_native_test.dart) | `LIGHTKILN_RAW_LIB`, and `LIGHTKILN_MERGE_SAMPLES`: a folder with one bracketed series |
 | [raw_decode_device_suite.dart](../test/device/raw_decode_device_suite.dart) | `RAW_SUPPORTED` and `RAW_UNSUPPORTED` as `--dart-define`: paths separated by `;` |
 
-The first three read environment variables. The two with `E4PIX_RAW_LIB` also accept the same names as `--dart-define`.
+The first three read environment variables. The two with `LIGHTKILN_RAW_LIB` also accept the same names as `--dart-define`.
 On Linux:
 
 ```bash
-export E4PIX_RAW_LIB=$PWD/build/linux/x64/release/bundle/lib/libe4pix_raw.so
-E4PIX_RAW_SAMPLES=~/raw-samples fvm flutter test test/raw_bridge_s0_test.dart
+export LIGHTKILN_RAW_LIB=$PWD/build/linux/x64/release/bundle/lib/liblightkiln_raw.so
+LIGHTKILN_RAW_SAMPLES=~/raw-samples fvm flutter test test/raw_bridge_s0_test.dart
 ```
 
 ## Native code
 
 ```bash
-cmake -S native/raw_bridge -B build_native/raw_test -G Ninja -DCMAKE_BUILD_TYPE=Release -DE4PIX_RAW_TESTS=ON
+cmake -S native/raw_bridge -B build_native/raw_test -G Ninja -DCMAKE_BUILD_TYPE=Release -DLIGHTKILN_RAW_TESTS=ON
 cmake --build build_native/raw_test
 ctest --test-dir build_native/raw_test --output-on-failure
 ```
@@ -139,7 +139,7 @@ third command.
 
 The tests in [native/raw_bridge/test](../native/raw_bridge/test) cover compression, JPEG XL, wide-range DNG files, and
 merging. They make their own data. `merge_job_test write <folder>` saves such a series as DNG files, which you can use
-as `E4PIX_MERGE_SAMPLES`.
+as `LIGHTKILN_MERGE_SAMPLES`.
 
 The program for tethering has its own test with a fake camera. See [tethering.md](tethering.md#test-without-a-camera).
 

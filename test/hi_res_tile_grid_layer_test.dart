@@ -15,10 +15,10 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:e4pix/core/document/document.dart';
-import 'package:e4pix/render/tiles/tile_id.dart';
-import 'package:e4pix/state/providers.dart';
-import 'package:e4pix/widgets/preview/hi_res_tile_grid_layer.dart';
+import 'package:lightkiln/core/document/document.dart';
+import 'package:lightkiln/render/tiles/tile_id.dart';
+import 'package:lightkiln/state/providers.dart';
+import 'package:lightkiln/widgets/preview/hi_res_tile_grid_layer.dart';
 
 const _display = Size(400, 300);
 

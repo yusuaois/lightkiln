@@ -8,9 +8,9 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:e4pix/services/hdr/hdr_fusion_service.dart';
-import 'package:e4pix/services/hdr/hdr_isolate.dart';
-import 'package:e4pix/services/hdr/image_warper.dart';
+import 'package:lightkiln/services/hdr/hdr_fusion_service.dart';
+import 'package:lightkiln/services/hdr/hdr_isolate.dart';
+import 'package:lightkiln/services/hdr/image_warper.dart';
 
 import 'helpers/hdr_scenes.dart';
 

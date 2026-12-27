@@ -5,7 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
-import 'package:e4pix/render/cache/lut_texture_cache.dart';
+import 'package:lightkiln/render/cache/lut_texture_cache.dart';
 
 /// A `.cube` file in the LUT library folder. It is deleted at the end of the test, and
 /// [LutTextureCache] is cleared.
@@ -23,9 +23,9 @@ class TestLut {
     TestWidgetsFlutterBinding.ensureInitialized();
     const channel = MethodChannel('plugins.flutter.io/path_provider');
     final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-    final temp = await Directory.systemTemp.createTemp('e4pix_lut_');
+    final temp = await Directory.systemTemp.createTemp('lightkiln_lut_');
     messenger.setMockMethodCallHandler(channel, (_) async => temp.path);
-    final name = 'e4pix_test_${DateTime.now().microsecondsSinceEpoch}';
+    final name = 'lightkiln_test_${DateTime.now().microsecondsSinceEpoch}';
     final luts = Directory(p.join((await getApplicationSupportDirectory()).path, 'luts'));
     final made = !luts.existsSync();
     final lut = TestLut._(name, File(p.join(luts.path, '$name.cube')));

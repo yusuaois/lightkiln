@@ -11,16 +11,16 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 
-import 'package:e4pix/core/document/document.dart';
-import 'package:e4pix/core/models/rgb_curves.dart';
-import 'package:e4pix/core/models/tone_curve.dart';
-import 'package:e4pix/render/graph/gpu_pacer.dart';
-import 'package:e4pix/services/image/source_probe.dart';
-import 'package:e4pix/state/providers.dart';
-import 'package:e4pix/widgets/develop/sections/light/curve_gesture_utils.dart';
-import 'package:e4pix/widgets/develop/sections/light/curve_overlay.dart';
-import 'package:e4pix/widgets/develop/sections/light/curve_section.dart';
-import 'package:e4pix/widgets/develop/tracked_slider.dart';
+import 'package:lightkiln/core/document/document.dart';
+import 'package:lightkiln/core/models/rgb_curves.dart';
+import 'package:lightkiln/core/models/tone_curve.dart';
+import 'package:lightkiln/render/graph/gpu_pacer.dart';
+import 'package:lightkiln/services/image/source_probe.dart';
+import 'package:lightkiln/state/providers.dart';
+import 'package:lightkiln/widgets/develop/sections/light/curve_gesture_utils.dart';
+import 'package:lightkiln/widgets/develop/sections/light/curve_overlay.dart';
+import 'package:lightkiln/widgets/develop/sections/light/curve_section.dart';
+import 'package:lightkiln/widgets/develop/tracked_slider.dart';
 
 import '../helpers/develop_harness.dart';
 
@@ -37,7 +37,7 @@ void main() {
     SharedPreferences.setMockInitialValues({'sidecar_enabled': false});
     SourceProbe.debugClear();
     SourceProbe.debugOverride = (_) async => _grid;
-    dir = Directory.systemTemp.createTempSync('e4pix_drag_ownership_');
+    dir = Directory.systemTemp.createTempSync('lightkiln_drag_ownership_');
     c = ProviderContainer(
       overrides: [
         activeSourceInfoProvider.overrideWith((ref) => ref.watch(activeShotPathProvider) == null ? null : _grid),
