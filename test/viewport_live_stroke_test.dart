@@ -39,6 +39,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:e4pix/core/document/document.dart';
+import 'package:e4pix/core/geometry/geometry_chain.dart' show OrientGeometry;
 import 'package:e4pix/core/geometry/vec.dart';
 import 'package:e4pix/core/registry/registry.dart';
 import 'package:e4pix/input/stroke_input_sampler.dart';
@@ -4841,6 +4842,65 @@ void main() {
       await h.expectShowsCurrent('M⑦ 松手后');
       await h.expectMaskShows(d, _local, 'M⑦ 松手后', via: 'tiles');
     }, timeout: const Timeout(Duration(minutes: 3)));
+
+    for (final (what, fit) in const [('手柄', false), ('手柄', true), ('手柄和拉直一起', true), ('曝光', true)]) {
+      test('M⑦′ 拖动中整图的蒙版提示按哪份文档画（$what，fit=$fit）：改到了蒙版就用最新的，不等节流；几何也变了、'
+          '蒙版没变时用节流给出的；同时只有一张在画，松手后 ≡ 冷渲染', () async {
+        final h = await harness();
+        h.setDoc(doc);
+        h.view(fit ? 1 : zoomFor(h, doc, 0));
+        const local = NodeId('l_grad'), comp = NodeId('c_lin');
+        h.notifier.showMask(local);
+        await h.quiet(what: '打开');
+        ViewportRenderNotifier.debugRecordSelEvents = true;
+        addTearDown(() => ViewportRenderNotifier.debugRecordSelEvents = false);
+        h.notifier.debugSelEvents.clear();
+        final emitted = Set<EditDocument?>.identity()..add(h.doc), painted = Set<EditDocument>.identity();
+        final subDoc = h.container.listen(debouncedDocumentProvider, (_, d) => emitted.add(d));
+        final sub = h.container.listen(viewportRenderProvider, (_, _) {
+          final d = h.notifier.debugMaskBaseDoc;
+          if (d != null) painted.add(d);
+        });
+        addTearDown(sub.close);
+        addTearDown(subDoc.close);
+        final g0 = doc.localById(local)!.componentById(comp)! as LinearGradientComponent;
+        EditDocument step(int k) => what == '曝光'
+            ? doc.updateLocal(local, (l) => l.copyWith(effect: ParamsEffect(LocalParamValues({'exposure': 0.02 * k}))))
+            : doc
+                  .updateLocal(
+                    local,
+                    (l) => l.updateComponent(comp, (_) => g0.copyWith(start: g0.start + Vec2(1.0 * k, 0))),
+                  )
+                  .copyWith(
+                    geometry: what == '手柄' ? doc.geometry : doc.geometry.copyWith(orient: OrientGeometry(straighten: 0.02 * k)),
+                  );
+        h.setDragging(true);
+        var d = doc;
+        int ahead() => painted.where((p) => !emitted.contains(p)).length;
+        // 至少拖一秒；机器忙的时候画得慢，拖到画够了几张为止
+        bool enough() => painted.length > 3 && (what != '手柄' || ahead() > 3);
+        final sw = Stopwatch()..start();
+        for (var k = 1; sw.elapsedMilliseconds < 1000 || (!enough() && sw.elapsedMilliseconds < 20000); k++) {
+          // 两步紧挨着：后一步一定还在节流里
+          for (final j in [2 * k - 1, 2 * k]) {
+            h.setDoc(d = step(j));
+            h.container.read(renderDocumentProvider);
+          }
+          await Future<void>.delayed(const Duration(milliseconds: 8));
+        }
+        final newer = ahead();
+        final events = [for (final e in h.notifier.debugSelEvents) if (e.$1.startsWith('mb')) e.$1.substring(0, 3)];
+        h.setDragging(false);
+        await h.quiet(what: '松手');
+        expect(painted.length, greaterThan(3));
+        expect(newer, what == '手柄' ? greaterThan(3) : 0, reason: '比节流给出的新的有 $newer 张，一共 ${painted.length} 张');
+        for (final (i, e) in events.indexed) {
+          expect(e, i.isEven ? 'mb0' : 'mb1', reason: '画完一张才起下一张：$events');
+        }
+        await h.expectMaskShows(d, local, '松手后');
+        await h.expectShowsCurrent('松手后');
+      }, timeout: const Timeout(Duration(minutes: 3)));
+    }
 
     test('M⑧ 平常的一批：效果的 tile 先于蒙版的 tile 换上（按换上的次序）', () async {
       final h = await harness();

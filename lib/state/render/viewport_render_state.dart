@@ -739,6 +739,10 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
         if (_keptTraces.isNotEmpty) _armSelectedCoverage();
       }
     });
+    // 拖动中改到了蒙版：整图的蒙版提示不等节流
+    ref.listen(renderDocumentProvider, (_, _) {
+      if (!identical(_maskBaseWants, ref.read(debouncedDocumentProvider))) _runMaskBase();
+    });
     ref.listen(isUserDraggingSliderProvider, (prev, next) {
       // 拖动结束：基层按静止时的 LOD 重算；tile 按正式的请求核对一遍（带降噪时拖动途中的像素不同），拖动途中
       // 画的是粗一层时回到原来的层
@@ -2131,8 +2135,22 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
         t.visible.every(_maskTiles.containsKey);
   }
 
-  /// 整图的蒙版提示（[_maskRenderLocal] 的）按现在的文档画一张。只有一个在画；画的期间又变了，画完按最新的再来一次。
-  /// 被 tile 完全盖住时推迟（[late]：推迟到点了）。
+  /// 整图的蒙版提示要按哪份文档画。拖动中改到了这个局部调整的蒙版（组件、不透明度、反转）时是最新的那一份，不等
+  /// [debouncedDocumentProvider] 的节流：提示要跟上手柄。蒙版没变（拖曝光……）时跟着节流走，不用每来一个事件核对一次
+  /// 键；几何变了时也是，不然提示与画面对不上
+  EditDocument? get _maskBaseWants {
+    final shown = ref.read(debouncedDocumentProvider);
+    final id = _maskRenderLocal;
+    final latest = ref.read(renderDocumentProvider);
+    if (id == null || latest == null || identical(latest, shown) || latest.chain != shown?.chain) return shown;
+    final a = latest.localById(id), b = shown?.localById(id);
+    if (a == null || b == null) return shown;
+    final same = a.amount == b.amount && a.invert == b.invert && listEquals(a.components, b.components);
+    return same ? shown : latest;
+  }
+
+  /// 整图的蒙版提示（[_maskRenderLocal] 的）按现在的文档（[_maskBaseWants]）画一张。只有一个在画；画的期间又变了，画完
+  /// 按最新的再来一次。被 tile 完全盖住时推迟（[late]：推迟到点了）。
   ///
   /// **拖动中**（7d 第二个会话）：放大着、蒙版提示按 tile 显示时，先核对可见的蒙版 tile 的键是不是这份文档的（`tileKeys`，
   /// 不渲染；手机上 2–4 ms）——是（拖的是曝光之类，蒙版没变）就照旧显示 tile、整图照旧推迟；不是（拖手柄、拖蒙版的不透明度，
@@ -2149,7 +2167,7 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
       return;
     }
     final local = _maskRenderLocal;
-    final doc = ref.read(debouncedDocumentProvider);
+    final doc = _maskBaseWants;
     final shaders = ref.read(shaderRegistryProvider).value;
     final src = ref.read(previewSourceProvider);
     if (local == null || doc == null || shaders == null || src == null) return;
@@ -2261,7 +2279,7 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
           (_maskBasePending ||
               gen != _maskGen ||
               adopted != _maskBaseAdopted ||
-              !identical(ref.read(debouncedDocumentProvider), doc))) {
+              !identical(_maskBaseWants, doc))) {
         _maskBasePending = false;
         _runMaskBase();
       }
