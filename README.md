@@ -41,7 +41,7 @@ Get the latest version from [Releases](https://github.com/yusuaois/lightkiln/rel
 - **Export**: Batch export, background queue, filename templates, 2× super resolution, watermark borders
 - **Presets**: 22 built-in presets, Lightroom `.xmp` import and export
 - **AI suggestions**: Claude / GPT / DeepSeek and more, with your own API key; a downscaled copy of the photo is sent to the selected provider
-- **Non-destructive editing**: Originals stay unchanged, edits saved in `.e4pix.json` files, 100 undo steps
+- **Non-destructive editing**: Originals stay unchanged, edits saved in `.lightkiln.json` files, 100 undo steps
 
 See the [full feature list](docs/features.md).
 

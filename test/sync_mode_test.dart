@@ -16,7 +16,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:lightkiln/core/document/document.dart';
 import 'package:lightkiln/core/models/sync_options.dart';
 import 'package:lightkiln/persistence/codec_v2/sidecar_v2.dart';
-import 'package:lightkiln/services/export/sidecar_service.dart';
+import 'package:lightkiln/persistence/codec_v2/sidecar_v2_io.dart';
 import 'package:lightkiln/services/image/source_probe.dart';
 import 'package:lightkiln/services/tether/tether_watcher.dart';
 import 'package:lightkiln/state/providers.dart';
@@ -88,7 +88,7 @@ void main() {
   /// Lets all pending saves finish.
   Future<void> settle() => c.read(sidecarSyncProvider.notifier).settle();
 
-  File sidecarOf(String path) => File(SidecarService.sidecarPath(path));
+  File sidecarOf(String path) => File(SidecarV2Io.sidecarPath(path));
   String photo(String name) => (File(p.join(dir.path, name))..writeAsBytesSync([0, 1, 2, 3])).path;
 
   /// Edits saved at an earlier time.
@@ -185,7 +185,7 @@ void main() {
 
     // A folder is in the place of the edit file, so this photo cannot be saved and waits for a
     // retry.
-    final blocked = Directory(SidecarService.sidecarPath(stuck))..createSync();
+    final blocked = Directory(SidecarV2Io.sidecarPath(stuck))..createSync();
     edit(a, 0.5);
     await pumpEventQueue();
     await settle();

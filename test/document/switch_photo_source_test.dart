@@ -8,7 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 
-import 'package:lightkiln/services/export/sidecar_service.dart';
+import 'package:lightkiln/persistence/codec_v2/sidecar_v2_io.dart';
 import 'package:lightkiln/services/image/source_probe.dart';
 import 'package:lightkiln/state/providers.dart';
 
@@ -80,7 +80,7 @@ void main() {
     expect((size(), shown().readOnly), ((400, 600), false));
     edit();
     await c.read(sidecarSyncProvider.notifier).settle();
-    final source = (jsonDecode(File(SidecarService.sidecarPath(tall)).readAsStringSync()) as Map)['source'] as Map;
+    final source = (jsonDecode(File(SidecarV2Io.sidecarPath(tall)).readAsStringSync()) as Map)['source'] as Map;
     expect((source['w'], source['h']), (400, 600));
   });
 

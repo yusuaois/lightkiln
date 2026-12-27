@@ -7,6 +7,7 @@ import 'package:image/image.dart' as img;
 import 'package:path/path.dart' as p;
 
 import 'atomic_file.dart';
+import 'sidecar_names.dart';
 
 /// Limit for the total PNG size embedded in a sidecar. Beyond it, new assets go to a folder next to
 /// it.
@@ -102,7 +103,7 @@ bool _isAssetId(Object? s) => s is String && _assetIdPattern.hasMatch(s);
 /// Asset storage of one sidecar.
 ///
 /// An entry of its `assets` table is `{ "kind": "mask8", "w", "h", "sha256", "png": "<base64>" }`,
-/// or has `"file": "<folder>/<id>.mask"` instead of `png` for a file in `<raw>.e4pix.assets/`.
+/// or has `"file": "<folder>/<id>.mask"` instead of `png` for a file in `<raw>.lightkiln.assets/`.
 /// Those files are PNG with another extension on purpose: folder watching during tethering would
 /// import a `.png` as a new photo, and Android would list it in the gallery.
 ///
@@ -112,14 +113,31 @@ class AssetStore {
   final String sidecarPath;
   AssetStore(this.sidecarPath);
 
-  /// `IMG_0001.ARW.e4pix.json` → `IMG_0001.ARW.e4pix.assets`
-  String get dirPath => sidecarPath.endsWith('.json')
+  /// `IMG_0001.ARW.lightkiln.json` → `IMG_0001.ARW.lightkiln.assets`
+  String get dirPath => _dirOf(sidecarPath);
+
+  static String _dirOf(String sidecarPath) => sidecarPath.endsWith('.json')
       ? '${sidecarPath.substring(0, sidecarPath.length - 5)}.assets'
       : '$sidecarPath.assets';
 
+  /// Asset folder of the old edit file of the same photo ([kOldSidecarSuffix]), which is only read.
+  /// Null for the store of that file itself.
+  String? get _oldDirPath => sidecarPath.endsWith(kSidecarSuffix)
+      ? _dirOf('${sidecarPath.substring(0, sidecarPath.length - kSidecarSuffix.length)}$kOldSidecarSuffix')
+      : null;
+
   static const _fileExt = '.mask';
 
-  String _relFile(String id) => '${p.basename(dirPath)}/$id$_fileExt';
+  static String _relFile(String dir, String id) => '${p.basename(dir)}/$id$_fileExt';
+
+  /// Path of the asset file that a table entry names. Null for any name that [store] does not write,
+  /// so that a sidecar cannot make the app read other files.
+  String? _pathOf(String id, Object? name) {
+    for (final dir in [dirPath, _oldDirPath]) {
+      if (dir != null && name == _relFile(dir, id)) return p.join(dir, '$id$_fileExt');
+    }
+    return null;
+  }
 
   /// Reads the masks of an asset table: id → pixels.
   ///
@@ -138,13 +156,10 @@ class AssetStore {
         final Uint8List png;
         if (entry['png'] is String) {
           png = base64.decode(entry['png'] as String);
-        } else if (entry['file'] == _relFile(id as String)) {
-          // Accept only names in this format, not arbitrary paths.
-          png = Uint8List.fromList(
-            await AtomicFile.readBytes(p.join(dirPath, '$id$_fileExt')),
-          );
         } else {
-          continue;
+          final path = _pathOf(id as String, entry['file']);
+          if (path == null) continue;
+          png = Uint8List.fromList(await AtomicFile.readBytes(path));
         }
         final pixels = MaskAsset.decodePng(png, w, h);
         if (pixels == null || MaskAsset.digest(pixels, w, h) != sha) continue;
@@ -160,9 +175,9 @@ class AssetStore {
   ///
   /// [assets] are the rasters to write. [carried] are entries of the old table that are still
   /// referenced but have no pixels here (unknown items, unresolved references); they are kept
-  /// verbatim. New assets are embedded as base64 up to [kAssetEmbedLimitBytes] in total, otherwise
-  /// each becomes a file; an existing file of the same name and size is reused. Call this before
-  /// writing the JSON.
+  /// verbatim, only files in the old folder are copied over ([_takeOver]). New assets are embedded
+  /// as base64 up to [kAssetEmbedLimitBytes] in total, otherwise each becomes a file; an existing
+  /// file of the same name and size is reused. Call this before writing the JSON.
   Future<Map<String, dynamic>> store(
     Map<String, MaskAsset> assets, {
     Map<String, dynamic> carried = const {},
@@ -172,7 +187,9 @@ class AssetStore {
     final external = total > kAssetEmbedLimitBytes;
     if (external) await Directory(dirPath).create(recursive: true);
 
-    final table = <String, dynamic>{...carried};
+    final table = <String, dynamic>{
+      for (final e in carried.entries) e.key: await _takeOver(e.key, e.value),
+    };
     for (final a in assets.values) {
       final png = pngs[a.id]!;
       if (external) {
@@ -180,12 +197,31 @@ class AssetStore {
         if (!(await f.exists() && await f.length() == png.length)) {
           await AtomicFile.writeBytes(f.path, png);
         }
-        table[a.id] = {..._entryHead(a), 'file': _relFile(a.id)};
+        table[a.id] = {..._entryHead(a), 'file': _relFile(dirPath, a.id)};
       } else {
         table[a.id] = embeddedEntry(a, png);
       }
     }
     return table;
+  }
+
+  /// Copies the file of a carried entry from the old folder to this one, so that nothing is lost when
+  /// the user deletes the old files. When that fails the entry stays, and [load] finds the file in
+  /// the old folder.
+  Future<Object?> _takeOver(String id, Object? entry) async {
+    final from = _oldDirPath;
+    if (from == null || !_isAssetId(id) || entry is! Map || entry['file'] != _relFile(from, id)) return entry;
+    try {
+      final file = File(p.join(dirPath, '$id$_fileExt'));
+      if (!await file.exists()) {
+        final bytes = await AtomicFile.readBytes(p.join(from, '$id$_fileExt'));
+        await Directory(dirPath).create(recursive: true);
+        await AtomicFile.writeBytes(file.path, bytes);
+      }
+    } on FileSystemException {
+      return entry;
+    }
+    return {...entry, 'file': _relFile(dirPath, id)};
   }
 
   static Map<String, dynamic> _entryHead(MaskAsset a) => {

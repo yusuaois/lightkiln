@@ -8,16 +8,13 @@
 
 import 'dart:convert';
 import 'dart:io';
-import 'dart:math' as math;
 import 'dart:typed_data';
-import 'dart:ui' show Rect;
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 
 import 'package:lightkiln/core/document/document.dart';
-import 'package:lightkiln/core/geometry/raster_frame.dart';
 import 'package:lightkiln/core/models/tethered_shot.dart';
 import 'package:lightkiln/persistence/asset_store.dart';
 import 'package:lightkiln/persistence/codec_v2/codec_v2.dart';
@@ -123,7 +120,7 @@ void main() {
       final w = await write(sampleFile(), r.fingerprint!);
       expect(w, isA<SidecarWritten>());
       final moved = (w as SidecarWritten).quarantinedTo!;
-      expect(p.basename(moved), startsWith('IMG_0001.ARW.e4pix.json.corrupt-'));
+      expect(p.basename(moved), startsWith('IMG_0001.ARW.lightkiln.json.corrupt-'));
       expect(File(moved).readAsBytesSync(), bad);
       expect((await read() as SidecarV2Loaded).file.document, sampleDocument());
     });
@@ -164,7 +161,7 @@ void main() {
     });
 
     test('discarding a damaged file renames only the version that failed to read, with its asset folder, and leaves it alone if it has changed since', () async {
-      final big = _noiseFile(2);
+      final big = noiseFile(2);
       await write(big, SidecarFingerprint.absent);
       final assetsDir = Directory(AssetStore(sidecar.path).dirPath);
       expect(assetsDir.existsSync(), isTrue);
@@ -200,7 +197,7 @@ void main() {
     });
 
     test('more than 2 MB of rasters go to side files whose pixels read back with the same hash, and removing them deletes files and folder', () async {
-      final f = _noiseFile(2);
+      final f = noiseFile(2);
       final w = await write(f, SidecarFingerprint.absent) as SidecarWritten;
       final json = jsonDecode(sidecar.readAsStringSync()) as Map;
       final assets = json['assets'] as Map;
@@ -230,7 +227,7 @@ void main() {
     });
 
     test('all defaults: a deleted edit file counts as deleted even if its side assets cannot be removed', () async {
-      final w = await write(_noiseFile(2), SidecarFingerprint.absent) as SidecarWritten;
+      final w = await write(noiseFile(2), SidecarFingerprint.absent) as SidecarWritten;
       final assets = Directory(AssetStore(sidecar.path).dirPath);
       // Make the removal fail: a file open on Windows, a read-only folder elsewhere.
       final Future<void> Function()? restore;
@@ -464,29 +461,4 @@ void main() {
     expect((await SidecarV2Io.read(raw, source: kFixtureSource) as SidecarV2Failed).failure, SidecarReadFailure.newerVersion);
   });
   });
-
-}
-
-/// [n] noise rasters of 1100², nearly incompressible (about 1.2 MB each as PNG).
-SidecarV2 _noiseFile(int n) {
-  final rnd = math.Random(7);
-  final locals = <LocalAdjustment>[];
-  for (var k = 0; k < n; k++) {
-    final px = Uint8List.fromList(List.generate(1100 * 1100, (_) => rnd.nextInt(256)));
-    final a = MaskAsset(px, 1100, 1100);
-    locals.add(
-      LocalAdjustment(
-        id: NodeId('l_noise$k'),
-        components: [
-          RasterComponent(
-            id: NodeId('c_noise$k'),
-            asset: AssetRef(a.id, 1100, 1100, px),
-            frame: const RasterFrame(Rect.fromLTRB(0, 0, 6000, 4000), 1100, 1100),
-          ),
-        ],
-        effect: ParamsEffect(LocalParamValues(const {'exposure': 1.0})),
-      ),
-    );
-  }
-  return SidecarV2(document: EditDocument(source: kSampleSource, locals: locals));
 }

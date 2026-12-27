@@ -153,7 +153,7 @@ void main() {
     (
       'whole folder selected, edit files do not count',
       ImportMode.all,
-      ['a.arw', 'a.arw.e4pix.json', 'a.arw.e4pix.json.v1.bak', 'a.XMP'],
+      ['a.arw', 'a.arw.lightkiln.json', 'a.arw.lightkiln.json.v1.bak', 'a.XMP'],
       ['a.arw'],
       null,
     ),

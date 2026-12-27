@@ -15,7 +15,6 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:lightkiln/core/document/document.dart';
 import 'package:lightkiln/persistence/asset_store.dart';
 import 'package:lightkiln/persistence/codec_v2/codec_v2.dart';
-import 'package:lightkiln/services/export/sidecar_service.dart';
 import 'package:lightkiln/services/image/source_probe.dart';
 import 'package:lightkiln/state/providers.dart';
 
@@ -47,7 +46,7 @@ void main() {
     String photo(String name, List<int> sidecar) {
       final path = p.join(folder.path, name);
       File(path).writeAsBytesSync(const [0, 1, 2, 3]);
-      File(SidecarService.sidecarPath(path)).writeAsBytesSync(sidecar);
+      File(SidecarV2Io.sidecarPath(path)).writeAsBytesSync(sidecar);
       return path;
     }
 
@@ -93,7 +92,7 @@ void main() {
         if (p.basename(f.path).startsWith('b.') && listEquals(f.readAsBytesSync(), bytes)) return null;
       }
       if (!loaded) return 'the original bytes are gone, status ${sync.statusOf(path)}';
-      final json = jsonDecode(File(SidecarService.sidecarPath(path)).readAsStringSync()) as Map<String, Object?>;
+      final json = jsonDecode(File(SidecarV2Io.sidecarPath(path)).readAsStringSync()) as Map<String, Object?>;
       final saved = SidecarV2Codec.decode(json, pixels: AssetStore.loadEmbedded(json['assets']));
       final document = shown.document!;
       final edited = document.copyWith(develop: document.develop.copyWith(exposure: 0.77));
@@ -113,7 +112,7 @@ void main() {
       final bytes = random.nextBool() ? damaged(random, file) : utf8.encode(damagedText(random, utf8.decode(file)));
       final what = await open(bytes, files[file]!, i);
       if (what != null) wrong.add('file $i: $what');
-      if (File(p.join(dir.path, '$i', 'b.jpg.e4pix.json')).existsSync()) readable++;
+      if (File(p.join(dir.path, '$i', 'b.jpg.lightkiln.json')).existsSync()) readable++;
     }
     expect(wrong, isEmpty);
     expect(readable, greaterThan(0));

@@ -8,6 +8,7 @@ import '../atomic_file.dart';
 import '../migrations/v1_to_v2.dart';
 import '../sidecar_envelope.dart';
 import '../sidecar_io_types.dart';
+import '../sidecar_names.dart';
 import 'sidecar_v2.dart';
 
 /// Migrations to v2.
@@ -26,7 +27,8 @@ final class SidecarV2Absent extends SidecarV2Read {
 final class SidecarV2Loaded extends SidecarV2Read {
   final SidecarV2 file;
 
-  /// Fingerprint of the bytes read. Later writes must pass it.
+  /// Fingerprint of the bytes read, which later writes must pass. [SidecarFingerprint.absent] for an
+  /// old file ([kOldSidecarSuffix]), because the one to be written does not exist yet.
   final SidecarFingerprint fingerprint;
 
   /// Version in the file. Below 2 it was migrated in memory, and the first write backs it up as
@@ -48,6 +50,14 @@ final class SidecarV2Loaded extends SidecarV2Read {
   });
 
   bool get migrated => fileVersion < kSidecarV2Version;
+
+  SidecarV2Loaded _forNewFile() => SidecarV2Loaded(
+    file,
+    SidecarFingerprint.absent,
+    fileVersion,
+    sourceMismatch: sourceMismatch,
+    unknowns: unknowns,
+  );
 }
 
 /// The file cannot be read. It is neither overwritten nor deleted.
@@ -75,19 +85,34 @@ final class SidecarV2Failed extends SidecarV2Read {
 /// - A sidecar is deleted only when there is nothing to save.
 /// - A migrated file is backed up as `.v<N>.bak` before it is first overwritten or deleted.
 ///   Existing backups are never overwritten.
+/// - Without a sidecar, the one of version 2.x ([kOldSidecarSuffix]) is read. It is never written or
+///   deleted, and renamed only when it is unreadable and the user discards it.
 /// - Coding and migration run in an isolate. Assets are written before the JSON and cleaned up
 ///   after it.
 abstract final class SidecarV2Io {
-  static String sidecarPath(String rawPath) => '$rawPath.e4pix.json';
+  static String sidecarPath(String rawPath) => '$rawPath$kSidecarSuffix';
 
-  /// Reads the sidecar.
+  /// Path of the sidecar of version 2.x.
+  static String oldSidecarPath(String rawPath) => '$rawPath$kOldSidecarSuffix';
+
+  /// Whether there are edits for the photo, also when the photo itself is missing.
+  static Future<bool> exists(String rawPath) async =>
+      await File(sidecarPath(rawPath)).exists() || await File(oldSidecarPath(rawPath)).exists();
+
+  /// Reads the sidecar, or without one that of version 2.x.
   ///
   /// [source] is the decoded photo, whose size the v1 migration and the size check need.
   static Future<SidecarV2Read> read(
     String rawPath, {
     required SourceInfo source,
   }) async {
-    final path = sidecarPath(rawPath);
+    final current = await _read(sidecarPath(rawPath), source);
+    if (current is! SidecarV2Absent) return current;
+    final old = await _read(oldSidecarPath(rawPath), source);
+    return old is SidecarV2Loaded ? old._forNewFile() : old;
+  }
+
+  static Future<SidecarV2Read> _read(String path, SourceInfo source) async {
     final List<int>? bytes;
     try {
       bytes = await _readFile(path);
@@ -173,7 +198,8 @@ abstract final class SidecarV2Io {
     }
   }
 
-  /// Writes the sidecar, or deletes it when there is nothing to save.
+  /// Writes the sidecar, or deletes it when there is nothing to save. Next to a file of version 2.x
+  /// it is written even then, or the old edits would come back.
   ///
   /// The file on disk must match [expected], the fingerprint from reading or from the last write;
   /// otherwise returns [SidecarWriteConflict] and changes nothing. Make [file] with `copyWith` from
@@ -184,10 +210,10 @@ abstract final class SidecarV2Io {
     required SidecarFingerprint expected,
     RawJson? writer,
   }) async {
-    final path = sidecarPath(rawPath);
+    final path = sidecarPath(rawPath), oldPath = oldSidecarPath(rawPath);
     final w = writer ?? sidecarWriter();
     try {
-      return await Isolate.run(() => _writeInIsolate(path, file, expected, w));
+      return await Isolate.run(() => _writeInIsolate(path, oldPath, file, expected, w));
     } catch (e) {
       return SidecarWriteFailed('$e');
     }
@@ -195,6 +221,7 @@ abstract final class SidecarV2Io {
 
   static Future<SidecarWriteResult> _writeInIsolate(
     String path,
+    String oldPath,
     SidecarV2 file,
     SidecarFingerprint expected,
     RawJson writer,
@@ -236,7 +263,7 @@ abstract final class SidecarV2Io {
       }
 
       // Nothing to save: delete the sidecar and its assets. Without a sidecar, do nothing.
-      if (file.isDefault && quarantinedTo == null) {
+      if (file.isDefault && quarantinedTo == null && !await File(oldPath).exists()) {
         if (oldBytes == null) return const SidecarDeleted();
         await File(path).delete();
         await _cleanup(store, const {});
@@ -275,7 +302,7 @@ abstract final class SidecarV2Io {
     } catch (_) {}
   }
 
-  /// Discards an unreadable sidecar ([SidecarV2Failed.canDiscard]).
+  /// Discards an unreadable sidecar ([SidecarV2Failed.canDiscard]), the one that [read] takes.
   ///
   /// Renames it and its asset folder to `.corrupt-<timestamp>`; the photo then counts as having no
   /// sidecar. The file must still be the one that failed to read ([expected]), otherwise returns
@@ -284,9 +311,13 @@ abstract final class SidecarV2Io {
     String rawPath, {
     required SidecarFingerprint expected,
   }) async {
-    final path = sidecarPath(rawPath);
+    var path = sidecarPath(rawPath);
     try {
-      final bytes = await _readFile(path);
+      var bytes = await _readFile(path);
+      if (bytes == null) {
+        path = oldSidecarPath(rawPath);
+        bytes = await _readFile(path);
+      }
       final found = bytes == null ? SidecarFingerprint.absent : SidecarFingerprint.ofBytes(bytes);
       if (found != expected) return SidecarWriteConflict(found);
       return SidecarDiscarded(

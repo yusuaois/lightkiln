@@ -26,6 +26,7 @@ import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:lightkiln/core/document/document.dart';
+import 'package:lightkiln/persistence/codec_v2/sidecar_v2_io.dart';
 import 'package:lightkiln/services/export/sidecar_service.dart';
 import 'package:lightkiln/services/image/source_probe.dart';
 import 'package:lightkiln/state/providers.dart';
@@ -103,7 +104,7 @@ void main() {
   /// The exposure in the sidecar on disk, null when the file is missing or being written. Does not
   /// trigger a save.
   double? exposureOnDisk(String path) {
-    final f = File(SidecarService.sidecarPath(path));
+    final f = File(SidecarV2Io.sidecarPath(path));
     try {
       if (!f.existsSync()) return null;
       final json = jsonDecode(f.readAsStringSync()) as Map<String, dynamic>;
@@ -241,7 +242,7 @@ void main() {
     final sub = SidecarService.notices.listen(notices.add);
     addTearDown(sub.cancel);
     // A folder in place of the sidecar makes the write fail.
-    Directory(SidecarService.sidecarPath(path)).createSync();
+    Directory(SidecarV2Io.sidecarPath(path)).createSync();
     docs().apply(setExposure(0.6));
 
     // First time: Cancel in the second dialog does not exit.
@@ -285,8 +286,8 @@ void main() {
     // A failure on going to the background is reported the same way. Repeated identical failures of
     // one path are reported once, so this uses another cause.
     notices.clear();
-    Directory(SidecarService.sidecarPath(path)).deleteSync();
-    File(SidecarService.sidecarPath(path)).writeAsStringSync('{"someone else wrote this": true}');
+    Directory(SidecarV2Io.sidecarPath(path)).deleteSync();
+    File(SidecarV2Io.sidecarPath(path)).writeAsStringSync('{"someone else wrote this": true}');
     docs().apply(setExposure(0.8));
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
     expect(await until(tester, () => notices.isNotEmpty), isTrue, reason: 'a failed write on going to the background is reported as usual');
@@ -301,7 +302,7 @@ void main() {
     final notices = <SidecarNotice>[];
     final sub = SidecarService.notices.listen(notices.add);
     addTearDown(sub.cancel);
-    final blocker = Directory(SidecarService.sidecarPath(path))..createSync();
+    final blocker = Directory(SidecarV2Io.sidecarPath(path))..createSync();
     docs().apply(setExposure(0.6));
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
     expect(await until(tester, () => notices.isNotEmpty), isTrue);
@@ -336,7 +337,7 @@ void main() {
     expect(response, AppExitResponse.cancel);
 
     probe.complete(_grid);
-    final file = File(SidecarService.sidecarPath(path));
+    final file = File(SidecarV2Io.sidecarPath(path));
     expect(await until(tester, () => file.existsSync() && file.readAsStringSync().contains('"rating":4')), isTrue);
   });
 

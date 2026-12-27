@@ -1,6 +1,7 @@
 // Samples of the v2 document model that use every object kind and every field. Shared by the codec,
 // fingerprint and field audit tests.
 
+import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' show Rect;
 
@@ -265,3 +266,28 @@ SidecarV2 sampleFile() => SidecarV2(
   flag: ShotFlag.pick,
   writer: RawJson(const {'app': 'lightkiln-test', 'at': '2026-11-02T00:00:00.000Z'}),
 );
+
+/// [n] noise rasters of 1100², nearly incompressible (about 1.2 MB each as PNG). Two are too much to
+/// be embedded in the edit file.
+SidecarV2 noiseFile(int n) {
+  final rnd = math.Random(7);
+  final locals = <LocalAdjustment>[];
+  for (var k = 0; k < n; k++) {
+    final px = Uint8List.fromList(List.generate(1100 * 1100, (_) => rnd.nextInt(256)));
+    final a = MaskAsset(px, 1100, 1100);
+    locals.add(
+      LocalAdjustment(
+        id: NodeId('l_noise$k'),
+        components: [
+          RasterComponent(
+            id: NodeId('c_noise$k'),
+            asset: AssetRef(a.id, 1100, 1100, px),
+            frame: const RasterFrame(Rect.fromLTRB(0, 0, 6000, 4000), 1100, 1100),
+          ),
+        ],
+        effect: ParamsEffect(LocalParamValues(const {'exposure': 1.0})),
+      ),
+    );
+  }
+  return SidecarV2(document: EditDocument(source: kSampleSource, locals: locals));
+}

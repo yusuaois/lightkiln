@@ -5,8 +5,8 @@ folders. This page describes those files and the rules for reading and writing t
 
 | What | Where |
 |---|---|
-| Edits of `IMG_1.ARW` | `IMG_1.ARW.e4pix.json`, next to the photo |
-| Large masks of the same photo | `IMG_1.ARW.e4pix.assets/`, next to the photo |
+| Edits of `IMG_1.ARW` | `IMG_1.ARW.lightkiln.json`, next to the photo |
+| Large masks of the same photo | `IMG_1.ARW.lightkiln.assets/`, next to the photo |
 | Presets | `presets/` in the documents folder of the app, as `.xmp` |
 | Watermark pictures | `Lightkiln/custom_watermarks/` in the documents folder of the app |
 | LUTs | `luts/` in the support folder of the app, as `.cube` or `.vlt` |
@@ -49,14 +49,25 @@ An edit file is one JSON object in compact form. This is what it contains, with 
 - A snapshot for the history brush contains a full copy of the edits. A stroke that is already in the file is written as
   a reference: its id and its fingerprint.
 - `assets` holds mask rasters as PNG. The id is a hash of the pixels, so the same mask is stored once.
-- When all assets together exceed `kAssetEmbedLimitBytes`, new ones go to the `.e4pix.assets` folder. They are PNG files
-  with the extension `.mask`. With `.png`, folder watching would import them as photos, and the Android gallery would
-  show them.
+- When all assets together exceed `kAssetEmbedLimitBytes`, new ones go to the `.lightkiln.assets` folder. They are PNG
+  files with the extension `.mask`. With `.png`, folder watching would import them as photos, and the Android gallery
+  would show them.
 - A photo without edits, rating, or flag has no edit file. Resetting everything deletes the file.
 
 `DocumentEncoder` and `DocumentDecoder` ([document_codec.dart](../lib/persistence/codec_v2/document_codec.dart)) convert
 between the document and JSON. `SidecarV2Codec` ([sidecar_v2.dart](../lib/persistence/codec_v2/sidecar_v2.dart)) adds
 the outer object.
+
+### Edit files of e4pix
+
+Up to version 2.x, the app was called e4pix. Edits of `IMG_1.ARW` were in `IMG_1.ARW.e4pix.json`, and large masks in
+`IMG_1.ARW.e4pix.assets/`. The names are in [sidecar_names.dart](../lib/persistence/sidecar_names.dart).
+
+- Without an `IMG_1.ARW.lightkiln.json`, the app reads the old file. It never writes to it. The first change goes to a
+  new file, and the masks are copied to the new folder.
+- With both files, only the new one counts, even if it can't be read.
+- After resetting everything, a new file without edits stays next to the old one. Otherwise the old edits would return.
+- An old file that can't be read is renamed only when the user discards it.
 
 ### Fingerprints
 
@@ -115,6 +126,7 @@ keeps the place where an edit was *visible*, not the number in the file:
 - What can't be converted is kept as a placeholder.
 
 Before the first write to a migrated file, the original is copied to `….v1.bak`. An existing backup is never replaced.
+Files of e4pix need no backup, because nothing is written to them.
 
 To change the format:
 

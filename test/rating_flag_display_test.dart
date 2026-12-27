@@ -18,7 +18,6 @@ import 'package:lightkiln/core/document/document.dart';
 import 'package:lightkiln/core/models/tethered_shot.dart';
 import 'package:lightkiln/core/theme/app_colors.dart';
 import 'package:lightkiln/persistence/codec_v2/codec_v2.dart';
-import 'package:lightkiln/services/export/sidecar_service.dart';
 import 'package:lightkiln/services/image/source_probe.dart';
 import 'package:lightkiln/state/providers.dart';
 import 'package:lightkiln/widgets/develop/develop_misc_widgets.dart';
@@ -63,7 +62,7 @@ void main() {
     final path = p.join(dir.path, 'a.jpg');
     File(path).writeAsBytesSync([0, 1, 2, 3]);
     if (sidecar != null) {
-      File(SidecarService.sidecarPath(path)).writeAsStringSync(sidecar);
+      File(SidecarV2Io.sidecarPath(path)).writeAsStringSync(sidecar);
     }
     // Mount the widget tree first, so that Riverpod refreshes with the frames of Flutter.
     await tester.pumpWidget(
@@ -188,7 +187,7 @@ void main() {
 
     await settleWrites(tester);
     final saved =
-        jsonDecode(File(SidecarService.sidecarPath(path)).readAsStringSync())
+        jsonDecode(File(SidecarV2Io.sidecarPath(path)).readAsStringSync())
             as Map;
     expect((saved['rating'], saved['flag']), (2, 'reject'));
   });
@@ -218,6 +217,6 @@ void main() {
     expect(unsavedMark(), isTrue, reason: 'still marked as unsaved after the change');
 
     await settleWrites(tester);
-    expect(File(SidecarService.sidecarPath(path)).readAsStringSync(), corrupt);
+    expect(File(SidecarV2Io.sidecarPath(path)).readAsStringSync(), corrupt);
   });
 }

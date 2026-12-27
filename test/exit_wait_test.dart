@@ -13,8 +13,8 @@ import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:lightkiln/core/document/document.dart';
+import 'package:lightkiln/persistence/codec_v2/sidecar_v2_io.dart';
 import 'package:lightkiln/services/camera/camera_controller.dart';
-import 'package:lightkiln/services/export/sidecar_service.dart';
 import 'package:lightkiln/services/image/source_probe.dart';
 import 'package:lightkiln/services/notifications/tether_notification_service.dart';
 import 'package:lightkiln/state/providers.dart';
@@ -124,7 +124,7 @@ void main() {
       .apply((d) => d.copyWith(develop: d.develop.copyWith(exposure: v)));
 
   double? exposureOnDisk() {
-    final f = File(SidecarService.sidecarPath(photo));
+    final f = File(SidecarV2Io.sidecarPath(photo));
     if (!f.existsSync()) return null;
     final json = jsonDecode(f.readAsStringSync()) as Map<String, dynamic>;
     return (((json['document'] as Map)['develop'] as Map)['exposure'] as num?)?.toDouble();

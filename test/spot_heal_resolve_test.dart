@@ -40,13 +40,13 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:lightkiln/core/document/document.dart';
 import 'package:lightkiln/core/geometry/vec.dart';
 import 'package:lightkiln/core/registry/registry.dart';
+import 'package:lightkiln/persistence/codec_v2/sidecar_v2_io.dart';
 import 'package:lightkiln/render/export/exporter.dart';
 import 'package:lightkiln/render/graph/shader_registry.dart';
 import 'package:lightkiln/render/graph/v2/doc_executor.dart';
 import 'package:lightkiln/render/graph/v2/doc_purposes.dart';
 import 'package:lightkiln/render/source_pixels.dart';
 import 'package:lightkiln/render/tiles/tile_id.dart';
-import 'package:lightkiln/services/export/sidecar_service.dart';
 import 'package:lightkiln/services/image/source_probe.dart';
 import 'package:lightkiln/state/providers.dart';
 
@@ -293,7 +293,7 @@ void main() {
     gate = Completer<void>();
     draw(_spot('s_1', const [Vec2(240, 180), Vec2(246, 188)]));
     await c.read(sidecarSyncProvider.notifier).settle();
-    final sidecar = File(SidecarService.sidecarPath(path));
+    final sidecar = File(SidecarV2Io.sidecarPath(path));
     expect(sidecar.existsSync(), isTrue);
     expect(sidecar.readAsStringSync(), contains('"pending"'));
     c.dispose();

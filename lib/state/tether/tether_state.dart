@@ -903,7 +903,7 @@ enum ImportSkip { rawTwin, notRaw, unsupported }
 /// list ([listed]) and sidecars, which are picked along when selecting a whole folder.
 Map<ImportSkip, int> importSkips(List<String> paths, ImportMode mode, {Set<String> listed = const {}}) {
   final kept = filterByImportMode(paths, mode).toSet();
-  final editFile = RegExp(r'\.e4pix\.json|\.xmp$', caseSensitive: false);
+  final editFile = RegExp(r'\.(lightkiln|e4pix)\.json|\.xmp$', caseSensitive: false);
   final counts = <ImportSkip, int>{};
   for (final path in paths) {
     if (kept.contains(path) || listed.contains(path) || editFile.hasMatch(p.basename(path))) continue;

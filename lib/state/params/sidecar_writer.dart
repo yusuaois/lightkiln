@@ -229,10 +229,11 @@ final class SidecarConflict extends SidecarStatus {
 /// Sidecar state of each photo (path → state), and the only entry point for reading, writing and
 /// reloading.
 ///
-/// A v1 file is migrated in memory and backed up as `.v1.bak` before the first write. The
-/// fingerprint is checked before every write, and an unreadable file is never overwritten or
-/// deleted. Only changes by the user write (commits, ratings, flags, sync), never switching photos.
-/// A sidecar is deleted only after it was read and the user set everything back to the defaults.
+/// A file of version 2.x has another name. It is migrated in memory and stays as it is, and the
+/// first write creates a new file. The fingerprint is checked before every write, and an unreadable
+/// file is never overwritten or deleted. Only changes by the user write (commits, ratings, flags,
+/// sync), never switching photos. A sidecar is deleted only after it was read and the user set
+/// everything back to the defaults.
 class SidecarSyncNotifier extends Notifier<Map<String, SidecarStatus>> {
   late final _writer = SidecarWriter(
     _write,
@@ -369,7 +370,7 @@ class SidecarSyncNotifier extends Notifier<Map<String, SidecarStatus>> {
   /// cannot be read (then edits are not written back) or sidecars are off (state "not read").
   ///
   /// Migrating a v1 file needs the grid of the source, so the photo is probed ([SourceProbe]), but
-  /// only when a sidecar exists.
+  /// only when a sidecar exists, a new or an old one.
   Future<LoadedSidecar?> load(String path) async {
     // The setting loads asynchronously and is on until then.
     await ref.read(sidecarEnabledProvider.notifier).loaded;
@@ -380,10 +381,10 @@ class SidecarSyncNotifier extends Notifier<Map<String, SidecarStatus>> {
     }
     // A write for this path may be unfinished, for example when a removed photo is imported again.
     await _writer.flush(path, runPending: true);
-    final file = File(SidecarV2Io.sidecarPath(path));
     // A missing folder (drive disconnected) does not count as absent and becomes a read failure
     // below. The drive may have just come back, so check the file again when the folder exists.
-    final absent = !await file.exists() && await file.parent.exists() && !await file.exists();
+    final absent =
+        !await SidecarV2Io.exists(path) && await File(path).parent.exists() && !await SidecarV2Io.exists(path);
     if (!ref.mounted) return null;
     if (absent) {
       _files.remove(path);
@@ -518,7 +519,8 @@ class SidecarSyncNotifier extends Notifier<Map<String, SidecarStatus>> {
   }
 
   /// "Remap proportionally": scales the spatial data of the document to the grid of this photo
-  /// ([EditDocument.retarget]), backs up the current file as `.v2.bak`, and writes.
+  /// ([EditDocument.retarget]), backs up the current file as `.v2.bak`, and writes. An old file needs no
+  /// backup, because it stays.
   ///
   /// Returns the new document, null when writing is refused or fails.
   Future<EditDocument?> remapToSource(String path, SourceInfo actual) async {
@@ -533,10 +535,9 @@ class SidecarSyncNotifier extends Notifier<Map<String, SidecarStatus>> {
         base?.copyWith(document: remapped, rating: shot.rating, flag: shot.flag) ??
         SidecarV2(document: remapped, rating: shot.rating, flag: shot.flag);
     try {
-      await SidecarEnvelope.backupOnce(
-        SidecarV2Io.sidecarPath(path),
-        kSidecarV2Version,
-      );
+      if (!status.fingerprint.isAbsent) {
+        await SidecarEnvelope.backupOnce(SidecarV2Io.sidecarPath(path), kSidecarV2Version);
+      }
     } catch (e) {
       SidecarService.reportWrite(path, SidecarWriteFailed('backup failed: $e'));
       return null;
@@ -655,7 +656,7 @@ class SidecarSyncNotifier extends Notifier<Map<String, SidecarStatus>> {
       // Mark photo by photo: others may be reloading, and their marks must stay.
       _loading.add(path);
       try {
-        if (_isTouched(shots.shotByPath(path)) && !await File(SidecarV2Io.sidecarPath(path)).parent.exists()) {
+        if (_isTouched(shots.shotByPath(path)) && !await File(path).parent.exists()) {
           if (!ref.mounted) return;
           _files.remove(path);
           _set(path, const SidecarAbsent());

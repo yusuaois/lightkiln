@@ -131,7 +131,7 @@ class LogRedactor {
   static final _extensions = {
     ..._opened,
     ...['heic', 'heif', 'avif', 'jxl', 'gif', 'mp4', 'mov'],
-    ...['3dl', 'xmp', 'json', 'e4pix', 'xml', 'txt', 'log', 'zip', 'bak', 'tmp', 'db'],
+    ...['3dl', 'xmp', 'json', 'lightkiln', 'e4pix', 'xml', 'txt', 'log', 'zip', 'bak', 'tmp', 'db'],
     ...['dart', 'dll', 'so', 'exe', 'onnx', 'frag'],
   };
   static final _anyExtension = '(?:${_extensions.join('|')})(?![A-Za-z0-9])';
@@ -139,7 +139,7 @@ class LogRedactor {
   /// Extensions removed even without a path: photos, LUTs, presets and edit files.
   static final _userExtension =
       '(?:${_opened.join('|')}'
-      '|heic|heif|avif|jxl|3dl|xmp|e4pix)(?:\\.[A-Za-z0-9]+)*(?![A-Za-z0-9])';
+      '|heic|heif|avif|jxl|3dl|xmp|lightkiln|e4pix)(?:\\.[A-Za-z0-9]+)*(?![A-Za-z0-9])';
 
   /// A character of a path.
   ///

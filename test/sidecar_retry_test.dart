@@ -15,6 +15,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:lightkiln/core/document/document.dart';
 import 'package:lightkiln/core/models/tethered_shot.dart';
+import 'package:lightkiln/persistence/codec_v2/sidecar_v2_io.dart';
 import 'package:lightkiln/services/export/sidecar_service.dart';
 import 'package:lightkiln/services/image/source_probe.dart';
 import 'package:lightkiln/state/providers.dart';
@@ -258,12 +259,12 @@ void main() {
     }
 
     /// Puts a folder in the place of the edit file, so that it cannot be written.
-    void block(String path) => Directory(SidecarService.sidecarPath(path)).createSync();
-    void unblock(String path) => Directory(SidecarService.sidecarPath(path)).deleteSync();
+    void block(String path) => Directory(SidecarV2Io.sidecarPath(path)).createSync();
+    void unblock(String path) => Directory(SidecarV2Io.sidecarPath(path)).deleteSync();
 
     Map<String, dynamic>? onDisk(String path) {
       try {
-        return jsonDecode(File(SidecarService.sidecarPath(path)).readAsStringSync()) as Map<String, dynamic>;
+        return jsonDecode(File(SidecarV2Io.sidecarPath(path)).readAsStringSync()) as Map<String, dynamic>;
       } on FileSystemException catch (_) {
         return null;
       } on FormatException catch (_) {
@@ -295,7 +296,7 @@ void main() {
       await settled(tester);
       expect(sync().debugRetryScheduled, isFalse);
 
-      File(SidecarService.sidecarPath(path)).deleteSync();
+      File(SidecarV2Io.sidecarPath(path)).deleteSync();
       block(path);
       edit(path, 0.7);
       await tester.pump(const Duration(milliseconds: 500));
@@ -358,7 +359,7 @@ void main() {
       edit(path, 0.6);
       await tester.pump(const Duration(milliseconds: 500));
       await until(tester, () => diskExposure(path) == 0.6, 'saved once before');
-      final sidecar = File(SidecarService.sidecarPath(path));
+      final sidecar = File(SidecarV2Io.sidecarPath(path));
       final bytes = sidecar.readAsBytesSync();
       sidecar.deleteSync();
       block(path);
@@ -391,7 +392,7 @@ void main() {
     test('a missing sidecar is being read: going to the background waits for it, and the disk is unchanged', () async {
       final path = p.join(dir.path, 'a.jpg');
       File(path).writeAsBytesSync([0, 1, 2, 3]);
-      final sidecar = File(SidecarService.sidecarPath(path))
+      final sidecar = File(SidecarV2Io.sidecarPath(path))
         ..writeAsStringSync(jsonEncode({'version': 1, 'params': {'exposure': 0.9}, 'rating': 0, 'flag': 'none'}));
       final bytes = sidecar.readAsBytesSync();
       await c.read(sidecarEnabledProvider.notifier).set(false);
@@ -451,7 +452,7 @@ void main() {
       await shots().addFiles([path]);
       edit(path, 0.6);
       expect(await sync().flushAll(), isTrue);
-      final sidecar = File(SidecarService.sidecarPath(path))
+      final sidecar = File(SidecarV2Io.sidecarPath(path))
         ..writeAsStringSync(jsonEncode({'version': 1, 'params': {'exposure': 0.9}, 'rating': 0, 'flag': 'none'}));
       final bytes = sidecar.readAsBytesSync();
       edit(path, 0.7);

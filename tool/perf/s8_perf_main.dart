@@ -1489,7 +1489,7 @@ Future<void> runFor(String label) async {
   // The document uses the decoded size of the source, known from opening it once.
   final probe = c.read(imageNotifierProvider).value;
   final (sw, sh) = probe == null ? (6000, 4000) : (probe.width, probe.height);
-  final sidecar = File('$path.e4pix.json');
+  final sidecar = File('$path.lightkiln.json');
   // empty: only 3 local adjustments with an empty brush, which scenarios 3 and 6 paint into; no
   // strokes, no clones.
   final doc = label == 'empty'

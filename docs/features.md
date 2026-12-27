@@ -72,8 +72,10 @@
 
 ## Photo management
 
-- **Non-destructive editing**: Edits saved next to the photo in `.e4pix.json` files, large selections in an
-  `.e4pix.assets` folder; both can move to another device with the photo
+- **Non-destructive editing**: Edits saved next to the photo in `.lightkiln.json` files, large selections in a
+  `.lightkiln.assets` folder; both can move to another device with the photo
+- **Earlier edits**: Reads `.e4pix.json` files from e4pix 2.x and leaves them unchanged; new edits are saved in
+  `.lightkiln.json` files
 - **History**: 100 undo steps
 - **Sync adjustments**: Applies settings to several photos
 - **Filters**: Ratings, flags

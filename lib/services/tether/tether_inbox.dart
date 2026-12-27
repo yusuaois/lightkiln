@@ -135,7 +135,7 @@ class TetherInbox {
       extension: extension.isEmpty ? '' : extension.substring(1),
       // A name also counts as taken when a sidecar for it exists, or the new photo would start with
       // the edits of another.
-      isTaken: (path) => File(SidecarV2Io.sidecarPath(path)).exists(),
+      isTaken: SidecarV2Io.exists,
       // Only the rename: when this throws, the claimed file is deleted. If anything threw after a
       // successful rename, that would delete the photo, which the camera may no longer have.
       write: (claimed) => file.rename(claimed.path),

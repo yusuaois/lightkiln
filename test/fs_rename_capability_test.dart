@@ -48,7 +48,7 @@ void main() {
   });
 
   test('a rename within a folder replaces an existing file: new content, no temp file left', () async {
-    final target = File(p.join(dir.path, 'a.e4pix.json'))
+    final target = File(p.join(dir.path, 'a.lightkiln.json'))
       ..writeAsStringSync('OLD');
     final tmp = File('${target.path}.tmp-1')..writeAsStringSync('NEW');
 
@@ -56,11 +56,11 @@ void main() {
 
     expect(target.readAsStringSync(), 'NEW');
     expect(tmp.existsSync(), isFalse);
-    expect(dir.listSync().map((e) => p.basename(e.path)), ['a.e4pix.json']);
+    expect(dir.listSync().map((e) => p.basename(e.path)), ['a.lightkiln.json']);
   });
 
   test('renaming onto a file open in another handle fails on Windows and works after closing it; on POSIX it works at once', () async {
-    final target = File(p.join(dir.path, 'b.e4pix.json'))
+    final target = File(p.join(dir.path, 'b.lightkiln.json'))
       ..writeAsStringSync('OLD');
     final tmp = File('${target.path}.tmp-1')..writeAsStringSync('NEW');
     final reader = await target.open();
@@ -96,7 +96,7 @@ void main() {
       return;
     }
     try {
-      final existing = File(p.join(ro.dir.path, 'c.e4pix.json'));
+      final existing = File(p.join(ro.dir.path, 'c.lightkiln.json'));
       final before = ro.existingContent;
       expect(
         () => File('${existing.path}.tmp-1').writeAsStringSync('NEW'),
@@ -109,7 +109,7 @@ void main() {
   });
 
   test('concurrent readers see only the complete old or new content', () async {
-    final target = File(p.join(dir.path, 'd.e4pix.json'));
+    final target = File(p.join(dir.path, 'd.lightkiln.json'));
     final body = 'x' * 100000;
     target.writeAsStringSync('A$body');
 
@@ -189,7 +189,7 @@ Future<_ReadOnlyDir?> _makeReadOnlyDir(Directory parent) async {
   }
   final ro = await Directory(p.join(parent.path, 'ro')).create();
   const content = 'OLD';
-  File(p.join(ro.path, 'c.e4pix.json')).writeAsStringSync(content);
+  File(p.join(ro.path, 'c.lightkiln.json')).writeAsStringSync(content);
 
   Future<void> Function() restore;
   if (Platform.isWindows) {

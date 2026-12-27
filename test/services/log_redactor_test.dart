@@ -31,8 +31,8 @@ void main() {
       ('folder name with a dot, not taken for an extension', '/home/bob/Bob.Smith', '<path 1>'),
       ('folder in quotes', r"path = 'C:\Users\Bob\x' (OS Error: 5)", "path = '<path 1>' (OS Error: 5)"),
       ('two in a line', r'moved C:\Users\Bob\in to D:\Bob\out', 'moved <path 1><path 2>'),
-      ('two in a line, Android', 'the original file of /storage/a/x.ARW is unreadable and was renamed to /storage/a/x.ARW.e4pix.json.bak',
-        'the original file of <file 1>.arw is unreadable and was renamed to <file 1>.arw.e4pix.json.bak'),
+      ('two in a line, Android', 'the original file of /storage/a/x.ARW is unreadable and was renamed to /storage/a/x.ARW.lightkiln.json.bak',
+        'the original file of <file 1>.arw is unreadable and was renamed to <file 1>.arw.lightkiln.json.bak'),
     ]) {
       test(what, () => expect(redact(input), expected));
     }
@@ -43,7 +43,9 @@ void main() {
       expect(r.apply(r'C:\a\DSC2.ARW'), '<file 2>.arw');
       expect(r.apply('(DSC1.ARW)'), '(<file 1>.arw)');
       expect(r.apply(r'C:\a\DSC1.JPG'), '<file 1>.jpg');
+      expect(r.apply(r'C:\a\DSC2.ARW.lightkiln.json'), '<file 2>.arw.lightkiln.json');
       expect(r.apply(r'C:\a\DSC2.ARW.e4pix.json'), '<file 2>.arw.e4pix.json');
+      expect(r.apply('DSC2.ARW.e4pix.json missing'), '<file 2>.arw.e4pix.json missing');
     });
   });
 
@@ -136,12 +138,12 @@ void main() {
         '[RawBridge] full: 812ms ($last)': 'full: 812ms',
         '[Sidecar] $path: selection data is missing (cannot read assets [a1.png]), references are kept': 'selection data is missing',
         '[Sidecar] cannot read $path (corrupt): FormatException: Unexpected end; the file will not be overwritten': 'Unexpected end',
-        '[Sidecar] cannot read $path (ioError): ${os('$path.e4pix.json')}; the file will not be overwritten': 'errno = 2',
+        '[Sidecar] cannot read $path (ioError): ${os('$path.lightkiln.json')}; the file will not be overwritten': 'errno = 2',
         '[Sidecar] not writing $path: newer': 'newer',
-        '[Sidecar] cannot write $path: ${os('$path.e4pix.json')}': 'errno = 2',
+        '[Sidecar] cannot write $path: ${os('$path.lightkiln.json')}': 'errno = 2',
         '[Sidecar] skipped writing $path: read-only': 'read-only',
-        '[Sidecar] the original file of $path is unreadable and was renamed to $path.e4pix.json.corrupt-2026': 'renamed to',
-        '[Sidecar] discarded the unreadable file of $path, renamed to $path.e4pix.json.bak': 'renamed to',
+        '[Sidecar] the original file of $path is unreadable and was renamed to $path.lightkiln.json.corrupt-2026': 'renamed to',
+        '[Sidecar] discarded the unreadable file of $path, renamed to $path.lightkiln.json.bak': 'renamed to',
         '[Sidecar] cannot clean up the assets of $path: ${os(path)}': 'errno = 2',
         '[Sidecar] $path: unknown entries kept verbatim [locals.0.new]': 'locals.0.new',
         '[Sidecar] $path: recorded source 6000x4000 does not match 7008x4672, read-only': '7008x4672',

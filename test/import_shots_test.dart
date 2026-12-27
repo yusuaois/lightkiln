@@ -22,8 +22,8 @@ import 'package:lightkiln/core/document/document.dart';
 import 'package:lightkiln/core/models/adjustment_params.dart';
 import 'package:lightkiln/core/models/tethered_shot.dart';
 import 'package:lightkiln/native/raw_bridge.dart';
+import 'package:lightkiln/persistence/codec_v2/sidecar_v2_io.dart';
 import 'package:lightkiln/persistence/sidecar_envelope.dart';
-import 'package:lightkiln/services/export/sidecar_service.dart';
 import 'package:lightkiln/services/image/image_loader.dart';
 import 'package:lightkiln/services/image/source_probe.dart';
 import 'package:lightkiln/state/providers.dart';
@@ -66,7 +66,7 @@ void main() {
 
     /// An edit file from an earlier session.
     void putSidecar(String path, {double exposure = 1.0, int rating = 3}) =>
-        File(SidecarService.sidecarPath(path)).writeAsStringSync(
+        File(SidecarV2Io.sidecarPath(path)).writeAsStringSync(
           jsonEncode({
             'version': kSidecarVersion,
             'params': AdjustmentParams(exposure: exposure).toJson(),
@@ -76,7 +76,7 @@ void main() {
         );
 
     ({double exposure, double contrast, int rating, String flag}) onDisk(String path) {
-      final json = jsonDecode(File(SidecarService.sidecarPath(path)).readAsStringSync()) as Map<String, dynamic>;
+      final json = jsonDecode(File(SidecarV2Io.sidecarPath(path)).readAsStringSync()) as Map<String, dynamic>;
       final develop = (json['document'] as Map)['develop'] as Map;
       return (
         exposure: (develop['exposure'] as num?)?.toDouble() ?? 0,

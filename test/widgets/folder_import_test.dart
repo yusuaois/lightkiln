@@ -155,7 +155,7 @@ void main() {
   /// Fake photos: only the list matters, not the image.
   Map<String, List<int>> fake(List<String> names) => {for (final name in names) name: const [0, 1, 2, 3]};
 
-  const folder = ['a.arw', 'a.arw.e4pix.json', 'a.jpg', 'b.arw', 'b.JPG', 'b.png', 'c.jpg', 'd.tif', '说明.txt'];
+  const folder = ['a.arw', 'a.arw.lightkiln.json', 'a.jpg', 'b.arw', 'b.JPG', 'b.png', 'c.jpg', 'd.tif', '说明.txt'];
   for (final (mode, listed, note) in const [
     (ImportMode.rawPriority, ['a.arw', 'b.arw', 'c.jpg', 'd.tif'], '未列出 3 张与 RAW 同名的照片'),
     (ImportMode.rawOnly, ['a.arw', 'b.arw'], '导入模式为「仅 RAW」，未列出 5 张照片'),

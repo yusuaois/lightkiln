@@ -286,6 +286,13 @@ static bool same_content(const std::string &path, const char *data, size_t size)
     return at == size;
 }
 
+// Whether there is an edit file for the photo, also one of version 2.x with the old ending.
+static bool has_edits(const std::string &path)
+{
+    struct stat st;
+    return stat((path + ".lightkiln.json").c_str(), &st) == 0 || stat((path + ".e4pix.json").c_str(), &st) == 0;
+}
+
 // Writes the bytes to a new file in `dir`, never over an existing one: cameras reuse their file
 // names after a counter reset or a card change. When the name is in use, a file with the same
 // content is kept as it is, otherwise _1, _2, … goes in front of the extension. An edit file left
@@ -305,7 +312,7 @@ static std::string save_new_file(const std::string &dir, const std::string &name
     {
         const std::string path = prefix + stem + (n ? "_" + std::to_string(n) : "") + ext;
         struct stat st;
-        if (stat((path + ".e4pix.json").c_str(), &st) == 0 && stat(path.c_str(), &st) != 0)
+        if (has_edits(path) && stat(path.c_str(), &st) != 0)
             continue;
         int fd;
         do

@@ -12,9 +12,9 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:lightkiln/core/document/document.dart';
 import 'package:lightkiln/core/models/export_config.dart';
 import 'package:lightkiln/core/models/export_job.dart';
+import 'package:lightkiln/persistence/codec_v2/sidecar_v2_io.dart';
 import 'package:lightkiln/render/export/exporter.dart';
 import 'package:lightkiln/services/app/update_service.dart';
-import 'package:lightkiln/services/export/sidecar_service.dart';
 import 'package:lightkiln/services/image/source_probe.dart';
 import 'package:lightkiln/services/tether/tether_watcher.dart';
 import 'package:lightkiln/state/providers.dart';
@@ -84,7 +84,7 @@ void main() {
         tetherSessionNotifierProvider.overrideWith(_Tether.new),
         updateProvider.overrideWith(
           () => _Update((reopen) {
-            savedBefore = File(SidecarService.sidecarPath(photo)).existsSync();
+            savedBefore = File(SidecarV2Io.sidecarPath(photo)).existsSync();
             installs.add(reopen);
             return true;
           }),
@@ -143,7 +143,7 @@ void main() {
 
   testWidgets('edits cannot be written: neither installs nor exits, and says so', (tester) async {
     await open(tester);
-    Directory(SidecarService.sidecarPath(photo)).createSync();
+    Directory(SidecarV2Io.sidecarPath(photo)).createSync();
     await tester.tap(find.text('updateRestart'));
     expect(await until(tester, () => find.text('updateUnsaved').evaluate().isNotEmpty), isTrue);
     // With a slow write the notice that covers the app is already shown, and takes a few frames to

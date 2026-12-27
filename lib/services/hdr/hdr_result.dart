@@ -28,7 +28,7 @@ Future<File> saveHdrResult({
     dir: p.dirname(firstSource),
     base: '${p.basenameWithoutExtension(firstSource)}_HDR',
     extension: png ? 'png' : 'jpg',
-    isTaken: (path) => File(SidecarV2Io.sidecarPath(path)).exists(),
+    isTaken: SidecarV2Io.exists,
     write: (file) => file.writeAsBytes(bytes),
   );
 }

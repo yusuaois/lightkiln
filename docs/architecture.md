@@ -17,7 +17,7 @@ Three ideas hold the code together:
 ```mermaid
 flowchart TB
   file["Photo file"] --> decode["Decoder: LibRaw, libjxl, or Flutter"]
-  sidecar["Edit file (.e4pix.json)"] <--> doc["EditDocument"]
+  sidecar["Edit file (.lightkiln.json)"] <--> doc["EditDocument"]
   ui["Panels, brushes, crop"] -->|new document| doc
   decode --> source["CanonicalSource"]
   doc --> request["DocRenderRequest: document, source, purpose, level"]

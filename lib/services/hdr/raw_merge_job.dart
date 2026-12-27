@@ -356,7 +356,7 @@ class RawMergeJob implements MergeJob<RawMergeOutput> {
         dir: outputDir,
         base: '${p.basenameWithoutExtension(paths.first)}_HDR',
         extension: 'dng',
-        isTaken: (path) => File(SidecarV2Io.sidecarPath(path)).exists(),
+        isTaken: SidecarV2Io.exists,
         write: (file) async {
           // Write under a temporary name, flush to disk, then rename to the claimed one.
           final part = File(partPath(file.path));

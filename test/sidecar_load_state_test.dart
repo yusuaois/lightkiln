@@ -7,9 +7,10 @@
 // (ShotsNotifier.updateRating), turn on "Auto-save edits" (sidecarEnabledProvider), read again
 // (SidecarSyncNotifier.reload).
 //
-// The files on disk are v1, as left by an earlier session. Reading migrates them in memory, and the
-// first write backs them up as `.v1.bak`. The photos are fake bytes: a test hook of SourceProbe
-// provides the source grid, and overriding activeSourceInfoProvider simulates the end of decoding.
+// The files on disk have version 1. Reading migrates them in memory, and the first write backs them
+// up as `.v1.bak`. For files with the name of version 2.x see old_sidecar_sync_test. The photos are
+// fake bytes: a test hook of SourceProbe provides the source grid, and overriding
+// activeSourceInfoProvider simulates the end of decoding.
 
 import 'dart:async';
 import 'dart:convert';
@@ -22,6 +23,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:lightkiln/core/document/document.dart';
 import 'package:lightkiln/core/models/adjustment_params.dart';
+import 'package:lightkiln/persistence/codec_v2/sidecar_v2_io.dart';
 import 'package:lightkiln/persistence/sidecar_envelope.dart';
 import 'package:lightkiln/services/export/sidecar_service.dart';
 import 'package:lightkiln/services/image/source_probe.dart';
@@ -71,7 +73,7 @@ void main() {
     return path;
   }
 
-  File sidecarOf(String path) => File(SidecarService.sidecarPath(path));
+  File sidecarOf(String path) => File(SidecarV2Io.sidecarPath(path));
 
   /// A sidecar written by another program or an earlier session.
   List<int> putSidecar(String path, {double exposure = 1.0, int rating = 3}) {

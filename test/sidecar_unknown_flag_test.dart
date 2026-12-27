@@ -12,7 +12,7 @@ import 'package:lightkiln/core/document/document.dart';
 import 'package:lightkiln/core/models/sync_options.dart';
 import 'package:lightkiln/core/models/tethered_shot.dart';
 import 'package:lightkiln/persistence/codec_v2/sidecar_v2.dart';
-import 'package:lightkiln/services/export/sidecar_service.dart';
+import 'package:lightkiln/persistence/codec_v2/sidecar_v2_io.dart';
 import 'package:lightkiln/services/image/source_probe.dart';
 import 'package:lightkiln/state/providers.dart';
 
@@ -46,7 +46,7 @@ void main() {
     });
 
     path = (File(p.join(dir.path, 'a.jpg'))..writeAsBytesSync([0, 1, 2, 3])).path;
-    sidecar = File(SidecarService.sidecarPath(path));
+    sidecar = File(SidecarV2Io.sidecarPath(path));
     final json = SidecarV2Codec.encodeEmbedded(SidecarV2(document: exposed(EditDocument.original(_grid), 0.5)));
     sidecar.writeAsStringSync(jsonEncode({...json, 'flag': 'green'}));
     await c.read(shotsNotifierProvider.notifier).addFiles([path]);
@@ -93,7 +93,7 @@ void main() {
     const other = SourceInfo(300, 200);
     final b = (File(p.join(dir.path, 'b.jpg'))..writeAsBytesSync([0, 1, 2, 3])).path;
     final json = SidecarV2Codec.encodeEmbedded(SidecarV2(document: exposed(EditDocument.original(other), 0.5)));
-    final file = File(SidecarService.sidecarPath(b))..writeAsStringSync(jsonEncode({...json, 'flag': 'green'}));
+    final file = File(SidecarV2Io.sidecarPath(b))..writeAsStringSync(jsonEncode({...json, 'flag': 'green'}));
     await shots().addFiles([b]);
     expect(await c.read(sidecarSyncProvider.notifier).remapToSource(b, _grid), isNotNull);
     expect((jsonDecode(file.readAsStringSync()) as Map)['flag'], 'green');

@@ -40,11 +40,13 @@ void main() {
     expect(at('X_HDR.jpg').readAsStringSync(), 'old');
   });
 
-  test('numbered too when the photo is gone but its edit file is still there', () async {
-    at('X_HDR.jpg.e4pix.json').writeAsStringSync('{}');
-    expect(p.basename((await save('X.jpg')).path), 'X_HDR_1.jpg');
-    expect(at('X_HDR.jpg').existsSync(), isFalse);
-  });
+  for (final ending in ['.lightkiln.json', '.e4pix.json']) {
+    test('numbered too when the photo is gone but its edit file is still there ($ending)', () async {
+      at('X_HDR.jpg$ending').writeAsStringSync('{}');
+      expect(p.basename((await save('X.jpg')).path), 'X_HDR_1.jpg');
+      expect(at('X_HDR.jpg').existsSync(), isFalse);
+    });
+  }
 
   test('lossless source: saved as PNG with the same pixels', () async {
     final file = await save('X.png');

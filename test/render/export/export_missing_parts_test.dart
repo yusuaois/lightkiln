@@ -18,13 +18,13 @@ import 'package:lightkiln/core/models/export_config.dart';
 import 'package:lightkiln/core/models/export_errors.dart';
 import 'package:lightkiln/core/models/export_job.dart';
 import 'package:lightkiln/core/models/watermark_config.dart';
+import 'package:lightkiln/persistence/codec_v2/sidecar_v2_io.dart';
 import 'package:lightkiln/render/export/exporter.dart';
 import 'package:lightkiln/render/graph/shader_registry.dart';
 import 'package:lightkiln/render/graph/v2/doc_executor.dart';
 import 'package:lightkiln/render/graph/v2/doc_graph.dart';
 import 'package:lightkiln/render/graph/v2/doc_purposes.dart';
 import 'package:lightkiln/services/app/user_error.dart';
-import 'package:lightkiln/services/export/sidecar_service.dart';
 import 'package:lightkiln/services/image/source_probe.dart';
 import 'package:lightkiln/services/lut/lut_library.dart';
 import 'package:lightkiln/services/notifications/export_notification_service.dart';
@@ -83,7 +83,7 @@ void main() {
       });
       good = photo('good.jpg');
       broken = photo('broken.jpg');
-      File(SidecarService.sidecarPath(broken)).writeAsStringSync('{"version": 1, "params": {"expo');
+      File(SidecarV2Io.sidecarPath(broken)).writeAsStringSync('{"version": 1, "params": {"expo');
       await c.read(shotsNotifierProvider.notifier).addFiles([good, broken]);
     });
 
@@ -153,7 +153,7 @@ void main() {
       shown.clear();
       final more = [photo('a.jpg'), photo('b.jpg'), photo('c.jpg'), photo('d.jpg')];
       for (final path in more.take(2)) {
-        File(SidecarService.sidecarPath(path)).writeAsStringSync('{"version": 1, "params": {"expo');
+        File(SidecarV2Io.sidecarPath(path)).writeAsStringSync('{"version": 1, "params": {"expo');
       }
       await c.read(shotsNotifierProvider.notifier).addFiles(more);
       for (final workers in [1, 3]) {
@@ -279,7 +279,7 @@ void main() {
       final folder = Directory(p.join(dir.path, 'card'))..createSync();
       final path = p.join(folder.path, name);
       File(photo(name)).renameSync(path);
-      File(SidecarService.sidecarPath(path)).writeAsStringSync('{"version": 1, "params": {"exposure": 2.0}}');
+      File(SidecarV2Io.sidecarPath(path)).writeAsStringSync('{"version": 1, "params": {"exposure": 2.0}}');
       return (path, folder);
     }
 
@@ -309,7 +309,7 @@ void main() {
     test('with auto-save on and this photo not read yet, the export reads the edits itself', () async {
       final (edited, _) = brighter('edited.jpg');
       final slow = photo('slow.jpg');
-      File(SidecarService.sidecarPath(slow)).writeAsStringSync('{"version": 1, "params": {}}');
+      File(SidecarV2Io.sidecarPath(slow)).writeAsStringSync('{"version": 1, "params": {}}');
       final autosave = c.read(sidecarEnabledProvider.notifier);
       await autosave.set(false);
       await c.read(shotsNotifierProvider.notifier).addFiles([slow, edited]);

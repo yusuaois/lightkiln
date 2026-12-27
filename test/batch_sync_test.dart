@@ -18,7 +18,7 @@ import 'package:lightkiln/core/document/document.dart';
 import 'package:lightkiln/core/geometry/geometry_chain.dart';
 import 'package:lightkiln/core/models/sync_options.dart';
 import 'package:lightkiln/persistence/codec_v2/sidecar_v2.dart';
-import 'package:lightkiln/services/export/sidecar_service.dart';
+import 'package:lightkiln/persistence/codec_v2/sidecar_v2_io.dart';
 import 'package:lightkiln/services/image/source_probe.dart';
 import 'package:lightkiln/services/tether/tether_watcher.dart';
 import 'package:lightkiln/state/providers.dart';
@@ -85,7 +85,7 @@ void main() {
   }
 
   String photo(String name) => (File(p.join(dir.path, name))..writeAsBytesSync([0, 1, 2, 3])).path;
-  File sidecarOf(String path) => File(SidecarService.sidecarPath(path));
+  File sidecarOf(String path) => File(SidecarV2Io.sidecarPath(path));
 
   /// Edits saved at an earlier time.
   void putSidecar(String path, double exposure, {SourceInfo source = _grid}) => sidecarOf(path).writeAsStringSync(

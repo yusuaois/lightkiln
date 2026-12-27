@@ -22,7 +22,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:lightkiln/core/document/document.dart';
 import 'package:lightkiln/core/geometry/vec.dart';
-import 'package:lightkiln/services/export/sidecar_service.dart';
+import 'package:lightkiln/persistence/codec_v2/sidecar_v2_io.dart';
 import 'package:lightkiln/services/image/source_probe.dart';
 import 'package:lightkiln/state/providers.dart';
 import 'package:lightkiln/widgets/app/app_exit_guard.dart';
@@ -106,7 +106,7 @@ void main() {
   /// The sidecar on disk, once the writes are done.
   Future<Map<String, dynamic>?> onDisk(WidgetTester tester, String path) async {
     await settled(tester);
-    final f = File(SidecarService.sidecarPath(path));
+    final f = File(SidecarV2Io.sidecarPath(path));
     return f.existsSync() ? jsonDecode(f.readAsStringSync()) as Map<String, dynamic> : null;
   }
 

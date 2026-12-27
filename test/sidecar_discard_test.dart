@@ -19,6 +19,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:lightkiln/core/document/document.dart';
 import 'package:lightkiln/core/models/adjustment_params.dart';
 import 'package:lightkiln/core/models/tethered_shot.dart';
+import 'package:lightkiln/persistence/codec_v2/sidecar_v2_io.dart';
 import 'package:lightkiln/persistence/sidecar_envelope.dart';
 import 'package:lightkiln/services/export/sidecar_service.dart';
 import 'package:lightkiln/services/image/source_probe.dart';
@@ -109,12 +110,12 @@ void main() {
       await settle();
 
       final movedJson = siblings().singleWhere(
-        (n) => n.startsWith('b.jpg.e4pix.json.corrupt-'),
+        (n) => n.startsWith('b.jpg.lightkiln.json.corrupt-'),
       );
       expect(File(p.join(dir.path, movedJson)).readAsStringSync(), _corrupt);
-      final suffix = movedJson.substring('b.jpg.e4pix.json'.length);
+      final suffix = movedJson.substring('b.jpg.lightkiln.json'.length);
       final movedAssets = Directory(
-        p.join(dir.path, 'b.jpg.e4pix.assets$suffix'),
+        p.join(dir.path, 'b.jpg.lightkiln.assets$suffix'),
       );
       expect(
         File(p.join(movedAssets.path, '$_assetId.mask')).readAsBytesSync(),
@@ -310,4 +311,4 @@ void main() {
   });
 }
 
-File sidecarOf(String path) => File(SidecarService.sidecarPath(path));
+File sidecarOf(String path) => File(SidecarV2Io.sidecarPath(path));

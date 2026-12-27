@@ -102,14 +102,16 @@ void main() {
     await inbox.close();
   });
 
-  test('the photo is gone but its edit file remains: gets another name, so that it does not take the edits of another photo', () async {
-    put(saves.path, 'IMG_1.JPG.e4pix.json', '{}');
-    final inbox = await open();
-    put(inbox.path, 'IMG_1.JPG', 'new');
-    await sweepTwice(inbox);
-    expect(saved, ['IMG_1_1.JPG']);
-    await inbox.close();
-  });
+  for (final ending in ['.lightkiln.json', '.e4pix.json']) {
+    test('the photo is gone but its edit file remains: gets another name, so that it does not take the edits of another photo ($ending)', () async {
+      put(saves.path, 'IMG_1.JPG$ending', '{}');
+      final inbox = await open();
+      put(inbox.path, 'IMG_1.JPG', 'new');
+      await sweepTwice(inbox);
+      expect(saved, ['IMG_1_1.JPG']);
+      await inbox.close();
+    });
+  }
 
   test('without an extension: no dot at the end', () async {
     final inbox = await open();
