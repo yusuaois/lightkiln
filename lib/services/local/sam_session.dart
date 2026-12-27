@@ -5,6 +5,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:onnxruntime_v2/onnxruntime_v2.dart';
 
+import '../debug/error_log.dart';
+
 /// EdgeSAM inference.
 class SamSession {
   SamSession._();
@@ -47,19 +49,10 @@ class SamSession {
       _encoder = OrtSession.fromBuffer(encBytes, options);
       _decoder = OrtSession.fromBuffer(decBytes, options);
 
-      debugPrint(
-        '[SAM] Encoder inputs=${_encoder!.inputNames} '
-        'outputs=${_encoder!.outputNames}',
-      );
-      debugPrint(
-        '[SAM] Decoder inputs=${_decoder!.inputNames} '
-        'outputs=${_decoder!.outputNames}',
-      );
-
       options.release();
       return true;
-    } catch (e) {
-      debugPrint('[SAM] Load failed: $e');
+    } catch (e, st) {
+      debugPrint('[SAM] Load failed: ${describeError(e, st)}');
       _encoder = null;
       _decoder = null;
       return false;
@@ -139,7 +132,6 @@ class SamSession {
     _gh = gh;
     _newW = newW;
     _newH = newH;
-    debugPrint('[SAM] Embedding cached');
   }
 
   /// Adds a prompt point (positive or negative) and decodes with all points so far. Returns a soft

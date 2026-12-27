@@ -56,7 +56,8 @@ class TaskLog {
 
   void cancelled() => _stop('cancelled');
 
-  void failed(Object error, StackTrace stack) => _stop('failed', ': ${describeError(error, stack)}');
+  void failed(Object error, [StackTrace stack = StackTrace.empty]) =>
+      _stop('failed', ': ${describeError(error, stack)}');
 
   void _stop(String how, [String why = '']) {
     final where = _stage == null ? '' : ' in $_stage${_detail()}';

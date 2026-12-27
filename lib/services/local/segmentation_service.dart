@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/document/document.dart';
 import '../../render/graph/v2/doc_purposes.dart';
 import '../../state/providers.dart';
+import '../debug/task_log.dart';
 import 'canonical_guide.dart';
 import 'sam_session.dart';
 
@@ -49,27 +50,45 @@ class SegmentationService {
   }) async {
     final DocumentState(:path, :doc) = ref.read(documentProvider);
     if (doc == null) return SegmentationResult.failed;
+    final log = TaskLog('[Segmentation]', 'point ${SamSession.instance.pointCount + 1}${negative ? ', negative' : ''}')
+      ..stage('load');
     if (!await SamSession.instance.ensureLoaded()) {
+      log.failed('the model is not available');
       return SegmentationResult.modelUnavailable;
     }
     try {
-      if (ref.read(documentProvider).path != path) return SegmentationResult.photoChanged;
+      if (ref.read(documentProvider).path != path) {
+        log.cancelled();
+        return SegmentationResult.photoChanged;
+      }
+      log.stage('render');
       final guide = await CanonicalGuide.render(ref, doc, DocPurpose.samGuide);
-      if (guide == null) return SegmentationResult.failed;
+      if (guide == null) {
+        log.failed('there is no picture yet');
+        return SegmentationResult.failed;
+      }
       final px = CanonicalGuide.seedToGuide(doc, guide.frame, seed);
-      if (px == null) return SegmentationResult.seedOutside;
+      if (px == null) {
+        log.failed('the point is outside of the photo');
+        return SegmentationResult.seedOutside;
+      }
 
+      log.stage('encode');
       await SamSession.instance.ensureEmbedding(
         guide: guide.rgba,
         gw: guide.width,
         gh: guide.height,
         signature: Object.hash(guide.signature, guide.width, guide.height),
       );
+      log.stage('decode');
       final mask = await SamSession.instance.decode(
         ui.Offset(px.x / guide.width, px.y / guide.height),
         negative: negative,
       );
-      if (mask == null) return SegmentationResult.failed;
+      if (mask == null) {
+        log.failed('no result');
+        return SegmentationResult.failed;
+      }
 
       if (SamSession.instance.pointCount <= 1) _seeds.clear();
       final c = guide.toCanonical(px);
@@ -96,10 +115,16 @@ class SegmentationService {
           guideMaxEdge: 1024,
         ),
       );
-      return write(ref, path, localId, raster);
+      final result = write(ref, path, localId, raster);
+      if (result == SegmentationResult.ok) {
+        log.detail = '${guide.width}x${guide.height}';
+        log.done();
+      } else {
+        log.cancelled();
+      }
+      return result;
     } catch (e, st) {
-      debugPrint('[Segmentation] compute failed: $e');
-      debugPrint('[Segmentation] $st');
+      log.failed(e, st);
       return SegmentationResult.failed;
     }
   }

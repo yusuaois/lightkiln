@@ -24,12 +24,14 @@ import 'package:lightkiln/services/ai/ai_color_service.dart';
 import 'package:lightkiln/services/ai/ai_input_renderer.dart';
 import 'package:lightkiln/services/image/source_probe.dart';
 import 'package:lightkiln/services/local/canonical_guide.dart';
+import 'package:lightkiln/services/local/sam_session.dart';
 import 'package:lightkiln/services/local/segmentation_service.dart';
 import 'package:lightkiln/services/local/smart_region_service.dart';
 import 'package:lightkiln/state/providers.dart';
 import 'package:lightkiln/widgets/develop/develop_misc_widgets.dart';
 
 import 'helpers/doc_v2_samples.dart';
+import 'helpers/log_lines.dart';
 import 'helpers/render_helpers.dart';
 import 'helpers/translations.dart';
 
@@ -231,6 +233,36 @@ void main() {
         expect(SegmentationService.write(ref, b, _local, mask), SegmentationResult.ok);
         expect(docOf(b)!.locals.single.components.single, isA<RasterComponent>());
         expect(docOf(a), before[0]);
+      });
+    });
+
+    testWidgets('the log says how each selection ended', (tester) async {
+      final ref = await widgetRef(tester);
+      await tester.runAsync(() async {
+        await import();
+        final lines = await logLines(() async {
+          await wand(ref);
+          final changed = wand(ref);
+          select(b);
+          await changed;
+          await wand(ref);
+          await SegmentationService.compute(ref, localId: _local, seed: const ui.Offset(0.5, 0.5), negative: true);
+        });
+        final modelLoaded = await SamSession.instance.ensureLoaded();
+        expect(lines.where((line) => line.startsWith('[SmartRegion]') || line.startsWith('[Segmentation]')), [
+          startsWith('[SmartRegion] started: tolerance 0.'),
+          matches(RegExp(r'^\[SmartRegion\] done in \d.\d s \(render \d+ ms, select \d+ ms\), \d+x\d+$')),
+          startsWith('[SmartRegion] started: '),
+          startsWith('[SmartRegion] cancelled in select after '),
+          startsWith('[SmartRegion] started: '),
+          matches(RegExp(r'^\[SmartRegion\] failed in render .*: there is no picture yet$')),
+          startsWith('[Segmentation] started: point 1, negative, '),
+          matches(
+            RegExp(
+              '^\\[Segmentation\\] failed in ${modelLoaded ? 'render .*: there is no picture yet' : 'load .*: the model is not available'}\$',
+            ),
+          ),
+        ]);
       });
     });
   });

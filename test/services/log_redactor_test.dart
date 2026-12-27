@@ -261,6 +261,8 @@ void main() {
       '[Window] 1080x2340 at 2.75, portrait, system bars: top 90, bottom 60',
       '[Permission] cannot read photos: access to all files was refused',
       '[Import] 120 files: 100 new, 5 listed already, 15 left out by rawPriority',
+      '[Segmentation] failed in load after 0.4 s (load 412 ms), 812 MB used, 3105 MB free: the model is not available',
+      '[SmartRegion] done in 0.1 s (render 40 ms, select 35 ms), 1280x853',
       '[GpuLimits] largest texture: 16384',
       '[Frames] 32 frames took more than 100 ms within 30.0 s, the longest 372 ms: '
           'wait 2 ms, build 30 ms, queue 300 ms, raster 40 ms',

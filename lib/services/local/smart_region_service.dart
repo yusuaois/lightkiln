@@ -8,6 +8,7 @@ import '../../core/geometry/vec.dart';
 import 'guided_filter.dart';
 import '../../render/graph/v2/doc_purposes.dart';
 import '../../state/providers.dart';
+import '../debug/task_log.dart';
 import 'canonical_guide.dart';
 
 class SmartRegionService {
@@ -29,6 +30,7 @@ class SmartRegionService {
     final brush = ref.read(brushSettingsProvider);
     final tol = brush.wandTolerance.clamp(0.01, 1.0);
     final invert = brush.wandInvert;
+    final log = TaskLog('[SmartRegion]', 'tolerance ${tol.toStringAsFixed(2)}')..stage('render');
 
     try {
       final guide = await CanonicalGuide.render(
@@ -36,9 +38,16 @@ class SmartRegionService {
         doc,
         DocPurpose.smartRegionGuide,
       );
-      if (guide == null) return false;
+      if (guide == null) {
+        log.failed('there is no picture yet');
+        return false;
+      }
       final px = CanonicalGuide.seedToGuide(doc, guide.frame, seed);
-      if (px == null) return false;
+      if (px == null) {
+        log.failed('the point is outside of the photo');
+        return false;
+      }
+      log.stage('select');
       final gw = guide.width, gh = guide.height;
       final mask = _floodFill(guide.rgba, gw, gh, px, tol);
 
@@ -51,7 +60,10 @@ class SmartRegionService {
         }
       }
       final c = guide.toCanonical(px);
-      if (ref.read(documentProvider).path != path) return false;
+      if (ref.read(documentProvider).path != path) {
+        log.cancelled();
+        return false;
+      }
       LocalAdjustmentActions(ref).setRaster(
         localId,
         guide.toRaster(
@@ -64,10 +76,11 @@ class SmartRegionService {
           ),
         ),
       );
+      log.detail = '${gw}x$gh';
+      log.done();
       return true;
     } catch (e, st) {
-      debugPrint('[SmartRegion] compute failed: $e');
-      debugPrint('[SmartRegion] $st');
+      log.failed(e, st);
       return false;
     }
   }
