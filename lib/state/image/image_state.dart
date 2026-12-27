@@ -11,6 +11,7 @@ import '../../core/geometry/source_info.dart';
 import '../../native/raw_bridge.dart';
 import '../../render/cache/decoded_image_cache.dart';
 import '../../render/cache/lut_texture_cache.dart';
+import '../../render/graph/v2/passes.dart' show narrowImage;
 import '../../render/raw_to_ui_image.dart' show kPreviewMaxEdge;
 import '../../render/source_pixels.dart';
 import '../../render/source_pyramid.dart';
@@ -214,10 +215,30 @@ class ImageNotifier extends AsyncNotifier<DecodedImageState?> {
   }
 
   /// 全尺寸的像素 → 界面上拿着的缩小图：金字塔里长边不超过 [kPreviewMaxEdge] 的最细一层。
-  /// 必须用与渲染同一个算子得到（GPU 上逐级减半）：渲染把它当作这一层直接用
+  /// 必须用与渲染同一个算子得到（GPU 上逐级减半）：渲染把它当作这一层直接用。宽照片的这一层挂在 [px] 上，拿着的是
+  /// 收成 8 位的那张
   Future<ui.Image> _previewLevel(SourcePixels px) async {
     final shaders = await ref.read(shaderRegistryProvider.future);
-    return pyramidLevelFromPixels(shaders, px, pyramidLevelFor(px.width, px.height, kPreviewMaxEdge));
+    final level = await pyramidLevelFromPixels(shaders, px, pyramidLevelFor(px.width, px.height, kPreviewMaxEdge));
+    if (!px.wide) return level;
+    px.level = level;
+    return narrowImage(shaders, level);
+  }
+
+  /// 解好的 RAW 放进解码缓存。宽照片不放：缓存里只有缩小的 8 位图，渲染它要的是像素
+  void _cacheRaw(String path, ui.Image image, SourcePixels pixels, RawMetadata metadata, String demosaic) {
+    if (pixels.wide) return;
+    _cache.put(
+      path,
+      CachedDecode(
+        image: image,
+        metadata: metadata,
+        width: pixels.width,
+        height: pixels.height,
+        bitsPerChannel: 16,
+        demosaic: demosaic,
+      ),
+    );
   }
 
   /// 这一代（[_generation]）已经为取回全尺寸的像素安排过解码了
@@ -365,17 +386,7 @@ class ImageNotifier extends AsyncNotifier<DecodedImageState?> {
         final image = reuse ?? r.image!;
         SourcePixels.attach(image, r.pixels);
         _swapHeld(image, r.pixels);
-        _cache.put(
-          path,
-          CachedDecode(
-            image: image,
-            metadata: r.metadata,
-            width: r.pixels.width,
-            height: r.pixels.height,
-            bitsPerChannel: 16,
-            demosaic: ahd ? Demosaic.ahd : Demosaic.ppg,
-          ),
-        );
+        _cacheRaw(path, image, r.pixels, r.metadata, ahd ? Demosaic.ahd : Demosaic.ppg);
         state = AsyncData(
           DecodedImageState(
             path: path,
@@ -488,18 +499,9 @@ class ImageNotifier extends AsyncNotifier<DecodedImageState?> {
 
     SourcePixels.attach(image, r.pixels);
     _swapHeld(image, r.pixels);
-    _cache.put(
-      path,
-      CachedDecode(
-        image: image,
-        metadata: r.metadata,
-        width: r.pixels.width,
-        height: r.pixels.height,
-        bitsPerChannel: 16,
-        demosaic: Demosaic.ppg,
-      ),
-    );
-    if (upgradeRawToAhd) unawaited(_loadInBackground(path, gen, ahd: true, delay: kAhdUpgradeDelay));
+    _cacheRaw(path, image, r.pixels, r.metadata, Demosaic.ppg);
+    // 宽照片已经去过马赛克，没有更细的一份
+    if (upgradeRawToAhd && !r.pixels.wide) unawaited(_loadInBackground(path, gen, ahd: true, delay: kAhdUpgradeDelay));
 
     return DecodedImageState(
       path: path,

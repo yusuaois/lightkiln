@@ -6,7 +6,8 @@
 //    高光 −100 时比白亮 16 倍的也看得见层次；恢复历史画面、修饰搬的也是白以上的内容；
 // ④ 整层一次渲染、一块一块渲染、预览那样只拿着缩小的一层，像素逐位相同；
 // ⑤ 涂抹中的画面 ≡ 提交之后从头渲染；
-// ⑥ 像素已经放掉的宽照片不出图（不会照 8 位的那张渲染）。
+// ⑥ 像素已经放掉的宽照片不出图（不会照 8 位的那张渲染）；
+// ⑦ 是不是宽照片由像素说了算，编辑记录里写的是别的解码器也一样。
 //
 // 别的渲染测试也能整套换到宽照片上跑：环境变量 `E4PIX_WIDE`（`doc_v2_samples.dart`）
 import 'dart:math' as math;
@@ -381,8 +382,43 @@ void main() {
     final shown = await wideShown(shaders, widened(photo, kW, kH), kW, kH);
     SourcePixels.of(shown)!.release();
     expect(render(wideDoc(), CanonicalSource(shown, wideSourceOf(kW, kH))), throwsA(isA<DocRenderCancelled>()));
-    // 只看个大概的缩略图照 8 位的那张渲染
-    expect((await render(wideDoc(), CanonicalSource(shown, wideSourceOf(kW, kH), flat: true))).length, kW * kH * 4);
     shown.dispose();
+  });
+
+  group('⑦ 编辑记录里写的是别的解码器', () {
+    final docs = sampleDocs(kW, kH);
+
+    for (final level in [0, 1]) {
+      test('宽照片，拿着第 $level 层', () async {
+        final shown = await wideShown(shaders, widened(photo, kW, kH, gain: 1.7), kW, kH, level: level);
+        final want = onWide(docs['everything']!);
+        final recorded = docs['everything']!;
+        for (final lod in [0, 1]) {
+          expect(
+            listEquals(
+              await render(recorded, CanonicalSource(shown, recorded.source), purpose: DocPurpose.viewport, lod: lod),
+              await render(want, CanonicalSource(shown, want.source), purpose: DocPurpose.viewport, lod: lod),
+            ),
+            isTrue,
+            reason: 'L$lod',
+          );
+        }
+        SourcePixels.of(shown)!.release();
+        shown.dispose();
+      });
+    }
+
+    test('普通照片，记录里写着宽的', () async {
+      final pixels = SourcePixels.copyOf(photo, kW, kH);
+      final doc = docs['everything']!;
+      expect(
+        listEquals(
+          await render(onWide(doc), CanonicalSource.fromPixels(pixels, onWide(doc).source)),
+          await render(doc, CanonicalSource.fromPixels(pixels, doc.source)),
+        ),
+        isTrue,
+      );
+      pixels.release();
+    }, skip: kWideGain != null);
   });
 }

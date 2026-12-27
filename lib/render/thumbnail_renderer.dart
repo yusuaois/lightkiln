@@ -262,6 +262,7 @@ class ThumbnailRenderer extends Notifier<ThumbnailRenderState> {
       final result = await _renderSwatch(
         task.shaders,
         safe,
+        task.source,
         task.develop,
         lutNameA: task.entry.name,
       );
@@ -315,7 +316,7 @@ class ThumbnailRenderer extends Notifier<ThumbnailRenderState> {
     try {
       // 源图可能已经释放：这一张放掉，后面的照常画
       safe = t.source.clone();
-      final result = await _renderSwatch(t.shaders, safe, t.develop);
+      final result = await _renderSwatch(t.shaders, safe, t.source, t.develop);
       if (stale()) {
         result?.dispose();
       } else if (result != null) {
@@ -420,8 +421,10 @@ class ThumbnailRenderer extends Notifier<ThumbnailRenderState> {
     denoiseColor: 0,
   );
 
+  /// [safe]：预览那张源图 [source] 的 clone，画的是它；宽照片的像素挂在 [source] 上
   Future<ui.Image?> _renderSwatch(
     ShaderRegistry shaders,
+    ui.Image safe,
     ui.Image source,
     DevelopParams develop, {
     String lutNameA = '',
@@ -434,7 +437,7 @@ class ThumbnailRenderer extends Notifier<ThumbnailRenderState> {
       DocRenderRequest(
         document: doc,
         purpose: DocPurpose.thumbnail,
-        source: CanonicalSource(source, doc.source),
+        source: CanonicalSource(safe, doc.source, identityOf: source),
       ),
     );
     return result.image;

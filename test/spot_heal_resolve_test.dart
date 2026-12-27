@@ -8,7 +8,7 @@
 // ⑤ 搜不到合适的源点 → 提示一次；文档里没有这一笔；历史里没有任何一条带着它；搜索期间做的另一次编辑还在、
 //    能撤销 / 重做；
 // ⑥ 连着画三笔：各自解析，按画的顺序，后面的一笔在前面的结果之上搜；
-// ⑦ 搜索途中切到别的照片再切回来：不丢；
+// ⑦ 搜索途中切到别的照片再切回来：不丢（宽照片的那张图这时已经放掉了像素）；
 // ⑧ 渲染：带着没有源点的一笔的文档 ≡ 去掉那一笔的文档（键也相同）；解析之后的文档带着搜索留下的缓存渲染 ≡
 //    不带缓存从头渲染，逐位（基层和 tile）；写回之后历史里加这一笔的那一条也有源点（撤销回去不用再搜）；
 // ⑨ 搜索在途（停在检查点上让路）时，同一个执行器、同一个缓存上另一次渲染（改了曝光的、带着这一笔的文档）照常
@@ -31,6 +31,7 @@ import 'package:e4pix/render/export/exporter.dart';
 import 'package:e4pix/render/graph/shader_registry.dart';
 import 'package:e4pix/render/graph/v2/doc_executor.dart';
 import 'package:e4pix/render/graph/v2/doc_purposes.dart';
+import 'package:e4pix/render/source_pixels.dart';
 import 'package:e4pix/render/tiles/tile_id.dart';
 import 'package:e4pix/services/export/sidecar_service.dart';
 import 'package:e4pix/services/image/source_probe.dart';
@@ -38,6 +39,7 @@ import 'package:e4pix/state/providers.dart';
 
 import 'helpers/doc_v2_samples.dart';
 import 'helpers/render_helpers.dart';
+import 'helpers/wide_samples.dart';
 
 const _w = 480, _h = 360;
 
@@ -481,6 +483,29 @@ void main() {
     c.read(_imageProvider.notifier).set(image);
     await until(() => resolved('s_1'), what: '源点写回');
     expect(sources, [same(image)]);
+  });
+
+  test('宽照片切走又马上切回来：手里的图已经放掉了像素，重新解码完再搜', () async {
+    SourceProbe.debugOverride = (_) async => wideSourceOf(_w, _h);
+    c.read(_gridProvider.notifier).set(wideSourceOf(_w, _h));
+    final bytes = widened(await bytesOf(image), _w, _h);
+    final old = await wideShown(shaders, bytes, _w, _h);
+    SourcePixels.of(old)!.release();
+    await open('a.dng', img: old);
+    gate = Completer<void>();
+    draw(_spot('s_1', const [Vec2(240, 180)]));
+    await until(() => rs().searching != null, what: '开始搜');
+    gate!.complete();
+    await until(() => rs().searching == null, seconds: 5, what: '没有像素：这一次不搜了');
+    expect(dataOf(doc(), 's_1').isPending, isTrue);
+    final decoded = await wideShown(shaders, bytes, _w, _h);
+    c.read(_imageProvider.notifier).set(decoded);
+    await until(() => resolved('s_1'), seconds: 10, what: '源点写回');
+    expect(searched.single.$2, isNotNull);
+    c.read(_imageProvider.notifier).set(null);
+    SourcePixels.of(decoded)!.release();
+    old.dispose();
+    decoded.dispose();
   });
 
   test('⑨ 搜索停在检查点上时，同一个缓存上改了曝光的渲染照常做完；放开之后搜索做完，选到的相同', () async {

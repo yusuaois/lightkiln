@@ -20,6 +20,7 @@ import 'package:e4pix/core/models/tone_curve.dart';
 import 'package:e4pix/core/models/v1_document_interop.dart';
 import 'package:e4pix/render/graph/shader_registry.dart';
 import 'package:e4pix/render/graph/v2/doc_executor.dart';
+import 'package:e4pix/render/source_pixels.dart';
 import 'package:e4pix/render/thumbnail_renderer.dart';
 import 'package:e4pix/services/export/xmp_import.dart';
 import 'package:e4pix/state/providers.dart';
@@ -28,6 +29,7 @@ import 'package:e4pix/widgets/develop/sections/preset/preset_section.dart';
 import 'helpers/m2_helpers.dart';
 import 'helpers/render_helpers.dart';
 import 'helpers/viewport_harness.dart';
+import 'helpers/wide_samples.dart';
 
 /// 开着的照片，由测试换
 class _Photo extends ImageNotifier {
@@ -244,6 +246,25 @@ void main() {
     expect(kept[1], greaterThan(flat[1] + 30), reason: '带着照片的曝光');
     expect(kept[0], greaterThan(kept[2] + 10), reason: '带着照片的白平衡');
     expect(await pixel(_fixed), flat);
+  });
+
+  test('宽照片：曝光压下来，比白亮的地方分得出层次', () async {
+    final image = await wideShown(
+      shaders,
+      wideBytes(_w, _h, (x, y) => x < _w ~/ 2 ? (2, 2, 2) : (1.3, 1.3, 1.3)),
+      _w,
+      _h,
+    );
+    addTearDown(() {
+      SourcePixels.of(image)?.release();
+      image.dispose();
+    });
+    await open(_decoded('a.jpg', image));
+    document.show(AdjustmentParams.neutral.copyWith(exposure: -2.5));
+    ask(_plain);
+    await until(() => thumbs().length == 1);
+    final out = await readback(thumbs()['preset:plain']!);
+    expect(out.px[0], greaterThan(out.px[(out.w - 1) * 4] + 40));
   });
 
   test('照片还没有文档时照预设自己的画；文档来了、调色一样，不重画', () async {

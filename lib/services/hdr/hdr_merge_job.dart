@@ -8,6 +8,7 @@ import 'package:flutter/foundation.dart';
 
 import '../../core/constants/hdr_constants.dart';
 import '../../core/constants/raw_formats.dart';
+import '../../native/raw_merge.dart' show RawMergeKind, RawMergeUnsupportedException;
 import '../../utils/system_memory.dart';
 import '../debug/debug_log_service.dart';
 import '../image/image_loader.dart';
@@ -126,7 +127,7 @@ class HdrMergeJob {
   }
 
   /// 跑完回存下来的文件；取消了回 null。失败时抛 [HdrSizeMismatchException]、[HdrNotEnoughMemoryException]、
-  /// [HdrDecodeException]，或者对齐、融合、存盘里的错
+  /// [RawMergeUnsupportedException]（有一张是合成出来的 DNG）、[HdrDecodeException]，或者对齐、融合、存盘里的错
   Future<File?> run() async {
     try {
       return await _run();
@@ -143,6 +144,10 @@ class HdrMergeJob {
     for (final path in paths) {
       final info = await SourceProbe.of(path);
       if (_cancelled) return null;
+      // 已经是合成出来的：这里的融合要的是 8 位图
+      if (info != null && info.wide) {
+        throw RawMergeUnsupportedException(RawMergeKind.float, 'already merged', path: path);
+      }
       if (info != null) size = _sameSize(size, info.width, info.height);
     }
     if (size != null) _ensureMemory(size.width * size.height);

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -184,7 +185,7 @@ class SpotHealResolver extends Notifier<SpotHealResolveState> {
       _executorShaders = shaders;
       _executor = DocRenderExecutor(shaders, cache: ref.read(renderCacheProvider));
     }
-    unawaited(_search(next, _withKnown(doc), CanonicalSource(source, doc.source), _gen));
+    unawaited(_search(next, _withKnown(doc), source, _gen));
   }
 
   /// [doc] 里按顺序第一笔没有源点、这里也还没有结果的污点修复：先看当前修饰层，再看只在快照里的
@@ -207,7 +208,7 @@ class SpotHealResolver extends Notifier<SpotHealResolveState> {
     return out;
   }
 
-  Future<void> _search(NodeId id, EditDocument doc, CanonicalSource source, int gen) async {
+  Future<void> _search(NodeId id, EditDocument doc, ui.Image image, int gen) async {
     _searching = id;
     _publish();
     final ticket = ref.read(renderSchedulerProvider).begin(RenderLane.preview);
@@ -221,7 +222,7 @@ class SpotHealResolver extends Notifier<SpotHealResolveState> {
       final offset = await _executor!.searchSpotHeal(
         target,
         id,
-        source,
+        CanonicalSource(image, doc.source),
         isCancelled: () => gen != _gen,
         pause: ticket.pause,
       );
@@ -229,6 +230,11 @@ class SpotHealResolver extends Notifier<SpotHealResolveState> {
       debugOnSearched?.call(id, offset);
       _results[id] = _Found(offset);
     } on DocRenderCancelled {
+      if (gen != _gen) return;
+      // 还是这张照片，宽照片的那张图已经放掉了像素（切走又马上切回来：重新解码完之前仍是旧的那张）：新的图到了再搜
+      _searching = null;
+      _publish();
+      if (!identical(ref.read(previewSourceProvider), image)) _queuePump();
       return;
     } catch (e, st) {
       if (gen != _gen) return;

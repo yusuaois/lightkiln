@@ -62,11 +62,8 @@ final class CanonicalSource {
     return img == null ? null : TileRect(0, 0, wide ? img.width ~/ 2 : img.width, img.height);
   }
 
-  /// 照普通照片渲染宽照片：给的是它收成 8 位的那张图，只用这一张（缩略图、AI 的输入）
-  final bool flat;
-
-  /// 从头到收成 8 位之前都是宽图（[isWide]）
-  bool get wide => info.wide && !flat;
+  /// 从头到收成 8 位之前都是宽图（[isWide]）。手里有像素时由它们说了算：[info] 是编辑记录里存的，可能是别的解码器写下的
+  bool get wide => pixels?.wide ?? info.wide;
 
   /// 网格尺寸、方向约定、解码器（含去马赛克质量）
   final SourceInfo info;
@@ -79,21 +76,20 @@ final class CanonicalSource {
   /// [pixels] 已经定下来了（[pinned]）：就是 [_pixels]，不再去问 [image] 上现在挂着什么
   final bool _pinned;
 
-  const CanonicalSource(ui.Image image, this.info, {ui.Image? identityOf, SourcePixels? pixels, this.flat = false})
+  const CanonicalSource(ui.Image image, this.info, {ui.Image? identityOf, SourcePixels? pixels})
     : _image = image,
       _identityOf = identityOf,
       _pixels = pixels,
-      _pinned = flat;
+      _pinned = false;
 
   /// 只有全尺寸的像素（内存里），没有现成的缩小图：各个层级都从它算
   const CanonicalSource.fromPixels(SourcePixels pixels, this.info)
     : _image = null,
       _identityOf = null,
       _pixels = pixels,
-      _pinned = false,
-      flat = false;
+      _pinned = false;
 
-  const CanonicalSource._pin(this._image, this.info, this._identityOf, this._pixels) : _pinned = true, flat = false;
+  const CanonicalSource._pin(this._image, this.info, this._identityOf, this._pixels) : _pinned = true;
 
   /// 同一份源图，「有没有全尺寸的像素」定在这一刻（源图身份不变）。
   ///
