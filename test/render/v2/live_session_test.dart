@@ -318,6 +318,7 @@ void main() {
     int seed = 7,
     int checkEvery = 9,
     bool expectRebase = false,
+    Future<void> Function(LiveSession s)? beforeFrames,
     Future<void> Function(LiveSession s)? afterFrames,
     bool dropCoverage = false,
     Future<void> Function(int frame, LiveSession s)? onFrame,
@@ -355,6 +356,7 @@ void main() {
     final r = math.Random(seed);
     var have = 0, frame = 0;
     try {
+      await beforeFrames?.call(session);
       while (have < n) {
         // 每帧来 1–5 个点（120 Hz 的输入对 60 Hz 的帧是 2 个；卡一下就是好几个）
         have = math.min(n, have + 1 + r.nextInt(5));
@@ -1001,6 +1003,191 @@ void main() {
         ),
         expectRebase: true,
       );
+    }, timeout: const Timeout(Duration(minutes: 20)));
+
+    test('落笔之前备好底图：第一帧只画补丁，pass 数和画进已经有笔画的局部调整一样；每一帧 ≡ 冷渲染', () async {
+      final passes = <int>[];
+      for (final fresh in [true, false]) {
+        // 还没有笔画的，和画过一笔、检查点都备好的
+        final base = fresh ? emptyBrush() : _into()(emptyBrush(), _walk(19, Vec2(cx - 300, cy - 200), points: 3));
+        final stroke = _walk(11, Vec2(cx - 80, cy - 20));
+        var before = 0;
+        await scenario(
+          '备好底图（$fresh）',
+          base: base,
+          stroke: stroke,
+          lod: 1,
+          expectRebase: fresh,
+          beforeFrames: (s) async {
+            await s.prepareAhead();
+            expect(s.lacksUnderlays, fresh);
+            if (!fresh) await s.prepare(stroke);
+            expect(s.readyToStart, isTrue, reason: '「备好」不看底图');
+            await s.prepareUnderlays();
+            expect(s.lacksUnderlays, isFalse);
+            expect(s.debugFullTargets, fresh ? 6 : 0);
+            before = debugPassCount;
+          },
+          onFrame: (frame, s) async {
+            if (frame == 1) passes.add(debugPassCount - before);
+          },
+          afterFrames: (s) async => expect(s.debugFullTargets, fresh ? 6 : 0, reason: '第一帧没有整块重画'),
+        );
+      }
+      expect(passes[0], passes[1]);
+    }, timeout: const Timeout(Duration(minutes: 20)));
+
+    test('落笔之前备好底图：整层的一张目标，按格子定', () async {
+      LiveSession.debugSettleAfter = 4;
+      LiveSession.debugCellEdge = 96;
+      await scenario(
+        '整层',
+        base: emptyBrush(),
+        stroke: _walk(11, Vec2(cx - 80, cy - 20)),
+        lod: 1,
+        whole: true,
+        expectRebase: true,
+        beforeFrames: (s) async {
+          await s.prepareAhead();
+          await s.prepareUnderlays();
+        },
+        afterFrames: (s) async {
+          expect(s.debugFullTargets, 1);
+          expect(s.debugCellSettles, greaterThan(1));
+        },
+      );
+    }, timeout: const Timeout(Duration(minutes: 20)));
+
+    test('底图只备了一半就落笔：没备的在第一帧里画，每个目标只画一次', () async {
+      await scenario(
+        '一半',
+        base: emptyBrush(),
+        stroke: _walk(11, Vec2(cx - 80, cy - 20)),
+        lod: 1,
+        expectRebase: true,
+        beforeFrames: (s) async {
+          await s.prepareAhead();
+          await s.prepareUnderlays(stop: () => s.debugFullTargets == 2);
+          expect(s.debugFullTargets, 2);
+          expect(s.lacksUnderlays, isTrue);
+        },
+        onFrame: (frame, s) async {
+          if (frame == 1) expect(s.debugFullTargets, 6);
+        },
+        afterFrames: (s) async => expect(s.debugFullTargets, 6),
+      );
+    }, timeout: const Timeout(Duration(minutes: 20)));
+
+    /// 开始备底图，走到第一个目标画了一半的时候（一个目标里只有微任务）
+    Future<({Future<void> done})> midUnderlay(LiveSession s) async {
+      final before = debugPassCount;
+      final done = s.prepareUnderlays();
+      for (var i = 0; i < 1000 && debugPassCount == before; i++) {
+        await null;
+      }
+      expect(debugPassCount, greaterThan(before));
+      expect(s.debugFullTargets, 0, reason: '第一个目标还没有画完');
+      return (done: done);
+    }
+
+    test('正在画一个目标的底图时落笔：等它画完，别的不再在后台画', () async {
+      addTearDown(() => LiveSession.debugBeforeRender = null);
+      late Future<void> drawing;
+      await scenario(
+        '画着时落笔',
+        base: emptyBrush(),
+        stroke: _walk(11, Vec2(cx - 80, cy - 20)),
+        lod: 1,
+        expectRebase: true,
+        beforeFrames: (s) async {
+          await s.prepareAhead();
+          drawing = (await midUnderlay(s)).done;
+          // 第一帧开始画之前停一下：后台的那一边要是还想画，这时就画了
+          LiveSession.debugBeforeRender = () => Future<void>.delayed(const Duration(milliseconds: 20));
+        },
+        onFrame: (frame, s) async {
+          if (frame == 1) await drawing;
+          expect(s.debugFullTargets, 6, reason: '每个目标正好一次');
+        },
+      );
+    }, timeout: const Timeout(Duration(minutes: 20)));
+
+    test('底图备到一半会话结束、备底图时出错：图都放掉，出错的由第一帧画', () async {
+      final base = emptyBrush();
+      final layer = DocRenderExecutor.outputLayer(base, DocPurpose.viewport, 1);
+      final rects = [for (final id in layer.tiles) layer.rectOf(id)];
+      final stroke = _walk(11, Vec2(cx - 80, cy - 20), points: 8);
+      addTearDown(() => DocRenderExecutor.debugStepDelay = null);
+      for (final fails in [false, true]) {
+        final cache = newCache();
+        final ex = DocRenderExecutor(shaders, cache: cache);
+        // 先开一次、放弃：进程里共用的东西不算
+        (await ex.beginLive(req(base, 1), apply: _into(), targets: const [])).cancel();
+        final live = LiveImages(traces: true);
+        final screen = _Screen({for (final r in rects) r: null});
+        try {
+          final session = await ex.beginLive(
+            req(base, 1),
+            apply: _into(),
+            targets: [for (final r in rects) LiveTarget(r)],
+          );
+          expect(session.needsPrepare, isTrue);
+          await session.prepareUnderlays();
+          expect(session.debugFullTargets, 0, reason: '检查点还没备齐：不画');
+          await session.prepareAhead();
+          if (fails) {
+            DocRenderExecutor.debugStepDelay = () async => throw StateError('备底图出错');
+            await session.prepareUnderlays();
+            DocRenderExecutor.debugStepDelay = null;
+            expect(session.debugFullTargets, 0);
+            screen.show(await session.update(stroke));
+            expect(session.debugFullTargets, 6);
+            expectSame(await screen.pixels(), await cold(_into()(base, stroke), 1, rects), '出错之后的第一帧');
+            session.cancel();
+          } else {
+            final drawing = (await midUnderlay(session)).done;
+            session.cancel();
+            await drawing;
+            expect(session.debugFullTargets, 1, reason: '在画的那一个画完就停');
+          }
+          expect(DocRenderExecutor.debugLiveSessions, 0);
+          screen.dispose();
+          cache.clear();
+          await live.settle();
+          expect(live.count, 0, reason: '$fails：${live.describe()}');
+        } finally {
+          live.stop();
+          cache.clear();
+        }
+      }
+    }, timeout: const Timeout(Duration(minutes: 20)));
+
+    test('这一笔还没碰到画面：第一次更新照样交出换了底的各个目标，备没备底图一样', () async {
+      final base = emptyBrush();
+      final layer = DocRenderExecutor.outputLayer(base, DocPurpose.viewport, 1);
+      final rects = [for (final id in layer.tiles) layer.rectOf(id)];
+      final outside = _walk(11, const Vec2(-900, -900), points: 4, radius: 5);
+      final want = await cold(_into()(base, outside), 1, rects);
+      for (final prepared in [false, true]) {
+        final cache = newCache();
+        final session = await DocRenderExecutor(shaders, cache: cache).beginLive(
+          req(base, 1),
+          apply: _into(),
+          targets: [for (final r in rects) LiveTarget(r)],
+        );
+        final screen = _Screen({for (final r in rects) r: null});
+        try {
+          await session.prepareAhead();
+          if (prepared) await session.prepareUnderlays();
+          screen.show(await session.update(outside));
+          expectSame(await screen.pixels(), want, '画面外的一笔（备过：$prepared）');
+          expect(await session.update(outside), isNull, reason: '没有新的点');
+        } finally {
+          session.cancel();
+          screen.dispose();
+          cache.clear();
+        }
+      }
     }, timeout: const Timeout(Duration(minutes: 20)));
 
     test('效果是中性的局部调整：这一笔不影响画面，不出补丁，提交后的键不变', () async {
@@ -3718,34 +3905,44 @@ void main() {
       );
     }, timeout: twenty);
 
-    test('这一笔新建恢复历史画面的局部调整、把快照一起写进文档：第一帧整块重画，之后照常', () async {
-      final snap = snapshot('c');
-      final hook = noSubGraph();
-      await scenario(
-        '新建',
-        base: doc('c', restore: false),
-        stroke: _walk(12, Vec2(cx - 60, cy - 10)),
-        lod: 0,
-        expectRebase: true,
-        executor: hook.executor,
-        onFrame: hook.onFrame,
-        apply: (d, s) {
-          final next = d.snapshots.containsKey(hist) ? d : d.withSnapshot(hist, snap);
-          if (next.localById(_local) != null) return _into()(next, s);
-          return next.addLocal(
-            LocalAdjustment(
-              id: _local,
-              components: [BrushComponent(id: _comp, strokes: [s])],
-              effect: const HistoryRestoreEffect(hist),
-            ),
-          );
-        },
-        afterFrames: (s) async {
-          expect(s.debugFullTargets, greaterThan(0));
-          expect(s.debugPatches, greaterThan(10), reason: '第一帧之后是补丁');
-        },
-      );
-    }, timeout: twenty);
+    for (final prepared in [false, true]) {
+      test('这一笔新建恢复历史画面的局部调整、把快照一起写进文档：${prepared ? '底图落笔前备好' : '第一帧整块重画'}，之后照常', () async {
+        final snap = snapshot('c');
+        final hook = noSubGraph();
+        var full = 0;
+        await scenario(
+          '新建',
+          base: doc('c', restore: false),
+          stroke: _walk(12, Vec2(cx - 60, cy - 10)),
+          lod: 0,
+          expectRebase: true,
+          executor: hook.executor,
+          onFrame: hook.onFrame,
+          apply: (d, s) {
+            final next = d.snapshots.containsKey(hist) ? d : d.withSnapshot(hist, snap);
+            if (next.localById(_local) != null) return _into()(next, s);
+            return next.addLocal(
+              LocalAdjustment(
+                id: _local,
+                components: [BrushComponent(id: _comp, strokes: [s])],
+                effect: const HistoryRestoreEffect(hist),
+              ),
+            );
+          },
+          beforeFrames: (s) async {
+            if (!prepared) return;
+            await s.prepareAhead();
+            await s.prepareUnderlays();
+            expect(s.lacksUnderlays, isFalse);
+            full = s.debugFullTargets;
+          },
+          afterFrames: (s) async {
+            expect(s.debugFullTargets, prepared ? full : greaterThan(0));
+            expect(s.debugPatches, greaterThan(10), reason: '第一帧之后是补丁');
+          },
+        );
+      }, timeout: twenty);
+    }
 
     for (final whole in [false, true]) {
       test('带恢复历史画面的文档里画参数画笔（${whole ? '只有基层、快照的画面按格子算' : 'tile'}）', () async {

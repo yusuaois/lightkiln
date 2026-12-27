@@ -4032,8 +4032,8 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
   @visibleForTesting
   int debugCheckpointJobs = 0;
 
-  /// 备好的会话还缺检查点：趁空闲现算（见上面的说明）。可以反复调用：在画、在晋升、会话还在开、选中的覆盖率
-  /// 还在备、已经在做时什么都不做——这些结束的时候都会再来
+  /// 备好的会话还缺检查点、底图（`LiveSession.prepareUnderlays`）：趁空闲现算（见上面的说明）。可以反复调用：在画、
+  /// 在晋升、会话还在开、选中的覆盖率还在备、已经在做时什么都不做——这些结束的时候都会再来
   void _armCheckpoints() {
     final g = _liveGroup;
     if (_disposed || g == null || g.cancelled || g.preparing) return;
@@ -4041,7 +4041,7 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
     final mask0 = g.mask;
     final slots = [g.effect, ?mask0];
     if (slots.any((s) => s.ready == null)) return;
-    if (!slots.any((s) => s.ready!.needsPrepare)) return;
+    if (!slots.any((s) => s.ready!.needsPrepare) && !g.effect.ready!.lacksUnderlays) return;
     g.preparing = true;
     debugCheckpointJobs++;
     _liveWork++;
@@ -4054,11 +4054,17 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
           await wait;
         }
         for (final slot in slots) {
-          if (g.cancelled || _disposed) break;
           slot.pause = () => g.pauseOn(ticket);
-          try {
+        }
+        try {
+          for (final slot in slots) {
+            if (g.cancelled || _disposed) break;
             await slot.ready!.prepareAhead();
-          } finally {
+          }
+          // 换底的一笔的底图：都备好了才画，不挡着「备好」。落笔了就停
+          await g.effect.ready!.prepareUnderlays(stop: () => g.urgent || _disposed);
+        } finally {
+          for (final slot in slots) {
             slot.pause = null;
           }
         }

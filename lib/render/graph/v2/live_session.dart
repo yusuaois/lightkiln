@@ -1067,6 +1067,11 @@ final class LiveSession {
       await _preparing;
       if (_closed) return null;
     }
+    // 正在画的那一个目标的底图：同一个执行状态，等它画完（见到 [_last] 就不再往下画）
+    if (_drawingUnderlay case final drawing?) {
+      await drawing;
+      if (_closed) return null;
+    }
     if (_unpinned) {
       // 也登记成正在备的：这期间来的 [prepare]、[prepareAhead] 等同一次。错从这里出去，等着的不带错
       final pinned = Completer<void>();
@@ -1102,17 +1107,7 @@ final class LiveSession {
     // ① 还没有底图的目标：整块画一次（它就是这个目标现在的内容）
     for (final t in fresh) {
       if (_closed) return null;
-      final r = await _renderRect(t.rect, stroke);
-      t.underlay = r.image;
-      t.underlayRaw = true;
-      t.changed = true;
-      if (r.covO != null) {
-        t.covUnder?.dispose();
-        t.covUnder = r.covO;
-        t.covKnown = true;
-        t.covRaw = true;
-      }
-      debugFullTargets++;
+      await _drawUnderlay(t, stroke);
       rects.add(t.rect);
     }
     // ② 别的目标：脏矩形在输出层里的外包上出补丁，并进它盖住的目标
@@ -1161,6 +1156,21 @@ final class LiveSession {
     _stageFrameInputs();
     _prepareFailed = false;
     return _overlay();
+  }
+
+  /// 目标 [t] 整块画一次，当它的底图（[stroke] 为 null：还没有落笔，画的是空的一笔）
+  Future<void> _drawUnderlay(_LiveTarget t, Stroke? stroke) async {
+    final r = await _renderRect(t.rect, stroke);
+    t.underlay = r.image;
+    t.underlayRaw = true;
+    t.changed = true;
+    if (r.covO != null) {
+      t.covUnder?.dispose();
+      t.covUnder = r.covO;
+      t.covKnown = true;
+      t.covRaw = true;
+    }
+    debugFullTargets++;
   }
 
   /// 这一笔是修复（膜是整笔求的）：结果不逐帧——[update] 每次把**到目前为止的整笔**重算一遍（两张膜、补丁，几十个
@@ -1383,6 +1393,52 @@ final class LiveSession {
     if (_closed || _realShown || !needsPrepare) return Future.value();
     return _startPrepare(null);
   }
+
+  /// 换底的一笔（[rebases]：新建一个局部调整、画进空的组件）还没落笔、检查点都在手上，而有目标还没有底图：
+  /// [prepareUnderlays] 有活要做。组件里已经有笔画的不算——画它的底图要读已提交的覆盖率，那一块由 [prepare] 备
+  bool get lacksUnderlays =>
+      !_closed &&
+      _last == null &&
+      _rebase &&
+      _liveNode != null &&
+      (_baseComp?.strokes.isEmpty ?? true) &&
+      !_unpinned &&
+      _targets.any((t) => t.underlay == null);
+
+  /// 正在画的那一个目标的底图（[prepareUnderlays]）；[_update] 与它用同一个执行状态，先等它
+  Future<void>? _drawingUnderlay;
+
+  /// **落笔之前**把各个目标的底图画好：放进**空的一笔**之后的文档，与落笔第一帧给这一笔没碰到的目标画的是同一样
+  /// 东西。不登记成 [_preparing]、[readyToStart] 不看它：没备完时落笔，第一帧照样是真实结果，缺的那几个在第一帧里画。
+  ///
+  /// 一次只画一个目标：等它在 GPU 上做完、在检查点上让过路，再画下一个；落笔了（[_last]）、[stop] 成立就不再往下画
+  Future<void> prepareUnderlays({bool Function()? stop}) => _whileOpen(() async {
+    bool go() => lacksUnderlays && _drawingUnderlay == null && !(stop?.call() ?? false);
+    try {
+      for (final t in _targets) {
+        if (t.underlay != null) continue;
+        if (go()) await _base.run.step();
+        if (!go()) return;
+        final drawn = Completer<void>();
+        _drawingUnderlay = drawn.future;
+        try {
+          await _drawUnderlay(t, null);
+          _stageFrameInputs();
+        } finally {
+          _drawingUnderlay = null;
+          drawn.complete();
+        }
+        await GpuPacer.whenDone(t.underlay!);
+        // Skia 上那里不等：等着的输入先走，落笔了马上停得下来
+        await Future<void>.delayed(Duration.zero);
+      }
+    } on DocRenderCancelled {
+      // 会话结束了
+    } catch (e) {
+      // 没画成的由第一帧画
+      if (!_closed) debugPrint('[LiveSession] underlay failed: $e');
+    }
+  });
 
   /// 出过真实结果之后，在后台备下一次 [update]（[stroke]）要读而不在手上的那一块（[readyForNext] 不成立时叫；已经在
   /// 备时返回那一次）。做完之后 [readyForNext] 对这个 [stroke] 成立，除非出了错（[prepareFailed]）。与 [prepare] 一样在
@@ -1630,14 +1686,15 @@ final class LiveSession {
 
   /// 「落笔前的文档 + [stroke]」在输出层的矩形 [p] 上的结果（[p] 外扩 halo 之后要落在备好检查点的范围里），
   /// 以及这一笔所在的组件在输出空间的覆盖率（盖住 [p] 外扩 halo 的矩形；这一笔不影响截断点时为 null）。
+  /// [stroke] 为 null：空的一笔（[prepareUnderlays]；不会是修饰笔画）。
   /// 图归调用方。pass 都不等提交；途中做出来的每一张图都记一份在 [_frameInputs] 里（查过栅格化失败才释放）
-  Future<({ui.Image image, ui.Image? covO})> _renderRect(TileRect p, Stroke stroke) =>
+  Future<({ui.Image image, ui.Image? covO})> _renderRect(TileRect p, Stroke? stroke) =>
       collectingDeferredPasses(
         !_checksKept || debugSkipFrameInputs ? null : _frameInputs,
         () => _renderRectIn(p, stroke),
       );
 
-  Future<({ui.Image image, ui.Image? covO})> _renderRectIn(TileRect p, Stroke stroke) async {
+  Future<({ui.Image image, ui.Image? covO})> _renderRectIn(TileRect p, Stroke? stroke) async {
     final run = _run;
     final nodes = _live.nodes, tap = _live.tap;
     final layer = _layer;
@@ -1671,7 +1728,7 @@ final class LiveSession {
               : await run.liveRetouchRegion(
                   lr,
                   cin,
-                  _retouchStroke(stroke),
+                  _retouchStroke(stroke!),
                   deferred: true,
                   fold: lr.fold ??= StrokeFold(run.canonFrame, lr.region.toRect(), tracker: _tracker),
                 ),
@@ -1720,7 +1777,7 @@ final class LiveSession {
 
   /// 这一笔所在的组件在输出层的矩形 [r] 上的覆盖率：[r] 要读的那一块规范层上「已提交的覆盖率 + [stroke]」，
   /// warp 到输出空间
-  Future<ui.Image> _liveCoverage(TileRect r, Stroke stroke) async {
+  Future<ui.Image> _liveCoverage(TileRect r, Stroke? stroke) async {
     final run = _run;
     final cb = run._covBounds;
     final cin = run.keys.coverageInput(r);
@@ -1731,14 +1788,16 @@ final class LiveSession {
     if (comp != null && comp.strokes.isNotEmpty && (base == null || !base.valid.contains(abs))) {
       base = await _committedCoverageFor(abs);
     }
-    final fold = _fold ??= StrokeFold(
-      run.canonFrame,
-      (_covRegion ?? cb).inflate(_kFoldMargin).toRect(),
-      tracker: _tracker,
-    );
+    final fold = stroke == null
+        ? null
+        : _fold ??= StrokeFold(
+            run.canonFrame,
+            (_covRegion ?? cb).inflate(_kFoldMargin).toRect(),
+            tracker: _tracker,
+          );
     final cov = await _ex._raster.rasterize(
       run.canonFrame,
-      [...?base?.tail, stroke],
+      [...?base?.tail, ?stroke],
       fold: fold,
       base: base?.image,
       baseOrigin: base == null ? null : ui.Offset(base.rect.left.toDouble(), base.rect.top.toDouble()),

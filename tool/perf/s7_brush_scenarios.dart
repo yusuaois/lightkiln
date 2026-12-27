@@ -1078,6 +1078,7 @@ Map<String, Object?> _readySummary(List<Map<String, Object?>> rows) {
     ],
     'traceFrames': col('traceFrames'),
     'readyAtDown': col('liveReadyAtDown'), 'readyWaitMs': col('readyWaitMs'), 'unpinnedAtDown': col('unpinnedAtDown'),
+    'underlayWaitMs': col('underlayWaitMs'), 'underlaysAtDown': col('underlaysAtDown'),
     // 落笔那一刻视口里还没完的工作（`debugBusy`：备料 = 选中的覆盖率 / 实时会话的准备；预加载（安排了还没结束的也算）；晋升）
     'busyAtDown': col('busyAtDown'),
     'workBeforeDown': col('workBeforeDown'), 'lastWorkBeforeDownMs': col('lastWorkBeforeDownMs'),
@@ -1166,6 +1167,17 @@ String? _notReadyWhy(ViewportRenderNotifier vpn) {
   }
 }
 
+/// 新建一个局部调整的那一笔，各个目标的底图在落笔之前备好没有（`LiveSession.lacksUnderlays`；不换底的会话总是备好）；
+/// 没有备好的会话、产品代码里没有这个标志时为 null
+bool? _underlaysReady(ViewportRenderNotifier vpn) {
+  try {
+    final dynamic s = vpn.debugLiveSession;
+    return s == null ? null : !(s.lacksUnderlays as bool);
+  } on NoSuchMethodError {
+    return null;
+  }
+}
+
 /// 一共出了几帧「真实结果留着、它之后新加的那一段画成笔迹」（`ViewportRenderNotifier.debugTailFrames`）；产品代码里
 /// 没有这个数时为 null
 int? _tailFramesNow(ViewportRenderNotifier vpn) {
@@ -1203,7 +1215,7 @@ Future<Map<String, Object?>> _strokeOnce(
   Offset shift = Offset.zero,
   Future<void> Function()? afterReady,
 }) async {
-  int? readyWaitMs, readyAtUs;
+  int? readyWaitMs, readyAtUs, underlayWaitMs;
   if (waitReady) {
     final vpn0 = c.read(viewportRenderProvider.notifier);
     final t0 = _now();
@@ -1217,6 +1229,12 @@ Future<Map<String, Object?>> _strokeOnce(
       readyWaitMs = ((readyAtUs - t0) / 1000).round();
       await frames(2);
       if (vpn0.debugLiveReady || readyWaitMs >= limit) break;
+    }
+    // 底图排在「备好」之后备：再等它，至多 2 秒
+    if (_underlaysReady(vpn0) == false) {
+      final t1 = _now();
+      await waitFor(() => _underlaysReady(vpn0) != false, timeoutMs: 2000);
+      underlayWaitMs = ((_now() - t1) / 1000).round();
     }
   }
   await afterReady?.call();
@@ -1273,6 +1291,7 @@ Future<Map<String, Object?>> _strokeOnce(
   final tip0 = vpn.debugTipBlockMs.length;
   final readyAtDown = vpn.debugLiveReady;
   final unpinnedAtDown = _unpinned();
+  final underlaysAtDown = _underlaysReady(vpn);
   final cacheAtDown = _cacheStats();
   final trace0 = vpn.debugTraceFrames, tail0 = _tailFramesNow(vpn);
   final work0 = {for (final e in vpn.debugLiveWork.entries) e.key: List.of(e.value)};
@@ -1392,6 +1411,8 @@ Future<Map<String, Object?>> _strokeOnce(
     'sinceJobMs': sinceJob, 'eventsAroundDown': around,
     // 落笔时会话里检查点不全的目标：[缺的, 一共]。「备好」成立时缺的应当是 0
     'unpinnedAtDown': unpinnedAtDown,
+    // 底图：「备好」之后又等了多久（等「备好」的那两帧里就备完了时为 null），落笔时备好没有
+    'underlayWaitMs': underlayWaitMs, 'underlaysAtDown': underlaysAtDown,
     'cacheAtDown': cacheAtDown,
     // 7b 第四段：落笔 → 第一帧反馈（真实结果或者笔迹）、反馈的延迟、这一笔出了几帧笔迹
     'downToFirstFeedbackMs': _firstFrameMs(fb, synth.down),
@@ -1845,6 +1866,8 @@ Future<Map<String, Object?>> s7ResizeThenStroke(S7Tool tool, String view, {int c
               ('firstHintFrameMs', 'downToFirstHintFrameMs'),
               ('traceFrames', 'traceFrames'),
               ('readyWaitMs', 'readyWaitMs'),
+              ('underlayWaitMs', 'underlayWaitMs'),
+              ('underlaysAtDown', 'underlaysAtDown'),
               ('firstFrames', 'firstFrames'),
             ])
               name: [for (final r in e.value) r[key]],

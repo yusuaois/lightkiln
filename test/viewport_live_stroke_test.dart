@@ -4594,6 +4594,68 @@ void main() {
       }
     }
 
+    for (final how in const ['备完了再落笔', '备到一半落笔', '备到一半改参数', '备到一半平移']) {
+      test('M④″ 预设画笔新建局部调整的那一笔：底图在「备好」之后接着备（$how）；每个目标只画一次，从第一帧起 ≡ 冷渲染', () async {
+        LiveSession.debugWaitForCoverage = false;
+        final h = await harness();
+        h.setDoc(doc);
+        final zoom = zoomFor(h, doc, 0);
+        h.view(zoom);
+        await h.quiet(what: '打开');
+        const created = NodeId('l_new');
+        final intent = LiveBrushIntent(
+          placeNew(created, const NodeId('c_new'), const {'exposure': 0.6}),
+          mask: const LiveMaskTarget(created),
+        );
+        final p = intent.placement;
+        var d = doc;
+        LiveSession session() => h.notifier.debugLiveSession!;
+        h.notifier.liveArm(intent);
+        if (how != '备完了再落笔') {
+          final sw = Stopwatch()..start();
+          while ((h.notifier.debugLiveSession?.debugFullTargets ?? 0) == 0 && sw.elapsed.inSeconds < 60) {
+            await Future<void>.delayed(Duration.zero);
+          }
+          expect(session().lacksUnderlays, isTrue, reason: '还没备完');
+          expect(h.notifier.debugLiveReady, isTrue, reason: '「备好」不等底图');
+          final first = session();
+          if (how == '备到一半改参数') h.setDoc(d = d.copyWith(develop: d.develop.copyWith(exposure: d.develop.exposure + 0.1)));
+          if (how == '备到一半平移') h.view(zoom, const Offset(0.75, 0.5));
+          if (how != '备到一半落笔') {
+            await h.quiet(what: how);
+            expect(identical(session(), first), isFalse, reason: '会话重开了');
+          }
+        } else {
+          await h.quiet(what: '备会话');
+        }
+        if (how != '备到一半落笔') {
+          expect(session().lacksUnderlays, isFalse);
+          expect(session().debugFullTargets, session().debugTargets);
+        }
+        expect(session().debugTargets, greaterThan(1));
+        final traces = h.notifier.debugTraceFrames;
+        h.notifier.liveStart(intent);
+        if (how == '备到一半落笔') {
+          final had = session().debugFullTargets;
+          await Future<void>.delayed(const Duration(milliseconds: 200));
+          expect(session().debugFullTargets, lessThanOrEqualTo(had + 1), reason: '落笔了就不再往下画');
+          expect(session().lacksUnderlays, isTrue);
+        }
+        final s = walk(45, zoom, id: 's_first');
+        for (final n in const [1, 12, 40]) {
+          await paint(h, s, [n], p, on: d, where: how, trace: true);
+          await h.expectMaskShows(p.apply(d, strokePrefix(s, n)), created, '$how 前 $n 个点');
+          expect(session().debugFullTargets, session().debugTargets, reason: '$how：每个目标一次');
+        }
+        expect(h.notifier.debugTraceFrames, traces, reason: '第一帧就是真实结果');
+        final fin = strokeCommitted(strokePrefix(s, 40));
+        h.notifier.liveCommit(fin);
+        h.setDoc(p.apply(d, fin));
+        await h.quiet(what: '提交');
+        await h.expectShowsCurrent('$how 提交后');
+      }, timeout: const Timeout(Duration(minutes: 3)));
+    }
+
     for (final fit in [false, true]) {
       test('M④′ 新建局部调整的那一笔撤销之后，用同一个放法再画一笔：照样备得好，从第一帧起效果、蒙版提示 ≡ 只有第二笔的'
           '冷渲染，松手后也是（fit=$fit）', () async {
