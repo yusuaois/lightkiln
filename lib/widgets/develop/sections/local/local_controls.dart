@@ -62,11 +62,12 @@ class LocalMaskControls extends ConsumerWidget {
         .read(documentProvider.notifier)
         .apply((d) => d.updateLocal(local.id, f), labelKeys: const ['local']);
 
-    // The selected component, or by default the last brush, which gets the next stroke.
+    // The selected component, or by default the last brush, which gets the next stroke. Without a
+    // brush, the first one: the shape the adjustment was created with.
     MaskComponent? current = selectedComp == null
         ? null
         : local.componentById(selectedComp);
-    current ??= local.components.whereType<BrushComponent>().lastOrNull;
+    current ??= local.components.whereType<BrushComponent>().lastOrNull ?? local.components.firstOrNull;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
