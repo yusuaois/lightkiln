@@ -31,29 +31,26 @@ class _AISettingsDialogState extends ConsumerState<AISettingsDialog> {
   }
 
   Future<void> _load() async {
-    _presetId = await AISettings.getProvider();
-    final preset = AIProviderPreset.byId(_presetId);
-    final key = await AISettings.getApiKey(_presetId);
-    _modelId = await AISettings.getModel(_presetId);
     _autoAI = await AISettings.getAutoAI();
+    await _loadPreset(await AISettings.getProvider());
+  }
 
-    if (preset.requiresEndpoint) {
-      _endpointController.text = await AISettings.getEndpoint(_presetId);
-    }
-    if (preset.allowsCustomModels) {
-      _customModelController.text = _modelId;
-      // A saved model missing in the preconfigured list is a custom one.
-      if (preset.preconfiguredModels.isNotEmpty &&
-          !preset.preconfiguredModels.any((m) => m.id == _modelId)) {
-        _useCustomModel = true;
-      }
-    }
-    if (mounted) {
-      setState(() {
-        _keyController.text = key ?? '';
-        _loaded = true;
-      });
-    }
+  /// Fills the fields with what is saved for provider [id].
+  Future<void> _loadPreset(String id) async {
+    final preset = AIProviderPreset.byId(id);
+    final key = await AISettings.getApiKey(id);
+    final model = await AISettings.getModel(id);
+    final endpoint = preset.requiresEndpoint ? await AISettings.getEndpoint(id) : '';
+    if (!mounted) return;
+    setState(() {
+      _presetId = id;
+      _modelId = model;
+      _useCustomModel = !preset.preconfiguredModels.any((m) => m.id == model);
+      _customModelController.text = model;
+      _endpointController.text = endpoint;
+      _keyController.text = key ?? '';
+      _loaded = true;
+    });
   }
 
   /// Save data for the currently selected preset (without changing provider).
@@ -63,9 +60,7 @@ class _AISettingsDialogState extends ConsumerState<AISettingsDialog> {
     if (preset.requiresEndpoint) {
       await AISettings.setEndpoint(_presetId, _endpointController.text.trim());
     }
-    final effectiveModel = preset.allowsCustomModels
-        ? _customModelController.text.trim()
-        : _modelId;
+    final effectiveModel = _useCustomModel ? _customModelController.text.trim() : _modelId;
     if (effectiveModel.isNotEmpty) {
       await AISettings.setModel(_presetId, effectiveModel);
     }
@@ -74,38 +69,8 @@ class _AISettingsDialogState extends ConsumerState<AISettingsDialog> {
   /// Switch to a different provider preset.
   Future<void> _onProviderChanged(String? newId) async {
     if (newId == null || newId == _presetId) return;
-
-    // Save old preset's data
     await _saveCurrentPreset();
-
-    // Switch to new preset
-    _presetId = newId;
-    _useCustomModel = false;
-    final preset = AIProviderPreset.byId(newId);
-
-    // Load new preset's data
-    final newKey = await AISettings.getApiKey(newId);
-    _modelId = await AISettings.getModel(newId);
-    if (preset.requiresEndpoint) {
-      _endpointController.text = await AISettings.getEndpoint(newId);
-    } else {
-      _endpointController.clear();
-    }
-    if (preset.allowsCustomModels) {
-      _customModelController.text = _modelId;
-      if (preset.preconfiguredModels.isNotEmpty &&
-          !preset.preconfiguredModels.any((m) => m.id == _modelId)) {
-        _useCustomModel = true;
-      }
-    } else {
-      _customModelController.clear();
-    }
-
-    if (mounted) {
-      setState(() {
-        _keyController.text = newKey ?? '';
-      });
-    }
+    await _loadPreset(newId);
   }
 
   Future<void> _save() async {
@@ -136,9 +101,6 @@ class _AISettingsDialogState extends ConsumerState<AISettingsDialog> {
     }
 
     final preset = AIProviderPreset.byId(_presetId);
-    final modelInList = preset.preconfiguredModels.any((m) => m.id == _modelId);
-    final effectiveModelId = modelInList ? _modelId : preset.defaultModelId;
-
     return AlertDialog(
       title: Text(tr("aiColorSettings")),
       scrollable: true,
@@ -150,7 +112,7 @@ class _AISettingsDialogState extends ConsumerState<AISettingsDialog> {
           children: [
             _buildProviderDropdown(),
             if (preset.requiresEndpoint) _buildEndpointField(),
-            _buildModelSection(preset, effectiveModelId),
+            _buildModelSection(preset),
             if (preset.requiresApiKey) ...[
               const SizedBox(height: 14),
               _buildApiKeyField(preset),
@@ -317,106 +279,56 @@ class _AISettingsDialogState extends ConsumerState<AISettingsDialog> {
 
   // ── Model section (extracted from build for readability) ──
 
-  Widget _buildModelSection(AIProviderPreset preset, String effectiveModelId) {
-    final children = <Widget>[
-      Text(
-        tr("model"),
-        style: AppTypography.label.copyWith(fontWeight: FontWeight.w600),
-      ),
-      const SizedBox(height: 6),
-    ];
-
-    if (!preset.allowsCustomModels) {
-      children.add(
-        DropdownButtonFormField<String>(
-          isExpanded: true,
-          initialValue: effectiveModelId,
-          isDense: true,
-          decoration: const InputDecoration(
-            border: OutlineInputBorder(),
-            contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+  Widget _buildModelSection(AIProviderPreset preset) {
+    final models = preset.preconfiguredModels;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (models.isNotEmpty) ...[
+          Text(
+            tr("model"),
+            style: AppTypography.label.copyWith(fontWeight: FontWeight.w600),
           ),
-          items: preset.preconfiguredModels
-              .map(
-                (m) => DropdownMenuItem(
-                  value: m.id,
-                  child: Text(m.label, style: AppTypography.label, overflow: TextOverflow.ellipsis),
-                ),
-              )
-              .toList(),
-          onChanged: (v) =>
-              setState(() => _modelId = v ?? preset.defaultModelId),
-        ),
-      );
-    } else if (preset.preconfiguredModels.isEmpty) {
-      children.addAll([
-        Text(
-          tr("aiCustomModel"),
-          style: AppTypography.label.copyWith(fontWeight: FontWeight.w600),
-        ),
-        const SizedBox(height: 6),
-        TextField(
-          controller: _customModelController,
-          textInputAction: TextInputAction.next,
-          decoration: InputDecoration(
-            hintText: tr("aiCustomModelHint"),
+          const SizedBox(height: 6),
+          DropdownButtonFormField<String>(
+            isExpanded: true,
+            initialValue: _useCustomModel ? '__custom__' : _modelId,
             isDense: true,
-            border: const OutlineInputBorder(),
-            contentPadding: const EdgeInsets.symmetric(
-              horizontal: 10,
-              vertical: 10,
+            decoration: const InputDecoration(
+              border: OutlineInputBorder(),
+              contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 10),
             ),
-          ),
-          style: AppTypography.label.copyWith(fontFeatures: const [FontFeature.tabularFigures()]),
-        ),
-      ]);
-    } else {
-      children.addAll([
-        DropdownButtonFormField<String>(
-          isExpanded: true,
-          initialValue: _useCustomModel ? '__custom__' : effectiveModelId,
-          isDense: true,
-          decoration: const InputDecoration(
-            border: OutlineInputBorder(),
-            contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 10),
-          ),
-          items: [
-            ...preset.preconfiguredModels.map(
-              (m) => DropdownMenuItem(
-                value: m.id,
-                child: Text(m.label, style: AppTypography.label, overflow: TextOverflow.ellipsis),
-              ),
-            ),
-            DropdownMenuItem(
-              value: '__custom__',
-              child: Text(tr("aiCustomModelOption"), style: AppTypography.label, overflow: TextOverflow.ellipsis),
-            ),
-          ],
-          onChanged: (v) {
-            if (v == '__custom__') {
-              setState(() {
-                _useCustomModel = true;
+            items: [
+              for (final (id, label) in [
+                for (final m in models) (m.id, m.label),
+                ('__custom__', tr("aiCustomModelOption")),
+              ])
+                DropdownMenuItem(
+                  value: id,
+                  child: Text(label, style: AppTypography.label, overflow: TextOverflow.ellipsis),
+                ),
+            ],
+            onChanged: (v) => setState(() {
+              _useCustomModel = v == '__custom__';
+              if (_useCustomModel) {
                 _customModelController.text = _modelId;
-              });
-            } else {
-              setState(() {
-                _useCustomModel = false;
-                _modelId = v ?? preset.defaultModelId;
-              });
-            }
-          },
-        ),
+              } else {
+                _modelId = v!;
+              }
+            }),
+          ),
+        ],
         if (_useCustomModel) ...[
-          const SizedBox(height: 10),
+          if (models.isNotEmpty) const SizedBox(height: 10),
           Text(
             tr("aiCustomModel"),
-            style: AppTypography.label.copyWith(
-              fontWeight: FontWeight.w600,
-            ),
+            style: AppTypography.label.copyWith(fontWeight: FontWeight.w600),
           ),
           const SizedBox(height: 6),
           TextField(
             controller: _customModelController,
+            textInputAction: TextInputAction.next,
             decoration: InputDecoration(
               hintText: tr("aiCustomModelHint"),
               isDense: true,
@@ -429,13 +341,7 @@ class _AISettingsDialogState extends ConsumerState<AISettingsDialog> {
             style: AppTypography.label.copyWith(fontFeatures: const [FontFeature.tabularFigures()]),
           ),
         ],
-      ]);
-    }
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      mainAxisSize: MainAxisSize.min,
-      children: children,
+      ],
     );
   }
 }

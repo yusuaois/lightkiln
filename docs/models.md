@@ -89,7 +89,11 @@ The request contains:
 
 It doesn't contain the file name, masks, or strokes. The request goes to the endpoint of the chosen provider, or to the
 address that you enter for a custom one. `AIProviderPreset` ([ai_providers.dart](../lib/services/ai/ai_providers.dart))
-lists the providers. `AIProtocol` has the two supported request formats.
+lists the providers, their models, and the fields that each provider needs in a request. You can also type the name of
+a model that isn't in the list. `AIProtocol` has the two supported request formats.
+
+Providers switch old models off. When you replace one in the list, add its name to `replacedModels`, so that a saved
+choice moves to the default. Use only models that accept images.
 
 The answer is a JSON object with values for the sliders and optional gradients. `AIColorSuggestion` ignores fields that
 aren't numbers and limits the others to the range of the slider. Nothing changes until you accept the suggestion. It

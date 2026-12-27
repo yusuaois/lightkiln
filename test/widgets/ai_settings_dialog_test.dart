@@ -1,6 +1,9 @@
-// "Suggest automatically while tethering" takes effect at once wherever it is switched.
+// The AI settings: "Suggest automatically while tethering" takes effect at once wherever it is
+// switched, and the chosen model is the one that is used.
+import 'package:e4pix/services/ai/ai_providers.dart';
 import 'package:e4pix/services/ai/ai_settings.dart';
 import 'package:e4pix/state/providers.dart';
+import 'package:e4pix/widgets/ai/ai_settings_dialog.dart';
 import 'package:e4pix/widgets/settings/ai_tiles.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -50,5 +53,44 @@ void main() {
     await tester.pumpAndSettle();
     expect(c.read(aiAutoNotifierProvider).enabled, isTrue);
     expect(await AISettings.getAutoAI(), isTrue);
+  });
+
+  /// Opens the dialog with [saved] in the settings file, chooses [label] as the model, types [name]
+  /// if there is one, and saves.
+  Future<void> choose(WidgetTester tester, Map<String, Object> saved, String label, [String? name]) async {
+    loadTranslations('en-US');
+    SharedPreferences.setMockInitialValues(saved);
+    await tester.pumpWidget(
+      const ProviderScope(child: MaterialApp(home: Scaffold(body: AISettingsDialog()))),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(DropdownButtonFormField<String>).last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(label).last);
+    await tester.pumpAndSettle();
+    if (name != null) await tester.enterText(find.byType(TextField).first, name);
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('a model picked from the list is the one that is used, for every provider', (tester) async {
+    for (final preset in AIProviderPreset.all) {
+      for (final model in preset.preconfiguredModels) {
+        await tester.pumpWidget(const SizedBox());
+        await choose(tester, {'ai_provider': preset.id, 'ai_model_${preset.id}': 'some-model'}, model.label);
+        expect(await AISettings.getModel(), model.id, reason: preset.id);
+      }
+    }
+  });
+
+  testWidgets('a typed model name is used, and shown again the next time', (tester) async {
+    await choose(tester, {}, 'Custom…', 'claude-next');
+    expect(await AISettings.getModel('anthropic'), 'claude-next');
+    await tester.pumpWidget(const SizedBox());
+    await tester.pumpWidget(
+      const ProviderScope(child: MaterialApp(home: Scaffold(body: AISettingsDialog()))),
+    );
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(TextField, 'claude-next'), findsOneWidget);
   });
 }

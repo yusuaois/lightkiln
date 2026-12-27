@@ -97,7 +97,7 @@
   "aiCustomEndpoint": "API 端点 URL",
   "aiCustomEndpointHint": "https://api.example.com/v1/messages",
   "aiCustomModel": "模型名称",
-  "aiCustomModelHint": "如 claude-sonnet-4-6、gpt-4o",
+  "aiCustomModelHint": "如 claude-sonnet-5-6、gpt-6.2-sol",
   "aiCustomModelOption": "自定义…",
   "aiCustomGetKeyFrom": "请输入 API 密钥",
   "aiColorSuggestionLackEndPoint": "请先在 AI 设置中配置 {} 的 API 端点",

@@ -13,12 +13,20 @@ class AIProviderPreset {
   final String? defaultEndpoint;
   final bool requiresEndpoint;
   final bool requiresApiKey;
-  final bool allowsCustomModels;
+
+  /// Models to choose from. The user can also type the name of any other.
   final List<AIModelOption> preconfiguredModels;
   final String defaultModelId;
+
+  /// Models of earlier versions that are switched off or can't see the photo. A saved one gives
+  /// way to the default.
+  final Set<String> replacedModels;
   final String? apiKeyHint;
   final String? apiKeyOriginTrKey;
-  final Map<String, dynamic>? extraRequestBody;
+
+  /// Fields of every request besides the model and the message. The output limit includes the
+  /// thinking of the model.
+  final Map<String, Object> requestOptions;
 
   const AIProviderPreset({
     required this.id,
@@ -27,12 +35,12 @@ class AIProviderPreset {
     this.defaultEndpoint,
     this.requiresEndpoint = false,
     this.requiresApiKey = true,
-    this.allowsCustomModels = false,
     this.preconfiguredModels = const [],
     required this.defaultModelId,
+    this.replacedModels = const {},
     this.apiKeyHint,
     this.apiKeyOriginTrKey,
-    this.extraRequestBody,
+    this.requestOptions = const {'max_tokens': 4096},
   });
 
   // ---- Presets ----
@@ -42,13 +50,18 @@ class AIProviderPreset {
     displayName: 'Anthropic Claude',
     protocol: AIProtocol.anthropic,
     defaultEndpoint: 'https://api.anthropic.com/v1/messages',
-    defaultModelId: 'claude-sonnet-4-6',
+    defaultModelId: 'claude-sonnet-5-6',
+    replacedModels: {'claude-sonnet-4-6', 'claude-opus-4-7', 'claude-haiku-4-5-20251001'},
     apiKeyHint: 'sk-ant-api03-...',
     apiKeyOriginTrKey: 'getAnthropicKeyFromPlatform',
+    requestOptions: {
+      'max_tokens': 16000,
+      'output_config': {'effort': 'low'},
+    },
     preconfiguredModels: [
-      AIModelOption('claude-sonnet-4-6', 'Claude Sonnet 4.6'),
-      AIModelOption('claude-opus-4-7', 'Claude Opus 4.7'),
-      AIModelOption('claude-haiku-4-5-20251001', 'Claude Haiku 4.5'),
+      AIModelOption('claude-sonnet-5-6', 'Claude Sonnet 5.6'),
+      AIModelOption('claude-opus-5-6', 'Claude Opus 5.6'),
+      AIModelOption('claude-haiku-5-5', 'Claude Haiku 5.5'),
     ],
   );
 
@@ -57,13 +70,16 @@ class AIProviderPreset {
     displayName: 'OpenAI',
     protocol: AIProtocol.openai,
     defaultEndpoint: 'https://api.openai.com/v1/chat/completions',
-    defaultModelId: 'gpt-4o',
+    defaultModelId: 'gpt-6.2-sol',
+    replacedModels: {'gpt-4o', 'gpt-4o-mini', 'gpt-4-turbo'},
     apiKeyHint: 'sk-proj-... / sk-...',
     apiKeyOriginTrKey: 'getOpenaiKeyFromPlatform',
+    // Models that think reject max_tokens.
+    requestOptions: {'max_completion_tokens': 16000, 'reasoning_effort': 'low'},
     preconfiguredModels: [
-      AIModelOption('gpt-4o', 'GPT-4o'),
-      AIModelOption('gpt-4o-mini', 'GPT-4o mini'),
-      AIModelOption('gpt-4-turbo', 'GPT-4 Turbo'),
+      AIModelOption('gpt-6.2-sol', 'GPT-6.2 Sol'),
+      AIModelOption('gpt-6.3-astra', 'GPT-6.3 Astra'),
+      AIModelOption('gpt-6-luna', 'GPT-6 Luna'),
     ],
   );
 
@@ -72,16 +88,16 @@ class AIProviderPreset {
     displayName: 'DeepSeek',
     protocol: AIProtocol.anthropic,
     defaultEndpoint: 'https://api.deepseek.com/anthropic/v1/messages',
-    defaultModelId: 'deepseek-v4-flash',
+    defaultModelId: 'deepseek-flash',
+    replacedModels: {'deepseek-v4-flash', 'deepseek-v4-pro'},
     apiKeyHint: 'sk-...',
     apiKeyOriginTrKey: 'getDeepseekKeyFromPlatform',
-    extraRequestBody: {
+    requestOptions: {
+      'max_tokens': 4096,
       'thinking': {'type': 'disabled'},
     },
-    preconfiguredModels: [
-      AIModelOption('deepseek-v4-flash', 'DeepSeek V4 Flash'),
-      AIModelOption('deepseek-v4-pro', 'DeepSeek V4 Pro'),
-    ],
+    // DeepSeek V4 Pro takes no images.
+    preconfiguredModels: [AIModelOption('deepseek-flash', 'DeepSeek Flash')],
   );
 
   static const _openrouter = AIProviderPreset(
@@ -89,15 +105,19 @@ class AIProviderPreset {
     displayName: 'OpenRouter',
     protocol: AIProtocol.openai,
     defaultEndpoint: 'https://openrouter.ai/api/v1/chat/completions',
-    defaultModelId: 'openai/gpt-4o',
-    allowsCustomModels: true,
+    defaultModelId: '~openai/gpt-sol-latest',
+    replacedModels: {'openai/gpt-4o'},
     apiKeyHint: 'sk-or-v1-...',
     apiKeyOriginTrKey: 'getOpenRouterKeyFromPlatform',
+    requestOptions: {
+      'max_tokens': 16000,
+      'reasoning': {'effort': 'low'},
+    },
+    // Each name stands for the newest model of its family.
     preconfiguredModels: [
-      AIModelOption('openai/gpt-4o', 'GPT-4o'),
-      AIModelOption('anthropic/claude-sonnet-4-6', 'Claude Sonnet 4.6'),
-      AIModelOption('google/gemini-2.5-pro', 'Gemini 2.5 Pro'),
-      AIModelOption('meta-llama/llama-4-maverick', 'Llama 4 Maverick'),
+      AIModelOption('~openai/gpt-sol-latest', 'GPT Sol'),
+      AIModelOption('~anthropic/claude-sonnet-latest', 'Claude Sonnet'),
+      AIModelOption('~google/gemini-helium-latest', 'Gemini Helium'),
     ],
   );
 
@@ -106,7 +126,6 @@ class AIProviderPreset {
     displayName: 'Custom (OpenAI Compat.)',
     protocol: AIProtocol.openai,
     requiresEndpoint: true,
-    allowsCustomModels: true,
     defaultModelId: '',
     apiKeyHint: 'sk-...',
     apiKeyOriginTrKey: 'aiCustomGetKeyFrom',
@@ -117,7 +136,6 @@ class AIProviderPreset {
     displayName: 'Custom (Anthropic Compat.)',
     protocol: AIProtocol.anthropic,
     requiresEndpoint: true,
-    allowsCustomModels: true,
     defaultModelId: '',
     apiKeyHint: 'sk-...',
     apiKeyOriginTrKey: 'aiCustomGetKeyFrom',

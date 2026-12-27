@@ -162,6 +162,7 @@ class AIColorSuggestion {
 
 class AIColorService {
   static const _anthropicVersion = '2023-06-01';
+  static const _timeout = Duration(minutes: 2);
 
   static Future<AIColorSuggestion> suggest({
     required Uint8List imageBytes,
@@ -195,24 +196,14 @@ class AIColorService {
     final base64Image = base64Encode(imageBytes);
     final prompt = _buildPrompt(currentParams, userIntent, languageCode);
 
-    final text = preset.protocol == AIProtocol.anthropic
-        ? await _callAnthropic(
-            endpoint,
-            apiKey,
-            model,
-            prompt,
-            base64Image,
-            mediaType,
-            extraRequestBody: preset.extraRequestBody,
-          )
-        : await _callOpenAI(
-            endpoint,
-            apiKey,
-            model,
-            prompt,
-            base64Image,
-            mediaType,
-          );
+    final text = await (preset.protocol == AIProtocol.anthropic ? _callAnthropic : _callOpenAI)(
+      endpoint,
+      apiKey,
+      {'model': model, ...preset.requestOptions},
+      prompt,
+      base64Image,
+      mediaType,
+    );
 
     return _parseResponse(text);
   }
@@ -223,15 +214,13 @@ class AIColorService {
   static Future<String> _callAnthropic(
     String endpoint,
     String apiKey,
-    String model,
+    Map<String, Object> options,
     String prompt,
     String base64Image,
-    String mediaType, {
-    Map<String, dynamic>? extraRequestBody,
-  }) async {
-    final body = <String, dynamic>{
-      'model': model,
-      'max_tokens': 2048,
+    String mediaType,
+  ) async {
+    final body = {
+      ...options,
       'messages': [
         {
           'role': 'user',
@@ -250,11 +239,6 @@ class AIColorService {
       ],
     };
 
-    // Merge provider-specific extra fields (e.g. DeepSeek thinking: disabled)
-    if (extraRequestBody != null) {
-      body.addAll(extraRequestBody);
-    }
-
     final res = await http
         .post(
           Uri.parse(endpoint),
@@ -265,7 +249,7 @@ class AIColorService {
           },
           body: jsonEncode(body),
         )
-        .timeout(const Duration(seconds: 60));
+        .timeout(_timeout);
 
     _checkStatus(res);
     final json = jsonDecode(utf8.decode(res.bodyBytes));
@@ -283,7 +267,7 @@ class AIColorService {
   static Future<String> _callOpenAI(
     String endpoint,
     String apiKey,
-    String model,
+    Map<String, Object> options,
     String prompt,
     String base64Image,
     String mediaType,
@@ -296,8 +280,7 @@ class AIColorService {
             'content-type': 'application/json',
           },
           body: jsonEncode({
-            'model': model,
-            'max_tokens': 2048,
+            ...options,
             'messages': [
               {
                 'role': 'user',
@@ -312,7 +295,7 @@ class AIColorService {
             ],
           }),
         )
-        .timeout(const Duration(seconds: 60));
+        .timeout(_timeout);
 
     _checkStatus(res);
     final json = jsonDecode(utf8.decode(res.bodyBytes));

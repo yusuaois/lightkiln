@@ -52,15 +52,20 @@ class AISettings {
   // Model
 
   static Future<String> getModel([String? pid]) async {
-    final id = pid ?? await getProvider();
+    final preset = AIProviderPreset.byId(pid ?? await getProvider());
     final p = await SharedPreferences.getInstance();
-    return p.getString(_modelOfId(id)) ??
-        AIProviderPreset.byId(id).defaultModelId;
+    final saved = p.getString(_modelOfId(preset.id));
+    return saved == null || preset.replacedModels.contains(saved) ? preset.defaultModelId : saved;
   }
 
+  /// The default itself isn't saved, so that it follows later versions.
   static Future<void> setModel(String pid, String model) async {
     final p = await SharedPreferences.getInstance();
-    await p.setString(_modelOfId(pid), model);
+    if (model == AIProviderPreset.byId(pid).defaultModelId) {
+      await p.remove(_modelOfId(pid));
+    } else {
+      await p.setString(_modelOfId(pid), model);
+    }
   }
 
   // Endpoint (per-preset, falls back to preset default)

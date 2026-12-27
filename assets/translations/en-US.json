@@ -97,7 +97,7 @@
   "aiCustomEndpoint": "API Endpoint URL",
   "aiCustomEndpointHint": "https://api.example.com/v1/messages",
   "aiCustomModel": "Model Name",
-  "aiCustomModelHint": "e.g. claude-sonnet-4-6, gpt-4o",
+  "aiCustomModelHint": "e.g. claude-sonnet-5-6, gpt-6.2-sol",
   "aiCustomModelOption": "Custom…",
   "aiCustomGetKeyFrom": "Enter your API key",
   "aiColorSuggestionLackEndPoint": "Set the {} API endpoint in AI settings first",
