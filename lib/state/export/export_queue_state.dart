@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -141,7 +143,7 @@ class ExportQueueNotifier extends Notifier<List<ExportJob>> {
 
   /// Called when [job] has ended. After the last of a batch, notifies once each about successes,
   /// failures and photos exported without their selection data. Cancelled ones do not count.
-  void _jobEnded(ExportJob job) {
+  Future<void> _jobEnded(ExportJob job) async {
     final batch = _ended[job.config] ??= [];
     if (_find(job.id) case final ended?) batch.add(ended);
     if (state.any((j) => identical(j.config, job.config) && !j.isFinished)) return;
@@ -160,13 +162,25 @@ class ExportQueueNotifier extends Notifier<List<ExportJob>> {
     void notice(EditNoticeKind kind, List<String> photos) =>
         EditNotices.add(kind, count: photos.length, name: photos.length == 1 ? photos.single : null);
     // Not while the user is in the app: on a desktop the notification would cover the message there.
-    if (WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) {
-      ExportNotificationService.instance.notifyBatch(done: done, failed: failed, selectionMissing: lost);
-    } else if (done.isNotEmpty && failed.isEmpty && lost.isEmpty) {
-      notice(EditNoticeKind.exportDone, done);
+    final notified =
+        !_inFront &&
+        await ExportNotificationService.instance.notifyBatch(done: done, failed: failed, selectionMissing: lost);
+    if (!notified) {
+      // Android may be asking for the permission right now, on top of the app.
+      if (!_inFront) await _untilInFront();
+      if (done.isNotEmpty && failed.isEmpty && lost.isEmpty) notice(EditNoticeKind.exportDone, done);
     }
     if (failed.isNotEmpty) notice(EditNoticeKind.exportFailed, failed);
     if (lost.isNotEmpty) notice(EditNoticeKind.exportSelectionMissing, lost);
+  }
+
+  static bool get _inFront => WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
+
+  static Future<void> _untilInFront() async {
+    final inFront = Completer<void>();
+    final listener = AppLifecycleListener(onResume: inFront.complete);
+    await inFront.future;
+    listener.dispose();
   }
 
   /// Reads edits the app could not read before; the drive may be back. Only for this export, the
@@ -240,7 +254,7 @@ class ExportQueueNotifier extends Notifier<List<ExportJob>> {
       final message = userErrorText(e, path: job.inputPath);
       _patch(job.id, status: ExportJobStatus.failed, error: message);
     } finally {
-      _jobEnded(job);
+      unawaited(_jobEnded(job));
     }
   }
 }

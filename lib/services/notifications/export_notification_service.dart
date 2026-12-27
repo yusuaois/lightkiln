@@ -2,6 +2,8 @@ import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/foundation.dart';
 
+import '../permission/notification_permission_service.dart';
+
 /// Notifications about finished and failed exports.
 class ExportNotificationService {
   ExportNotificationService._();
@@ -51,41 +53,51 @@ class ExportNotificationService {
 
   /// After a batch: one notification for the exported files, another for the failed ones, and a
   /// third for those exported without their selection data ([selectionMissing], also in [done]).
-  Future<void> notifyBatch({
+  ///
+  /// Returns false if the system did not show them all, such as on Android without the permission.
+  Future<bool> notifyBatch({
     required List<String> done,
     required List<String> failed,
     List<String> selectionMissing = const [],
   }) async {
+    if (!await NotificationPermissionService.isGranted()) return false;
+    var shown = true;
     if (done.isNotEmpty) {
       final one = done.length == 1;
-      await _show(
+      shown &= await _show(
         tr(one ? 'exportNotifyDoneTitle' : 'exportNotifyBatchDoneTitle'),
         one ? done.single : tr('exportNotifyBatchDoneBody', args: ['${done.length}']),
       );
     }
     if (failed.isNotEmpty) {
-      await _show(
+      shown &= await _show(
         tr('exportNotifyFailedTitle'),
         failed.length == 1 ? failed.single : tr('exportSomeFailed', args: ['${failed.length}']),
       );
     }
     if (selectionMissing.isNotEmpty) {
-      await _show(
+      shown &= await _show(
         tr('exportSelectionMissingTitle'),
         selectionMissingText(selectionMissing.length, selectionMissing.firstOrNull),
       );
     }
+    return shown;
   }
 
   // ---- Helpers ----
 
-  Future<void> _show(String title, String body) async {
-    if (debugShow case final show?) return show(title, body);
+  Future<bool> _show(String title, String body) async {
+    if (debugShow case final show?) {
+      show(title, body);
+      return true;
+    }
     try {
       await init();
       await _plugin.show(id: ++_idCounter, title: title, body: body, notificationDetails: _buildNotificationDetails());
+      return true;
     } catch (e) {
       debugPrint('[Notification] $e'); // Such as a Linux desktop without a notification service
+      return false;
     }
   }
 

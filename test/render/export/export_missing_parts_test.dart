@@ -10,6 +10,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
 import 'package:path/path.dart' as p;
+import 'package:permission_handler/permission_handler.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:lightkiln/core/document/document.dart';
@@ -31,6 +32,7 @@ import 'package:lightkiln/services/notifications/export_notification_service.dar
 import 'package:lightkiln/state/providers.dart';
 
 import '../../helpers/doc_v2_samples.dart';
+import '../../helpers/fake_permissions.dart';
 import '../../helpers/render_helpers.dart';
 import '../../helpers/test_lut.dart';
 import '../../helpers/translations.dart';
@@ -41,6 +43,7 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   late ShaderRegistry shaders;
   late Directory dir, out;
+  late FakePermissions permissions;
 
   setUpAll(() async {
     loadTranslations('zh-CN');
@@ -48,6 +51,7 @@ void main() {
   });
 
   setUp(() {
+    permissions = FakePermissions()..status[Permission.notification] = PermissionStatus.granted;
     dir = Directory.systemTemp.createTempSync('lightkiln_export_missing_');
     out = Directory(p.join(dir.path, 'out'))..createSync();
     addTearDown(() => dir.deleteSync(recursive: true));
@@ -197,6 +201,33 @@ void main() {
       await run();
       expect(shown, ['导出完成']);
       expect(notices, isEmpty);
+    });
+
+    test('without notifications: the message in the app waits until the app is in front again', () async {
+      final binding = TestWidgetsFlutterBinding.instance;
+      addTearDown(binding.resetInternalState);
+      permissions.status.clear();
+      final shown = <String>[], notices = <(EditNoticeKind, int, String?)>[];
+      ExportNotificationService.debugShow = (title, _) => shown.add(title);
+      final heard = EditNotices.stream.listen((n) => notices.add((n.kind, n.count, n.name)));
+      addTearDown(heard.cancel);
+
+      for (final (photos, notice) in [
+        ([good], (EditNoticeKind.exportDone, 1, 'good.jpg')),
+        ([broken], (EditNoticeKind.exportFailed, 1, 'broken.jpg')),
+      ]) {
+        // As while Android asks for the permission.
+        binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+        select(photos);
+        await run();
+        await pumpEventQueue();
+        expect(notices, isEmpty);
+        binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+        await pumpEventQueue();
+        expect(notices, [notice]);
+        notices.clear();
+      }
+      expect(shown, isEmpty);
     });
 
     test('two batches queued together report separately', () async {

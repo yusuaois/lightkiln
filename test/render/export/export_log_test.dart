@@ -15,6 +15,7 @@ import 'package:lightkiln/render/export/exporter.dart';
 import 'package:lightkiln/services/notifications/export_notification_service.dart';
 import 'package:lightkiln/state/providers.dart';
 
+import '../../helpers/fake_permissions.dart';
 import '../../helpers/log_lines.dart';
 import '../../helpers/render_helpers.dart';
 import '../../helpers/test_lut.dart';
@@ -25,6 +26,7 @@ void main() {
   late Directory dir;
   setUp(() {
     SharedPreferences.setMockInitialValues({});
+    FakePermissions();
     ExportNotificationService.debugShow = (_, _) {};
     dir = Directory.systemTemp.createTempSync('lightkiln_export_log_');
   });
