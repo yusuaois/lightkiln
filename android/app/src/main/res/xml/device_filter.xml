@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!-- Panasonic 通用 VID（DC-S5 等）-->
-    <usb-device vendor-id="1224" />   <!-- 0x04B8 -->
+    <usb-device vendor-id="1242" />   <!-- 0x04DA -->
     <usb-device vendor-id="11672" />  <!-- 0x2D98 Panasonic Lumix -->
     
     <!-- Sony α 全系 -->
