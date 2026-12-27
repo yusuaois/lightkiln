@@ -12,6 +12,7 @@ import '../shared.dart';
 import 'local_controls.dart';
 import 'local_section.dart';
 import 'local_view.dart';
+import 'stroke_edit_controls.dart';
 import 'preset_brush_section.dart';
 
 /// 恢复历史画面的工具页：画出来的项、选中那一项的效果区、画笔设置。源与历史记录画笔共用
@@ -70,7 +71,7 @@ class HistoryRestoreSection extends ConsumerWidget {
           ],
           const MaskOverlayToggle(),
           if (current != null) HistoryRestoreControls(id: current, readOnly: readOnly),
-          const BrushStrokeSettings(showErase: true),
+          const StrokeAwareBrushSettings(),
           Padding(
             padding: const EdgeInsets.fromLTRB(AppSpacing.inset, AppSpacing.xs, AppSpacing.inset, AppSpacing.sm),
             child: Align(

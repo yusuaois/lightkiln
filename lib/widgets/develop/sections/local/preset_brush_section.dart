@@ -11,6 +11,7 @@ import '../shared.dart';
 import 'local_controls.dart';
 import 'local_section.dart';
 import 'local_view.dart';
+import 'stroke_edit_controls.dart';
 
 /// 减淡 / 加深 / 海绵 / 恢复历史画面：局部调整的画笔预设（D4、§3.1.5 ③）。
 ///
@@ -122,6 +123,17 @@ void commitPresetStrokeWith(ProviderReader read, PresetBrush b, Stroke stroke) {
   if (p != null) LocalAdjustmentActions.reading(read).commitStroke(p, stroke);
 }
 
+/// 预设画笔 [b] 的一笔能接着画进去的局部调整：选中的那一个（[selected]）是同一预设生成的，恢复历史画面的还要快照能用。
+/// 没有时为 null：这一笔要新建一项
+LocalAdjustment? presetStrokeLocal(EditDocument doc, NodeId? selected, PresetBrush b) {
+  final cur = selected == null ? null : doc.localById(selected);
+  if (cur == null || !isPresetLocal(cur, b)) return null;
+  return switch (cur.effect) {
+    HistoryRestoreEffect(:final snapshotId) when doc.snapshotRefStatus(snapshotId) != SnapshotRefStatus.ok => null,
+    _ => cur,
+  };
+}
+
 /// 预设画笔 [b] 现在画一笔会落在哪里：选中的是同一预设生成的局部调整就加到它里面，否则新建一个（带着这一笔，
 /// 同一次编辑）并选中。没有文档时为 null。涂抹中的画面和提交用同一个放法（阶段 7b）。
 ///
@@ -131,15 +143,8 @@ BrushStrokePlacement? presetStrokePlacement(ProviderReader read, PresetBrush b) 
   final doc = read(documentProvider).doc;
   if (doc == null) return null;
   final actions = LocalAdjustmentActions.reading(read);
-  final selected = read(selectedLocalIdProvider);
-  final cur = selected == null ? null : doc.localById(selected);
-  if (cur != null && isPresetLocal(cur, b)) {
-    final usable = switch (cur.effect) {
-      HistoryRestoreEffect(:final snapshotId) => doc.snapshotRefStatus(snapshotId) == SnapshotRefStatus.ok,
-      _ => true,
-    };
-    if (usable) return actions.placementFor(cur.id);
-  }
+  final cur = presetStrokeLocal(doc, read(selectedLocalIdProvider), b);
+  if (cur != null) return actions.placementFor(cur.id);
   if (b == PresetBrush.restore) {
     final source = read(historyPanelProvider).brushSource;
     return source == null ? null : actions.historyRestorePlacement(b.preset, source);
@@ -291,7 +296,7 @@ class PresetBrushSection extends ConsumerWidget {
             fractionDigits: sponge ? 0 : 2,
             onChanged: setValue,
           ),
-          const BrushStrokeSettings(showErase: true),
+          const StrokeAwareBrushSettings(),
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
             child: Text(

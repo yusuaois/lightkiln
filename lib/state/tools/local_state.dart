@@ -278,7 +278,7 @@ class LocalAdjustmentActions {
       commitStroke(placementFor(id, refine: refine), stroke);
 
   /// 往 [l] 里画的一笔落到哪个画笔组件：选中的（[selected]）那个，它不是画笔时最后一个；没有画笔组件时为 null
-  static BrushComponent? _brushTarget(LocalAdjustment l, NodeId? selected) {
+  static BrushComponent? brushTarget(LocalAdjustment l, NodeId? selected) {
     final sel = selected == null ? null : l.componentById(selected);
     return sel is BrushComponent ? sel : l.components.whereType<BrushComponent>().lastOrNull;
   }
@@ -286,7 +286,7 @@ class LocalAdjustmentActions {
   /// 现在往 [id] 里画的一笔擦除有没有可擦的：它要落的画笔组件里有笔画
   bool canErase(NodeId id) {
     final local = _read(documentProvider).doc?.localById(id);
-    return local != null && (_brushTarget(local, _read(selectedComponentIdProvider))?.strokes.isNotEmpty ?? false);
+    return local != null && (brushTarget(local, _read(selectedComponentIdProvider))?.strokes.isNotEmpty ?? false);
   }
 
   /// 现在往 [id] 里画一笔会落在哪里（[addStroke] 的规则），作为一个放法
@@ -299,7 +299,7 @@ class LocalAdjustmentActions {
       labelKeys: const ['brush'],
       key: ('local', id, selected, refine),
       apply: (d, stroke) => d.updateLocal(id, (l) {
-        final t = _brushTarget(l, selected);
+        final t = brushTarget(l, selected);
         if (t == null) {
           return l.addComponent(BrushComponent(id: fresh, strokes: [stroke], refine: refine));
         }

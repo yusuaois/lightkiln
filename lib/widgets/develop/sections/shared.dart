@@ -360,7 +360,9 @@ class PillChip extends StatelessWidget {
   final IconData icon;
   final String label;
   final bool isActive;
-  final VoidCallback onTap;
+
+  /// null：现在用不了，变淡、点不动，位置还占着
+  final VoidCallback? onTap;
 
   const PillChip({
     super.key,
@@ -374,7 +376,7 @@ class PillChip extends StatelessWidget {
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final fg = isActive ? cs.primary : AppColors.text2;
-    return Material(
+    final chip = Material(
       color: isActive ? cs.primary.withValues(alpha: 0.20) : AppColors.inset,
       shape: StadiumBorder(
         side: BorderSide(color: isActive ? cs.primary.withValues(alpha: 0.4) : AppColors.hairline),
@@ -395,5 +397,6 @@ class PillChip extends StatelessWidget {
         ),
       ),
     );
+    return onTap == null ? Opacity(opacity: 0.4, child: chip) : chip;
   }
 }

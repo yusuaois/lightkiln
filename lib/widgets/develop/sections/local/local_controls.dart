@@ -16,6 +16,7 @@ import '../../../../state/providers.dart';
 import '../shared.dart';
 import 'local_section.dart';
 import 'pressure_controls.dart';
+import 'stroke_edit_controls.dart';
 
 /// 组件类型的名字（翻译键）
 String componentTitleKey(MaskComponent c) => switch (c) {
@@ -579,7 +580,7 @@ class BrushControls extends ConsumerWidget {
         ),
         if (mode == BrushMode.wand) _wandControls(context, ref, brush),
         if (mode == BrushMode.subject) _subjectControls(context, ref, brush),
-        if (mode == BrushMode.paint) const BrushStrokeSettings(showAutoMask: true),
+        if (mode == BrushMode.paint) const StrokeAwareBrushSettings(showAutoMask: true),
         _StrokeCount(
           local: local.id,
           component: component.id,
