@@ -1,7 +1,7 @@
 // 画笔覆盖率在渲染缓存里的存取（阶段 6 子步骤 g：按区域存、按内容查；取代 5c 的 CoverageCache）：
 // ① 光栅化器从前 k 笔的结果接着画（base），与从头画逐字节相同；
 // ② 整图渲染（预览）只补画需要的笔画：没变 0 笔（最终结果直接命中），末尾加一笔 1 笔，撤销到没有渲染过的
-//    状态时从锚点补画（< 16 笔），中间改了一笔从它前面最近的版本接着画、前面改了从头画；
+//    状态时从锚点补画（< 16 笔），改了一笔只重画它够得到的矩形，改了很多笔从头画；
 // ③ 按 tile 渲染：缓存的区域包住要的区域时只补画新的一笔；平移之后跨着新旧两块区域画一笔，只补画
 //    两块之间没有盖住的条带和新的一笔，不把相交的笔画全部重画；
 // ⑤ 缓存转了几轮（改了很多次滑块，每次放进新的最终结果）之后，正在画的那个组件的覆盖率还在，再画一笔仍然
@@ -12,6 +12,7 @@
 // ⑧ 恢复历史画面：快照里有与当前文档里正在画的组件同 id、笔画数不同的组件，渲染时正在画的还是当前的那个，快照
 //    子图里那个组件的覆盖率记在带快照 id 的那一份下；
 // ⑨ 缓存里既有整幅的旧版本、又有一块比它新的小块：从哪一块接着画的笔画少就用哪一块；
+// ⑩ 拖着改画好的一笔：只重画它够得到的矩形，拖起来之后每次只画它和它后面碰得到的几笔；
 // 每一步的结果都与不带缓存的执行器逐字节相同。
 // 设备上（Impeller）同样的判据在 test/device/render_v2_device_suite.dart 的 cache 组
 import 'dart:math' as math;
@@ -132,18 +133,19 @@ void main() {
     expect(await step(all.sublist(0, 41)), 1, reason: '画一笔');
     expect(await step(all.sublist(0, 40)), 0, reason: '撤销：这个状态渲染过');
     expect(await step(all.sublist(0, 38)), 6, reason: '撤销到没渲染过的状态：从锚点 32 补画');
-    expect(await step(all.sublist(0, 37)), 5);
+    expect(await step(all.sublist(0, 37)), 1, reason: '再撤销一笔：在 38 笔的版本上只重画那一笔够得到的矩形');
     expect(await step(all.sublist(0, 38)), 0, reason: '重做：渲染过');
     expect(await step(all.sublist(0, 39)), 1, reason: '重做到没渲染过的状态：从 38 笔接着画');
-    expect(await step(all.sublist(0, 31)), 31, reason: '比锚点还短、留着的版本都更长：从头画（途中存锚点 16）');
-    expect(await step(all.sublist(0, 30)), 14, reason: '从锚点 16 补画');
+    expect(await step(all.sublist(0, 31)), 4, reason: '撤销到锚点 32 的前一笔：在锚点上只重画那一笔够得到的矩形');
+    expect(await step(all.sublist(0, 24)), 24, reason: '差得多、留着的版本都更长：从头画（途中存锚点 16）');
+    expect(await step(all.sublist(0, 27)), 3, reason: '重做几笔：从 24 笔接着画');
 
-    // 中间某一笔换了：锚点 16 之前没变，从 16 补画
-    final edited = [...all.sublist(0, 30)]..[20] = randomStrokes(1, seed: 99, prefix: 'x').single;
-    expect(await step(edited), 14);
-    // 第 3 笔换了：没有可用的前缀
-    final early = [...all.sublist(0, 30)]..[3] = randomStrokes(1, seed: 98, prefix: 'y').single;
-    expect(await step(early), 30);
+    // 改了中间一笔：只重画它够得到的矩形里的
+    final edited = [...all.sublist(0, 27)]..[10] = all[10].copyWith(hardness: 0.1);
+    expect(await step(edited), 5);
+    // 换了很多笔，前面几笔也换了：没有可用的
+    final early = [for (var i = 0; i < 27; i++) i.isEven ? all[i].copyWith(radius: 5) : all[i]];
+    expect(await step(early), 27);
     // 内容相同、对象不同的笔画（重新读进来的文档）：按指纹认得出来，不用画
     final reloaded = [for (final s in early) s.copyWith()];
     expect(identical(reloaded.first, early.first), isFalse);
@@ -375,6 +377,65 @@ void main() {
     );
     expect(drawn, 3, reason: '条带里的两笔和新的一笔');
   });
+
+  for (final (what, at) in const [('最后一笔', 149), ('中间一笔', 75), ('第一笔', 0)]) {
+    for (final tiled in [false, true]) {
+      test('⑩ 拖着改$what的大小（${tiled ? 'tile 分两批' : '整图'}）：只画它和它后面碰得到的几笔，松手、撤销也不从头画，每一步 ≡ 冷渲染', () async {
+        TileLayer.debugTileEdge = 128;
+        TileLayer.debugSingleTileMaxEdge = tiled ? 128 : null;
+        addTearDown(() {
+          TileLayer.debugTileEdge = null;
+          TileLayer.debugSingleTileMaxEdge = null;
+        });
+        final ex = DocRenderExecutor(shaders, cache: TileCache());
+        addTearDown(ex.cache!.clear);
+        final strokes = randomStrokes(150, seed: 21, step: 8);
+        Stroke sized(double k) => strokes[at].copyWith(radius: strokes[at].radius * k);
+        final ids = DocRenderExecutor.outputLayer(docWith(strokes), DocPurpose.viewport, 0).tiles.toList();
+
+        Future<List<Uint8List>> pixels(DocRenderExecutor e, DocRenderRequest r) async {
+          final images = <TileId, ui.Image>{};
+          if (tiled) {
+            await e.renderTiles(r, ids.take(ids.length ~/ 2).toList(), (id, img) => images[id] = img);
+            await e.renderTiles(r, ids.skip(ids.length ~/ 2).toList(), (id, img) => images[id] = img);
+          } else {
+            images[ids.first] = (await e.render(r)).image;
+          }
+          final out = [for (final id in ids) if (images[id] case final img?) await _pixels(img)];
+          for (final img in images.values) {
+            img.dispose();
+          }
+          return out;
+        }
+
+        /// 那一笔是 [k] 倍大时渲染一次，与冷渲染比；返回画了几笔
+        Future<int> step(double k, {bool transient = true}) async {
+          final d = docWith([...strokes]..[at] = sized(k));
+          final r = DocRenderRequest(document: d, purpose: DocPurpose.viewport, source: source, outputLod: 0, transient: transient);
+          final before = ex.debugStrokesDrawn;
+          final got = await pixels(ex, r);
+          final drawn = ex.debugStrokesDrawn - before;
+          expect(got, await pixels(DocRenderExecutor(shaders), r), reason: '$k 倍');
+          return drawn;
+        }
+
+        // 从 [from] 起，有几笔碰得到这一笔最大时够得到的矩形（只会多算）。它可以跨着两批
+        final most = sized(1.5).bounds!.inflate(8);
+        int near(int from) => (tiled ? 2 : 1) * strokes.skip(from).where((s) => s.bounds!.overlaps(most)).length;
+
+        await step(1, transient: false);
+        expect(near(0), greaterThan(12), reason: '碰得到它的笔画要够多，下面的比较才有意义');
+        // 拖起来的第一次：它前面的在那一带另存一块（比矩形大一圈），再画它和后面的
+        expect(await step(1.1), lessThan(2 * near(0)));
+        for (final k in [1.2, 1.35, 1.5, 1.45]) {
+          // 变大到另存的那一块盖不住时，那一块要往外补
+          expect(await step(k), lessThanOrEqualTo(near(at) + 1), reason: '$k 倍');
+        }
+        expect(await step(1.45, transient: false), 0, reason: '松手：最后这个状态画过');
+        expect(await step(0.9, transient: false), lessThanOrEqualTo(near(at) + 1), reason: '撤销');
+      }, timeout: const Timeout(Duration(minutes: 5)));
+    }
+  }
 
   test('⑤ 缓存转了几轮之后：正在画的组件的覆盖率还在（再画一笔只补画一笔），没在画的先淘汰', () async {
     // 整层的一张图 384×256×4 = 0.375 MB；预算放得下 10 张。改一次滑块放进一张新的最终结果，`warp` 的结果和

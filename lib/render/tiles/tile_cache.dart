@@ -83,7 +83,19 @@ final class CoverageRegion {
 
   /// 带颜色门的组件：[strokes] 各笔的参照色的键；不带门时为 null
   final List<int>? refs;
-  const CoverageRegion(this.key, this.frameKey, this.lineage, this.rect, this.strokes, {this.gate = 0, this.refs});
+
+  /// 拖着改中间一笔时垫在下面的：只画了它前面的笔画。包住它的一块画完时，最近用过的一个留着
+  final bool under;
+  const CoverageRegion(
+    this.key,
+    this.frameKey,
+    this.lineage,
+    this.rect,
+    this.strokes, {
+    this.gate = 0,
+    this.refs,
+    this.under = false,
+  });
 }
 
 /// 渲染的统一缓存（§3.1.9，阶段 6 子步骤 g）：按字节的预算，一个源图一份，各个用途（预览、超清、直方图、
@@ -650,6 +662,8 @@ final class TileCache {
   /// 覆盖率是同一层上同样的矩形（整图预览都是整幅），按矩形整理的话只留得下两个组件的（第一版是这样，
   /// 给第一个局部调整画一笔要把它的笔画全部重画）。
   ///
+  /// [under]：见 [CoverageRegion.under]。
+  ///
   /// [total]：这个组件现在一共有多少笔。与上一次见到的不同 ⇒ 用户在画（或撤销）这个组件，它成为「正在画的
   /// 组件」：它的块最后淘汰（[CachePriority.pinned]，下一笔从它接着画），别的组件的块降到 [CachePriority.bulk]
   bool putCoverage(
@@ -662,6 +676,7 @@ final class TileCache {
     required int total,
     int gate = 0,
     List<int>? refs,
+    bool under = false,
   }) {
     final known = _lineageTotals.remove(lineage);
     _lineageTotals[lineage] = total; // 重新放到末尾：最近见过的在后
@@ -670,15 +685,25 @@ final class TileCache {
     final active = _activeLineages.contains(lineage);
     final ok = put(CacheKind.coverage, key, image, priority: active ? CachePriority.pinned : CachePriority.bulk);
     if (!ok) return false;
-    _coverage[key] = CoverageRegion(key, frameKey, lineage, rect, List.unmodifiable(strokes), gate: gate, refs: refs);
+    _coverage[key] = CoverageRegion(
+      key, frameKey, lineage, rect, List.unmodifiable(strokes), //
+      gate: gate, refs: refs, under: under,
+    );
     final versions = <_Entry>[];
+    _Entry? lower;
     for (final m in _coverage.values.toList()) {
       if (m.frameKey != frameKey || m.lineage != lineage) continue;
       final e = _map[(CacheKind.coverage, m.key)]!;
       if (m.rect == rect) {
         versions.add(e);
       } else if (rect.contains(m.rect)) {
-        _remove(e);
+        final keep = m.under && !under && e.lastUse > (lower?.lastUse ?? -1);
+        if (!keep) {
+          _remove(e);
+          continue;
+        }
+        if (lower != null) _remove(lower);
+        lower = e;
       }
     }
     // 同一个矩形的版本：最近用过的在前，超出的去掉（刚放进来的这一个排在最前，总是留着）
@@ -706,6 +731,10 @@ final class TileCache {
   /// 384 MB 的预算留得下三个版本，192 MB 只留得下最新的一个（两张 49 MB，比 48 MB 多一点）。原来是 1/8，
   /// 384 MB 时也只留得下一个
   static const int coverageVersionShare = 4;
+
+  /// 一块 [rect] 的覆盖率和垫在它下面的一块 [under]（[CoverageRegion.under]）留不留得下：合起来不超过各个版本的上限
+  bool keepsUnder(TileRect rect, TileRect under) =>
+      4 * (rect.area + under.area) <= budgetBytes ~/ coverageVersionShare;
 
   /// 各个画笔组件上一次见到的笔画数（[putCoverage] 的 `total`），和正在画的组件：真的在画的那一个，或者选中的
   /// 局部调整的全部画笔组件（[markPainting]）

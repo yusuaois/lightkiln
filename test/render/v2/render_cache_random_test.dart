@@ -88,6 +88,21 @@ void main() {
     );
   }
 
+  /// [start]，第一个画笔组件的笔画前面垫 40 笔短的：改一笔时它前面、后面都有碰得到它的笔画
+  EditDocument crowded() {
+    final rnd = math.Random(1), d = start();
+    final l = d.locals.firstWhere((l) => l.components.any((c) => c is BrushComponent));
+    final b = l.components.whereType<BrushComponent>().first;
+    final more = [
+      for (var i = 0; i < 40; i++)
+        () {
+          final p = Vec2(rnd.nextDouble() * _w, rnd.nextDouble() * _h);
+          return strokeOf('s_m$i', [p, p + Vec2(20, 30 * rnd.nextDouble())], radius: 6 + 20 * rnd.nextDouble(), flow: 0.6);
+        }(),
+    ];
+    return d.updateLocal(l.id, (l) => l.updateComponent(b.id, (_) => b.copyWith(strokes: [...more, ...b.strokes])));
+  }
+
   /// [make]：这个种子用的缓存；[memory]：每一步之后系统的「可用内存」（模拟 Android 的硬下限）
   /// [gated]：起始文档的画笔组件带自动蒙版的参数
   Future<void> session(
@@ -97,9 +112,10 @@ void main() {
     bool strokeEdits = false,
     bool gated = false,
   }) async {
+    final first = strokeEdits ? crowded() : start();
     final s = RandomEditSession(
       seed,
-      gated ? withAutoMask(start()) : start(),
+      gated ? withAutoMask(first) : first,
       w: _w,
       h: _h,
       componentKinds: componentKinds,

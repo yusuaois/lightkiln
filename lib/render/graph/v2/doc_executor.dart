@@ -2173,6 +2173,9 @@ class _Run {
   int _drawnSinceSettle = 0;
   static const int kSettleMinStrokes = 32;
 
+  /// [_patched]：差的笔画（旧的、新的都算）不超过这么多才用；每次能少画的超过这么多才另存垫在下面的那一块
+  static const int kPatchStrokes = 4;
+
   /// 输出空间的 pass 不等提交（`rasterizePass` 的 `deferred`）：实时会话每帧执行节点用的那个执行状态
   /// （[LiveSession]）。这样的执行状态不往缓存里放东西（[storeIntermediates] 关着）
   bool get deferPasses => (_outer ?? this)._deferPasses;
@@ -5216,8 +5219,11 @@ class _Run {
     };
   }
 
+  /// 一笔的外包之外还算碰得到的像素：抗锯齿边再加 1 个
+  static const _kStrokeReach = kStrokeAaPx + 1;
+
   static ui.Rect _queryRectOn(RasterFrame frame, TileRect abs) {
-    const pad = kStrokeAaPx + 1;
+    const pad = _kStrokeReach;
     final lo = frame.fromPixel(Vec2(abs.left - pad, abs.top - pad));
     final hi = frame.fromPixel(Vec2(abs.right + pad, abs.bottom + pad));
     return ui.Rect.fromLTRB(lo.x, lo.y, hi.x, hi.y);
@@ -5229,7 +5235,7 @@ class _Run {
   /// 有缓存时（[CacheKind.coverage]，按区域存、按内容查，阶段 6 子步骤 g）先从缓存的区域拼：一块缓存的区域
   /// 与 [need] 相交的部分，只要它画过的笔画（限制在相交的那一块里）是现在这一块里的笔画的前缀就能用；
   /// 拼不满的地方单独光栅化；各块都还缺的末尾几笔在拼好的图上接着画。画一笔因此只补画那一笔，平移之后跨着
-  /// 新旧两块区域画一笔也只补画两块之间的条带。
+  /// 新旧两块区域画一笔也只补画两块之间的条带。改的是已经画好的一笔时见 [_patched]。
   ///
   /// 为什么逐位等于从头画：光栅化器按文档顺序把笔画合成进 8 位画布，从前 p 笔的结果接着画后面的笔与从头画
   /// 相同（[StrokeRasterizer.rasterize] 的 `base`）；外包不与一块区域相交的笔画在那里的贡献恰好是 0，
@@ -5242,21 +5248,28 @@ class _Run {
     // 缓存按组件整理覆盖率的块（版本数、被包住的小块、是不是正在画的组件）：组件的身份和它现在的笔画数，
     // 都不进内容键
     final who = (lineage: DocRenderExecutor.coverageLineage(c, snapshot: snapshotOf), total: c.strokes.length);
-    final gate = keys.gateOf(c);
-    final result = checkpoints ? await _coverageFromCache(now, need, who, gate: gate) : null;
-    final ({ui.Image image, TileRect rect}) out;
-    if (result != null) {
-      out = result;
-    } else {
-      var img = await _drawTail(now, 0, need, who, gate: gate);
-      if (checkpoints && storeIntermediates && storeCoverage) {
-        img = await _keepCoverage(now, need, img, who, gate: gate);
-      }
-      out = (image: img, rect: need);
-    }
+    final out = await _coverageOf(now, need, who, gate: keys.gateOf(c));
     _covMemo[memoKey] = (image: out.image.clone(), rect: out.rect);
     return out;
   }
+
+  /// 笔画 [now]（与 [need] 相交的，文档顺序）在 [need] 上的覆盖率：从缓存拼（见 [_coverageOn]），拼不出来时从头画。
+  /// [under]：见 [CoverageRegion.under]
+  Future<({ui.Image image, TileRect rect})> _coverageOf(
+    List<Stroke> now,
+    TileRect need,
+    ({int lineage, int total}) who, {
+    double? gate,
+    bool under = false,
+  }) async {
+    final cached = checkpoints ? await _coverageFromCache(now, need, who, gate: gate, under: under) : null;
+    if (cached != null) return cached;
+    final img = await _drawTail(now, 0, need, who, gate: gate);
+    return (image: _storing ? await _keepCoverage(now, need, img, who, gate: gate, under: under) : img, rect: need);
+  }
+
+  /// 光栅化出来的覆盖率放不放进缓存
+  bool get _storing => checkpoints && storeIntermediates && storeCoverage;
 
   /// [_coverageOn] 为（[c]，[need]）留在备忘里的那一份放掉。执行状态留得很久的调用方（实时会话）拿到图之后调用：
   /// 备忘是给一次渲染里读同一块的几个矩形用的，留到会话结束就是一份不在缓存预算里的纹理
@@ -5395,8 +5408,14 @@ class _Run {
     keys.canonKey(TileKeyer.gateGuideOn(rect, canonFrame.width, canonFrame.height)),
   ]);
 
-  /// 带颜色门地光栅化 [strokes] 在 [rect] 上的覆盖率（容差 [tolerance]）
-  Future<ui.Image> _drawGated(List<Stroke> strokes, TileRect rect, double tolerance, ui.Image? base) async {
+  /// 带颜色门地光栅化 [strokes] 在 [rect] 上的覆盖率（容差 [tolerance]；[base] 的左上角在 [baseOrigin]）
+  Future<ui.Image> _drawGated(
+    List<Stroke> strokes,
+    TileRect rect,
+    double tolerance,
+    ui.Image? base, [
+    ui.Offset? baseOrigin,
+  ]) async {
     assert(!deferPasses, '带颜色门的覆盖率不在实时会话每帧的执行状态里画：那里走 `LiveSession._liveCoverage`');
     final refs = await _refsOf(strokes);
     final w = canonFrame.width, h = canonFrame.height;
@@ -5413,6 +5432,7 @@ class _Run {
           refsOf: (s) => refs[s]!,
         ),
         base: base,
+        baseOrigin: baseOrigin,
         region: rect.toRect(),
         checkpoint: step,
       );
@@ -5554,9 +5574,7 @@ class _Run {
     final anchor = checkpoints && rect == _covBounds ? (n - 1) ~/ step * step : 0;
     if (anchor > from && anchor < n) {
       var mid = await _drawCoverage(now.sublist(from, anchor), rect, base: base, gate: gate);
-      if (storeIntermediates && storeCoverage) {
-        mid = await _keepCoverage(now.sublist(0, anchor), rect, mid, who, gate: gate);
-      }
+      if (_storing) mid = await _keepCoverage(now.sublist(0, anchor), rect, mid, who, gate: gate);
       try {
         return await _drawCoverage(now.sublist(anchor), rect, base: mid, gate: gate);
       } finally {
@@ -5566,16 +5584,27 @@ class _Run {
     return _drawCoverage(now.sublist(from), rect, base: base, gate: gate);
   }
 
-  /// 光栅化 [strokes] 在 [rect] 上的覆盖率（[base]：前面那些笔画的结果，接着画；[gate]：带颜色门时的容差）
-  Future<ui.Image> _drawCoverage(List<Stroke> strokes, TileRect rect, {ui.Image? base, double? gate}) {
+  /// 光栅化 [strokes] 在 [rect] 上的覆盖率（[base]：前面那些笔画的结果，接着画，它占 [baseRect]，不给时就是 [rect]；
+  /// [gate]：带颜色门时的容差）
+  Future<ui.Image> _drawCoverage(
+    List<Stroke> strokes,
+    TileRect rect, {
+    ui.Image? base,
+    TileRect? baseRect,
+    double? gate,
+  }) {
     if (strokes.isNotEmpty) {
       ex.debugCoverageRegionsDrawn++;
       ex.debugStrokesDrawn += strokes.length;
       _drawnSinceSettle += strokes.length;
     }
-    if (gate != null && strokes.isNotEmpty) return _drawGated(strokes, rect, gate, base);
+    final origin = baseRect?.toRect().topLeft;
+    if (gate != null && strokes.isNotEmpty) return _drawGated(strokes, rect, gate, base, origin);
     // 几百笔的覆盖率按帧限量切成几段提交：段与段之间可以让路、取消
-    return ex._raster.rasterize(canonFrame, strokes, base: base, region: rect.toRect(), checkpoint: step);
+    return ex._raster.rasterize(
+      canonFrame, strokes, //
+      base: base, baseOrigin: origin, region: rect.toRect(), checkpoint: step,
+    );
   }
 
   /// 把 [rect] 上画了 [strokes] 的覆盖率放进缓存；返回接着用的图（另存过的）
@@ -5585,6 +5614,7 @@ class _Run {
     ui.Image image,
     ({int lineage, int total}) who, {
     double? gate,
+    bool under = false,
   }) async {
     // 缓存的覆盖率要留到以后的渲染：另存成独立的图，否则每次「接着画」都把之前的图一张张串在后面
     final img = await detachImage(image);
@@ -5610,10 +5640,25 @@ class _Run {
     if (!_subKeepsOut(CacheKind.coverage, key, copy)) {
       cache!.putCoverage(
         key, frameKey, who.lineage, rect, strokes, copy, //
-        total: who.total, gate: gateKey, refs: refs,
+        total: who.total, gate: gateKey, refs: refs, under: under,
       );
     }
     return img;
+  }
+
+  /// 缓存的一块 [e] 画的第 [i] 笔是不是现在的 [s]（带颜色门的：参照色也要相同）
+  bool _isStroke(CoverageRegion e, int i, Stroke s) =>
+      (identical(e.strokes[i], s) || e.strokes[i].fp == s.fp) && (e.refs == null || e.refs![i] == keys.refKey(s));
+
+  /// 缓存的一块 [e] 画过的、[touches] 碰得到的笔画是 [strokes] 的前几笔；不是它的前缀时为 null
+  int? _prefixOf(CoverageRegion e, bool Function(Stroke) touches, List<Stroke> strokes) {
+    var n = 0;
+    for (var i = 0; i < e.strokes.length; i++) {
+      if (!touches(e.strokes[i])) continue;
+      if (n >= strokes.length || !_isStroke(e, i, strokes[n])) return null;
+      n++;
+    }
+    return n;
   }
 
   /// 从缓存的覆盖率区域拼出 [need]（见 [_coverageOn]）。[now]：现在与 [need] 相交的笔画。拼不出来（没有可用的
@@ -5623,40 +5668,27 @@ class _Run {
     TileRect need,
     ({int lineage, int total}) who, {
     double? gate,
+    bool under = false,
   }) async {
     final frameKey = contentKey(['covFrame', ...TileKeyer.frameKeyOf(canonFrame)]);
     final order = Map<Stroke, int>.identity();
     for (var i = 0; i < now.length; i++) {
       order[now[i]] = i;
     }
-    bool same(Stroke a, Stroke b) => identical(a, b) || a.fp == b.fp;
+    // 带颜色门：容差、这一块规范层的内容要与画它的时候相同
+    final regions = [
+      for (final e in cache!.coverageRegions(frameKey, who.lineage))
+        if (e.rect.overlaps(need) && (gate == null || e.gate == _gateKey(gate, e.rect))) e,
+    ];
 
     // 可用的块（下标都是 now 里的）
     final pieces = <_CoveragePiece>[];
-    for (final e in cache!.coverageRegions(frameKey, who.lineage)) {
+    for (final e in regions) {
       final sub = e.rect.intersect(need);
-      if (sub.isEmpty) continue;
-      // 带颜色门：容差、这一块规范层的内容要与画它的时候相同
-      if (gate != null && e.gate != _gateKey(gate, e.rect)) continue;
       final touches = _touching(sub);
       final nowSub = [for (final s in now) if (touches(s)) s];
-      var matched = 0;
-      var ok = true;
-      for (var i = 0; i < e.strokes.length; i++) {
-        final s = e.strokes[i];
-        if (!touches(s)) continue;
-        if (matched >= nowSub.length || !same(s, nowSub[matched])) {
-          ok = false;
-          break;
-        }
-        // 带颜色门：同一笔的参照色也要相同
-        if (gate != null && e.refs?[i] != keys.refKey(nowSub[matched])) {
-          ok = false;
-          break;
-        }
-        matched++;
-      }
-      if (!ok) continue;
+      final matched = _prefixOf(e, touches, nowSub);
+      if (matched == null) continue;
       pieces.add((
         e: e,
         sub: sub,
@@ -5664,7 +5696,6 @@ class _Run {
         last: matched == 0 ? -1 : order[nowSub[matched - 1]]!,
       ));
     }
-    if (pieces.isEmpty) return null;
 
     // 一块就够、而且什么都不缺：直接用缓存的图（可以比 need 大，warp 按它的矩形读）
     for (final pc in pieces) {
@@ -5707,7 +5738,8 @@ class _Run {
     pieces.sort((x, y) => larger(x, y) != 0 ? larger(x, y) : less(x, y));
     final byArea = choose();
     final pick = byMissing != null && (byArea == null || byMissing.drawn <= byArea.drawn) ? byMissing : byArea;
-    if (pick == null) return null;
+    final patched = await _patched(regions, now, need, who, pick?.drawn ?? now.length, gate: gate, under: under);
+    if (patched != null || pick == null) return patched;
     final (:chosen, :cut, :strips, drawn: _) = pick;
 
     final parts = <(ui.Image, TileRect)>[];
@@ -5729,15 +5761,106 @@ class _Run {
         img.dispose();
         img = next;
       }
-      return (
-        image: storeIntermediates && storeCoverage ? await _keepCoverage(now, need, img, who, gate: gate) : img,
-        rect: need,
-      );
+      return (image: _storing ? await _keepCoverage(now, need, img, who, gate: gate, under: under) : img, rect: need);
     } finally {
       for (final p in parts) {
         p.$1.dispose();
       }
     }
+  }
+
+  /// 改了已经画好的一笔（拖它的大小、撤销这样的修改）：[regions] 里盖得住 [need] 的一块画过的笔画与 [now] 只差中间
+  /// 几笔时，这几笔够得到的矩形（脏矩形）之外两者逐位相同——照抄，只在矩形里重画碰到它的笔画。要画的不比 [limit]
+  /// 笔（接着前缀画时要画的）少时返回 null。
+  ///
+  /// 拖动途中同一笔要改很多次：它前面的笔画在脏矩形一带的结果另存一块（[CoverageRegion.under]），之后每次只画它和它
+  /// 后面碰到脏矩形的几笔
+  Future<({ui.Image image, TileRect rect})?> _patched(
+    List<CoverageRegion> regions,
+    List<Stroke> now,
+    TileRect need,
+    ({int lineage, int total}) who,
+    int limit, {
+    double? gate,
+    bool under = false,
+  }) async {
+    if (limit < 2) return null;
+    // 差的几笔够得到的矩形最小的那一块；两者相同的开头有 same 笔
+    ({CoverageRegion e, TileRect dirty, int same})? old;
+    final touches = _touching(need);
+    for (final e in regions) {
+      if (!e.rect.contains(need)) continue;
+      final had = [for (var i = 0; i < e.strokes.length; i++) if (touches(e.strokes[i])) i];
+      final short = math.min(had.length, now.length);
+      var head = 0, tail = 0;
+      while (head < short && _isStroke(e, had[head], now[head])) {
+        head++;
+      }
+      while (head + tail < short && _isStroke(e, had[had.length - 1 - tail], now[now.length - 1 - tail])) {
+        tail++;
+      }
+      final changed = [
+        for (final i in had.getRange(head, had.length - tail)) e.strokes[i],
+        ...now.getRange(head, now.length - tail),
+      ];
+      if (changed.length > kPatchStrokes) continue;
+      final dirty = _reachOf(changed).intersect(need);
+      if (dirty.isEmpty || old != null && old.dirty.area <= dirty.area) continue;
+      old = (e: e, dirty: dirty, same: head);
+    }
+    if (old == null) return null;
+    final (:e, :dirty, :same) = old;
+
+    // 脏矩形里从哪一块接着画，它已经画了 redo 的几笔；redo 的前 below 笔没有改过
+    final inDirty = _touching(dirty);
+    final redo = [for (final s in now) if (inDirty(s)) s];
+    final below = now.take(same).where(inDirty).length;
+    CoverageRegion? from;
+    var drawn = 0;
+    for (final r in regions) {
+      final n = r.rect.contains(dirty) ? _prefixOf(r, inDirty, redo) ?? 0 : 0;
+      if (n > drawn) (from, drawn) = (r, n);
+    }
+
+    final parts = <ui.Image>[];
+    try {
+      final kept = cache!.get(CacheKind.coverage, e.key);
+      if (kept == null) return null; // 刚被淘汰
+      parts.add(kept);
+      ui.Image? base;
+      TileRect? baseRect;
+      final saves = math.min(redo.length - drawn, limit) - (redo.length - below);
+      final around = dirty.inflate(math.max(dirty.width, dirty.height) ~/ 4).intersect(need);
+      if (transient && _storing && !under && saves > kPatchStrokes && cache!.keepsUnder(need, around)) {
+        final lower = now.take(same).where(_touching(around)).toList();
+        (image: base, rect: baseRect) = await _coverageOf(lower, around, who, gate: gate, under: true);
+        drawn = below;
+      } else if (redo.length - drawn >= limit) {
+        return null;
+      } else if (from != null) {
+        base = cache!.get(CacheKind.coverage, from.key);
+        baseRect = from.rect;
+        if (base == null) return null;
+      }
+      if (base != null) parts.add(base);
+      final patch = await _drawCoverage(redo.sublist(drawn), dirty, base: base, baseRect: baseRect, gate: gate);
+      parts.add(patch);
+      final img = await assembleRegion(need, [(kept, e.rect), (patch, dirty)]);
+      return (image: _storing ? await _keepCoverage(now, need, img, who, gate: gate, under: under) : img, rect: need);
+    } finally {
+      for (final img in parts) {
+        img.dispose();
+      }
+    }
+  }
+
+  /// [strokes] 在规范层的像素网格上够得到的矩形（外扩与 [_touching] 相同）
+  TileRect _reachOf(List<Stroke> strokes) {
+    final b = [for (final s in strokes) ?s.bounds];
+    if (b.isEmpty) return const TileRect(0, 0, 0, 0);
+    final all = b.reduce((x, y) => x.expandToInclude(y));
+    final lo = canonFrame.toPixel(Vec2(all.left, all.top)), hi = canonFrame.toPixel(Vec2(all.right, all.bottom));
+    return TileRect.enclosing(ui.Rect.fromLTRB(lo.x, lo.y, hi.x, hi.y).inflate(_kStrokeReach));
   }
 
   /// [a] 去掉 [b] 之后剩下的部分，拆成最多 4 个互不重叠的矩形
