@@ -8,6 +8,7 @@
 // - The cursor of a resting mouse stays.
 // - A pen held still during a stroke keeps the cursor, which goes 150 ms after the release.
 // - In stylus mode a finger shows no cursor, since it does not enter the overlay.
+// - Otherwise a finger shows the cursor while it is down. Only clone and heal keep it afterwards.
 
 import 'dart:io';
 
@@ -19,6 +20,7 @@ import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:e4pix/core/document/document.dart';
+import 'package:e4pix/core/geometry/vec.dart';
 import 'package:e4pix/retouch/retouch_overlay.dart';
 import 'package:e4pix/retouch/retouch_tool_state.dart';
 import 'package:e4pix/services/image/source_probe.dart';
@@ -191,6 +193,27 @@ void main() {
           await tester.pump(const Duration(milliseconds: 200));
           expect(cursorOf(tester), isNull);
         });
+      } else {
+        testWithDir('a finger shows the cursor only while it is down', (tester) async {
+          await pump(tester);
+          var finger = await tester.startGesture(const Offset(100, 150), kind: PointerDeviceKind.touch);
+          await tester.pump();
+          expect(cursorOf(tester), const Offset(100, 150));
+          await finger.up();
+          await tester.pump();
+          expect(cursorOf(tester), isNull, reason: 'after a tap');
+
+          finger = await tester.startGesture(const Offset(100, 150), kind: PointerDeviceKind.touch);
+          for (var i = 0; i < 5; i++) {
+            await finger.moveBy(const Offset(10, 0));
+            await tester.pump(const Duration(milliseconds: 8));
+          }
+          expect(cursorOf(tester), const Offset(150, 150));
+          await finger.up();
+          await tester.pump();
+          expect(cursorOf(tester), isNull, reason: 'after a stroke');
+          await tester.pump(const Duration(seconds: 1));
+        });
       }
     });
   }
@@ -226,6 +249,39 @@ void main() {
     },
     (tester) => (painterOf(tester, RetouchOverlay) as RetouchOverlayPainter).cursor,
   );
+
+  testWithDir('spot heal: a pinch leaves no cursor', (tester) async {
+    await open(tester, const EditDocument(source: _grid));
+    const overlay = RetouchOverlay(imageDisplaySize: _size, tool: RetouchToolKind.spotHeal);
+    await tester.pumpWidget(host(InteractiveViewer(panEnabled: false, child: overlay)));
+    Offset? cursor() => (painterOf(tester, RetouchOverlay) as RetouchOverlayPainter).cursor;
+    final finger = await tester.startGesture(const Offset(100, 150), kind: PointerDeviceKind.touch);
+    await tester.pump();
+    expect(cursor(), const Offset(100, 150));
+    final second = await tester.startGesture(const Offset(200, 150), kind: PointerDeviceKind.touch, pointer: 9);
+    await tester.pump();
+    expect(cursor(), isNull);
+    await second.up();
+    await finger.up();
+    await tester.pump(const Duration(seconds: 1));
+  });
+
+  testWithDir('clone stamp: the cursor of a finger stays, next to the source mark', (tester) async {
+    await open(tester, const EditDocument(source: _grid));
+    c.read(retouchToolProvider.notifier).setSource(const Vec2(200, 200));
+    await tester.pumpWidget(host(const RetouchOverlay(imageDisplaySize: _size, tool: RetouchToolKind.clone)));
+    final finger = await tester.startGesture(const Offset(150, 150), kind: PointerDeviceKind.touch);
+    for (var i = 0; i < 5; i++) {
+      await finger.moveBy(const Offset(10, 0));
+      await tester.pump(const Duration(milliseconds: 8));
+    }
+    await finger.up();
+    await tester.pump();
+    final painter = painterOf(tester, RetouchOverlay) as RetouchOverlayPainter;
+    expect(painter.cursor, const Offset(200, 150));
+    expect(painter.source, isNotNull);
+    await tester.pump(const Duration(seconds: 1));
+  });
 
   cases(
     'local adjustment (stylus mode)',

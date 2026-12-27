@@ -101,6 +101,10 @@ class _RetouchOverlayState extends ConsumerState<RetouchOverlay> implements Acti
   /// clipped by the preview area.
   bool _mouseOut = false;
 
+  /// Whether the cursor goes away with the finger that set it. It stays for clone and heal, where it
+  /// shows how far away the source is.
+  bool _fingerCursor = false;
+
   /// Pointer down position of this interaction. Dragging takes the sample there.
   Offset? _downPos;
 
@@ -360,6 +364,7 @@ class _RetouchOverlayState extends ConsumerState<RetouchOverlay> implements Acti
     _penCursor.seen(e.kind);
     _downPos = pos;
     _mouseOut = false;
+    _fingerCursor = e.kind == PointerDeviceKind.touch && !widget.tool.needsSource;
     _sampleThis = _samples(st) || widget.tool.needsSource && ref.read(altHeldProvider);
     if (_sampleThis) {
       setState(() => _cursor = pos);
@@ -448,6 +453,7 @@ class _RetouchOverlayState extends ConsumerState<RetouchOverlay> implements Acti
     _strokeConfirmed = false;
     _strokePlacement = null;
     _strokeOffset = null;
+    if (_fingerCursor) _cursor = null;
     _setStroking(false);
     // Remove the live picture. Nothing has been cached.
     if (live) _viewport.liveCancel();
@@ -462,7 +468,7 @@ class _RetouchOverlayState extends ConsumerState<RetouchOverlay> implements Acti
     _penCursor.touch();
     // Pointer up where the photo is not visible: do not leave the cursor there. The mouse has
     // already left, so there will be no onExit.
-    final out = e.kind == PointerDeviceKind.mouse && _mouseOut;
+    final out = _fingerCursor || e.kind == PointerDeviceKind.mouse && _mouseOut;
     if (out || !(Offset.zero & widget.imageDisplaySize).contains(e.localPosition)) _cursor = null;
     if (_sampleThis) {
       _sampleThis = false;

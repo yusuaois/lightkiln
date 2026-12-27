@@ -323,8 +323,19 @@ void main() {
       });
     }
 
-    testWidgets('dragging a slider after painting a stroke with a finger in a retouch tool: the ring is still the one at the last point', (tester) async {
+    testWidgets('dragging a slider after a stroke with a finger in spot heal: the ring is in the center of the preview area', (tester) async {
       final h = await open(tester, DevelopTool.spotHeal);
+      final g = await tester.createGesture();
+      await paint(h, g, h.rect.center - const Offset(90, 40));
+      expect(rings(h), isEmpty);
+      await slide(h, '大小');
+      expect(rings(h).single.center, offsetMoreOrLessEquals(h.rect.center, epsilon: 0.01));
+      await h.finish();
+    });
+
+    testWidgets('dragging a slider after a stroke with a finger in clone: the ring is still the one at the last point', (tester) async {
+      final h = await open(tester, DevelopTool.spotRemove);
+      h.c.read(retouchToolProvider.notifier).setSource(const Vec2(3000, 2000));
       final g = await tester.createGesture();
       await paint(h, g, h.rect.center);
       expect(rings(h), hasLength(1));
