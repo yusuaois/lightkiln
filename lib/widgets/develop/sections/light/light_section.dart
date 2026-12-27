@@ -18,7 +18,7 @@ enum CurveMode {
 
 class LightSection extends ConsumerStatefulWidget {
   final AdjustmentParams params;
-  final ValueChanged<AdjustmentParams> onChanged;
+  final ValueChanged<ParamsEdit> onChanged;
   final CurveMode curveMode;
 
   const LightSection({
@@ -94,7 +94,7 @@ class _LightSectionState extends ConsumerState<LightSection> {
           value: p.exposure,
           min: -5,
           max: 5,
-          onChanged: (v) => widget.onChanged(p.copyWith(exposure: v)),
+          onChanged: (v) => widget.onChanged((p) => p.copyWith(exposure: v)),
           suffix: ' EV',
           fractionDigits: 2,
         ),
@@ -103,35 +103,35 @@ class _LightSectionState extends ConsumerState<LightSection> {
           value: p.contrast,
           min: -100,
           max: 100,
-          onChanged: (v) => widget.onChanged(p.copyWith(contrast: v)),
+          onChanged: (v) => widget.onChanged((p) => p.copyWith(contrast: v)),
         ),
         DevelopSliderTile(
           label: tr("highlight"),
           value: p.highlights,
           min: -100,
           max: 100,
-          onChanged: (v) => widget.onChanged(p.copyWith(highlights: v)),
+          onChanged: (v) => widget.onChanged((p) => p.copyWith(highlights: v)),
         ),
         DevelopSliderTile(
           label: tr("shadow"),
           value: p.shadows,
           min: -100,
           max: 100,
-          onChanged: (v) => widget.onChanged(p.copyWith(shadows: v)),
+          onChanged: (v) => widget.onChanged((p) => p.copyWith(shadows: v)),
         ),
         DevelopSliderTile(
           label: tr("white"),
           value: p.whites,
           min: -100,
           max: 100,
-          onChanged: (v) => widget.onChanged(p.copyWith(whites: v)),
+          onChanged: (v) => widget.onChanged((p) => p.copyWith(whites: v)),
         ),
         DevelopSliderTile(
           label: tr("black"),
           value: p.blacks,
           min: -100,
           max: 100,
-          onChanged: (v) => widget.onChanged(p.copyWith(blacks: v)),
+          onChanged: (v) => widget.onChanged((p) => p.copyWith(blacks: v)),
         ),
       ],
     );

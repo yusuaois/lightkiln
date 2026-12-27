@@ -28,9 +28,9 @@ class _LensSectionState extends ConsumerState<LensSection> {
     LensfunDatabase.instance.load().ignore();
   }
 
-  void _setLens(LensCorrectionParams v) {
+  void _setLens(LensCorrectionParams Function(LensCorrectionParams lens) edit) {
     ref.read(documentProvider.notifier).edit(
-      (d) => d.copyWith(geometry: d.geometry.copyWith(lens: v)),
+      (d) => d.copyWith(geometry: d.geometry.copyWith(lens: edit(d.geometry.lens))),
     );
   }
 
@@ -42,9 +42,9 @@ class _LensSectionState extends ConsumerState<LensSection> {
     );
   }
 
-  void _setPersp(PerspectiveParams v) {
+  void _setPersp(PerspectiveParams Function(PerspectiveParams persp) edit) {
     ref.read(documentProvider.notifier).edit(
-      (d) => d.copyWith(geometry: d.geometry.copyWith(perspective: v)),
+      (d) => d.copyWith(geometry: d.geometry.copyWith(perspective: edit(d.geometry.perspective))),
     );
   }
 
@@ -101,7 +101,7 @@ class _LensSectionState extends ConsumerState<LensSection> {
       SwitchTile.header(
         label: tr('lensCAEnabled'),
         value: lens.enabled,
-        onChanged: (v) => _setLens(lens.copyWith(enabled: v)),
+        onChanged: (v) => _setLens((lens) => lens.copyWith(enabled: v)),
       ),
       _AnimatedSection(
         expanded: lens.enabled,
@@ -113,7 +113,7 @@ class _LensSectionState extends ConsumerState<LensSection> {
             max: 1.2,
             fractionDigits: 4,
             resetValue: 1.0,
-            onChanged: (v) => _setLens(lens.copyWith(caRed: v)),
+            onChanged: (v) => _setLens((lens) => lens.copyWith(caRed: v)),
           ),
           DevelopSliderTile(
             label: tr('lensCABlue'),
@@ -122,7 +122,7 @@ class _LensSectionState extends ConsumerState<LensSection> {
             max: 1.2,
             fractionDigits: 4,
             resetValue: 1.0,
-            onChanged: (v) => _setLens(lens.copyWith(caBlue: v)),
+            onChanged: (v) => _setLens((lens) => lens.copyWith(caBlue: v)),
           ),
         ],
       ),
@@ -131,7 +131,7 @@ class _LensSectionState extends ConsumerState<LensSection> {
       SwitchTile.header(
         label: tr('lensDistortionEnabled'),
         value: lens.distortionEnabled,
-        onChanged: (v) => _setLens(lens.copyWith(distortionEnabled: v)),
+        onChanged: (v) => _setLens((lens) => lens.copyWith(distortionEnabled: v)),
       ),
       _AnimatedSection(
         expanded: lens.distortionEnabled,
@@ -143,7 +143,7 @@ class _LensSectionState extends ConsumerState<LensSection> {
             max: 1.4,
             fractionDigits: 3,
             resetValue: 1.0,
-            onChanged: (v) => _setLens(lens.copyWith(distortionScale: v)),
+            onChanged: (v) => _setLens((lens) => lens.copyWith(distortionScale: v)),
           ),
           DevelopSliderTile(
             label: tr('lensDistortionK1'),
@@ -152,7 +152,7 @@ class _LensSectionState extends ConsumerState<LensSection> {
             max: 0.5,
             fractionDigits: 4,
             resetValue: 0.0,
-            onChanged: (v) => _setLens(lens.copyWith(distortionK1: v)),
+            onChanged: (v) => _setLens((lens) => lens.copyWith(distortionK1: v)),
           ),
           DevelopSliderTile(
             label: tr('lensDistortionK2'),
@@ -161,7 +161,7 @@ class _LensSectionState extends ConsumerState<LensSection> {
             max: 0.5,
             fractionDigits: 4,
             resetValue: 0.0,
-            onChanged: (v) => _setLens(lens.copyWith(distortionK2: v)),
+            onChanged: (v) => _setLens((lens) => lens.copyWith(distortionK2: v)),
           ),
           DevelopSliderTile(
             label: tr('lensDistortionK3'),
@@ -170,7 +170,7 @@ class _LensSectionState extends ConsumerState<LensSection> {
             max: 0.5,
             fractionDigits: 4,
             resetValue: 0.0,
-            onChanged: (v) => _setLens(lens.copyWith(distortionK3: v)),
+            onChanged: (v) => _setLens((lens) => lens.copyWith(distortionK3: v)),
           ),
           DevelopSliderTile(
             label: tr('lensDistortionK4'),
@@ -179,7 +179,7 @@ class _LensSectionState extends ConsumerState<LensSection> {
             max: 0.5,
             fractionDigits: 4,
             resetValue: 0.0,
-            onChanged: (v) => _setLens(lens.copyWith(distortionK4: v)),
+            onChanged: (v) => _setLens((lens) => lens.copyWith(distortionK4: v)),
           ),
           DevelopSliderTile(
             label: tr('lensDistortionK5'),
@@ -188,7 +188,7 @@ class _LensSectionState extends ConsumerState<LensSection> {
             max: 0.5,
             fractionDigits: 4,
             resetValue: 0.0,
-            onChanged: (v) => _setLens(lens.copyWith(distortionK5: v)),
+            onChanged: (v) => _setLens((lens) => lens.copyWith(distortionK5: v)),
           ),
         ],
       ),
@@ -197,7 +197,7 @@ class _LensSectionState extends ConsumerState<LensSection> {
       SwitchTile.header(
         label: tr('lensVignettingEnabled'),
         value: lens.vignettingEnabled,
-        onChanged: (v) => _setLens(lens.copyWith(vignettingEnabled: v)),
+        onChanged: (v) => _setLens((lens) => lens.copyWith(vignettingEnabled: v)),
       ),
       _AnimatedSection(
         expanded: lens.vignettingEnabled,
@@ -209,7 +209,7 @@ class _LensSectionState extends ConsumerState<LensSection> {
             max: 1.0,
             fractionDigits: 4,
             resetValue: 0.0,
-            onChanged: (v) => _setLens(lens.copyWith(vignettingK1: v)),
+            onChanged: (v) => _setLens((lens) => lens.copyWith(vignettingK1: v)),
           ),
           DevelopSliderTile(
             label: tr('lensVignettingK2'),
@@ -218,7 +218,7 @@ class _LensSectionState extends ConsumerState<LensSection> {
             max: 1.0,
             fractionDigits: 4,
             resetValue: 0.0,
-            onChanged: (v) => _setLens(lens.copyWith(vignettingK2: v)),
+            onChanged: (v) => _setLens((lens) => lens.copyWith(vignettingK2: v)),
           ),
           DevelopSliderTile(
             label: tr('lensVignettingK3'),
@@ -227,7 +227,7 @@ class _LensSectionState extends ConsumerState<LensSection> {
             max: 1.0,
             fractionDigits: 4,
             resetValue: 0.0,
-            onChanged: (v) => _setLens(lens.copyWith(vignettingK3: v)),
+            onChanged: (v) => _setLens((lens) => lens.copyWith(vignettingK3: v)),
           ),
         ],
       ),
@@ -311,7 +311,7 @@ class _LensSectionState extends ConsumerState<LensSection> {
           max: 60,
           fractionDigits: 1,
           resetValue: 0,
-          onChanged: (v) => _setPersp(persp.withHorizontalKeystone(v)),
+          onChanged: (v) => _setPersp((persp) => persp.withHorizontalKeystone(v)),
         ),
         DevelopSliderTile(
           label: tr('perspectiveVertical'),
@@ -320,7 +320,7 @@ class _LensSectionState extends ConsumerState<LensSection> {
           max: 60,
           fractionDigits: 1,
           resetValue: 0,
-          onChanged: (v) => _setPersp(persp.withVerticalKeystone(v)),
+          onChanged: (v) => _setPersp((persp) => persp.withVerticalKeystone(v)),
         ),
         const SizedBox(height: 12),
       ],

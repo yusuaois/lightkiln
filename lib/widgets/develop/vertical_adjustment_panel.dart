@@ -19,7 +19,7 @@ import 'tool_icons.dart';
 /// shared with the landscape layout: tabs and swipes write it when they settle, and the tabs follow
 /// changes from elsewhere.
 class VerticalAdjustmentPanel extends ConsumerStatefulWidget {
-  final ValueChanged<AdjustmentParams> onChanged;
+  final ValueChanged<ParamsEdit> onChanged;
   const VerticalAdjustmentPanel({super.key, required this.onChanged});
 
   /// How much higher the tab row is at the current system font size than at scale 1.
@@ -167,7 +167,7 @@ class _VerticalAdjustmentPanelState
     return switch (t) {
       DevelopTool.light => LightSection(params: params, onChanged: widget.onChanged, curveMode: CurveMode.overlay),
       DevelopTool.color => WhiteBalanceColorSection(params: params, onChanged: widget.onChanged),
-      DevelopTool.hsl => HslSection(bands: params.hsl, onChanged: (b) => widget.onChanged(params.copyWith(hsl: b))),
+      DevelopTool.hsl => HslSection(bands: params.hsl, onChanged: (edit) => widget.onChanged((p) => p.copyWith(hsl: edit(p.hsl)))),
       DevelopTool.lut => const LutSection(),
       DevelopTool.detail => LazyBuild(builder: (_) => DetailSection(params: params, onChanged: widget.onChanged)),
       DevelopTool.preset => LazyBuild(builder: (_) => const PresetGrid()),

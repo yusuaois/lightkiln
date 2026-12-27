@@ -17,7 +17,7 @@ import 'tool_icons.dart';
 /// document, and [onChanged] writes the global part back.
 class HorizontalAdjustmentPanel extends ConsumerWidget {
   final AdjustmentParams params;
-  final ValueChanged<AdjustmentParams> onChanged;
+  final ValueChanged<ParamsEdit> onChanged;
   final Widget? histogramInfoCombo;
   final Widget? presetBar;
   final VoidCallback? onCurveDone;
@@ -48,7 +48,7 @@ class HorizontalAdjustmentPanel extends ConsumerWidget {
       case DevelopTool.hsl:
         return HslSection(
           bands: params.hsl,
-          onChanged: (b) => onChanged(params.copyWith(hsl: b)),
+          onChanged: (edit) => onChanged((p) => p.copyWith(hsl: edit(p.hsl))),
         );
       case DevelopTool.lut:
         return const LutSection();

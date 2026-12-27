@@ -13,6 +13,10 @@ import '../../../../state/providers.dart';
 import 'package:flex_color_picker/flex_color_picker.dart';
 import '../shared.dart';
 
+/// A change made by a control. It gets the current configuration, because after a slow frame several
+/// can arrive before the controls are built again.
+typedef _ConfigEdit = WatermarkConfig Function(WatermarkConfig cfg);
+
 class WatermarkSection extends ConsumerWidget {
   const WatermarkSection({super.key});
 
@@ -20,7 +24,7 @@ class WatermarkSection extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final cfg = ref.watch(watermarkConfigProvider);
     final notifier = ref.read(watermarkConfigProvider.notifier);
-    void set(WatermarkConfig v) => notifier.set(v);
+    void set(_ConfigEdit edit) => notifier.set(edit(ref.read(watermarkConfigProvider)));
 
     return SingleChildScrollView(
       child: Column(
@@ -30,7 +34,7 @@ class WatermarkSection extends ConsumerWidget {
           SwitchTile.tile(
             label: tr('watermarkEnable'),
             value: cfg.enabled,
-            onChanged: (v) => set(cfg.copyWith(enabled: v)),
+            onChanged: (v) => set((cfg) => cfg.copyWith(enabled: v)),
           ),
           if (cfg.enabled) ...[
             const SizedBox(height: 4),
@@ -48,7 +52,7 @@ class WatermarkSection extends ConsumerWidget {
             const SizedBox(height: 8),
             _buildExifSection(context, cfg, set),
             const SizedBox(height: 12),
-            _buildResetButton(() => set(const WatermarkConfig())),
+            _buildResetButton(() => notifier.set(const WatermarkConfig())),
             const SizedBox(height: 24),
           ] else
             _buildDisabledHint(),
@@ -70,7 +74,7 @@ class WatermarkSection extends ConsumerWidget {
   Widget _buildBackgroundSection(
     BuildContext context,
     WatermarkConfig cfg,
-    void Function(WatermarkConfig) set,
+    void Function(_ConfigEdit) set,
   ) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -94,13 +98,13 @@ class WatermarkSection extends ConsumerWidget {
             ),
           ],
           onChanged: (v) =>
-              v != null ? set(cfg.copyWith(backgroundType: v)) : null,
+              v != null ? set((cfg) => cfg.copyWith(backgroundType: v)) : null,
         ),
         if (cfg.backgroundType == BackgroundType.solidColor)
           _ColorTile(
             label: tr('watermarkBgColor'),
             color: cfg.backgroundColor,
-            onChanged: (c) => set(cfg.copyWith(backgroundColor: c)),
+            onChanged: (c) => set((cfg) => cfg.copyWith(backgroundColor: c)),
           ),
         if (cfg.backgroundType == BackgroundType.image) ...[
           const SizedBox(height: 6),
@@ -110,10 +114,10 @@ class WatermarkSection extends ConsumerWidget {
             onImport: () async {
               final name = await WatermarkAssetManager.pickAndSaveCustomImage();
               if (name != null) {
-                set(cfg.copyWith(customBackgroundPath: name));
+                set((cfg) => cfg.copyWith(customBackgroundPath: name));
               }
             },
-            onClear: () => set(cfg.copyWith(clearCustomBg: true)),
+            onClear: () => set((cfg) => cfg.copyWith(clearCustomBg: true)),
           ),
         ],
         _DropdownTile<CanvasAspectRatio>(
@@ -126,7 +130,7 @@ class WatermarkSection extends ConsumerWidget {
             );
           }).toList(),
           onChanged: (v) =>
-              v != null ? set(cfg.copyWith(canvasAspectRatio: v)) : null,
+              v != null ? set((cfg) => cfg.copyWith(canvasAspectRatio: v)) : null,
         ),
       ],
     );
@@ -134,7 +138,7 @@ class WatermarkSection extends ConsumerWidget {
 
   Widget _buildLayoutSection(
     WatermarkConfig cfg,
-    void Function(WatermarkConfig) set,
+    void Function(_ConfigEdit) set,
   ) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -146,7 +150,7 @@ class WatermarkSection extends ConsumerWidget {
           min: 0,
           max: 100,
           suffix: ' px',
-          onChanged: (v) => set(cfg.copyWith(blurRadius: v)),
+          onChanged: (v) => set((cfg) => cfg.copyWith(blurRadius: v)),
         ),
         DevelopSliderTile(
           label: tr('watermarkBorderWidth'),
@@ -154,7 +158,7 @@ class WatermarkSection extends ConsumerWidget {
           min: 20,
           max: 200,
           suffix: ' px',
-          onChanged: (v) => set(cfg.copyWith(borderWidth: v)),
+          onChanged: (v) => set((cfg) => cfg.copyWith(borderWidth: v)),
         ),
         DevelopSliderTile(
           label: tr('watermarkImageScale'),
@@ -162,7 +166,7 @@ class WatermarkSection extends ConsumerWidget {
           min: 0,
           max: 100,
           suffix: '%',
-          onChanged: (v) => set(cfg.copyWith(imageScale: v / 100)),
+          onChanged: (v) => set((cfg) => cfg.copyWith(imageScale: v / 100)),
         ),
       ],
     );
@@ -170,7 +174,7 @@ class WatermarkSection extends ConsumerWidget {
 
   Widget _buildTextureSection(
     WatermarkConfig cfg,
-    void Function(WatermarkConfig) set,
+    void Function(_ConfigEdit) set,
   ) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -182,7 +186,7 @@ class WatermarkSection extends ConsumerWidget {
           min: 0,
           max: 100,
           suffix: ' px',
-          onChanged: (v) => set(cfg.copyWith(cornerRadius: v)),
+          onChanged: (v) => set((cfg) => cfg.copyWith(cornerRadius: v)),
         ),
         DevelopSliderTile(
           label: tr('watermarkShadowIntensity'),
@@ -191,7 +195,7 @@ class WatermarkSection extends ConsumerWidget {
           max: 100,
           suffix: '%',
           resetValue: 35,
-          onChanged: (v) => set(cfg.copyWith(shadowIntensity: v / 100)),
+          onChanged: (v) => set((cfg) => cfg.copyWith(shadowIntensity: v / 100)),
         ),
       ],
     );
@@ -199,7 +203,7 @@ class WatermarkSection extends ConsumerWidget {
 
   Widget _buildInfoPositionSection(
     WatermarkConfig cfg,
-    void Function(WatermarkConfig) set,
+    void Function(_ConfigEdit) set,
   ) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -235,7 +239,7 @@ class WatermarkSection extends ConsumerWidget {
             ),
           ],
           onChanged: (v) =>
-              v != null ? set(cfg.copyWith(infoPlacement: v)) : null,
+              v != null ? set((cfg) => cfg.copyWith(infoPlacement: v)) : null,
         ),
       ],
     );
@@ -243,7 +247,7 @@ class WatermarkSection extends ConsumerWidget {
 
   Widget _buildLogoSection(
     WatermarkConfig cfg,
-    void Function(WatermarkConfig) set,
+    void Function(_ConfigEdit) set,
   ) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -262,7 +266,7 @@ class WatermarkSection extends ConsumerWidget {
               child: _DropLabel(tr('watermarkLogoCustom')),
             ),
           ],
-          onChanged: (v) => v != null ? set(cfg.copyWith(logoSource: v)) : null,
+          onChanged: (v) => v != null ? set((cfg) => cfg.copyWith(logoSource: v)) : null,
         ),
         if (cfg.logoSource == LogoSource.builtin) ...[
           _DropdownTile<String>(
@@ -281,7 +285,7 @@ class WatermarkSection extends ConsumerWidget {
               ),
             ],
             onChanged: (v) =>
-                set(cfg.copyWith(logoBrand: v, clearLogoBrand: v == null)),
+                set((cfg) => cfg.copyWith(logoBrand: v, clearLogoBrand: v == null)),
           ),
         ],
         if (cfg.logoSource == LogoSource.custom)
@@ -291,10 +295,10 @@ class WatermarkSection extends ConsumerWidget {
             onImport: () async {
               final name = await WatermarkAssetManager.pickAndSaveCustomImage();
               if (name != null) {
-                set(cfg.copyWith(customLogoPath: name));
+                set((cfg) => cfg.copyWith(customLogoPath: name));
               }
             },
-            onClear: () => set(cfg.copyWith(clearCustomLogo: true)),
+            onClear: () => set((cfg) => cfg.copyWith(clearCustomLogo: true)),
           ),
         if ((cfg.logoSource == LogoSource.builtin && cfg.logoBrand != null) ||
             (cfg.logoSource == LogoSource.custom &&
@@ -305,7 +309,7 @@ class WatermarkSection extends ConsumerWidget {
             min: 10,
             max: 100,
             suffix: '%',
-            onChanged: (v) => set(cfg.copyWith(logoSize: v / 100)),
+            onChanged: (v) => set((cfg) => cfg.copyWith(logoSize: v / 100)),
           ),
           DevelopSliderTile(
             label: tr('watermarkLogoOpacity'),
@@ -313,7 +317,7 @@ class WatermarkSection extends ConsumerWidget {
             min: 0,
             max: 100,
             suffix: '%',
-            onChanged: (v) => set(cfg.copyWith(logoOpacity: v / 100)),
+            onChanged: (v) => set((cfg) => cfg.copyWith(logoOpacity: v / 100)),
           ),
         ],
       ],
@@ -322,7 +326,7 @@ class WatermarkSection extends ConsumerWidget {
 
   Widget _buildColorModeSection(
     WatermarkConfig cfg,
-    void Function(WatermarkConfig) set,
+    void Function(_ConfigEdit) set,
   ) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -341,7 +345,7 @@ class WatermarkSection extends ConsumerWidget {
               label: tr('watermarkColorDark'),
             ),
           ],
-          onChanged: (v) => set(cfg.copyWith(colorMode: v)),
+          onChanged: (v) => set((cfg) => cfg.copyWith(colorMode: v)),
         ),
       ],
     );
@@ -350,7 +354,7 @@ class WatermarkSection extends ConsumerWidget {
   Widget _buildExifSection(
     BuildContext context,
     WatermarkConfig cfg,
-    void Function(WatermarkConfig) set,
+    void Function(_ConfigEdit) set,
   ) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -359,7 +363,7 @@ class WatermarkSection extends ConsumerWidget {
         SwitchTile.tile(
           label: tr('watermarkShowExif'),
           value: cfg.showExif,
-          onChanged: (v) => set(cfg.copyWith(showExif: v)),
+          onChanged: (v) => set((cfg) => cfg.copyWith(showExif: v)),
         ),
         if (cfg.showExif) ...[
           _SegmentedTile<ExifMode>(
@@ -375,7 +379,7 @@ class WatermarkSection extends ConsumerWidget {
                 label: tr('watermarkExifModeCustom'),
               ),
             ],
-            onChanged: (v) => set(cfg.copyWith(exifMode: v)),
+            onChanged: (v) => set((cfg) => cfg.copyWith(exifMode: v)),
           ),
           // EXIF fields, only in automatic mode.
           if (cfg.exifMode == ExifMode.auto)
@@ -399,17 +403,17 @@ class WatermarkSection extends ConsumerWidget {
                       } else if (selected) {
                         s.remove(field);
                         if (s.isEmpty) {
-                          set(cfg.copyWith(clearExifFields: true));
+                          set((cfg) => cfg.copyWith(clearExifFields: true));
                           return;
                         }
                       } else {
                         s.add(field);
                         if (s.length == ExifField.values.length) {
-                          set(cfg.copyWith(clearExifFields: true));
+                          set((cfg) => cfg.copyWith(clearExifFields: true));
                           return;
                         }
                       }
-                      set(cfg.copyWith(enabledExifFields: s));
+                      set((cfg) => cfg.copyWith(enabledExifFields: s));
                     },
                   );
                 }).toList(),
@@ -420,7 +424,7 @@ class WatermarkSection extends ConsumerWidget {
               initialText: cfg.customExifText,
               onChanged: (v) {
                 set(
-                  cfg.copyWith(
+                  (cfg) => cfg.copyWith(
                     customExifText: v.isEmpty ? null : v,
                     clearCustomExif: v.isEmpty,
                   ),
@@ -431,7 +435,7 @@ class WatermarkSection extends ConsumerWidget {
             label: tr('watermarkFontFamily'),
             value: cfg.fontFamily,
             onChanged: (v) =>
-                set(cfg.copyWith(fontFamily: v, clearFontFamily: v == null)),
+                set((cfg) => cfg.copyWith(fontFamily: v, clearFontFamily: v == null)),
           ),
           DevelopSliderTile(
             label: tr('watermarkFontSize'),
@@ -439,12 +443,12 @@ class WatermarkSection extends ConsumerWidget {
             min: 8,
             max: 36,
             suffix: ' pt',
-            onChanged: (v) => set(cfg.copyWith(fontSize: v)),
+            onChanged: (v) => set((cfg) => cfg.copyWith(fontSize: v)),
           ),
           _FontWeightTile(
             label: tr('watermarkFontWeight'),
             value: cfg.fontWeightIndex,
-            onChanged: (v) => set(cfg.copyWith(fontWeightIndex: v)),
+            onChanged: (v) => set((cfg) => cfg.copyWith(fontWeightIndex: v)),
           ),
           DevelopSliderTile(
             label: tr('watermarkTextOpacity'),
@@ -452,7 +456,7 @@ class WatermarkSection extends ConsumerWidget {
             min: 0,
             max: 100,
             suffix: '%',
-            onChanged: (v) => set(cfg.copyWith(textOpacity: v / 100)),
+            onChanged: (v) => set((cfg) => cfg.copyWith(textOpacity: v / 100)),
           ),
           DevelopSliderTile(
             label: tr('watermarkTextPadding'),
@@ -460,7 +464,7 @@ class WatermarkSection extends ConsumerWidget {
             min: 4,
             max: 60,
             suffix: ' px',
-            onChanged: (v) => set(cfg.copyWith(textPadding: v)),
+            onChanged: (v) => set((cfg) => cfg.copyWith(textPadding: v)),
           ),
         ],
       ],

@@ -11,7 +11,7 @@ import '../shared.dart';
 
 class HslSection extends StatefulWidget {
   final HslBands bands;
-  final ValueChanged<HslBands> onChanged;
+  final ValueChanged<HslBands Function(HslBands)> onChanged;
   const HslSection({super.key, required this.bands, required this.onChanged});
 
   @override
@@ -48,14 +48,13 @@ class _HslSectionState extends State<HslSection> {
     _ => widget.bands.lums,
   };
 
-  void _setValue(int index, double v) {
-    final updated = switch (_mode) {
-      0 => widget.bands.setHue(index, v),
-      1 => widget.bands.setSat(index, v),
-      _ => widget.bands.setLum(index, v),
-    };
-    widget.onChanged(updated);
-  }
+  void _setValue(int index, double v) => widget.onChanged(
+    (bands) => switch (_mode) {
+      0 => bands.setHue(index, v),
+      1 => bands.setSat(index, v),
+      _ => bands.setLum(index, v),
+    },
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -67,7 +66,7 @@ class _HslSectionState extends State<HslSection> {
           SectionLabel(
             title: SectionTags.hsl,
             trailing: !widget.bands.isNeutral
-                ? SectionTextAction(label: tr('reset'), onPressed: () => widget.onChanged(HslBands.neutral))
+                ? SectionTextAction(label: tr('reset'), onPressed: () => widget.onChanged((_) => HslBands.neutral))
                 : null,
           ),
           const SizedBox(height: 8),

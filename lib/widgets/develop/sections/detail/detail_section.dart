@@ -9,7 +9,7 @@ import '../shared.dart';
 
 class DetailSection extends StatefulWidget {
   final AdjustmentParams params;
-  final ValueChanged<AdjustmentParams> onChanged;
+  final ValueChanged<ParamsEdit> onChanged;
   const DetailSection({
     super.key,
     required this.params,
@@ -27,7 +27,8 @@ class _DetailSectionState extends State<DetailSection> {
   Widget build(BuildContext context) {
     final p = widget.params;
     final g = p.grain;
-    void setGrain(GrainParams ng) => widget.onChanged(p.copyWith(grain: ng));
+    void setGrain(GrainParams Function(GrainParams g) edit) =>
+        widget.onChanged((p) => p.copyWith(grain: edit(p.grain)));
 
     return SingleChildScrollView(
       child: Column(
@@ -51,7 +52,7 @@ class _DetailSectionState extends State<DetailSection> {
         min: 0,
         max: 100,
         resetValue: 0,
-        onChanged: (v) => widget.onChanged(p.copyWith(sharpenAmount: v)),
+        onChanged: (v) => widget.onChanged((p) => p.copyWith(sharpenAmount: v)),
       ),
       DevelopSliderTile(
         label: tr('sharpenRadius'),
@@ -60,7 +61,7 @@ class _DetailSectionState extends State<DetailSection> {
         max: 3.0,
         fractionDigits: 1,
         resetValue: 1.0,
-        onChanged: (v) => widget.onChanged(p.copyWith(sharpenRadius: v)),
+        onChanged: (v) => widget.onChanged((p) => p.copyWith(sharpenRadius: v)),
       ),
       DevelopSliderTile(
         label: tr('sharpenMasking'),
@@ -68,7 +69,7 @@ class _DetailSectionState extends State<DetailSection> {
         min: 0,
         max: 100,
         resetValue: 0,
-        onChanged: (v) => widget.onChanged(p.copyWith(sharpenMasking: v)),
+        onChanged: (v) => widget.onChanged((p) => p.copyWith(sharpenMasking: v)),
       ),
     ];
   }
@@ -82,7 +83,7 @@ class _DetailSectionState extends State<DetailSection> {
         min: 0,
         max: 100,
         resetValue: 0,
-        onChanged: (v) => widget.onChanged(p.copyWith(denoiseLuma: v)),
+        onChanged: (v) => widget.onChanged((p) => p.copyWith(denoiseLuma: v)),
       ),
       DevelopSliderTile(
         label: tr('denoiseColor'),
@@ -90,7 +91,7 @@ class _DetailSectionState extends State<DetailSection> {
         min: 0,
         max: 100,
         resetValue: 0,
-        onChanged: (v) => widget.onChanged(p.copyWith(denoiseColor: v)),
+        onChanged: (v) => widget.onChanged((p) => p.copyWith(denoiseColor: v)),
       ),
     ];
   }
@@ -100,7 +101,7 @@ class _DetailSectionState extends State<DetailSection> {
   Widget _grainSliders(
     AdjustmentParams p,
     GrainParams g,
-    void Function(GrainParams) setGrain,
+    void Function(GrainParams Function(GrainParams)) setGrain,
   ) {
     final advancedChildren = <Widget>[
       const SizedBox(height: 4),
@@ -110,7 +111,7 @@ class _DetailSectionState extends State<DetailSection> {
         min: 0,
         max: 255,
         resetValue: 85,
-        onChanged: (v) => setGrain(g.copyWith(shadowThreshold: v)),
+        onChanged: (v) => setGrain((g) => g.copyWith(shadowThreshold: v)),
       ),
       DevelopSliderTile(
         label: tr('grainHighlightThreshold'),
@@ -118,7 +119,7 @@ class _DetailSectionState extends State<DetailSection> {
         min: 0,
         max: 255,
         resetValue: 170,
-        onChanged: (v) => setGrain(g.copyWith(highlightThreshold: v)),
+        onChanged: (v) => setGrain((g) => g.copyWith(highlightThreshold: v)),
       ),
       DevelopSliderTile(
         label: tr('grainShadowStrength'),
@@ -127,7 +128,7 @@ class _DetailSectionState extends State<DetailSection> {
         max: 1.0,
         fractionDigits: 2,
         resetValue: 0.6,
-        onChanged: (v) => setGrain(g.copyWith(shadowStrength: v)),
+        onChanged: (v) => setGrain((g) => g.copyWith(shadowStrength: v)),
       ),
       DevelopSliderTile(
         label: tr('grainHighlightStrength'),
@@ -136,7 +137,7 @@ class _DetailSectionState extends State<DetailSection> {
         max: 0.8,
         fractionDigits: 2,
         resetValue: 0.3,
-        onChanged: (v) => setGrain(g.copyWith(highlightStrength: v)),
+        onChanged: (v) => setGrain((g) => g.copyWith(highlightStrength: v)),
       ),
       DevelopSliderTile(
         label: tr('grainShadowSize'),
@@ -145,7 +146,7 @@ class _DetailSectionState extends State<DetailSection> {
         max: 2.0,
         fractionDigits: 2,
         resetValue: 1.5,
-        onChanged: (v) => setGrain(g.copyWith(shadowSize: v)),
+        onChanged: (v) => setGrain((g) => g.copyWith(shadowSize: v)),
       ),
       DevelopSliderTile(
         label: tr('grainHighlightSize'),
@@ -154,7 +155,7 @@ class _DetailSectionState extends State<DetailSection> {
         max: 1.0,
         fractionDigits: 2,
         resetValue: 0.6,
-        onChanged: (v) => setGrain(g.copyWith(highlightSize: v)),
+        onChanged: (v) => setGrain((g) => g.copyWith(highlightSize: v)),
       ),
       DevelopSliderTile(
         label: tr('grainRedChannel'),
@@ -163,7 +164,7 @@ class _DetailSectionState extends State<DetailSection> {
         max: 1.5,
         fractionDigits: 2,
         resetValue: 0.9,
-        onChanged: (v) => setGrain(g.copyWith(redRatio: v)),
+        onChanged: (v) => setGrain((g) => g.copyWith(redRatio: v)),
       ),
       DevelopSliderTile(
         label: tr('grainBlueChannel'),
@@ -172,7 +173,7 @@ class _DetailSectionState extends State<DetailSection> {
         max: 1.5,
         fractionDigits: 2,
         resetValue: 1.2,
-        onChanged: (v) => setGrain(g.copyWith(blueRatio: v)),
+        onChanged: (v) => setGrain((g) => g.copyWith(blueRatio: v)),
       ),
       DevelopSliderTile(
         label: tr('grainCorrelation'),
@@ -181,7 +182,7 @@ class _DetailSectionState extends State<DetailSection> {
         max: 0.95,
         fractionDigits: 2,
         resetValue: 0.9,
-        onChanged: (v) => setGrain(g.copyWith(correlation: v)),
+        onChanged: (v) => setGrain((g) => g.copyWith(correlation: v)),
       ),
       DevelopSliderTile(
         label: tr('grainColorPreservation'),
@@ -190,7 +191,7 @@ class _DetailSectionState extends State<DetailSection> {
         max: 1.0,
         fractionDigits: 2,
         resetValue: 0.95,
-        onChanged: (v) => setGrain(g.copyWith(colorPreservation: v)),
+        onChanged: (v) => setGrain((g) => g.copyWith(colorPreservation: v)),
       ),
     ];
 
@@ -203,7 +204,7 @@ class _DetailSectionState extends State<DetailSection> {
           min: 0,
           max: 100,
           resetValue: 0,
-          onChanged: (v) => setGrain(g.copyWith(amount: v)),
+          onChanged: (v) => setGrain((g) => g.copyWith(amount: v)),
         ),
         DevelopSliderTile(
           label: tr('grainSize'),
@@ -212,7 +213,7 @@ class _DetailSectionState extends State<DetailSection> {
           max: 10.0,
           fractionDigits: 1,
           resetValue: 1.0,
-          onChanged: (v) => setGrain(g.copyWith(size: v)),
+          onChanged: (v) => setGrain((g) => g.copyWith(size: v)),
         ),
         InkWell(
           onTap: () => setState(() => _grainAdvanced = !_grainAdvanced),

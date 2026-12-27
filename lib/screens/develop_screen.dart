@@ -252,8 +252,8 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
   Future<void> _stopAllTether() => stopTethering(ProviderScope.containerOf(context, listen: false));
 
   /// Writes global develop changes to the document: preview while dragging, commit on release.
-  void _onParamsChanged(AdjustmentParams p) {
-    ref.read(documentProvider.notifier).edit((d) => d.withV1Global(p));
+  void _onParamsChanged(ParamsEdit edit) {
+    ref.read(documentProvider.notifier).edit((d) => d.withV1Global(edit(d.v1Global)));
   }
 
 

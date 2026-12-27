@@ -10,6 +10,10 @@ import '../../persistence/tolerant_json.dart';
 import 'local_adjustment.dart';
 import 'rgb_curves.dart';
 
+/// A change of parameters made by a control. It gets the current ones, because after a slow frame
+/// several changes can arrive before the controls are built again.
+typedef ParamsEdit = AdjustmentParams Function(AdjustmentParams p);
+
 @immutable
 class AdjustmentParams {
   final double exposure; // EV [-5, +5]

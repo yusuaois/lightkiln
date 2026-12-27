@@ -35,7 +35,7 @@ void main() {
           home: Scaffold(
             body: ValueListenableBuilder(
               valueListenable: params,
-              builder: (_, p, _) => SrSection(params: p, service: sr, onChanged: (v) => params.value = v),
+              builder: (_, p, _) => SrSection(params: p, service: sr, onChanged: (edit) => params.value = edit(params.value)),
             ),
           ),
         ),

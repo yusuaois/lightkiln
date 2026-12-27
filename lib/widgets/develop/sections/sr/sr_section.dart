@@ -13,7 +13,7 @@ import '../shared.dart';
 /// state of the model.
 class SrSection extends ConsumerStatefulWidget {
   final AdjustmentParams params;
-  final ValueChanged<AdjustmentParams> onChanged;
+  final ValueChanged<ParamsEdit> onChanged;
 
   /// Defaults to [SrService.instance].
   final SrService? service;
@@ -70,7 +70,7 @@ class _SrSectionState extends ConsumerState<SrSection> {
           SwitchTile.tile(
             label: tr('superResEnable'),
             value: p.srEnabled,
-            onChanged: (v) => widget.onChanged(p.copyWith(srEnabled: v)),
+            onChanged: (v) => widget.onChanged((p) => p.copyWith(srEnabled: v)),
           ),
           _buildHint(),
           if (p.srEnabled) _buildEnabledContent(previewEnabled),

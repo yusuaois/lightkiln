@@ -6,7 +6,7 @@ import '../shared.dart';
 
 class WhiteBalanceColorSection extends StatelessWidget {
   final AdjustmentParams params;
-  final ValueChanged<AdjustmentParams> onChanged;
+  final ValueChanged<ParamsEdit> onChanged;
   const WhiteBalanceColorSection({
     super.key,
     required this.params,
@@ -27,7 +27,7 @@ class WhiteBalanceColorSection extends StatelessWidget {
             min: 2000,
             max: 12000,
             resetValue: 5500,
-            onChanged: (v) => onChanged(p.copyWith(temperature: v.round())),
+            onChanged: (v) => onChanged((p) => p.copyWith(temperature: v.round())),
             suffix: ' K',
           ),
           DevelopSliderTile(
@@ -35,7 +35,7 @@ class WhiteBalanceColorSection extends StatelessWidget {
             value: p.tint,
             min: -100,
             max: 100,
-            onChanged: (v) => onChanged(p.copyWith(tint: v)),
+            onChanged: (v) => onChanged((p) => p.copyWith(tint: v)),
           ),
           const SectionLabel(title: SectionTags.color),
           DevelopSliderTile(
@@ -43,14 +43,14 @@ class WhiteBalanceColorSection extends StatelessWidget {
             value: p.saturation,
             min: -100,
             max: 100,
-            onChanged: (v) => onChanged(p.copyWith(saturation: v)),
+            onChanged: (v) => onChanged((p) => p.copyWith(saturation: v)),
           ),
           DevelopSliderTile(
             label: tr("vibrance"),
             value: p.vibrance,
             min: -100,
             max: 100,
-            onChanged: (v) => onChanged(p.copyWith(vibrance: v)),
+            onChanged: (v) => onChanged((p) => p.copyWith(vibrance: v)),
           ),
         ],
       ),
