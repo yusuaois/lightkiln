@@ -777,6 +777,15 @@ namespace
         Layout wrong = layout;
         wrong.offsets[0] = good.size();
         CHECK(reader.block(file, wrong, 0, x, y, w, h, rgb) == Status::corrupt);
+        // 一块写着比上限还长，文件也有这么大：不照着要内存
+        struct Huge : Bytes
+        {
+            uint64_t size() const override { return uint64_t(3) << 30; }
+            bool read(uint64_t, void *, size_t) const override { return false; }
+        };
+        wrong = layout;
+        wrong.counts[0] = (uint64_t(1) << 30) + 1;
+        CHECK(reader.block(Huge(), wrong, 0, x, y, w, h, rgb) == Status::corrupt);
         wrong = layout;
         wrong.bits = 12;
         CHECK(reader.block(file, wrong, 0, x, y, w, h, rgb) == Status::bad_argument);

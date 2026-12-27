@@ -1223,7 +1223,7 @@ namespace e4pix
             const size_t stored_rows = static_cast<size_t>(layout.tiled ? layout.block_height : h);
             const uint64_t plain = static_cast<uint64_t>(row_bytes) * stored_rows;
             const uint64_t offset = layout.offsets[index], count = layout.counts[index], size = file.size();
-            if (plain > kMaxBlockBytes || count > size || offset > size - count)
+            if (plain > kMaxBlockBytes || count > kMaxBlockBytes || count > size || offset > size - count)
                 return Status::corrupt;
             try
             {

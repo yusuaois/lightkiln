@@ -272,6 +272,8 @@ namespace
         int orientation = 1;
         // 传感器在满量程的多少处削顶
         double clip = 1;
+        // 写进文件的白电平
+        int white = kWhite;
         std::string model = "Synthetic";
     };
 
@@ -334,12 +336,12 @@ namespace
             if (samples == 3)
             {
                 main.u16(0xc61a, {kBlack, kBlack, kBlack});
-                main.u16(0xc61d, {kWhite, kWhite, kWhite});
+                main.u16(0xc61d, {shot.white, shot.white, shot.white});
             }
             else
             {
                 main.u16(0xc61a, {kBlack});
-                main.u16(0xc61d, {kWhite});
+                main.u16(0xc61d, {shot.white});
             }
             if (shot.kind == Kind::tall)
             {
@@ -1402,6 +1404,22 @@ namespace
             CHECK(info.error_message[0] != 0);
             CHECK(e4pix_merge_decode(path.c_str(), temp.c_str(), nullptr, nullptr, &info) == nullptr);
             CHECK(info.error_code == E4PIX_ERR_MERGE_KIND);
+            CHECK(!exists(temp));
+            e4pix::File::remove(path.c_str());
+        }
+
+        SECTION("refused: white level not above the black level");
+        for (const int white : {kBlack, kBlack - 1, 1})
+        {
+            Shot shot;
+            shot.white = white;
+            const std::string path = temp_path("levels.dng"), temp = temp_path("levels.tmp");
+            CHECK(write_shot(path, scene, shot));
+            E4pixMergeInfo info;
+            E4pixMergeFrame *frame = e4pix_merge_decode(path.c_str(), temp.c_str(), nullptr, nullptr, &info);
+            CHECK(frame == nullptr);
+            CHECK(info.error_code != 0 && info.error_message[0] != 0);
+            e4pix_merge_frame_free(frame);
             CHECK(!exists(temp));
             e4pix::File::remove(path.c_str());
         }

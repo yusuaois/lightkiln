@@ -607,8 +607,9 @@ namespace
         Measured &m = raw.measured;
         if (m.failed)
             return fail(info, kOutOfMemory, "Out of memory");
-        if (!m.done || !raw.imgdata.image || m.maximum == 0 || m.width != raw.imgdata.sizes.iwidth ||
-            m.height != raw.imgdata.sizes.iheight)
+        // 白电平不高于黑电平的坏文件：减出来是 0，或者绕到很大
+        if (!m.done || !raw.imgdata.image || m.maximum == 0 || m.maximum > 65535 ||
+            m.width != raw.imgdata.sizes.iwidth || m.height != raw.imgdata.sizes.iheight)
             return fail(info, LIBRAW_UNSPECIFIED_ERROR, "Unexpected decoder state");
 
         f.width = info->width = m.width;
