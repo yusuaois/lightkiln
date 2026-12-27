@@ -125,6 +125,14 @@ class DevelopTopBar extends ConsumerWidget {
           alwaysVisible: true,
           onLongPress: () => showExportQueue(context),
           priority: 100,
+        ),
+      if (ref.watch(exportQueueProvider.select((jobs) => jobs.isNotEmpty)))
+        _BarAction(
+          icon: Icons.pending_actions_rounded,
+          tooltip: tr('exportQueueTitle'),
+          menuKey: 'exportqueue',
+          onPressed: () => showExportQueue(context),
+          priority: 98,
           badgeCount: ref.watch(exportQueuePendingCountProvider),
         ),
       if (hasImage && !selection.multiSelectMode)
