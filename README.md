@@ -317,7 +317,7 @@ flutter run -d windows   # or -d android
 
 [GPL v3](LICENSE)
 
-The models, the lens database and some of the film presets are separate files under their own licenses. Third-party components (full texts under **Settings → About → Open-source licenses** and in [`assets/licenses/`](assets/licenses)):
+The models, the lens database and some of the film presets are separate files under their own licenses. Third-party components (full texts under **Settings → About → Open-Source Licenses** and in [`assets/licenses/`](assets/licenses)):
 
 | Component | License |
 | --- | --- |
