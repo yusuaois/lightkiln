@@ -1,0 +1,188 @@
+// 开发页的布局：窄的窗口走竖向的；竖屏的小直方图一直整个露在预览区里；打开曲线收起直方图，离开时恢复原样
+import 'dart:io';
+
+import 'package:e4pix/state/providers.dart';
+import 'package:e4pix/widgets/app/format_label.dart';
+import 'package:e4pix/widgets/develop/histogram_panel.dart';
+import 'package:e4pix/widgets/develop/horizontal_adjustment_panel.dart';
+import 'package:e4pix/widgets/develop/sections/light/curve_section.dart';
+import 'package:e4pix/widgets/develop/vertical_adjustment_panel.dart';
+import 'package:e4pix/widgets/tether/tether_widgets.dart';
+import 'package:flutter/gestures.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:path/path.dart' as p;
+
+import '../helpers/develop_harness.dart';
+import '../helpers/translations.dart';
+
+void main() {
+  setUp(() => loadTranslations('zh-CN'));
+
+  for (final (size, vertical) in [
+    (const Size(400, 390), true),
+    (const Size(484, 400), true),
+    (const Size(590, 800), true),
+    (const Size(600, 400), false),
+    (const Size(620, 800), false),
+  ]) {
+    testWidgets('$size：${vertical ? '竖' : '横'}向布局，没有东西在窗口外面，照片有地方', (tester) async {
+      final h = await DevelopHarness.pump(tester, size: size);
+      final panel = find.byType(vertical ? VerticalAdjustmentPanel : HorizontalAdjustmentPanel);
+      expect(panel, findsOneWidget);
+      expect(tester.getRect(panel).right, lessThanOrEqualTo(size.width));
+      expect(tester.getRect(panel).bottom, lessThanOrEqualTo(size.height));
+      expect(h.rect.height, greaterThan(40));
+      expect(h.rect.width, greaterThan(100));
+      await h.settle();
+    });
+  }
+
+  group('矮的窗口', () {
+    final panel = find.ancestor(of: find.byType(VerticalAdjustmentPanel), matching: find.byType(AnimatedContainer)).first;
+    final strip = find.byType(TetherThumbStrip);
+
+    Future<void> resize(WidgetTester tester, DevelopHarness h, Size size) async {
+      tester.view.physicalSize = size * tester.view.devicePixelRatio;
+      await h.settle();
+    }
+
+    testWidgets('面板跟着手柄走，拉到最矮还剩信息栏和标签；窗口变高，缩略图条就回来', (tester) async {
+      final h = await DevelopHarness.pump(tester, size: const Size(420, 400));
+      Future<double> drag(double dy) async {
+        final before = tester.getSize(panel).height;
+        final gesture = await tester.startGesture(
+          tester.getTopLeft(panel) + const Offset(210, 5),
+          kind: PointerDeviceKind.mouse,
+        );
+        // 一帧里来两次
+        for (var i = 0; i < 10; i++) {
+          await gesture.moveBy(Offset(0, dy / 10));
+          if (i.isOdd) await tester.pump(const Duration(milliseconds: 16));
+        }
+        await gesture.up();
+        await h.settle();
+        return before - tester.getSize(panel).height;
+      }
+
+      final photo = h.rect.height;
+      expect(await drag(50), closeTo(50, 5));
+      expect(h.rect.height, closeTo(photo + 50, 5));
+      expect(await drag(-30), closeTo(-30, 5));
+      await drag(300);
+      expect(tester.getSize(panel).height, 160);
+
+      await resize(tester, h, const Size(420, 800));
+      expect(strip, findsOneWidget);
+      await h.finish();
+    });
+
+    testWidgets('放不下缩略图条：点手柄不算，窗口变高时它还在', (tester) async {
+      final h = await DevelopHarness.pump(tester, size: const Size(420, 400));
+      Future<void> tap() async {
+        await tester.tapAt(tester.getTopLeft(panel) + const Offset(210, 5));
+        await h.settle();
+      }
+
+      expect(strip, findsNothing);
+      await tap();
+      await resize(tester, h, const Size(420, 800));
+      expect(strip, findsOneWidget);
+      await tap();
+      expect(strip, findsNothing);
+      await h.finish();
+    });
+  });
+
+  testWidgets('关掉筛选、横竖换了：缩略图条还在当前这张', (tester) async {
+    final h = await DevelopHarness.pump(tester);
+    final paths = [for (var i = 0; i < 60; i++) p.join(p.dirname(h.a), '$i.jpg')];
+    final shots = h.c.read(shotsNotifierProvider.notifier);
+    await tester.runAsync(() async {
+      for (final path in paths) {
+        File(path).writeAsBytesSync([0, 1, 2, 3]);
+      }
+      await shots.addFiles(paths);
+    });
+    h.c.read(selectShotProvider)(shots.shotByPath(paths[30])!);
+    shots.updateRating(paths[30], 5);
+    await h.settle();
+    final current = find.byWidgetPredicate((w) => w is FormatLabel && w.path == paths[30]);
+    expect(current, findsOneWidget);
+    h.c.read(shotFilterProvider.notifier).setMinRating(5);
+    await h.settle();
+    expect(find.byType(FormatLabel), findsOneWidget);
+    h.c.read(shotFilterProvider.notifier).reset();
+    await h.settle();
+    expect(current, findsOneWidget);
+    for (final size in const [Size(420, 700), Size(1400, 900)]) {
+      tester.view.physicalSize = size * tester.view.devicePixelRatio;
+      await h.settle();
+      expect(current, findsOneWidget, reason: '$size');
+    }
+  });
+
+  testWidgets('竖屏：面板拉高、窗口变矮，小直方图还在预览区里；拉回去回到原处', (tester) async {
+    final h = await DevelopHarness.pump(tester, size: const Size(420, 700));
+    final histogram = find.byType(LiveHistogramPanel);
+    Rect at() => tester.getRect(histogram);
+    void expectInside() {
+      expect(h.rect.contains(at().topLeft), isTrue, reason: '${at()} 在 ${h.rect} 里');
+      expect(h.rect.right >= at().right && h.rect.bottom >= at().bottom, isTrue, reason: '${at()} 在 ${h.rect} 里');
+    }
+
+    await tester.drag(histogram, const Offset(1000, 1000));
+    await h.settle();
+    expectInside();
+    final corner = at();
+    expect(corner.right, closeTo(h.rect.right, 1));
+    expect(corner.bottom, closeTo(h.rect.bottom, 1));
+
+    tester.view.physicalSize = const Size(420, 560) * tester.view.devicePixelRatio;
+    await h.settle();
+    expectInside();
+    tester.view.physicalSize = const Size(420, 700) * tester.view.devicePixelRatio;
+    await h.settle();
+    expect(at(), corner);
+
+    // 窗口又变矮，让上去了：从看到的地方拖起；一帧里来两次，两次都算
+    tester.view.physicalSize = const Size(420, 560) * tester.view.devicePixelRatio;
+    await h.settle();
+    final gesture = await tester.startGesture(at().center, kind: PointerDeviceKind.mouse);
+    await gesture.moveBy(const Offset(-10, -10)); // 认出是拖
+    await tester.pump();
+    final from = at();
+    for (var i = 0; i < 4; i++) {
+      await gesture.moveBy(const Offset(-10, -5));
+      await gesture.moveBy(const Offset(-10, -5));
+      await tester.pump();
+    }
+    await gesture.up();
+    await h.settle();
+    expect(at(), from.shift(const Offset(-80, -40)));
+  });
+
+  for (final collapsed in [false, true]) {
+    testWidgets('打开曲线之前直方图${collapsed ? '收着' : '展开着'}：离开曲线、换到别的页面，都回到那个样子', (tester) async {
+      final h = await DevelopHarness.pump(tester);
+      bool now() => h.c.read(histogramCollapsedProvider);
+      h.c.read(histogramCollapsedProvider.notifier).set(collapsed);
+      await h.settle();
+
+      await tester.tap(find.byTooltip('曲线'));
+      await h.settle();
+      expect(find.byType(CurveSection), findsOneWidget);
+      expect(now(), isTrue);
+      tester.widget<CurveSection>(find.byType(CurveSection)).onDone!();
+      await h.settle();
+      expect(find.byType(CurveSection), findsNothing);
+      expect(now(), collapsed);
+
+      await tester.tap(find.byTooltip('曲线'));
+      await h.settle();
+      h.c.read(developToolProvider.notifier).set(DevelopTool.color);
+      await h.settle();
+      expect(now(), collapsed);
+    });
+  }
+}

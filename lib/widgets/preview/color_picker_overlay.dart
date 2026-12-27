@@ -44,6 +44,7 @@ class _ColorPickerOverlayState extends ConsumerState<ColorPickerOverlay> {
   Uint8List? _rgba; // 渲染后小图的像素
   int _rbW = 0, _rbH = 0;
   bool _rendering = false;
+  bool _stale = false; // 正在算的时候照片、编辑又变了：算完再算一次
   Offset? _cursor; // 当前光标位置
   /// 用这张图的渲染缓存（与预览共用）
   late DocRenderExecutor _executor = DocRenderExecutor(widget.shaders, cache: ref.read(renderCacheProvider));
@@ -68,6 +69,7 @@ class _ColorPickerOverlayState extends ConsumerState<ColorPickerOverlay> {
   }
 
   Future<void> _render() async {
+    _stale = _rendering;
     if (_rendering) return;
     _rendering = true;
     try {
@@ -103,6 +105,7 @@ class _ColorPickerOverlayState extends ConsumerState<ColorPickerOverlay> {
     } catch (_) {
     } finally {
       _rendering = false;
+      if (_stale && mounted) _render();
     }
   }
 

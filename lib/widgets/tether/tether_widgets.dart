@@ -1,9 +1,11 @@
+import 'dart:async';
 import 'dart:ui';
 
 import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/gestures.dart';
 import '../../core/theme/app_colors.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show ScrollDirection;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/models/tethered_shot.dart';
 import '../../core/theme/app_typography.dart';
@@ -264,10 +266,56 @@ class TetherThumbStrip extends StatefulWidget {
 class _TetherThumbStripState extends State<TetherThumbStrip> {
   final ScrollController _scrollController = ScrollController();
 
+  /// 按在条上的手指、鼠标
+  int _pointers = 0;
+
+  /// 滚轮刚滚过
+  Timer? _wheel;
+
+  @override
+  void initState() {
+    super.initState();
+    _reveal(animate: false);
+  }
+
+  @override
+  void didUpdateWidget(TetherThumbStrip old) {
+    super.didUpdateWidget(old);
+    if (widget.activeShot?.path != old.activeShot?.path) _reveal();
+  }
+
   @override
   void dispose() {
+    _wheel?.cancel();
     _scrollController.dispose();
     super.dispose();
+  }
+
+  // 缩略图尺寸 + 两边的空
+  double get _extent => widget.axis == Axis.vertical ? 62 : 118;
+
+  EdgeInsets get _padding => const EdgeInsets.symmetric(horizontal: 12, vertical: 8);
+
+  /// 条上的第几格是哪一张：横的那条倒着排
+  int _slot(int i) => widget.axis == Axis.vertical ? i : widget.shots.length - 1 - i;
+
+  /// 当前这张没有整个露出来，就滚到中间。手正按着、正在滑、滚轮刚滚过时不动
+  void _reveal({bool animate = true}) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_scrollController.hasClients || _pointers > 0 || (_wheel?.isActive ?? false)) return;
+      final position = _scrollController.position;
+      final i = widget.shots.indexWhere((s) => s.path == widget.activeShot?.path);
+      if (i < 0 || position.userScrollDirection != ScrollDirection.idle) return;
+      final start = _slot(i) * _extent + (widget.axis == Axis.vertical ? _padding.top : _padding.left);
+      final view = position.viewportDimension;
+      if (start >= position.pixels && start + _extent <= position.pixels + view) return;
+      final to = (start + (_extent - view) / 2).clamp(position.minScrollExtent, position.maxScrollExtent);
+      if (animate) {
+        position.animateTo(to, duration: const Duration(milliseconds: 200), curve: Curves.easeOut);
+      } else {
+        position.jumpTo(to);
+      }
+    });
   }
 
   @override
@@ -288,8 +336,13 @@ class _TetherThumbStripState extends State<TetherThumbStrip> {
           },
         ),
         child: Listener(
+          onPointerDown: (_) => _pointers++,
+          onPointerUp: (_) => _pointers--,
+          onPointerCancel: (_) => _pointers--,
           onPointerSignal: (pointerSignal) {
             if (pointerSignal is PointerScrollEvent) {
+              _wheel?.cancel();
+              _wheel = Timer(const Duration(seconds: 1), () {});
               final offset = pointerSignal.scrollDelta.dy;
               final target = _scrollController.offset + offset;
               _scrollController.jumpTo(
@@ -301,10 +354,8 @@ class _TetherThumbStripState extends State<TetherThumbStrip> {
             controller: _scrollController,
             scrollDirection: widget.axis,
             reverse: !vertical,
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-            // itemExtent = 缩略图尺寸 + padding(4×2)
-            // vertical: 54 + 8 = 62, horizontal: 110 + 8 = 118
-            itemExtent: vertical ? 62 : 118,
+            padding: _padding,
+            itemExtent: _extent,
             itemCount: widget.shots.length,
             itemBuilder: (ctx, i) => _buildItem(i, vertical),
           ),
@@ -314,8 +365,7 @@ class _TetherThumbStripState extends State<TetherThumbStrip> {
   }
 
   Widget _buildItem(int i, bool vertical) {
-    final idx = vertical ? i : widget.shots.length - 1 - i;
-    final shot = widget.shots[idx];
+    final shot = widget.shots[_slot(i)];
     return Tooltip(
       message: shot.filename,
       // 鼠标从缩略图条上扫过去时不弹

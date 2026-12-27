@@ -33,15 +33,16 @@ class LightSection extends ConsumerStatefulWidget {
 }
 
 class _LightSectionState extends ConsumerState<LightSection> {
-  bool _showCurve = false;
+  late final _histogram = ref.read(histogramCollapsedProvider.notifier);
+
+  /// 打开曲线之前直方图是不是收着；没有打开曲线时为 null
+  bool? _collapsedBefore;
 
   void _enterCurve() {
     if (widget.curveMode == CurveMode.inline) {
-      // 横屏：inline 嵌入曲线面板，进入前自动收起柱状图
-      if (!ref.read(histogramCollapsedProvider)) {
-        ref.read(histogramCollapsedProvider.notifier).toggle();
-      }
-      setState(() => _showCurve = true);
+      // 横屏：inline 嵌入曲线面板，开着的时候收起柱状图
+      setState(() => _collapsedBefore = ref.read(histogramCollapsedProvider));
+      _histogram.set(true);
     } else {
       // 竖屏：打开浮层 overlay
       ref
@@ -51,16 +52,22 @@ class _LightSectionState extends ConsumerState<LightSection> {
   }
 
   void _exitCurve() {
-    setState(() => _showCurve = false);
-    // 离开曲线时恢复柱状图（仅 inline 模式）
-    ref.read(histogramCollapsedProvider.notifier).show();
+    _histogram.set(_collapsedBefore!);
+    setState(() => _collapsedBefore = null);
+  }
+
+  @override
+  void dispose() {
+    // 曲线开着就换到了别的页面。卸载途中不能改 provider
+    if (_collapsedBefore case final before?) Future(() => _histogram.set(before));
+    super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
     final p = widget.params;
 
-    if (_showCurve) {
+    if (_collapsedBefore != null) {
       return CurveSection(onDone: _exitCurve);
     }
 

@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:easy_localization/easy_localization.dart';
 import 'package:file_picker/file_picker.dart';
@@ -62,8 +63,9 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
 
   // 底部面板动态高度
   double _bottomPanelHeight = 400;
-  static const _bottomPanelMinHeight = 250.0;
+  static const _bottomPanelMinHeight = 250.0; // 再矮就放不下缩略图条
   static const _bottomPanelMaxHeight = 520.0;
+  static const _bottomPanelLowest = 160.0; // 手柄、信息栏和标签加起来
   static const _handleBarHeight = 14.0; // 拖拽手柄高度
 
   // 底部面板折叠状态（仅隐藏图片滑块，不改变面板高度）
@@ -408,11 +410,11 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
   // Build
   @override
   Widget build(BuildContext context) {
-    final isVertical =
-        MediaQuery.of(context).size.width < 600 &&
-        MediaQuery.of(context).orientation == Orientation.portrait;
+    final width = MediaQuery.of(context).size.width;
     final landscape =
         MediaQuery.of(context).orientation == Orientation.landscape;
+    // 再窄，横向布局里照片就剩不到一百像素宽了
+    final isVertical = width < 600;
     _syncImmersiveMode(landscape);
     final isFullscreen = ref.watch(fullscreenPreviewProvider);
     final keys = ref.watch(keybindingServiceProvider);
@@ -664,10 +666,20 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
     );
   }
 
+  static Offset _histogramInside(Offset at, Size preview) => Offset(
+    at.dx.clamp(0.0, math.max(0.0, preview.width - _miniHistogramW)),
+    at.dy.clamp(0.0, math.max(0.0, preview.height - _miniHistogramH)),
+  );
+
   Widget _buildVerticalLayout() {
     final d = _buildLayoutData();
     final hasImage = d.image != null && d.shaders != null;
     final overlay = ref.watch(activeOverlayProvider);
+    // 窗口矮（分屏）：面板让一截给预览区，也能拉得更矮
+    final windowHeight = MediaQuery.of(context).size.height;
+    final lowest = (windowHeight * 0.4).clamp(_bottomPanelLowest, _bottomPanelMinHeight);
+    final highest = math.max(lowest, math.min(_bottomPanelMaxHeight, windowHeight * 0.6));
+    double panelHeight() => _bottomPanelHeight.clamp(lowest, highest);
 
     return Padding(
       padding: const EdgeInsets.all(12),
@@ -708,14 +720,16 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
                     constraints.maxHeight,
                   );
                   final overlayWidget = overlay.buildOverlay(context);
+                  // 预览区矮了，小直方图跟着往里让
+                  Offset histogramAt() => _histogramInside(_histogramPosition, previewSize);
                   return Stack(
                     children: [
                       const Positioned.fill(child: PreviewArea()),
                       if (hasImage && overlayWidget != null) overlayWidget,
                       if (hasImage && overlayWidget == null)
                         Positioned(
-                          left: _histogramPosition.dx,
-                          top: _histogramPosition.dy,
+                          left: histogramAt().dx,
+                          top: histogramAt().dy,
                           width: _miniHistogramW,
                           height: _miniHistogramH,
                           child: GestureDetector(
@@ -726,18 +740,7 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
                                 return;
                               }
                               setState(() {
-                                _histogramPosition = Offset(
-                                  (_histogramPosition.dx + _histDragAccum.dx)
-                                      .clamp(
-                                        0.0,
-                                        previewSize.width - _miniHistogramW,
-                                      ),
-                                  (_histogramPosition.dy + _histDragAccum.dy)
-                                      .clamp(
-                                        0.0,
-                                        previewSize.height - _miniHistogramH,
-                                      ),
-                                );
+                                _histogramPosition = _histogramInside(histogramAt() + _histDragAccum, previewSize);
                               });
                               _histDragAccum = Offset.zero;
                             },
@@ -773,63 +776,61 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
                     return AnimatedContainer(
                       duration: const Duration(milliseconds: 120),
                       curve: Curves.easeOut,
-                      height: _bottomPanelHeight,
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          // 拖拽手柄 — 点击折叠 / 恢复图片滑块
-                          GestureDetector(
-                            behavior: HitTestBehavior.opaque,
-                            onTap: () {
-                              setState(() {
-                                _bottomPanelCollapsed = !_bottomPanelCollapsed;
-                              });
-                            },
-                            onVerticalDragUpdate: (details) {
-                              _panelDragAccum += details.delta.dy;
-                              if (_panelDragAccum.abs() < _panelDragThreshold) {
-                                return;
-                              }
-                              setState(() {
-                                _bottomPanelHeight =
-                                    (_bottomPanelHeight - _panelDragAccum).clamp(
-                                      _bottomPanelMinHeight,
-                                      _bottomPanelMaxHeight,
-                                    );
-                              });
-                              _panelDragAccum = 0;
-                            },
-                            onVerticalDragEnd: (_) => _panelDragAccum = 0,
-                            onVerticalDragCancel: () => _panelDragAccum = 0,
-                            child: Container(
-                              height: _handleBarHeight,
-                              color: AppColors.subtleBorder,
-                              child: Center(
+                      height: panelHeight(),
+                      child: LayoutBuilder(
+                        builder: (_, box) {
+                          final stripFits = box.maxHeight >= _bottomPanelMinHeight;
+                          return Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              // 拖拽手柄 — 点击折叠 / 恢复图片滑块
+                              GestureDetector(
+                                behavior: HitTestBehavior.opaque,
+                                onTap: stripFits
+                                    ? () => setState(() => _bottomPanelCollapsed = !_bottomPanelCollapsed)
+                                    : null,
+                                onVerticalDragUpdate: (details) {
+                                  _panelDragAccum += details.delta.dy;
+                                  if (_panelDragAccum.abs() < _panelDragThreshold) {
+                                    return;
+                                  }
+                                  setState(() => _bottomPanelHeight = panelHeight() - _panelDragAccum);
+                                  _panelDragAccum = 0;
+                                },
+                                onVerticalDragEnd: (_) => _panelDragAccum = 0,
+                                onVerticalDragCancel: () => _panelDragAccum = 0,
                                 child: Container(
-                                  width: 36,
-                                  height: 4,
-                                  decoration: BoxDecoration(
-                                    color: AppColors.faintText,
-                                    borderRadius: BorderRadius.circular(2),
+                                  height: _handleBarHeight,
+                                  color: AppColors.subtleBorder,
+                                  child: Center(
+                                    child: Container(
+                                      width: 36,
+                                      height: 4,
+                                      decoration: BoxDecoration(
+                                        color: AppColors.faintText,
+                                        borderRadius: BorderRadius.circular(2),
+                                      ),
+                                    ),
                                   ),
                                 ),
                               ),
-                            ),
-                          ),
-                          // 图片滑块 — 点击手柄折叠 / 恢复
-                          if (!_bottomPanelCollapsed &&
-                              d.shotCount > 0 &&
-                              !d.cropEditMode)
-                            _buildThumbStrip(d.activeShot, d.selection.multiSelectMode),
-                          // 信息栏
-                          ImageInfoBar(onImport: () => importPhotos(context)),
-                          // 调整面板 — 填充剩余空间
-                          Expanded(
-                            child: VerticalAdjustmentPanel(
-                              onChanged: _onParamsChanged,
-                            ),
-                          ),
-                        ],
+                              // 图片滑块 — 点击手柄折叠 / 恢复
+                              if (!_bottomPanelCollapsed &&
+                                  stripFits &&
+                                  d.shotCount > 0 &&
+                                  !d.cropEditMode)
+                                _buildThumbStrip(d.activeShot, d.selection.multiSelectMode),
+                              // 信息栏
+                              ImageInfoBar(onImport: () => importPhotos(context)),
+                              // 调整面板 — 填充剩余空间
+                              Expanded(
+                                child: VerticalAdjustmentPanel(
+                                  onChanged: _onParamsChanged,
+                                ),
+                              ),
+                            ],
+                          );
+                        },
                       ),
                     ); // AnimatedContainer end
                   }, // Builder end
@@ -919,6 +920,8 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
 
   Widget _buildThumbStrip(TetheredShot? active, bool multiSelect, {Axis axis = Axis.horizontal}) => Consumer(
     builder: (context, ref, _) => TetherThumbStrip(
+      // 换了筛选就当是刚出来的：露出当前这张
+      key: ObjectKey(ref.watch(shotFilterProvider)),
       shots: ref.watch(filteredShotsProvider),
       activeShot: active,
       onSelect: _onThumbTap,

@@ -78,9 +78,11 @@ void main() {
       find.descendant(of: find.byWidgetPredicate((w) => w is FormatLabel && w.path == '/p/$name'), matching: what);
 
   for (final axis in Axis.values) {
-    testWidgets('$axis：不是 RAW 的写着格式，RAW 上没有', (tester) async {
+    testWidgets('$axis：先拍的在前；不是 RAW 的写着格式，RAW 上没有', (tester) async {
       await strip(tester, axis);
-      expect(labels(tester).keys.toSet(), _labels.keys.toSet());
+      double along(Rect r) => axis == Axis.vertical ? r.top : r.left;
+      final rects = labels(tester);
+      expect(rects.keys.toList()..sort((a, b) => along(rects[a]!).compareTo(along(rects[b]!))), _labels.keys);
       for (final MapEntry(key: name, value: text) in _labels.entries) {
         expect(inside(name, find.text(text)), findsOneWidget, reason: name);
       }
@@ -146,6 +148,127 @@ void main() {
       await tester.tap(thumb('e.tif').first);
       expect(chosen, ['e.tif']);
       await tester.pump(const Duration(seconds: 1));
+    });
+  }
+
+  for (final axis in Axis.values) {
+    group('$axis：跟着当前这张', () {
+      final shots = [
+        for (var i = 0; i < 200; i++) TetheredShot(path: '/p/$i.jpg', filename: '$i.jpg', detectedAt: DateTime(2026)),
+      ];
+
+      Future<void> open(WidgetTester tester, int active) async {
+        tester.view.physicalSize =
+            (axis == Axis.vertical ? const Size(96, 560) : const Size(980, 92)) * tester.view.devicePixelRatio;
+        addTearDown(tester.view.resetPhysicalSize);
+        await tester.pumpWidget(
+          ProviderScope(
+            child: MaterialApp(
+              home: Material(
+                child: TetherThumbStrip(shots: shots, activeShot: shots[active], onSelect: (_) {}, axis: axis),
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+      }
+
+      /// 整个露在外面
+      bool shown(WidgetTester tester, int i) {
+        final thumb = inside('$i.jpg', find.byType(Text));
+        if (thumb.evaluate().isEmpty) return false;
+        final box = find.ancestor(of: thumb, matching: find.byType(GestureDetector)).first;
+        final strip = tester.getRect(find.byType(TetherThumbStrip)), rect = tester.getRect(box);
+        return strip.contains(rect.topLeft) && strip.contains(rect.bottomRight);
+      }
+
+      double offset(WidgetTester tester) => tester.state<ScrollableState>(find.byType(Scrollable)).position.pixels;
+
+      testWidgets('一出来就露着；换到外面的滚过去；露着的不动', (tester) async {
+        await open(tester, 150);
+        expect(shown(tester, 150), isTrue);
+        final at = offset(tester);
+        for (final next in [149, 151]) {
+          await open(tester, next);
+          await tester.pump(const Duration(milliseconds: 300));
+          expect(offset(tester), at, reason: '$next');
+        }
+        for (final next in [30, 199, 0]) {
+          await open(tester, next);
+          await tester.pump(const Duration(milliseconds: 300));
+          expect(shown(tester, next), isTrue, reason: '$next');
+        }
+      });
+
+      testWidgets('两头只露着一截的：滚过去', (tester) async {
+        for (final step in [-1, 1]) {
+          await open(tester, 100);
+          await tester.pump(const Duration(milliseconds: 300));
+          var next = 100;
+          while (shown(tester, next)) {
+            next += step;
+          }
+          expect(inside('$next.jpg', find.byType(Text)), findsOneWidget);
+          await open(tester, next);
+          await tester.pump(const Duration(milliseconds: 300));
+          expect(shown(tester, next), isTrue, reason: '$next');
+        }
+      });
+
+      testWidgets('按住方向键一张张过去：一直跟着', (tester) async {
+        await open(tester, 0);
+        for (var i = 1; i < 60; i++) {
+          await open(tester, i);
+          await tester.pump(const Duration(milliseconds: 33));
+        }
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(shown(tester, 59), isTrue);
+      });
+
+      testWidgets('甩出去还在滑：不抢', (tester) async {
+        await open(tester, 100);
+        await tester.fling(
+          find.byType(TetherThumbStrip),
+          axis == Axis.vertical ? const Offset(0, -200) : const Offset(-200, 0),
+          3000,
+        );
+        await tester.pump(const Duration(milliseconds: 50));
+        final at = offset(tester);
+        await open(tester, 10);
+        for (var i = 0; i < 40; i++) {
+          await tester.pump(const Duration(milliseconds: 100));
+        }
+        expect((offset(tester) - at).abs(), greaterThan(100));
+        expect(shown(tester, 10), isFalse);
+      });
+
+      testWidgets('手按着、滚轮刚滚过：不抢；放开之后照常跟着', (tester) async {
+        await open(tester, 100);
+        for (final (i, release) in [(10, (TestGesture g) => g.up()), (20, (TestGesture g) => g.cancel())]) {
+          final at = offset(tester);
+          final finger = await tester.startGesture(tester.getCenter(find.byType(TetherThumbStrip)));
+          await open(tester, i);
+          await tester.pump(const Duration(milliseconds: 300));
+          expect(offset(tester), at);
+          await release(finger);
+          await open(tester, i + 100);
+          await tester.pump(const Duration(milliseconds: 300));
+          expect(shown(tester, i + 100), isTrue);
+        }
+
+        final at = offset(tester);
+        final mouse = TestPointer(1, PointerDeviceKind.mouse)..hover(tester.getCenter(find.byType(TetherThumbStrip)));
+        await tester.sendEventToBinding(mouse.scroll(const Offset(0, 40)));
+        final rolled = offset(tester);
+        expect(rolled, isNot(at));
+        await open(tester, 20);
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(offset(tester), rolled);
+        await tester.pump(const Duration(seconds: 1));
+        await open(tester, 30);
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(shown(tester, 30), isTrue);
+      });
     });
   }
 

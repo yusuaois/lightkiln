@@ -22,7 +22,6 @@ class CurveSection extends ConsumerStatefulWidget {
 
 class _CurveSectionState extends ConsumerState<CurveSection> {
   int _channel = 0; // 0主 1R 2G 3B
-  late final VoidCallback _restoreHistogram;
   late final DocumentNotifier _docs = ref.read(documentProvider.notifier);
 
   /// dispose 里不能再 ref.read：先取好
@@ -32,8 +31,6 @@ class _CurveSectionState extends ConsumerState<CurveSection> {
   void initState() {
     super.initState();
     _drag = CurvePointDrag(_docs, ref.read(renderSchedulerProvider));
-    final show = ref.read(histogramCollapsedProvider.notifier).show;
-    _restoreHistogram = () => Future(show);
   }
 
   // 控制点外溢
@@ -50,7 +47,6 @@ class _CurveSectionState extends ConsumerState<CurveSection> {
   @override
   void dispose() {
     _drag.dispose();
-    _restoreHistogram();
     super.dispose();
   }
 
