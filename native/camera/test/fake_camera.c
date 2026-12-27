@@ -10,7 +10,8 @@
  *   FAKE_SLOTS   两张卡存一样的时写 2
  *   FAKE_MEMORY  写 1：照片只在相机的内存里，没有存进卡（card/ 里照样写一份，用来比内容）。富士联机时就是这样
  *   FAKE_ROOM    内存里放得下几个文件，满了按快门没有反应
- *   FAKE_REFUSE  每张照片第一次来要时答「不行」：写 1 是要信息时，写 2 是要内容时；写 3 是第一次来列全部照片时
+ *   FAKE_REFUSE  每张照片第一次来要时答「不行」：写 1 是要信息时，写 2 是要内容时。
+ *                写 3、4：头一次、头两次来列全部照片时答「不行」
  *   FAKE_SIZE    一个文件多大（字节）
  *   FAKE_SPEED   一毫秒传多少字节，不写就不等 */
 #include <pthread.h>
@@ -347,7 +348,7 @@ answer (const struct channel_message *command, const uint8_t *in, size_t in_size
 		put32 (out, 0);
 		return OK;
 	case 0x1007:
-		if (setting ("FAKE_REFUSE", 0) == 3 && !p[2] && !lists_refused++)
+		if (!p[2] && lists_refused++ < setting ("FAKE_REFUSE", 0) - 2)
 			return BUSY;
 		put32 (out, 0);
 		for (int i = 0; i < object_count; i++)

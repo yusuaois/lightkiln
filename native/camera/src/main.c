@@ -342,13 +342,13 @@ find_missed (Camera *camera)
 		/* 原来的大半都不在了：换了卡，或者相机重新编了号，分不出哪些是新的 */
 		free_array (&known);
 		known = now;
-		has_list = 1;
 	} else {
 		for_each (uint32_t *, handle, now)
 			if (!has_handle (&known, *handle))
 				add_event (params, *handle);
 		free_array (&now);
 	}
+	has_list = 1;
 	/* 富士不报新照片，驱动把缓存里没有的当成新的 */
 	if (params->deviceinfo.VendorExtensionID == PTP_VENDOR_FUJI)
 		for_each (uint32_t *, handle, known) {
@@ -601,7 +601,8 @@ forget_photos (Camera *camera)
 static void
 tether (Camera *camera, GPContext *context)
 {
-	enum { NONE_MISSED, MISSED, LOOKED_AGAIN } missed = NONE_MISSED;
+	/* 连上时没有列成的，空下来再列一次 */
+	enum { NONE_MISSED, MISSED, LOOKED_AGAIN } missed = has_list ? NONE_MISSED : MISSED;
 	int failures = 0;
 
 	while (!quitting && !channel_lost ()) {

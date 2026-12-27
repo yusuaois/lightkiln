@@ -178,9 +178,22 @@ def test_replug(brand):
     same(camera.received(), {name: data for name, data in camera.on_card().items() if name not in old})
 
 
-def test_list_refused(brand):
-    """第一次连上时没有列到卡里已有的：再连上时不把它们当成新拍的"""
+def test_list_refused_once(brand):
+    """连上时没有列到卡里已有的：空下来再列一次，之后断开时拍的照样补上"""
     camera = Camera(brand, old=3, refuse=3).connected()
+    old = camera.on_card()
+    time.sleep(0.5)
+    camera.hand("unplug").until(lambda: "Disconnected" in camera.text())
+    camera.hand("press")
+    camera.hand("plug").connected(2).saved(2)
+    time.sleep(0.5)
+    camera.quit(refused=["1007"])
+    same(camera.received(), {name: data for name, data in camera.on_card().items() if name not in old})
+
+
+def test_list_refused(brand):
+    """这一次连着的时候一直没有列到卡里已有的：再连上时不把它们当成新拍的"""
+    camera = Camera(brand, old=3, refuse=4).connected()
     old = camera.on_card()
     camera.hand("press").saved(2)
     camera.hand("unplug").until(lambda: "Disconnected" in camera.text())
@@ -337,7 +350,7 @@ def run(case):
 
 wanted = sys.argv[2] if len(sys.argv) > 2 else ""
 # 索尼的内存里不放视频；富士靠比较句柄找新照片，句柄一样时认不出来，没有列到的驱动当成新的
-SKIPPED = ["test_movie[sony]", "test_format[fuji]", "test_list_refused[fuji]"]
+SKIPPED = ["test_movie[sony]", "test_format[fuji]", "test_list_refused[fuji]", "test_list_refused_once[fuji]"]
 SKIPPED += [f"test_memory[{brand}]" for brand in BRANDS if brand not in RELEASE]
 SKIPPED += [f"test_memory_before_connect[{brand}]" for brand in BRANDS if brand != "fuji"]  # 别的牌子列不出内存里的
 cases = [(test, brand) for name, test in list(globals().items()) if name.startswith("test_") for brand in BRANDS
