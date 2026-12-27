@@ -48,6 +48,7 @@ Uninstallable=not IsPortable
 UninstallDisplayName=e4pix
 UninstallDisplayIcon={app}\e4pix.exe
 SetupIconFile=..\runner\resources\app_icon.ico
+ShowLanguageDialog=no
 WizardStyle=modern dynamic
 Compression=lzma2/max
 SolidCompression=yes
@@ -296,7 +297,7 @@ begin
 end;
 
 { Setup only shows an exception from AfterInstall and goes on to register the app. Closing the wizard, as Cancel does,
-  makes it roll back. }
+  makes it roll back. A hidden wizard cannot be closed, so a quiet update first shows it off the screen. }
 procedure SwapIn;
 begin
   try
@@ -304,6 +305,10 @@ begin
   except
     SuppressibleMsgBox(GetExceptionMessage, mbError, MB_OK, IDOK);
     Failed := True;
+    if not WizardForm.Visible then begin
+      WizardForm.Left := -32000;
+      WizardForm.Visible := True;
+    end;
     WizardForm.Close;
   end;
 end;
