@@ -1,5 +1,6 @@
 // 水印边框的预览：只在水印页上出现；边框上那行字排得和导出一样；导出之前说一声会带上
 import 'package:e4pix/core/models/watermark_config.dart';
+import 'package:e4pix/render/export/exporter.dart';
 import 'package:e4pix/render/export/watermark_exporter.dart';
 import 'package:e4pix/state/providers.dart';
 import 'package:e4pix/widgets/export/export_dialog.dart';
@@ -79,6 +80,7 @@ void main() {
               onPressed: () => showExportDialog(
                 context,
                 tasks: const [ExportTask(path: 'a.jpg', document: null, filename: 'a.jpg')],
+                initialFormat: ExportFormat.png,
                 initialQuality: 90,
                 initialTemplate: '{name}',
                 withWatermark: watermark,

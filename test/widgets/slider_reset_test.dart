@@ -1,8 +1,11 @@
-// 双击数值复位：回到默认值；说不上默认值的不做事
+// 滑块的读数。双击数值复位：回到默认值；说不上默认值的不做事
+import 'package:e4pix/core/document/document.dart';
 import 'package:e4pix/core/models/v1_document_interop.dart';
+import 'package:e4pix/core/registry/local_params.dart';
 import 'package:e4pix/core/theme/neutral_slider.dart';
 import 'package:e4pix/retouch/retouch_tool_state.dart';
 import 'package:e4pix/state/providers.dart';
+import 'package:e4pix/widgets/develop/sections/local/local_section.dart';
 import 'package:e4pix/widgets/develop/sections/shared.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -10,6 +13,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/develop_harness.dart';
+import '../helpers/doc_v2_samples.dart';
 
 void main() {
   /// 双击 [tile] 里的数值
@@ -62,6 +66,50 @@ void main() {
       await doubleTapValue(tester, tile('x'));
       expect(got, to, reason: why);
     }
+  });
+
+  testWidgets('读数：只有双向的正数带「+」，舍入之后是 0 的不带正负号', (tester) async {
+    for (final (min, value, text) in const [
+      (-5.0, 0.3, '+0.3'),
+      (-5.0, -0.3, '-0.3'),
+      (-5.0, 0.04, '0.0'),
+      (-5.0, -0.04, '0.0'),
+      (-5.0, -0.0, '0.0'),
+      (0.0, 0.3, '0.3'),
+    ]) {
+      await tester.pumpWidget(
+        ProviderScope(
+          child: MaterialApp(
+            home: Scaffold(
+              body: DevelopSliderTile(label: 'x', value: value, min: min, max: 5, fractionDigits: 1, onChanged: (_) {}),
+            ),
+          ),
+        ),
+      );
+      expect(find.text(text), findsOneWidget, reason: '$value');
+    }
+  });
+
+  testWidgets('局部调整的读数也一样', (tester) async {
+    final h = await DevelopHarness.pump(tester);
+    h.c.read(selectedLocalIdProvider.notifier).set(const NodeId('a'));
+    h.c.read(developToolProvider.notifier).set(DevelopTool.local);
+    const whole = LuminanceRangeComponent(id: NodeId('m'), op: MaskOp.add, curve: LumCustomCurve(lo: 0, hi: 1));
+    for (final (exposure, temperature, texts) in const [
+      (0.5, 300.0, ['+0.50', '+300']),
+      (-0.5, -300.0, ['-0.50', '-300']),
+      (0.0, 0.0, ['0.00', '0']),
+      (-0.004, -0.0, ['0.00', '0']),
+    ]) {
+      final params = {'exposure': exposure, 'temperatureShift': temperature};
+      h.c.read(documentProvider.notifier).apply((d) => d.copyWith(locals: [localOf('a', const [whole], params)]));
+      await h.settle();
+      for (final (key, text) in [('exposure', texts.first), ('temperatureShift', texts.last)]) {
+        final slider = find.byWidgetPredicate((w) => w is MiniSlider && w.label == localParamDefByKey[key]!.labelKey);
+        expect(find.descendant(of: slider, matching: find.text(text)), findsOneWidget, reason: '$key $params');
+      }
+    }
+    await h.finish();
   });
 
   testWidgets('色温回 5500，曝光回 0', (tester) async {

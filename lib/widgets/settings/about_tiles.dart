@@ -179,7 +179,7 @@ class _LensfunDatabaseTileState extends State<LensfunDatabaseTile> {
       final ok = await LensfunUpdateService.downloadAndExtract(latest);
       if (ok) {
         LensfunDatabase.instance.invalidate();
-        setState(() => _sha = latest);
+        if (mounted) setState(() => _sha = latest);
         debugPrint('[LensfunDB] Manual check: updated to $latest');
         _showSnack(tr("lensfunUpdated"));
       } else {
@@ -194,9 +194,16 @@ class _LensfunDatabaseTileState extends State<LensfunDatabaseTile> {
     }
   }
 
-  void _showSnack(String msg) {
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+  /// 下载的时候离开了这一页，结果在别的页面上说
+  late ScaffoldMessengerState _messenger;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _messenger = ScaffoldMessenger.of(context);
   }
+
+  void _showSnack(String msg) => _messenger.showSnackBar(SnackBar(content: Text(msg)));
 
   @override
   Widget build(BuildContext context) {

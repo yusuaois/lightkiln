@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../render/export/export_template.dart';
+import '../render/export/exporter.dart';
 import 'image/image_cache_state.dart';
 import 'render/quality_state.dart';
 import 'stored_setting.dart';
@@ -17,6 +18,16 @@ final sidecarEnabledProvider = NotifierProvider<StoredSetting<bool>, bool>(() =>
 /// 联机拍摄默认存到的文件夹
 final tetherFolderProvider = NotifierProvider<StoredSetting<String?>, String?>(
   () => StoredSetting('tether_default_folder', null),
+);
+
+/// 上次导出的格式
+final exportFormatProvider = NotifierProvider<StoredSetting<ExportFormat>, ExportFormat>(
+  () => StoredSetting.ofEnum('export_format', ExportFormat.values, ExportFormat.png),
+);
+
+/// 上次导出到的文件夹
+final exportFolderProvider = NotifierProvider<StoredSetting<String?>, String?>(
+  () => StoredSetting('export_folder', null),
 );
 
 final exportTemplateProvider = NotifierProvider<StoredSetting<String>, String>(
@@ -41,6 +52,8 @@ Future<void> loadSettings(ProviderContainer container) => Future.wait([
   for (final NotifierProvider<StoredSetting<Object?>, Object?> setting in [
     sidecarEnabledProvider,
     tetherFolderProvider,
+    exportFormatProvider,
+    exportFolderProvider,
     exportTemplateProvider,
     skipExitConfirmProvider,
     preserveHistoryProvider,

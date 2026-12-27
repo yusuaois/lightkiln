@@ -123,7 +123,7 @@ class DevelopTopBar extends ConsumerWidget {
           menuKey: 'export',
           onPressed: onExport,
           alwaysVisible: true,
-          onLongPress: () => _showQueuePanel(context),
+          onLongPress: () => showExportQueue(context),
           priority: 100,
           badgeCount: ref.watch(exportQueuePendingCountProvider),
         ),
@@ -359,15 +359,6 @@ class DevelopTopBar extends ConsumerWidget {
           }
         },
       ),
-    );
-  }
-
-  void _showQueuePanel(BuildContext context) {
-    showModalBottomSheet(
-      context: context,
-      backgroundColor: AppColors.raised,
-      showDragHandle: true,
-      builder: (_) => const ExportQueuePanel(),
     );
   }
 

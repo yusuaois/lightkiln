@@ -11,18 +11,12 @@ import '../core/theme/app_spacing.dart';
 import '../core/theme/app_typography.dart';
 import '../core/constants/raw_formats.dart';
 import '../core/models/tethered_shot.dart';
-import '../services/permission/storage_permission_service.dart';
 import '../state/providers.dart';
 import '../widgets/app/file_name_text.dart';
 import '../widgets/app/format_label.dart';
 
 /// 选一个文件夹，在它里面挑照片。只列按 [mode] 会导入的
 Future<List<String>?> openFolderImport(NavigatorState navigator, ImportMode mode) async {
-  // Android：RAW 按文件路径读取需要「所有文件访问」权限
-  if (Platform.isAndroid &&
-      !await StoragePermissionService.requestAllFilesAccess()) {
-    return null;
-  }
   final dir = await FilePicker.getDirectoryPath(
     dialogTitle: tr('folderImportPickDir'),
   );

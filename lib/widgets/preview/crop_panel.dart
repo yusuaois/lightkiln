@@ -9,6 +9,7 @@ import '../../core/models/crop_params.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_typography.dart';
 import '../../state/providers.dart';
+import '../../utils/signed_text.dart';
 
 class CropPanel extends ConsumerStatefulWidget {
   const CropPanel({super.key});
@@ -196,7 +197,7 @@ class _CropPanelState extends ConsumerState<CropPanel> {
         SizedBox(
           width: 36,
           child: Text(
-            '${draft.straighten.toStringAsFixed(1)}°',
+            '${signedText(draft.straighten, 1)}°',
             textAlign: TextAlign.right,
             style: AppTypography.labelSmall.copyWith(
               fontFamily: 'monospace',

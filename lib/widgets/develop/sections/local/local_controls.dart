@@ -13,6 +13,7 @@ import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_typography.dart';
 import '../../../../services/local/sam_session.dart';
 import '../../../../state/providers.dart';
+import '../../../../utils/signed_text.dart';
 import '../shared.dart';
 import 'local_section.dart';
 import 'pressure_controls.dart';
@@ -851,14 +852,14 @@ class LocalParamsControls extends ConsumerWidget {
         for (final d in localParamDefs)
           MiniSlider(
             label: tr(d.labelKey),
-            value: values.valueOf(d.key, neutral: d.neutral),
+            value: d.onSlider(values.valueOf(d.key, neutral: d.neutral)),
             min: d.min,
             max: d.max,
             neutral: d.neutral,
             formatter: d.key == 'exposure'
-                ? (v) => '${v >= 0 ? "+" : ""}${v.toStringAsFixed(2)}'
+                ? (v) => signedText(v, 2, plus: true)
                 : d.key == 'temperatureShift'
-                ? (v) => '${v >= 0 ? "+" : ""}${v.round()}'
+                ? (v) => signedText(v, 0, plus: true)
                 : null,
             onChanged: readOnly
                 ? null
@@ -866,7 +867,7 @@ class LocalParamsControls extends ConsumerWidget {
                     local.id,
                     (l) => l.withParam(
                       d.key,
-                      d.key == 'temperatureShift' ? v.roundToDouble() : v,
+                      d.onSlider(d.key == 'temperatureShift' ? v.roundToDouble() : v),
                       neutral: d.neutral,
                     ),
                   ),

@@ -25,6 +25,9 @@ final class LocalParamDef {
   /// （`f32DivByConst`，`lib/render/float32.dart`），不在 shader 里除：GPU 的除法不是精确舍入的
   final double uniformDivisor;
 
+  /// 滑块的方向和存的值相反。色调存的正值偏绿，界面上和全局的一样，正的偏品红
+  final bool flipped;
+
   const LocalParamDef({
     required this.key,
     required this.min,
@@ -33,7 +36,11 @@ final class LocalParamDef {
     required this.labelKey,
     this.uniformName,
     this.uniformDivisor = 1,
+    this.flipped = false,
   });
+
+  /// 存的值 ↔ 滑块上的值
+  double onSlider(double v) => flipped ? 0.0 - v : v;
 
   double clamp(double v) => v.clamp(min, max).toDouble();
 }
@@ -47,7 +54,7 @@ const localParamDefs = <LocalParamDef>[
   LocalParamDef(key: 'whites', min: -100, max: 100, labelKey: 'white'),
   LocalParamDef(key: 'blacks', min: -100, max: 100, labelKey: 'black'),
   LocalParamDef(key: 'temperatureShift', min: -3000, max: 3000, labelKey: 'whiteBalance', uniformName: 'uTemperatureShift'),
-  LocalParamDef(key: 'tint', min: -100, max: 100, labelKey: 'tint', uniformName: 'uTint'),
+  LocalParamDef(key: 'tint', min: -100, max: 100, labelKey: 'tint', uniformName: 'uTint', flipped: true),
   LocalParamDef(
     key: 'saturation',
     min: -100,

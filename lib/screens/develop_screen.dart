@@ -38,6 +38,7 @@ import '../widgets/develop/develop_misc_widgets.dart';
 import '../widgets/develop/develop_top_bar.dart';
 import '../widgets/develop/hdr_merge_dialog.dart';
 import '../widgets/export/export_dialog.dart';
+import '../widgets/export/export_queue_panel.dart';
 import '../widgets/preview/preview_area.dart';
 import '../core/keybindings/develop_key_handler.dart';
 import '../widgets/develop/histogram_panel.dart';
@@ -328,16 +329,24 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
       context,
       tasks: tasks,
       withWatermark: watermark.enabled,
+      initialFormat: ref.read(exportFormatProvider),
       initialQuality: ref.read(exportQualityProvider),
       initialTemplate: ref.read(exportTemplateProvider),
     );
     if (result == null) return;
     if (!mounted) return;
 
-    // 记住模板
+    // 记住格式、模板、文件夹
+    ref.read(exportFormatProvider.notifier).set(result.format);
     ref.read(exportTemplateProvider.notifier).set(result.filenameTemplate);
-    final folder = await FilePicker.getDirectoryPath(dialogTitle: tr('saveTo'));
+    final last = ref.read(exportFolderProvider);
+    final folder = await FilePicker.getDirectoryPath(
+      dialogTitle: tr('saveTo'),
+      // Windows 上从一个没有了的文件夹开始会出错
+      initialDirectory: last != null && await Directory(last).exists() ? last : null,
+    );
     if (folder == null || !mounted) return;
+    ref.read(exportFolderProvider.notifier).set(folder);
 
     final config = ExportConfig(
       format: result.format,
@@ -402,6 +411,8 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
               ),
         behavior: floating ? SnackBarBehavior.floating : SnackBarBehavior.fixed,
         duration: Duration(seconds: seconds),
+        // 带按钮的默认一直留着，后面的提示就都排在它后面
+        persist: false,
         action: action,
       ),
     );
@@ -446,7 +457,12 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
           EditNoticeKind.spotHealNoSource => 'spotHealNoSource',
           EditNoticeKind.spotHealFailed => 'spotHealFailed',
           EditNoticeKind.newShotHidden => 'newShotHidden',
-        }),
+          EditNoticeKind.exportFailed => 'exportSomeFailed',
+        }, args: ['${notice.count}']),
+        seconds: notice.kind == EditNoticeKind.exportFailed ? 10 : 4,
+        action: notice.kind == EditNoticeKind.exportFailed
+            ? SnackBarAction(label: tr('view'), onPressed: () => showExportQueue(context))
+            : null,
       );
     });
     ref.listen(sidecarNoticesProvider, (prev, next) {

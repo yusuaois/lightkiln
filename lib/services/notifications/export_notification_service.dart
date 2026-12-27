@@ -13,9 +13,9 @@ class ExportNotificationService {
   final _plugin = FlutterLocalNotificationsPlugin();
   bool _initialized = false;
 
-  /// 测试里不发系统通知
+  /// 测试里不发系统通知，交给它
   @visibleForTesting
-  static bool debugMuted = false;
+  static void Function(String title, String body)? debugShow;
   int _idCounter = 0;
 
   /// 初始化通知服务
@@ -51,62 +51,30 @@ class ExportNotificationService {
     _initialized = true;
   }
 
-  /// 单张导出完成
-  Future<void> notifyDone({
-    required String filename,
-    required String outputPath,
-  }) async {
-    if (debugMuted) return;
-    await _ensureInit();
-
-    await _plugin.show(
-      id: _nextId(),
-      title: tr('exportNotifyDoneTitle'),
-      body: filename,
-      notificationDetails: _buildNotificationDetails(),
-    );
-  }
-
-  /// 批量导出全部完成
-  Future<void> notifyBatchDone({
-    required int count,
-    required String outputDir,
-  }) async {
-    if (debugMuted) return;
-    await _ensureInit();
-
-    await _plugin.show(
-      id: _nextId(),
-      title: tr('exportNotifyBatchDoneTitle'),
-      body: tr('exportNotifyBatchDoneBody', args: ['$count']),
-      notificationDetails: _buildNotificationDetails(),
-    );
-  }
-
-  /// 单张导出失败
-  Future<void> notifyFailed({
-    required String filename,
-    required String error,
-    required String outputDir,
-  }) async {
-    if (debugMuted) return;
-    await _ensureInit();
-
-    await _plugin.show(
-      id: _nextId(),
-      title: tr('exportNotifyFailedTitle'),
-      body: filename,
-      notificationDetails: _buildNotificationDetails(),
-    );
+  /// 一批导完（文件名）：成功的一条，没导出的另一条
+  Future<void> notifyBatch({required List<String> done, required List<String> failed}) async {
+    if (done.isNotEmpty) {
+      final one = done.length == 1;
+      await _show(
+        tr(one ? 'exportNotifyDoneTitle' : 'exportNotifyBatchDoneTitle'),
+        one ? done.single : tr('exportNotifyBatchDoneBody', args: ['${done.length}']),
+      );
+    }
+    if (failed.isNotEmpty) {
+      await _show(
+        tr('exportNotifyFailedTitle'),
+        failed.length == 1 ? failed.single : tr('exportSomeFailed', args: ['${failed.length}']),
+      );
+    }
   }
 
   // —— 内部工具 ——
 
-  Future<void> _ensureInit() async {
-    if (!_initialized) await init();
+  Future<void> _show(String title, String body) async {
+    if (debugShow case final show?) return show(title, body);
+    await init();
+    await _plugin.show(id: ++_idCounter, title: title, body: body, notificationDetails: _buildNotificationDetails());
   }
-
-  int _nextId() => ++_idCounter;
 
   /// 构建跨平台 NotificationDetails
   NotificationDetails _buildNotificationDetails() => const NotificationDetails(

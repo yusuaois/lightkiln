@@ -5,6 +5,7 @@ import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_spacing.dart';
 import '../../../core/theme/app_typography.dart';
 import '../../../core/theme/neutral_slider.dart';
+import '../../../utils/signed_text.dart';
 import '../tracked_slider.dart';
 
 // 通用滑块
@@ -34,9 +35,6 @@ class DevelopSliderTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final neutralValue = resetValue ?? (min < 0 && max > 0 ? 0.0 : null);
     final isNeutral = neutralValue != null && (value - neutralValue).abs() < kParamEpsilon;
-    final display = value.toStringAsFixed(fractionDigits);
-    // 只有双向的参数（中性点在两端之间）带「+」
-    final sign = value > 0 && min < 0 ? '+' : '';
     final span = max - min;
     // 填充的起点：中性点在两端之间就从它起，否则从最小值那一端
     final fillFrom = neutralValue != null && neutralValue < max ? neutralValue : min;
@@ -96,7 +94,7 @@ class DevelopSliderTile extends StatelessWidget {
                         child: Padding(
                           padding: const EdgeInsets.only(right: AppSpacing.inset),
                           child: Text(
-                            '$sign$display$suffix',
+                            '${signedText(value, fractionDigits, plus: min < 0)}$suffix',
                             textAlign: TextAlign.right,
                             style: AppTypography.value.copyWith(
                               color: isNeutral ? AppColors.text3 : AppColors.text,

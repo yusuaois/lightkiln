@@ -7,6 +7,14 @@ import '../../core/models/export_job.dart';
 import '../../core/theme/app_typography.dart';
 import '../../state/providers.dart';
 
+/// 打开导出队列
+Future<void> showExportQueue(BuildContext context) => showModalBottomSheet(
+  context: context,
+  backgroundColor: AppColors.raised,
+  showDragHandle: true,
+  builder: (_) => const ExportQueuePanel(),
+);
+
 /// 导出队列面板（底部弹出） 实时显示每个任务的状态/进度，可取消
 class ExportQueuePanel extends ConsumerWidget {
   const ExportQueuePanel({super.key});

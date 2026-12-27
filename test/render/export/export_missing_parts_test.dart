@@ -62,7 +62,7 @@ void main() {
       SharedPreferences.setMockInitialValues({});
       SourceProbe.debugClear();
       SourceProbe.debugOverride = (_) async => _grid;
-      ExportNotificationService.debugMuted = true;
+      ExportNotificationService.debugShow = (_, _) {};
       c = ProviderContainer(
         overrides: [
           shaderRegistryProvider.overrideWith((ref) async => shaders),
@@ -75,7 +75,7 @@ void main() {
         await c.read(sidecarSyncProvider.notifier).settle();
         c.dispose();
         SourceProbe.debugOverride = null;
-        ExportNotificationService.debugMuted = false;
+        ExportNotificationService.debugShow = null;
       });
       good = photo('good.jpg');
       broken = photo('broken.jpg');
@@ -85,6 +85,8 @@ void main() {
 
     void select(Iterable<String> paths) {
       final selection = c.read(exportSelectionNotifierProvider.notifier);
+      // 开着的先退出，上一次选的就没有了
+      if (c.read(exportSelectionNotifierProvider).multiSelectMode) selection.toggleMode();
       selection.toggleMode();
       selection.selectAll(paths);
     }
@@ -125,6 +127,88 @@ void main() {
       expect(jobs['broken.jpg']!.document!.develop.exposure, 0.5);
       expect(written(), ['broken.jpg', 'good.jpg']);
     });
+
+    test('一批导完说一次：成功的一条、没导出的一条，张数只算这一批的', () async {
+      final shown = <(String, String)>[];
+      ExportNotificationService.debugShow = (title, body) => shown.add((title, body));
+      final failures = <int>[];
+      final heard = EditNotices.stream.listen((n) => failures.add(n.kind == EditNoticeKind.exportFailed ? n.count : -1));
+      addTearDown(heard.cancel);
+
+      select([good]);
+      await run();
+      expect(shown, [('导出完成', 'good.jpg')]);
+      expect(failures, isEmpty);
+
+      shown.clear();
+      select([broken]);
+      await run();
+      expect(shown, [('导出失败', 'broken.jpg')]);
+      expect(failures, [1]);
+
+      shown.clear();
+      final more = [photo('a.jpg'), photo('b.jpg'), photo('c.jpg'), photo('d.jpg')];
+      for (final path in more.take(2)) {
+        File(SidecarService.sidecarPath(path)).writeAsStringSync('{"version": 1, "params": {"expo');
+      }
+      await c.read(shotsNotifierProvider.notifier).addFiles(more);
+      for (final workers in [1, 3]) {
+        SharedPreferences.setMockInitialValues({'export_concurrency': workers});
+        shown.clear();
+        failures.clear();
+        select(more);
+        await run();
+        expect(shown, [('批量导出完成', '已导出 2 张'), ('导出失败', '2 张照片未能导出')], reason: '$workers 个一起');
+        expect(failures, [2]);
+      }
+    });
+
+    test('两批一起排着：各说各的', () async {
+      final shown = <(String, String)>[];
+      ExportNotificationService.debugShow = (title, body) => shown.add((title, body));
+      select([good]);
+      final first = run();
+      select([broken]);
+      await Future.wait([first, run()]);
+      expect(shown, [('导出完成', 'good.jpg'), ('导出失败', 'broken.jpg')]);
+    });
+
+    test('一批导到一半就清掉结束了的：最后说的时候照样算', () async {
+      final shown = <(String, String)>[];
+      ExportNotificationService.debugShow = (title, body) => shown.add((title, body));
+      final failures = <int>[];
+      final heard = EditNotices.stream.listen((n) => failures.add(n.count));
+      addTearDown(heard.cancel);
+      final more = [photo('a.jpg'), photo('b.jpg')];
+      await c.read(shotsNotifierProvider.notifier).addFiles(more);
+      final queue = c.read(exportQueueProvider.notifier);
+      final sub = c.listen(exportQueueProvider, (_, jobs) {
+        if (jobs.length > 1 && jobs.first.isFinished) scheduleMicrotask(queue.clearFinished);
+      });
+      addTearDown(sub.close);
+      select([broken, ...more]);
+      expect((await run()).keys, ['b.jpg']);
+      expect(shown, [('批量导出完成', '已导出 2 张'), ('导出失败', 'broken.jpg')]);
+      expect(failures, [1]);
+    });
+
+    for (final (at, state) in [(ExportJobStatus.queued, '还没轮到'), (ExportJobStatus.running, '正在导')]) {
+      test('最后一张$state就取消了：前面成功的照样说', () async {
+        final shown = <(String, String)>[];
+        ExportNotificationService.debugShow = (title, body) => shown.add((title, body));
+        final more = [photo('a.jpg'), photo('b.jpg')];
+        await c.read(shotsNotifierProvider.notifier).addFiles(more);
+        final queue = c.read(exportQueueProvider.notifier);
+        final sub = c.listen(exportQueueProvider, (_, jobs) {
+          if (jobs.first.isFinished && jobs.last.status == at) queue.cancel(jobs.last.id);
+        });
+        addTearDown(sub.close);
+        select(more);
+        final jobs = await run();
+        expect(jobs['b.jpg']!.status, ExportJobStatus.cancelled);
+        expect(shown, [('导出完成', 'a.jpg')]);
+      });
+    }
 
     group('水印边框', () {
       const on = WatermarkConfig(enabled: true, backgroundType: BackgroundType.solidColor, showExif: false, imageScale: 1);

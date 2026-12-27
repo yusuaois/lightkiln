@@ -9,6 +9,7 @@ import '../../core/models/crop_params.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_typography.dart';
 import '../../state/providers.dart';
+import '../../utils/signed_text.dart';
 
 class CropOverlay extends ConsumerStatefulWidget {
   final Size imageDisplaySize;
@@ -324,8 +325,7 @@ class _CropPainter extends CustomPainter {
     // 角度文字
     final tp = TextPainter(
       text: TextSpan(
-        text:
-            '${crop.straighten >= 0 ? "+" : ""}${crop.straighten.toStringAsFixed(1)}°',
+        text: '${signedText(crop.straighten, 1, plus: true)}°',
         style: AppTypography.bodySmall.copyWith(
           color: AppColors.textPrimary,
           fontWeight: FontWeight.w500,

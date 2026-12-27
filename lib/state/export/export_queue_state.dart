@@ -20,6 +20,9 @@ class ExportQueueNotifier extends Notifier<List<ExportJob>> {
   bool _running = false;
   final Set<String> _cancelled = {};
 
+  /// 每一批（共用一份配置）里跑完了的：可能已经从队列里清掉，最后说的时候照样算
+  final _ended = Expando<List<ExportJob>>();
+
   @override
   List<ExportJob> build() => const [];
 
@@ -63,12 +66,6 @@ class ExportQueueNotifier extends Notifier<List<ExportJob>> {
     state = state.where((j) => !j.isFinished).toList();
     // 清理已结束的取消标记
     _cancelled.removeWhere((id) => _find(id) == null);
-  }
-
-  /// 全部清空（保留正在跑的——它会自然结束）
-  void clearAll() {
-    cancelAll();
-    state = state.where((j) => j.status == ExportJobStatus.running).toList();
   }
 
   // 内部
@@ -119,25 +116,7 @@ class ExportQueueNotifier extends Notifier<List<ExportJob>> {
     _running = true;
     try {
       final concurrency = await AppSettings.getExportConcurrency();
-      if (concurrency <= 1) {
-        // 单线程模式：串行执行
-        while (true) {
-          final next = _claimNext();
-          if (next == null) break;
-          if (_cancelled.contains(next.id)) {
-            _patch(next.id, status: ExportJobStatus.cancelled);
-            continue;
-          }
-          await _runJob(next);
-        }
-      } else {
-        // 并发模式：同时启动 N 个 worker
-        final futures = <Future<void>>[];
-        for (int i = 0; i < concurrency; i++) {
-          futures.add(_worker());
-        }
-        await Future.wait(futures);
-      }
+      await Future.wait([for (var i = 0; i < concurrency; i++) _worker()]);
     } finally {
       _running = false;
     }
@@ -148,12 +127,22 @@ class ExportQueueNotifier extends Notifier<List<ExportJob>> {
     while (true) {
       final next = _claimNext();
       if (next == null) break;
-      if (_cancelled.contains(next.id)) {
-        _patch(next.id, status: ExportJobStatus.cancelled);
-        continue;
-      }
       await _runJob(next);
     }
+  }
+
+  /// [job] 跑完了。它那一批都结束了，就说一次成功的、说一次没导出的；取消的不算
+  void _jobEnded(ExportJob job) {
+    final batch = _ended[job.config] ??= [];
+    if (_find(job.id) case final ended?) batch.add(ended);
+    if (state.any((j) => identical(j.config, job.config) && !j.isFinished)) return;
+    List<String> names(ExportJobStatus status) => [
+      for (final j in batch)
+        if (j.status == status) j.displayName,
+    ];
+    final failed = names(ExportJobStatus.failed);
+    ExportNotificationService.instance.notifyBatch(done: names(ExportJobStatus.done), failed: failed);
+    if (failed.isNotEmpty) EditNotices.add(EditNoticeKind.exportFailed, count: failed.length);
   }
 
   /// 应用没有读到的编辑，自己读一次：可能盘接回来了。只管这一次导出，照片的状态不变
@@ -170,19 +159,18 @@ class ExportQueueNotifier extends Notifier<List<ExportJob>> {
   Future<void> _runJob(ExportJob job) async {
     // job 已被 _claimNext 标记为 running
 
-    final shaders = ref.read(shaderRegistryProvider).value;
-    if (shaders == null) {
-      _patch(
-        job.id,
-        status: ExportJobStatus.failed,
-        error: 'Shader not loaded',
-      );
-      return;
-    }
-
     final cfg = job.config;
 
     try {
+      final shaders = ref.read(shaderRegistryProvider).value;
+      if (shaders == null) {
+        _patch(
+          job.id,
+          status: ExportJobStatus.failed,
+          error: 'Shader not loaded',
+        );
+        return;
+      }
       final document = job.editsUnread ? await _readEdits(job.inputPath) : job.document;
       final file = await Exporter.exportDocument(
         inputPath: job.inputPath,
@@ -204,26 +192,6 @@ class ExportQueueNotifier extends Notifier<List<ExportJob>> {
         progress: 1.0,
         outputPath: file.path,
       );
-
-      final remaining = state
-          .where((j) => !j.isFinished && j.id != job.id)
-          .length;
-      if (remaining == 0) {
-        final doneCount = state
-            .where((j) => j.status == ExportJobStatus.done || j.id == job.id)
-            .length;
-        if (doneCount == 1) {
-          ExportNotificationService.instance.notifyDone(
-            filename: job.displayName,
-            outputPath: file.path,
-          );
-        } else {
-          ExportNotificationService.instance.notifyBatchDone(
-            count: doneCount,
-            outputDir: job.config.outputDir,
-          );
-        }
-      }
     } on ExportCancelledException {
       _patch(job.id, status: ExportJobStatus.cancelled);
     } catch (e, st) {
@@ -232,12 +200,8 @@ class ExportQueueNotifier extends Notifier<List<ExportJob>> {
       // 认识的错误（超分的内存不够等）给出说明，其余的原样显示
       final message = userErrorText(e, path: job.inputPath);
       _patch(job.id, status: ExportJobStatus.failed, error: message);
-
-      ExportNotificationService.instance.notifyFailed(
-        filename: job.displayName,
-        error: message,
-        outputDir: job.config.outputDir,
-      );
+    } finally {
+      _jobEnded(job);
     }
   }
 }

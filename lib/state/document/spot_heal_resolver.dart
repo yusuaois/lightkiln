@@ -10,7 +10,7 @@ import '../../render/graph/shader_registry.dart';
 import '../../render/graph/v2/doc_executor.dart';
 import '../providers.dart';
 
-/// 编辑里要告诉用户一声的事（界面上是提示条，与 `SidecarService.notices` 同一种）
+/// 要告诉用户一声的事（界面上是提示条，与 `SidecarService.notices` 同一种）
 enum EditNoticeKind {
   /// 污点修复搜不到合适的源点：这一笔已经从文档和历史里撤掉
   spotHealNoSource,
@@ -20,12 +20,16 @@ enum EditNoticeKind {
 
   /// 联机来的新照片不合现在的筛选：留在条里，没有切过去
   newShotHidden,
+
+  /// 一批导完，有几张（[EditNotice.count]）没有导出
+  exportFailed,
 }
 
 /// 一条提示（每条是一个新对象：连着两条同样的提示也各自送到）
 class EditNotice {
   final EditNoticeKind kind;
-  EditNotice(this.kind);
+  final int count;
+  EditNotice(this.kind, {this.count = 0});
 }
 
 class EditNotices {
@@ -33,7 +37,7 @@ class EditNotices {
 
   static Stream<EditNotice> get stream => _controller.stream;
 
-  static void add(EditNoticeKind kind) => _controller.add(EditNotice(kind));
+  static void add(EditNoticeKind kind, {int count = 0}) => _controller.add(EditNotice(kind, count: count));
 }
 
 final editNoticesProvider = StreamProvider<EditNotice>((ref) => EditNotices.stream);

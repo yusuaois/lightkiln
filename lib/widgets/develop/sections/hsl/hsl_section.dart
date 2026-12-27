@@ -4,6 +4,7 @@ import '../../../../core/theme/app_colors.dart';
 
 import '../../../../core/models/hsl_bands.dart';
 import '../../../../core/theme/app_typography.dart';
+import '../../../../utils/signed_text.dart';
 import '../../tracked_slider.dart';
 import '../shared.dart';
 
@@ -116,7 +117,6 @@ class _BandRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isNeutral = value.abs() < 0.01;
-    final sign = value > 0 ? '+' : '';
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
       child: Row(
@@ -150,7 +150,7 @@ class _BandRow extends StatelessWidget {
             child: SizedBox(
               width: 36,
               child: Text(
-                '$sign${value.toStringAsFixed(0)}',
+                signedText(value, 0, plus: true),
                 textAlign: TextAlign.right,
                 style: AppTypography.caption.copyWith(
                   fontFeatures: const [FontFeature.tabularFigures()],

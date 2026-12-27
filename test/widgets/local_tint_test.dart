@@ -1,0 +1,77 @@
+// 局部调整的「色调」和全局的同一个方向：正的偏品红。存的值照旧（以前的文档画面不变），只有滑块反过来
+import 'dart:ui' as ui;
+
+import 'package:e4pix/core/document/document.dart';
+import 'package:e4pix/core/registry/local_params.dart';
+import 'package:e4pix/render/graph/v2/doc_executor.dart';
+import 'package:e4pix/render/graph/v2/doc_lod.dart';
+import 'package:e4pix/render/graph/v2/doc_purposes.dart';
+import 'package:e4pix/state/providers.dart';
+import 'package:e4pix/widgets/develop/sections/local/local_section.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import '../helpers/develop_harness.dart';
+import '../helpers/doc_v2_samples.dart';
+import '../helpers/render_helpers.dart';
+import '../helpers/translations.dart';
+
+const _id = NodeId('a');
+const _whole = LuminanceRangeComponent(id: NodeId('m'), op: MaskOp.add, curve: LumCustomCurve(lo: 0, hi: 1));
+
+void main() {
+  setUp(() => loadTranslations('zh-CN'));
+
+  testWidgets('滑块上的值和存的值正负相反，0 就是 0', (tester) async {
+    final h = await DevelopHarness.pump(tester);
+    h.c.read(documentProvider.notifier).apply((d) => d.copyWith(locals: [localOf('a', [_whole], const {'tint': 30})]));
+    h.c.read(selectedLocalIdProvider.notifier).set(_id);
+    h.c.read(developToolProvider.notifier).set(DevelopTool.local);
+    await h.settle();
+    MiniSlider slider() => tester.widget(find.byWidgetPredicate((w) => w is MiniSlider && w.label == '色调'));
+    double stored() => h.c.read(documentProvider).doc!.locals.single.paramValues!.valueOf('tint', neutral: 0);
+    expect(slider().value, -30);
+    slider().onChanged!(12);
+    await h.settle();
+    expect(stored(), -12);
+    expect(slider().value, 12);
+    slider().onChanged!(0);
+    await h.settle();
+    expect(stored(), 0);
+    expect(slider().value.isNegative, isFalse);
+    await h.finish();
+  });
+
+  test('画面上：全局、局部的滑块都是往右偏品红、往左偏绿', () async {
+    final shaders = await loadShaderRegistry();
+    final recorder = ui.PictureRecorder();
+    Canvas(recorder).drawPaint(Paint()..color = const Color(0xFF808080));
+    final photo = await recorder.endRecording().toImage(60, 40);
+    addTearDown(photo.dispose);
+    const source = SourceInfo(60, 40);
+    final tint = localParamDefByKey['tint']!;
+
+    /// 绿比红、蓝多多少
+    Future<double> green(EditDocument doc) async {
+      final result = await DocRenderExecutor(shaders).render(
+        DocRenderRequest(
+          document: doc,
+          purpose: DocPurpose.colorPicker,
+          source: CanonicalSource(photo, source),
+          outputLod: wholeImageLod(doc, DocPurpose.colorPicker, 60),
+        ),
+      );
+      final bytes = (await result.image.toByteData())!;
+      result.image.dispose();
+      final [r, g, b] = [for (var c = 0; c < 3; c++) bytes.getUint8((20 * 60 + 30) * 4 + c)];
+      return g - (r + b) / 2;
+    }
+
+    for (final v in [50.0, -50.0]) {
+      final global = await green(EditDocument(source: source, develop: DevelopParams(tint: v)));
+      final local = await green(EditDocument(source: source, locals: [localOf('a', [_whole], {'tint': tint.onSlider(v)})]));
+      expect(global * v, isNegative, reason: '$v：$global');
+      expect(local * v, isNegative, reason: '$v：$local');
+    }
+  });
+}

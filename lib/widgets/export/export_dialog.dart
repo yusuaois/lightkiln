@@ -28,11 +28,12 @@ class ExportDialogResult {
 Future<ExportDialogResult?> showExportDialog(
   BuildContext context, {
   required List<ExportTask> tasks,
+  required ExportFormat initialFormat,
   required int initialQuality,
   required String initialTemplate,
   bool withWatermark = false,
 }) {
-  ExportFormat format = ExportFormat.png;
+  ExportFormat format = initialFormat;
   int quality = initialQuality;
   String template = initialTemplate;
   bool writeExif = true;

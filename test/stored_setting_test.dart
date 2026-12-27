@@ -21,6 +21,8 @@ void main() {
   Map<String, Object?> all(ProviderContainer c) => {
     'sidecar_enabled': c.read(sidecarEnabledProvider),
     'tether_default_folder': c.read(tetherFolderProvider),
+    'export_format': c.read(exportFormatProvider).name,
+    'export_folder': c.read(exportFolderProvider),
     'export_template': c.read(exportTemplateProvider),
     'skip_exit_confirm': c.read(skipExitConfirmProvider),
     'preserve_history': c.read(preserveHistoryProvider),
@@ -37,6 +39,8 @@ void main() {
   const stored = <String, Object>{
     'sidecar_enabled': false,
     'tether_default_folder': '/photos',
+    'export_format': 'jpeg',
+    'export_folder': '/out',
     'export_template': '{name}_x',
     'skip_exit_confirm': true,
     'preserve_history': false,
