@@ -30,7 +30,8 @@ final bool _s7 = (_cfg['s7'] as bool?) ?? const bool.fromEnvironment('S7');
 /// [_restoreFit]），要点名才跑，与同一份里的 `stroke`、`multi`、`ready` 比；`resize`：改大小之后的下一笔（[_resizeGroup]），
 /// 要点名才跑，`"s7ResizeTools": "dodge,local"` 只跑这几支画笔；`long`：一笔画很久，每 200 个点一段的帧时间
 /// （[_longGroup]），要点名才跑；`range`：拖范围组件的滑块（[s7Range]：明亮度范围的上端、颜色范围的「范围」1 个 /
-/// 4 个颜色，1:1 和适应窗口各一遍），要点名才跑
+/// 4 个颜色，1:1 和适应窗口各一遍），要点名才跑；`restroke`：改画过的一笔的大小，和拖「数量」对照（[s7Restroke]，
+/// 1:1 和适应窗口各 `"s7RestrokeReps"` 遍，默认 3），要点名才跑
 final Set<String> _s7Only = ((_cfg['s7Only'] as String?) ?? '').split(',').where((e) => e.isNotEmpty).toSet();
 bool _s7Has(String k) => _s7Only.isEmpty
     ? !const {'diff', 'pan', 'afterpan', 'fitb', 'fitprep', 'clonepan', 'heal', 'healpan', 'history', 'restore'}
@@ -3537,6 +3538,213 @@ Future<Map<String, Object?>> s7Range(String name, String kind) => scenario('s7_r
   };
 });
 
+// ── 5c：改画过的一笔 ──
+
+/// 改哪一个画笔组件里的笔画：第一个有画笔的局部调整；还没有笔画时先画一笔横在照片中间的
+Future<({NodeId local, BrushComponent brush})?> _restrokeTarget() async {
+  final local = _brushLocal(0);
+  if (local == null) return null;
+  BrushComponent brush() =>
+      c.read(documentProvider).doc!.localById(local)!.components.whereType<BrushComponent>().first;
+  if (brush().strokes.isEmpty) {
+    final SourceInfo(:width, :height) = c.read(documentProvider).doc!.source;
+    final stroke = Stroke(
+      id: NodeId.generate(NodeId.stroke),
+      radius: 0.02 * width,
+      points: StrokePoints.fromVecs([
+        for (var k = 0; k <= 40; k++)
+          Vec2(width * (0.3 + 0.01 * k), height * (0.5 + 0.03 * math.sin(2 * math.pi * k / 40))),
+      ]),
+    );
+    c
+        .read(documentProvider.notifier)
+        .apply((d) => d.updateLocal(local, (l) => l.updateComponent(brush().id, (_) => brush().copyWith(strokes: [stroke]))));
+    await _whenShown((d) => d.localById(local)?.componentById(brush().id) == brush());
+  }
+  return (local: local, brush: brush());
+}
+
+/// 预览区到现在往覆盖率上画过多少笔
+int _strokesDrawn() {
+  final ex = c.read(viewportRenderProvider.notifier).debugExecutor; // ignore: invalid_use_of_visible_for_testing_member
+  return ex?.debugStrokesDrawn ?? 0; // ignore: invalid_use_of_visible_for_testing_member
+}
+
+/// [s] 的各个点在输出里的位置（归一化到 0..1）
+List<Offset> _strokeOnOutput(Stroke s) {
+  final chain = c.read(documentProvider).doc!.chain, out = chain.sizeOf(GeoSpace.output);
+  return [
+    for (var i = 0; i < s.points.length; i++)
+      if (chain.toOutput(Vec2(s.points.x(i), s.points.y(i))) case final o?) Offset(o.x / out.width, o.y / out.height),
+  ];
+}
+
+/// 1:1 时把画面移到 [brush] 的笔画最集中的地方；返回看得见的那一块（归一化的输出坐标）
+Future<Rect> _restrokeView(BrushComponent brush) async {
+  final (tc, vp) = _viewer()!;
+  final box = c.read(hiResDisplaySizeProvider)!, s = _oneToOne();
+  final centers = [
+    for (final stroke in brush.strokes)
+      if (_strokeOnOutput(stroke) case final at when at.isNotEmpty) at.reduce((a, b) => a + b) / at.length.toDouble(),
+  ];
+  final mean = centers.reduce((a, b) => a + b) / centers.length.toDouble();
+  final maxX = math.max(0.0, (box.width * s - vp.width) / 2), maxY = math.max(0.0, (box.height * s - vp.height) / 2);
+  final pan = Offset(
+    ((0.5 - mean.dx) * box.width * s).clamp(-maxX, maxX),
+    ((0.5 - mean.dy) * box.height * s).clamp(-maxY, maxY),
+  );
+  tc.value = _zoomAbout(vp, s, pan: pan);
+  await waitFor(_hiResReady, timeoutMs: 60000);
+  await sleep(800);
+  return Rect.fromCenter(
+    center: Offset(0.5 - pan.dx / (box.width * s), 0.5 - pan.dy / (box.height * s)),
+    width: vp.width / (box.width * s),
+    height: vp.height / (box.height * s),
+  );
+}
+
+/// 蒙版提示开着，停 3 s，再拖 2 s，每帧写一次。[what]：`amount` = 「数量」（对照），`last` / `middle` = [visible] 里最后
+/// 一笔 / 中间一笔的大小（选中着它，100 → 200 → 50 → 100 %，对数匀速，取到 1 %）。松手停在一个拖动中没有过的数，量完撤销。
+/// 每一遍的数差千分之一：不按内容命中上一遍的缓存。`"s7RestrokeSelect": false`：不选中那一笔，画面上没有它的轮廓
+Future<Map<String, Object?>> s7Restroke(
+  String zoom,
+  String what,
+  int rep, {
+  required NodeId local,
+  required BrushComponent brush,
+  required List<int> visible,
+}) => scenario('s7_restroke_${what}_${zoom}_$rep', () async {
+  const seconds = 2.0;
+  final fit = zoom == 'fit', amount = what == 'amount';
+  if (visible.isEmpty) return {'error': 'no visible stroke'};
+  if (what == 'middle' && visible.length < 2) return {'skipped': 'only one stroke'};
+  final index = what == 'middle' ? visible[(visible.length - 1) ~/ 2] : visible.last;
+  final stroke = brush.strokes[index];
+  final docs = c.read(documentProvider.notifier);
+  final toolBefore = c.read(developToolProvider), maskBefore = c.read(maskOverlayVisibleProvider);
+  c.read(developToolProvider.notifier).set(DevelopTool.local);
+  c.read(selectedLocalIdProvider.notifier).set(local);
+  c.read(selectedComponentIdProvider.notifier).set(brush.id);
+  c.read(maskOverlayVisibleProvider.notifier).set(true);
+  final select = !amount && ((_cfg['s7RestrokeSelect'] as bool?) ?? true);
+  await frames(2);
+  if (select) c.read(strokeSelectionProvider.notifier).select(brush.id, stroke.id);
+  await waitFor(() => _maskParts(null) != null, timeoutMs: 20000);
+  await sleep(3000);
+  if (!fit) await waitFor(_hiResReady, timeoutMs: 60000);
+
+  /// 正在改的那个数
+  double valueIn(EditDocument d) {
+    final l = d.localById(local)!;
+    return amount ? l.amount : (l.componentById(brush.id)! as BrushComponent).strokeById(stroke.id)!.radius;
+  }
+
+  final off = 1 + rep / 1000;
+  void set(double v) => amount
+      ? docs.edit((d) => d.updateLocal(local, (l) => l.copyWith(amount: v / off)), labelKeys: const ['local'])
+      : LocalAdjustmentActions.reading(
+          c.read,
+        ).editStroke(local, brush.id, stroke.id, (s) => s.copyWith(radius: stroke.radius * v * off));
+
+  /// 拖到 [t]（0..1）时的数
+  double at(double t) {
+    final x = t < 0.25 ? 4 * t : (t < 0.75 ? 2 - 4 * t : 4 * t - 4);
+    return amount ? 0.6 + 0.4 * x : (100 * math.pow(2, x)).round() / 100;
+  }
+
+  List<ui.Image> maskNow() => [for (final (image, _) in _maskParts(null) ?? const <(ui.Image, Rect)>[]) image];
+  final selected = c.read(strokeSelectionProvider).stroke?.id == stroke.id;
+  final before = valueIn(c.read(documentProvider).doc!);
+  final maskAt = <int>[], tilesAt = <int>[];
+  var mask = maskNow();
+  _installFrameHook();
+  _frameHook = (t) {
+    final now = maskNow();
+    if (!_sameImages(now, mask)) maskAt.add(t);
+    mask = now;
+  };
+  final closeTiles = listenTiles(c, (tiles) {
+    if (tiles.isNotEmpty) tilesAt.add(_now());
+  });
+  final drawn0 = _strokesDrawn();
+  var writes = 0;
+  double? last;
+  c.read(isUserDraggingSliderProvider.notifier).set(true);
+  final tDrag = _now();
+  final sw = Stopwatch()..start();
+  while (sw.elapsedMicroseconds < seconds * 1e6) {
+    final v = at(sw.elapsedMicroseconds / (seconds * 1e6));
+    if (v != last) {
+      set(v);
+      last = v;
+      writes++;
+    }
+    await SchedulerBinding.instance.endOfFrame;
+    SchedulerBinding.instance.scheduleFrame();
+  }
+  final tUp = _now();
+  final drawn = _strokesDrawn() - drawn0;
+  _frameHook = null;
+  closeTiles();
+  set(amount ? 0.9 : 1.125);
+  final end = valueIn(c.read(documentProvider).doc!);
+  c.read(isUserDraggingSliderProvider.notifier).set(false);
+  final shown = await _whenShown((d) => valueIn(d) == end, timeoutMs: 30000);
+  if (!fit) await waitFor(_hiResReady, timeoutMs: 30000);
+  final sharpMs = shown == 0 ? null : _msFrom(tUp, _now());
+  await sleep(1300); // FrameTiming 批量送达
+  final fs = frameStats(tDrag, tUp);
+
+  docs.undo();
+  final restored = await _whenShown((d) => valueIn(d) == before, timeoutMs: 30000) != 0;
+  c.read(strokeSelectionProvider.notifier).close();
+  _disarmTool(toolBefore);
+  c.read(maskOverlayVisibleProvider.notifier).set(maskBefore);
+  await sleep(300);
+
+  final updates = [for (final t in fit ? _previewAt : tilesAt) if (t >= tDrag && t <= tUp) t];
+  final edges = [tDrag, ...updates, tUp];
+  final gaps = [for (var i = 1; i < edges.length; i++) (edges[i] - edges[i - 1]) / 1000];
+  return {
+    'zoom': zoom, 'what': what, 'rep': rep, 'strokes': brush.strokes.length, 'visibleStrokes': visible.length,
+    'index': amount ? null : index, 'radius': amount ? null : _r(stroke.radius), 'selected': !amount && selected,
+    'writes': writes, 'updates': updates.length, 'updatesPerSec': _r(updates.length / seconds),
+    'firstUpdateMs': updates.isEmpty ? null : _msFrom(tDrag, updates.first), 'maxGapMs': _r(gaps.reduce(math.max)),
+    'maskUpdatesPerSec': _r(maskAt.length / seconds),
+    'strokesDrawn': drawn, 'strokesPerUpdate': updates.isEmpty ? null : _r(drawn / updates.length),
+    'releaseToSharpMs': sharpMs, 'restored': restored,
+    'build_p90': fs['build_p90'], 'raster_p90': fs['raster_p90'], 'total_p90': fs['total_p90'],
+    'maxFrame': fs['maxFrame'], 'maxTotal': fs['maxTotal'], 'frames': fs['frames'],
+  };
+});
+
+/// [s7Restroke] 的三样 × [reps] 遍，次序每一遍轮换；先 1:1，再适应窗口
+Future<void> _restrokeGroup(int reps, Future<void> Function(Future<Map<String, Object?>> Function() s) run) async {
+  final target = await _restrokeTarget();
+  if (target == null) return run(() async => {'scenario': 's7_restroke', 'error': 'no brush'});
+  final (:local, :brush) = target;
+  const kinds = ['amount', 'last', 'middle'];
+  for (final zoom in const ['1to1', 'fit']) {
+    final all = [for (var i = 0; i < brush.strokes.length; i++) i];
+    var visible = all;
+    if (zoom == '1to1') {
+      final view = await _restrokeView(brush);
+      visible = [for (final i in all) if (_strokeOnOutput(brush.strokes[i]).any(view.contains)) i];
+    } else {
+      _viewer()!.$1.value = Matrix4.identity();
+      await sleep(1500);
+    }
+    for (var rep = 0; rep < reps; rep++) {
+      for (var k = 0; k < kinds.length; k++) {
+        await run(
+          () => s7Restroke(zoom, kinds[(rep + k) % kinds.length], rep, local: local, brush: brush, visible: visible),
+        );
+        await sleep(800);
+      }
+    }
+  }
+}
+
 // ── 4：松手前最后一帧示意 对 提交后的最终画面（截屏比较） ──
 
 /// 预览区的截屏（物理像素，RGBA）
@@ -4285,6 +4493,10 @@ Future<void> runS7(String label) async {
     tc.value = Matrix4.identity();
     await sleep(1500);
     await _longGroup(label, 'fit', run);
+    await recenter();
+  }
+  if (_s7Only.contains('restroke')) {
+    await _restrokeGroup((_cfg['s7RestrokeReps'] as int?) ?? 3, run);
     await recenter();
   }
   if (_s7Only.contains('rel')) {
