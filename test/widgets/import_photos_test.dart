@@ -113,7 +113,8 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(seconds: 1));
     await tester.pump(const Duration(seconds: 1));
-    expect(tester.state<ScrollableState>(find.byType(Scrollable)).position.pixels, closeTo(30, 1));
+    final line = find.descendant(of: find.byType(ListView), matching: find.byType(Scrollable));
+    expect(tester.state<ScrollableState>(line).position.pixels, closeTo(30, 1));
     tester.view.physicalSize = const Size(1400, 900);
     await tester.pump();
     await tester.pump();
