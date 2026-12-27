@@ -41,6 +41,10 @@ const int _w = 768, _h = 512;
 const _a = NodeId('h_a'), _e = NodeId('h_e');
 const _restoreId = NodeId('l_restore');
 
+/// 缓存里的一张图有多少个像素（宽图一个像素占两格）
+int _pixels(({int width, int height, int bytes, CachePriority priority, bool region}) r) =>
+    r.width * r.height ~/ (kWideGain != null ? 2 : 1);
+
 Future<Uint8List> _bytes(ui.Image image) async =>
     (await image.toByteData(format: ui.ImageByteFormat.rawRgba))!.buffer.asUint8List();
 
@@ -445,7 +449,7 @@ void main() {
     expect(diff(cropped.$1, uncropped.$1), 0);
     final regions = ex.cache!.sizesOf(CacheKind.snapshot);
     expect(regions, hasLength(2));
-    final areas = [for (final r in regions) r.width * r.height]..sort();
+    final areas = [for (final r in regions) _pixels(r)]..sort();
     expect(areas.last, _w * _h, reason: '蒙版恒为 1 的那一个要整层');
     expect(areas.first, lessThan(_w * _h ~/ 4));
     // 第二次：快照的画面从缓存取，子图不再跑
@@ -485,7 +489,7 @@ void main() {
       Future<((Uint8List, int, int), Map<TileId, Uint8List>, int, int)> run(int cell) async {
         DocRenderExecutor.debugHistoryCropCell = cell;
         int stored(DocRenderExecutor ex) =>
-            ex.cache!.sizesOf(CacheKind.snapshot).fold(0, (a, r) => a + r.width * r.height);
+            ex.cache!.sizesOf(CacheKind.snapshot).fold(0, (a, r) => a + _pixels(r));
         final a = DocRenderExecutor(shaders, cache: TileCache()), b = DocRenderExecutor(shaders, cache: TileCache());
         return (await whole(doc, executor: a), await tiles(doc, executor: b), stored(a), stored(b));
       }

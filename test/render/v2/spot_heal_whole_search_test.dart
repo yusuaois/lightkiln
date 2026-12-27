@@ -21,8 +21,6 @@ import 'package:e4pix/core/registry/registry.dart';
 import 'package:e4pix/render/graph/shader_registry.dart';
 import 'package:e4pix/render/graph/v2/doc_executor.dart';
 import 'package:e4pix/render/graph/v2/doc_purposes.dart';
-import 'package:e4pix/render/source_pixels.dart';
-import 'package:e4pix/render/source_pyramid.dart';
 import 'package:e4pix/render/tiles/tile_cache.dart';
 import 'package:e4pix/render/tiles/tile_id.dart';
 import 'package:e4pix/retouch/spot_heal_search.dart';
@@ -31,9 +29,6 @@ import '../../helpers/doc_v2_samples.dart';
 import '../../helpers/render_helpers.dart';
 
 const _w = 1600, _h = 1200;
-
-Future<Uint8List> _bytes(ui.Image img) async =>
-    (await img.toByteData(format: ui.ImageByteFormat.rawRgba))!.buffer.asUint8List();
 
 Uint8List _crop(Uint8List rgba, int w, TileRect r) {
   final out = Uint8List(r.width * r.height * 4);
@@ -102,15 +97,11 @@ final _long = _spot(const [Vec2(560, 520), Vec2(700, 560), Vec2(860, 540), Vec2(
 void main() {
   late ShaderRegistry shaders;
   late ui.Image image, level;
-  late SourcePixels pixels;
 
   setUpAll(() async {
     shaders = await loadShaderRegistry();
     image = await photoLikeSource(_w, _h, seed: 21, sensorNoise: 3);
-    pixels = await sourcePixelsOf(image);
-    // 像 RAW 那样：手里的图是金字塔的第 1 层，全尺寸的像素挂在它上面
-    level = await pyramidLevelFromPixels(shaders, pixels, 1);
-    SourcePixels.attach(level, pixels);
+    level = await rawShownOf(shaders, image);
   });
 
   tearDownAll(() {
@@ -327,9 +318,11 @@ void main() {
     final b = _rs('spot_b', 'spotHeal', const [Vec2(500, 400)], 20, SpotHealData.pending, hardness: 0.6);
     EditDocument docOf(RetouchStroke s) => _doc(layers: [_layer('r1', [..._manyClones(6, 14), s])]);
     final levels = {for (var m = 0, w = _w, h = _h; m < 12; m++, w = (w + 1) ~/ 2, h = (h + 1) ~/ 2) (w, h)};
+    // 宽图一个像素占两个纹素
+    int widthOf(int texels) => kWideGain == null ? texels : texels ~/ 2;
     List<String> searchLevels(TileCache c) => [
       for (final e in c.sizesOf(CacheKind.sourceLevel))
-        if (!e.region && !levels.contains((e.width, e.height))) '${e.width}x${e.height}',
+        if (!e.region && !levels.contains((widthOf(e.width), e.height))) '${widthOf(e.width)}x${e.height}',
     ];
     final cache = TileCache(budgetBytes: 512 << 20);
     final ex = DocRenderExecutor(shaders, cache: cache);
@@ -363,7 +356,7 @@ void main() {
         canonicalFrame: frame,
       ),
     );
-    final refRgba = await _bytes(ref.image);
+    final refRgba = await resultBytes(shaders, ref.image, frame.width);
     ref.dispose();
     DocRenderExecutor.spotScoreInIsolate = false;
     addTearDown(() => DocRenderExecutor.spotScoreInIsolate = true);

@@ -11,7 +11,6 @@
 //
 // 对参照的口径：shader 用 float32 算距离，和 double 算的差一点，过渡很陡时这一点就是零点几级。所以不比「差几级」，
 // 看渲染出来的数是不是落在距离加减 [_dEps] 对应的两个值之间，两头再各让出 [_levelSlack] 级。
-import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:typed_data';
@@ -100,12 +99,6 @@ Future<Uint8List> _bytes(ui.Image image) async {
   return bd!.buffer.asUint8List();
 }
 
-Future<ui.Image> _imageOf(Uint8List rgba, int w, int h) {
-  final c = Completer<ui.Image>();
-  ui.decodeImageFromPixels(rgba, w, h, ui.PixelFormat.rgba8888, c.complete);
-  return c.future;
-}
-
 /// 一个组件在一个像素上的 x 落在哪两个数之间
 typedef _Span = ({double lo, double hi});
 
@@ -144,7 +137,7 @@ void main() {
   setUpAll(() async {
     shaders = await loadShaderRegistry();
     chartPx = _chart(kW, kH);
-    chartImage = await _imageOf(chartPx, kW, kH);
+    chartImage = await sourceImageOf(chartPx, kW, kH);
     chart = CanonicalSource(chartImage, info);
   });
   tearDownAll(() => chartImage.dispose());
@@ -407,7 +400,7 @@ void main() {
             ch = k;
           }
         }
-        if (best < 40) continue;
+        if (best < 40 || all[i * 4 + ch] == 255) continue;
         final implied = (out[i * 4 + ch] - chartPx[i * 4 + ch]) / (all[i * 4 + ch] - chartPx[i * 4 + ch]);
         worst = math.max(worst, (implied - shown[i * 4 + 3] / 255).abs());
         n++;

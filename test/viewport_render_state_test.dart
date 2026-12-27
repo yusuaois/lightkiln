@@ -18,7 +18,6 @@
 // 基层固定在 LOD 2（预览边长 400，不按屏幕补），tile 的层是 1 和 0。1、2 里整张图都在视口里、每层不超过
 // 2048²，所以每层就是一个 tile (0, 0)；3、4 用测试钩子把 tile 调小。预加载关着（只看可见的 tile 的行为）。
 
-import 'dart:async';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
@@ -40,9 +39,10 @@ import 'package:e4pix/render/hi_res/hi_res_tiles.dart';
 import 'package:e4pix/render/tiles/tile_cache.dart';
 import 'package:e4pix/render/tiles/tile_id.dart';
 import 'package:e4pix/state/providers.dart';
-import 'helpers/doc_v2_samples.dart' show historyRestoreDocs, strokeOf;
+import 'helpers/doc_v2_samples.dart' show historyRestoreDocs, kWideGain, sourceImageOf, strokeOf;
 import 'helpers/live_strokes.dart' show placeInto, strokeCommitted, strokePrefix;
 import 'helpers/viewport_harness.dart' show pumpFrame, slowRendersTo;
+import 'helpers/wide_samples.dart' show wideSourceOf;
 
 const int kW = 1600, kH = 1200;
 const kDisplay = Size(100, 75);
@@ -61,13 +61,7 @@ class _Params extends Notifier<EditDocument?> {
 
 final _testParams = NotifierProvider<_Params, EditDocument?>(_Params.new);
 
-const _grid = SourceInfo(kW, kH);
-
-Future<ui.Image> _imageFromRgba(Uint8List rgba, int w, int h) {
-  final c = Completer<ui.Image>();
-  ui.decodeImageFromPixels(rgba, w, h, ui.PixelFormat.rgba8888, c.complete);
-  return c.future;
-}
+final _grid = kWideGain != null ? wideSourceOf(kW, kH) : const SourceInfo(kW, kH);
 
 Future<Uint8List> _rgba(ui.Image img) async =>
     (await img.toByteData(format: ui.ImageByteFormat.rawRgba))!.buffer
@@ -130,7 +124,7 @@ void main() {
         px[o + 3] = 255;
       }
     }
-    _Source.image = await _imageFromRgba(px, kW, kH);
+    _Source.image = await sourceImageOf(px, kW, kH);
 
     // 与手测 4a 相同的组合：镜头 + SAM 栅格局部调整（flutter_tester 上新管线渲染一个层级要几秒，
     // 足够在渲染途中提交新笔画）

@@ -3,7 +3,6 @@
 // 取的是看得见的那一层：放大到有 tile 时是 tile 的那一层，适应窗口时是基层；拖滑块途中 tile 粗一层时也取细的
 // 那一层。途中换了照片、预览区没了：不抛错，图都释放。
 // 一小块的平均本身、取哪几个像素、缓存里用得上什么在 render/v2/developed_sample_test.dart。
-import 'dart:async';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
@@ -137,9 +136,7 @@ void main() {
       final v = i % _w < _w ~/ 2 ? 0 : 128;
       bytes.setRange(i * 4, i * 4 + 4, [v, v, v, 255]);
     }
-    final done = Completer<ui.Image>();
-    ui.decodeImageFromPixels(bytes, _w, _h, ui.PixelFormat.rgba8888, done.complete);
-    final split = await done.future;
+    final split = await sourceImageOf(bytes, _w, _h);
     addTearDown(split.dispose);
 
     const local = NodeId('l_range'), component = NodeId('c_lum');
@@ -192,9 +189,7 @@ void main() {
     for (var i = 0; i < _w * _h; i++) {
       bytes.setRange(i * 4, i * 4 + 4, i % _w < _w ~/ 2 ? const [200, 40, 30, 255] : const [30, 170, 50, 255]);
     }
-    final done = Completer<ui.Image>();
-    ui.decodeImageFromPixels(bytes, _w, _h, ui.PixelFormat.rgba8888, done.complete);
-    final split = await done.future;
+    final split = await sourceImageOf(bytes, _w, _h);
     addTearDown(split.dispose);
 
     const local = NodeId('l_range'), component = NodeId('c_color');

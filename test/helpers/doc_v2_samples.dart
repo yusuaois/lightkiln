@@ -16,7 +16,10 @@ import 'package:e4pix/core/models/lens_correction_params.dart';
 import 'package:e4pix/core/models/perspective_params.dart';
 import 'package:e4pix/core/registry/registry.dart';
 import 'package:e4pix/persistence/asset_store.dart';
+import 'package:e4pix/render/graph/shader_registry.dart';
+import 'package:e4pix/render/graph/v2/passes.dart';
 import 'package:e4pix/render/source_pixels.dart';
+import 'package:e4pix/render/source_pyramid.dart';
 
 import 'render_helpers.dart';
 import 'wide_samples.dart';
@@ -97,6 +100,31 @@ Future<SourcePixels> sourcePixelsOf(ui.Image image) async {
   if (own != null) return SourcePixels.copyOf(own.bytes, own.width, own.height, wide: own.wide);
   final data = await image.toByteData(format: ui.ImageByteFormat.rawRgba);
   return SourcePixels.copyOf(data!.buffer.asUint8List(), image.width, image.height);
+}
+
+/// 像打开着的 RAW：[image]（[photoLikeSource] 造的）的金字塔第 [level] 层，全尺寸的像素挂在它上面
+Future<ui.Image> rawShownOf(ShaderRegistry shaders, ui.Image image, {int level = 1}) async {
+  final pixels = await sourcePixelsOf(image);
+  if (pixels.wide) return wideShown(shaders, pixels.bytes, pixels.width, pixels.height, level: level);
+  final shown = await pyramidLevelFromPixels(shaders, pixels, level);
+  SourcePixels.attach(shown, pixels);
+  return shown;
+}
+
+/// 照 [px]（RGBA）造的源图。宽照片上跑时编码值不变
+Future<ui.Image> sourceImageOf(Uint8List px, int w, int h) {
+  if (kWideGain != null) return _wideShown(widened(px, w, h), w, h);
+  final c = Completer<ui.Image>();
+  ui.decodeImageFromPixels(px, w, h, ui.PixelFormat.rgba8888, c.complete);
+  return c.future;
+}
+
+/// 执行器交出的 [image]（[width] 个像素宽）的像素。宽图收成 8 位再读
+Future<Uint8List> resultBytes(ShaderRegistry shaders, ui.Image image, int width) async {
+  final shown = isWide(image, width) ? await narrowImage(shaders, image) : image;
+  final data = await shown.toByteData(format: ui.ImageByteFormat.rawRgba);
+  if (shown != image) shown.dispose();
+  return data!.buffer.asUint8List();
 }
 
 Future<ui.Image> _wideShown(Uint8List bytes, int w, int h) async => wideShown(await loadShaderRegistry(), bytes, w, h);

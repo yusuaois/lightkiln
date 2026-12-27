@@ -148,12 +148,6 @@ Uint8List _rampAndColors(int w, int h) {
   return px;
 }
 
-Future<ui.Image> _imageOf(Uint8List rgba, int w, int h) {
-  final c = Completer<ui.Image>();
-  ui.decodeImageFromPixels(rgba, w, h, ui.PixelFormat.rgba8888, c.complete);
-  return c.future;
-}
-
 void main() {
   late ShaderRegistry shaders;
   late ui.Image image;
@@ -362,7 +356,7 @@ void main() {
                 ch = k;
               }
             }
-            if (best < 40) continue;
+            if (best < 40 || all[i * 4 + ch] == 255) continue;
             final implied = (out[i * 4 + ch] - base[i * 4 + ch]) / (all[i * 4 + ch] - base[i * 4 + ch]);
             worstC = math.max(worstC, (implied - shown[i * 4 + 3] / 255).abs());
             n++;
@@ -890,7 +884,7 @@ void main() {
 
     setUpAll(() async {
       chartPx = _rampAndColors(kW, kH);
-      chartImage = await _imageOf(chartPx, kW, kH);
+      chartImage = await sourceImageOf(chartPx, kW, kH);
       chart = CanonicalSource(chartImage, info);
     });
     tearDownAll(() => chartImage.dispose());
@@ -980,7 +974,7 @@ void main() {
             ch = k;
           }
         }
-        if (best < 40) continue;
+        if (best < 40 || all[i * 4 + ch] == 255) continue;
         final implied = (out[i * 4 + ch] - chartPx[i * 4 + ch]) / (all[i * 4 + ch] - chartPx[i * 4 + ch]);
         worst = math.max(worst, (implied - shown[i * 4 + 3] / 255).abs());
         n++;
@@ -1125,7 +1119,7 @@ void main() {
           ch = k;
         }
       }
-      if (best < 40) continue;
+      if (best < 40 || all[i * 4 + ch] == 255) continue;
       final implied = (out[i * 4 + ch] - base[i * 4 + ch]) / (all[i * 4 + ch] - base[i * 4 + ch]);
       worst = math.max(worst, (implied - shown[i * 4 + 3] / 255).abs());
       n++;

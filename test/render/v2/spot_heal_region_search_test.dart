@@ -21,8 +21,6 @@ import 'package:e4pix/core/registry/registry.dart';
 import 'package:e4pix/render/graph/shader_registry.dart';
 import 'package:e4pix/render/graph/v2/doc_executor.dart';
 import 'package:e4pix/render/graph/v2/doc_purposes.dart';
-import 'package:e4pix/render/source_pixels.dart';
-import 'package:e4pix/render/source_pyramid.dart';
 import 'package:e4pix/render/tiles/tile_cache.dart';
 import 'package:e4pix/render/tiles/tile_id.dart';
 import 'package:e4pix/retouch/spot_heal_search.dart';
@@ -94,16 +92,12 @@ void main() {
   late ShaderRegistry shaders;
   late ui.Image image, level;
   late Uint8List rgba;
-  late SourcePixels pixels;
 
   setUpAll(() async {
     shaders = await loadShaderRegistry();
     image = await photoLikeSource(_w, _h, seed: 11, sensorNoise: 3);
     rgba = await _bytes(image);
-    pixels = SourcePixels.copyOf(rgba, _w, _h);
-    // 像 RAW 那样：手里的图是金字塔的第 1 层，全尺寸的像素挂在它上面
-    level = await pyramidLevelFromPixels(shaders, pixels, 1);
-    SourcePixels.attach(level, pixels);
+    level = await rawShownOf(shaders, image);
   });
 
   tearDownAll(() {
@@ -174,7 +168,7 @@ void main() {
               canonicalFrame: frame,
             ),
           );
-          final wholeRgba = await _bytes(whole.image);
+          final wholeRgba = await resultBytes(shaders, whole.image, frame.width);
           whole.dispose();
           final want = searchSpotHealOffsetHead(rgba: wholeRgba, frame: frame, stroke: spot.stroke);
 

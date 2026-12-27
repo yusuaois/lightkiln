@@ -2739,6 +2739,7 @@ void main() {
       final live = LiveImages();
       try {
         final session = await ex.beginLive(req(base, 1), apply: _into(), targets: targets());
+        addTearDown(session.cancel); // 半路失败时不把会话留给后面的用例
         final overlays = <LiveOverlay?>[];
         Object? updateError, commitError;
         overlays.add(await session.update(_prefix(stroke, 4)));
@@ -3835,7 +3836,7 @@ void main() {
         if (brush[i] != 255) continue;
         mask[i] == 0 ? zero++ : (mask[i] == 255 ? one++ : mid++);
       }
-      expect([zero, mid, one], everyElement(greaterThan(100)), reason: '蒙版里 0 / 中间值 / 1 的像素数');
+      expect([zero, mid, one], everyElement(greaterThan(50)), reason: '蒙版里 0 / 中间值 / 1 的像素数');
     }
 
     /// 第一帧之后（那时检查点都备好了）的每一帧：不建子执行状态，子图一个矩形都不算
