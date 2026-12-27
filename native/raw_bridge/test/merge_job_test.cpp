@@ -35,6 +35,7 @@
 #include <memory>
 #include <string>
 #include <system_error>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -277,6 +278,8 @@ namespace
         int white = kWhite;
         // 写进文件的宽和高（0 = 和数据一样）
         int claimed = 0;
+        // 数据用无损 JPEG 压着（只有一个通道的）
+        bool packed = false;
         std::string model = "Synthetic";
     };
 
@@ -287,6 +290,49 @@ namespace
         if (kind == Kind::four)
             return (y & 1) * 2 + (x & 1);
         return (y & 1) ? ((x & 1) ? 2 : 1) : ((x & 1) ? 1 : 0);
+    }
+
+    // 一个分量的无损 JPEG：预测值是左边的样本，每行头一个是上面的，第一个是 32768；差的位数一律用 5 位的码
+    std::vector<uint8_t> lossless_jpeg(const std::vector<uint8_t> &pixels, int w, int h)
+    {
+        std::vector<uint8_t> out = {0xff, 0xd8, 0xff, 0xc3, 0, 11, 16};
+        for (int v : {h >> 8, h & 255, w >> 8, w & 255, 1, 1, 0x11, 0, 0xff, 0xc4, 0, 36, 0})
+            out.push_back(static_cast<uint8_t>(v));
+        for (int length = 1; length <= 16; length++)
+            out.push_back(length == 5 ? 17 : 0);
+        for (int bits = 0; bits <= 16; bits++)
+            out.push_back(static_cast<uint8_t>(bits));
+        for (int v : {0xff, 0xda, 0, 8, 1, 1, 0, 1, 0, 0})
+            out.push_back(static_cast<uint8_t>(v));
+        uint32_t hold = 0;
+        int held = 0;
+        const auto put = [&](int value, int bits) {
+            hold = hold << bits | (static_cast<uint32_t>(value) & ((1u << bits) - 1));
+            for (held += bits; held >= 8; held -= 8)
+            {
+                out.push_back(static_cast<uint8_t>(hold >> (held - 8)));
+                if (out.back() == 0xff)
+                    out.push_back(0);
+            }
+        };
+        const auto at = [&](int x, int y) {
+            const size_t i = (static_cast<size_t>(y) * static_cast<size_t>(w) + static_cast<size_t>(x)) * 2;
+            return pixels[i] | pixels[i + 1] << 8;
+        };
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++)
+            {
+                const int diff = at(x, y) - (x ? at(x - 1, y) : y ? at(0, y - 1) : 32768);
+                int bits = 0;
+                while (std::abs(diff) >> bits)
+                    bits++;
+                put(bits, 5);
+                put(diff < 0 ? diff - 1 : diff, bits);
+            }
+        put(0x7f, 7);
+        out.push_back(0xff);
+        out.push_back(0xd9);
+        return out;
     }
 
     bool write_shot(const std::string &path, const Scene &scene, const Shot &shot)
@@ -309,6 +355,9 @@ namespace
                     pixels[at++] = static_cast<uint8_t>(dn >> 8);
                 }
 
+        if (shot.packed)
+            pixels = lossless_jpeg(pixels, w, h);
+
         Ifd main, exif;
         main.u32(0x00fe, 0);
         main.u32(0x0100, static_cast<uint32_t>(shot.claimed ? shot.claimed : w));
@@ -317,7 +366,7 @@ namespace
             main.u16(0x0102, {16, 16, 16});
         else
             main.u16(0x0102, {16});
-        main.u16(0x0103, {1});
+        main.u16(0x0103, {shot.packed ? 7 : 1});
         main.u16(0x0106, {shot.kind == Kind::scanner ? 2 : plain ? 34892 : 32803});
         // 解码库只在胶片扫描仪存的 TIFF 上给出「三通道、没有马赛克、不是 DNG」，靠这两个名字认
         main.text(0x010f, shot.kind == Kind::scanner ? "Nikon" : "E4pix");
@@ -1566,6 +1615,42 @@ namespace
         return scene;
     }
 
+    // 两张同时解，各自解出来的和单独解的一样。用按位读的压缩：解码库读位的状态要是每个解码器自己的
+    void test_two_at_once()
+    {
+        SECTION("two photos decoded at once");
+        Scene scene;
+        scene.width = 2400;
+        scene.height = 1600;
+        scene.spots = true;
+        Shot shot;
+        const std::string plain = temp_path("plain.dng"), packed = temp_path("packed.dng");
+        CHECK(write_shot(plain, scene, shot));
+        shot.packed = true;
+        CHECK(write_shot(packed, scene, shot));
+        using Result = std::shared_ptr<E4pixDecodeResult>;
+        const auto decode = [&](const std::string &path) {
+            return Result(e4pix_decode_rgba8(path.c_str(), 0, lut(), nullptr), e4pix_free_result);
+        };
+        const auto same = [](const Result &a, const Result &b) {
+            return a && b && a->error_code == 0 && b->error_code == 0 && a->pixels_size == b->pixels_size &&
+                   std::memcmp(a->pixels, b->pixels, a->pixels_size) == 0;
+        };
+        const Result alone = decode(packed);
+        CHECK(same(alone, decode(plain)));
+        for (int round = 0; round < 3; round++)
+        {
+            Result other;
+            std::thread thread([&] { other = decode(packed); });
+            const Result mine = decode(packed);
+            thread.join();
+            CHECK(same(mine, alone));
+            CHECK(same(other, alone));
+        }
+        e4pix::File::remove(plain.c_str());
+        e4pix::File::remove(packed.c_str());
+    }
+
     // 曲线表后面没有写到的格子照最后一个值；整张都写到了的、没有表的不动
     void test_curve()
     {
@@ -1728,6 +1813,7 @@ int main(int argc, char **argv)
     if (argc >= 5 && std::strcmp(argv[1], "time") == 0)
         return time_run(std::atoi(argv[2]), std::atoi(argv[3]), std::atoi(argv[4]), argc >= 6 ? std::atoi(argv[5]) : 4);
     test_layout();
+    test_two_at_once();
     test_curve();
     test_kinds();
     test_orientation();

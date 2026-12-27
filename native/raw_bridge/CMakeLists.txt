@@ -74,10 +74,10 @@ if(NOT LIBRAW_TARGET_FOUND)
     add_library(libraw_static STATIC ${LIBRAW_SOURCES})
     target_include_directories(libraw_static PUBLIC ${LIBRAW_PATH})
 
+    # 不能定义 LIBRAW_NOTHREADS：有它，解码中间的状态是全进程共用的，两张不能同时解
     target_compile_definitions(libraw_static PUBLIC
         LIBRAW_NODLL
         LIBRAW_NODNG
-        LIBRAW_NOTHREADS
         NO_JPEG
         NO_LCMS
         NO_JASPER
