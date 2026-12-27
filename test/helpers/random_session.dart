@@ -41,8 +41,21 @@ class RandomEditSession {
   /// 随机的组件从前几种里挑（[component] 的次序）。默认不含颜色范围：已有的种子做的事不变
   final int componentKinds;
 
-  RandomEditSession(int seed, this.doc, {required this.w, required this.h, this.componentKinds = 5})
-    : rnd = math.Random(seed) {
+  /// 画笔的编辑里加上改硬度、连着几步改同一笔。默认不加：已有的种子做的事不变
+  final bool strokeEdits;
+
+  /// 正在连着改的那一笔，和还剩几步（[step] 接着改它，别的不做）
+  ({NodeId local, NodeId comp, NodeId stroke})? _editing;
+  int strokeEditsLeft = 0;
+
+  RandomEditSession(
+    int seed,
+    this.doc, {
+    required this.w,
+    required this.h,
+    this.componentKinds = 5,
+    this.strokeEdits = false,
+  }) : rnd = math.Random(seed) {
     history.add(doc);
   }
 
@@ -162,20 +175,48 @@ class RandomEditSession {
     final l = pick(withBrush);
     final c = pick(l.components.whereType<BrushComponent>().toList());
     final strokes = [...c.strokes];
-    final what = rnd.nextInt(6);
+    final what = rnd.nextInt(strokeEdits ? 9 : 6);
     if (what <= 2 || strokes.isEmpty) {
       strokes.add(stroke());
     } else if (what == 3) {
       strokes.removeAt(rnd.nextInt(strokes.length));
     } else if (what == 4) {
       strokes.removeLast();
-    } else {
+    } else if (what == 5) {
       final i = rnd.nextInt(strokes.length);
       strokes[i] = strokes[i].copyWith(radius: r(3, 30), opacity: r(0.4, 1));
+    } else if (what == 6) {
+      final i = rnd.nextInt(strokes.length);
+      strokes[i] = strokes[i].copyWith(hardness: rnd.nextDouble());
+    } else {
+      _editing = (local: l.id, comp: c.id, stroke: pick(strokes).id);
+      strokeEditsLeft = 3 + rnd.nextInt(3);
+      return editSameStroke();
     }
     commit(
       '画笔 $what',
       doc.updateLocal(l.id, (l) => l.updateComponent(c.id, (c) => (c as BrushComponent).copyWith(strokes: strokes))),
+    );
+  }
+
+  /// 连着改的那一笔再改一次：大小、硬度、流量里挑一样
+  void editSameStroke() {
+    final at = _editing!;
+    strokeEditsLeft--;
+    commit(
+      '改同一笔（还剩 $strokeEditsLeft 次）',
+      doc.updateLocal(
+        at.local,
+        (l) => l.updateComponent(at.comp, (c) {
+          final b = c as BrushComponent, s = b.strokeById(at.stroke);
+          if (s == null) return c;
+          return b.replaceStroke(at.stroke, switch (rnd.nextInt(3)) {
+            0 => s.copyWith(radius: r(3, 30)),
+            1 => s.copyWith(hardness: rnd.nextDouble()),
+            _ => s.copyWith(opacity: r(0.4, 1)),
+          });
+        }),
+      ),
     );
   }
 
@@ -449,6 +490,7 @@ class RandomEditSession {
   }
 
   void step() {
+    if (strokeEditsLeft > 0) return editSameStroke();
     final n = rnd.nextInt(100);
     if (n < 16) {
       develop();

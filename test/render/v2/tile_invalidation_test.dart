@@ -199,6 +199,59 @@ void main() {
     expect(touched2.containsAll(changed(cold.tiles, e.tiles)), isTrue);
   }, timeout: const Timeout(Duration(minutes: 10)));
 
+  test('①b 改画过的一笔的大小、硬度：只有它新旧的范围碰到的 tile 重画', () async {
+    final ex = cached();
+    final layer = DocRenderExecutor.outputLayer(base, DocPurpose.viewport, 0);
+    final n = layer.tiles.length;
+    // 角上那个 tile 正中的一小笔，夹在原有的笔画中间
+    final target = layer.tiles.first;
+    final c = centerOf(base, target);
+    final small = strokeOf('s_mid', [c, Vec2(c.x + 4, c.y + 3)], radius: 6);
+    final l = base.locals.firstWhere((l) => l.components.any((c) => c is BrushComponent));
+    final comp = l.components.whereType<BrushComponent>().first;
+    EditDocument withMid(Stroke? s) => base.updateLocal(
+      l.id,
+      (l) => l.updateComponent(
+        comp.id,
+        (c) => (c as BrushComponent).copyWith(strokes: [c.strokes.first, ?s, ...c.strokes.skip(1)]),
+      ),
+    );
+    final before = withMid(small);
+    final cold = await step(ex, '冷', before);
+    final keys0 = await ex.tileKeys(req(before), layer.tiles);
+
+    Future<void> edit(String what, Stroke s) async {
+      final d = before.updateLocal(
+        l.id,
+        (l) => l.updateComponent(comp.id, (c) => (c as BrushComponent).replaceStroke(s.id, s)),
+      );
+      final keys = await ex.tileKeys(req(d), layer.tiles);
+      final touched = {for (final t in layer.tiles) if (keys0[t] != keys[t]) t};
+      expect(touched, contains(target), reason: what);
+      expect(touched.length, lessThanOrEqualTo(4), reason: '$what：$touched');
+      final r = await step(ex, what, d);
+      expect(r.runs[DocNodeKind.develop], touched.length, reason: what);
+      expect(r.runs[DocNodeKind.geometryWarp], 0, reason: what);
+      expect(r.runs[DocNodeKind.coverageWarp], touched.length, reason: what);
+      final diff = changed(cold.tiles, r.tiles);
+      expect(diff, isNotEmpty, reason: '$what：应当看得出来');
+      expect(touched.containsAll(diff), isTrue, reason: what);
+    }
+
+    await edit('改大', small.copyWith(radius: 12));
+    await edit('改小', small.copyWith(radius: 3));
+    await edit('改硬度', small.copyWith(hardness: 0.1));
+    // 去掉它：和没有这一笔的文档同一批键
+    final gone = before.updateLocal(
+      l.id,
+      (l) => l.updateComponent(comp.id, (c) => (c as BrushComponent).removeStroke(small.id)),
+    );
+    expect(await ex.tileKeys(req(gone), layer.tiles), await ex.tileKeys(req(base), layer.tiles));
+    final removed = await step(ex, '删掉', gone);
+    expect(removed.runs[DocNodeKind.develop], inInclusiveRange(1, 4));
+    expect(n, greaterThan(8));
+  }, timeout: const Timeout(Duration(minutes: 10)));
+
   test('② 拖全局滑块：修饰层、warp、不依赖调色的蒙版都不重算', () async {
     final ex = cached();
     final n = DocRenderExecutor.outputLayer(base, DocPurpose.viewport, 0).tiles.length;
@@ -539,6 +592,48 @@ void main() {
       expect(graded.runs[DocNodeKind.localApply], 0, reason: '快照里的局部调整没有重跑');
       expect(graded.runs[DocNodeKind.coverageWarp], 0);
       expect(ex.cache!.sizesOf(CacheKind.snapshot), hasLength(h));
+    }, timeout: const Timeout(Duration(minutes: 10)));
+
+    test('当前文档里改了快照里也有的那一笔：恢复出来的还是快照里的样子', () async {
+      // 当前文档和快照有同一个局部调整、同一笔；恢复历史画面盖满整幅、不透明、硬边：画面处处是快照的
+      final src = sourceOf(kW, kH);
+      final shared = strokeOf('s_shared', const [Vec2(150, 200), Vec2(350, 260)], radius: 40);
+      LocalAdjustment tone(Stroke s) =>
+          localOf('l_tone', [BrushComponent(id: const NodeId('c_tone'), strokes: [s])], {'exposure': 1.5});
+      EditDocument make({required Stroke now, required Stroke inSnapshot}) => EditDocument(
+        source: src,
+        develop: const DevelopParams(exposure: 0.2),
+        locals: [
+          tone(now),
+          LocalAdjustment(
+            id: local,
+            components: [
+              BrushComponent(
+                id: const NodeId('c_h'),
+                strokes: [
+                  strokeOf('s_all', const [Vec2(0, 0), Vec2(kW * 1.0, kH * 1.0)], radius: 2000, hardness: 1),
+                ],
+              ),
+            ],
+            effect: const HistoryRestoreEffect(snapId),
+          ),
+        ],
+        snapshots: {
+          snapId: HistorySnapshot(
+            label: 's',
+            at: DateTime.utc(2026, 3, 1),
+            fromRevision: 1,
+            develop: const DevelopParams(exposure: 0.2),
+            locals: [tone(inSnapshot)],
+          ),
+        },
+      );
+      final bigger = shared.copyWith(radius: 90);
+      final a = await tilesOf(cached(), make(now: shared, inSnapshot: shared));
+      final b = await tilesOf(cached(), make(now: bigger, inSnapshot: shared));
+      final c = await tilesOf(cached(), make(now: bigger, inSnapshot: bigger));
+      expect(changed(a, b), isEmpty, reason: '快照里的那一笔没有跟着变');
+      expect(changed(a, c), isNotEmpty, reason: '对照：快照里的也改了，画面就不同');
     }, timeout: const Timeout(Duration(minutes: 10)));
 
     test('快照里一笔污点修复写回：只重算它碰到的 tile', () async {

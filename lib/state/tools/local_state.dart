@@ -329,6 +329,32 @@ class LocalAdjustmentActions {
     if (p.selectsLocal) _read(selectedLocalIdProvider.notifier).set(p.local);
   }
 
+  /// 改 [local] 的画笔组件 [component] 里 id 为 [stroke] 的那一笔（拖着滑块时一次拖动是一步历史）。
+  /// 历史快照里的同一笔不跟着变：快照是那个时刻的文档
+  void editStroke(NodeId local, NodeId component, NodeId stroke, Stroke Function(Stroke s) f) {
+    _doc.edit(
+      (d) => d.updateLocal(
+        local,
+        (l) => l.updateComponent(component, (c) {
+          final s = c is BrushComponent ? c.strokeById(stroke) : null;
+          return s == null ? c : (c as BrushComponent).replaceStroke(stroke, f(s));
+        }),
+      ),
+      labelKeys: const ['localStrokeEdit'],
+    );
+  }
+
+  /// 删掉那一笔（一步历史）；组件留着
+  void deleteStroke(NodeId local, NodeId component, NodeId stroke) {
+    _doc.apply(
+      (d) => d.updateLocal(
+        local,
+        (l) => l.updateComponent(component, (c) => c is BrushComponent ? c.removeStroke(stroke) : c),
+      ),
+      labelKeys: const ['localStrokeDelete'],
+    );
+  }
+
   /// 清空 [id] 里所有画笔组件的笔画（保留组件本身和其他组件）
   void clearBrushStrokes(NodeId id) {
     _doc.apply((d) => d.updateLocal(id, (l) => l.copyWith(

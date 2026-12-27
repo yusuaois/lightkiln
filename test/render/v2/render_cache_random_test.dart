@@ -93,8 +93,9 @@ void main() {
     int seed, {
     required TileCache Function(RandomEditSession s, int? Function() avail) make,
     int componentKinds = 5,
+    bool strokeEdits = false,
   }) async {
-    final s = RandomEditSession(seed, start(), w: _w, h: _h, componentKinds: componentKinds);
+    final s = RandomEditSession(seed, start(), w: _w, h: _h, componentKinds: componentKinds, strokeEdits: strokeEdits);
     int? avail;
     final cache = make(s, () => avail);
     addTearDown(cache.clear);
@@ -196,7 +197,8 @@ void main() {
       final ids = s.visible();
       // 拖动途中的渲染（transient）与正式的渲染像素可以不同（带降噪时前者在这一层上直接降噪，后者从全尺寸的
       // 结果缩小而来）：冷渲染要用同一个请求
-      final dragging = s.rnd.nextInt(5) == 0;
+      // 连着改同一笔的那几步：拖动途中的和正式的交替
+      final dragging = s.strokeEditsLeft > 0 ? s.strokeEditsLeft.isOdd : s.rnd.nextInt(5) == 0;
       final a = await tiles(ex, ids, transient: dragging);
       final b = await tiles(plain, ids, transient: dragging);
       expect(a.keys.toSet(), ids.toSet(), reason: where(i));
@@ -253,6 +255,18 @@ void main() {
   test('随机编辑序列（种子 5，组件里有颜色范围）：带缓存的渲染 ≡ 冷渲染', () async {
     await session(5, componentKinds: 6, make: (s, avail) => TileCache(availableMemory: () => null));
   }, timeout: const Timeout(Duration(minutes: 30)));
+
+  for (final seed in [6, 7, 8]) {
+    test('随机编辑序列（种子 $seed，改画过的笔画：大小、硬度、流量，连着改同一笔）：带缓存的渲染 ≡ 冷渲染', () async {
+      await session(
+        seed,
+        strokeEdits: true,
+        make: (s, avail) => seed == 7
+            ? TileCache(budgetBytes: 600 << 10, availableMemory: () => null)
+            : TileCache(availableMemory: () => null),
+      );
+    }, timeout: const Timeout(Duration(minutes: 30)));
+  }
 
   // 恢复历史画面：新建 / 删掉、换快照、改当前的调色、往它的画笔里加一笔、快照里一笔污点修复写回、撤销重做，
   // 拖动途中和正式的渲染交替——每一步带缓存的渲染（tile 和整层）≡ 冷渲染

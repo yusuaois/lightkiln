@@ -222,6 +222,8 @@
   "localBrushHardness": "Hardness",
   "localBrushStroke": "Stroke: {}",
   "localBrushStrokeClear": "Clear Stroke",
+  "localStrokeEdit": "Edit Stroke",
+  "localStrokeDelete": "Delete Stroke",
   "localBrushFlow": "Flow",
   "localBrushAutoMask": "Auto Mask",
   "localBrushEdgeSnap": "Edge Snap",

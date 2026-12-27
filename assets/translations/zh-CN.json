@@ -222,6 +222,8 @@
   "localBrushHardness": "硬度",
   "localBrushStroke": "笔画: {}",
   "localBrushStrokeClear": "清除笔画",
+  "localStrokeEdit": "修改笔画",
+  "localStrokeDelete": "删除笔画",
   "localBrushFlow": "流量",
   "localBrushAutoMask": "自动蒙版",
   "localBrushEdgeSnap": "边缘吸附",

@@ -6,6 +6,7 @@ import 'mask_component.dart';
 import 'node_id.dart';
 import 'retouch.dart';
 import 'snapshot.dart';
+import 'stroke.dart';
 
 T _mark<T>(void Function() note, T value) {
   note();
@@ -277,6 +278,30 @@ extension LocalAdjustmentEdits on LocalAdjustment {
         extras: e.extras,
       ),
     );
+  }
+}
+
+/// 画笔组件里的一笔，按 id 找。没有要改的时返回原来的对象
+extension BrushComponentEdits on BrushComponent {
+  Stroke? strokeById(NodeId id) {
+    for (final s in strokes) {
+      if (s.id == id) return s;
+    }
+    return null;
+  }
+
+  /// 换掉 id 为 [id] 的那一笔，别的笔画还是原来的对象
+  BrushComponent replaceStroke(NodeId id, Stroke replacement) {
+    final i = strokes.indexWhere((s) => s.id == id);
+    if (i < 0 || identical(strokes[i], replacement)) return this;
+    return copyWith(strokes: [...strokes.sublist(0, i), replacement, ...strokes.sublist(i + 1)]);
+  }
+
+  /// 去掉 id 为 [id] 的那一笔；一笔不剩时组件还在
+  BrushComponent removeStroke(NodeId id) {
+    final i = strokes.indexWhere((s) => s.id == id);
+    if (i < 0) return this;
+    return copyWith(strokes: [...strokes.sublist(0, i), ...strokes.sublist(i + 1)]);
   }
 }
 

@@ -1,0 +1,223 @@
+// 画过的一笔再改（`BrushComponentEdits`、`LocalAdjustmentActions.editStroke` / `deleteStroke`）：
+// - 换掉、去掉一笔：别的笔画还是原来的对象；找不到时什么都不变、不进历史；删到一笔不剩，组件还在；
+// - 拖着滑块改是一步历史，能撤销、重做；
+// - 读不懂的字段跟着走；
+// - 历史快照里的同一笔不跟着变，存、读、再存逐字节相同。
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:path/path.dart' as p;
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'package:e4pix/core/document/document.dart';
+import 'package:e4pix/core/geometry/vec.dart';
+import 'package:e4pix/persistence/codec_v2/codec_v2.dart';
+import 'package:e4pix/services/image/source_probe.dart';
+import 'package:e4pix/state/providers.dart';
+
+import '../helpers/codec_v2_helpers.dart';
+import '../helpers/document_samples.dart';
+
+const _grid = SourceInfo(600, 400);
+const _l = NodeId('l_a'), _c = NodeId('c_a'), _s1 = NodeId('s_1'), _s2 = NodeId('s_2'), _s3 = NodeId('s_3');
+
+Stroke _stroke(NodeId id, double x, {JsonExtras? extras}) => Stroke(
+  id: id,
+  radius: 20,
+  hardness: 0.5,
+  opacity: 0.8,
+  points: StrokePoints.fromVecs([Vec2(x, 100), Vec2(x + 40, 130)]),
+  extras: extras,
+);
+
+BrushComponent _brush([List<Stroke>? strokes]) =>
+    BrushComponent(id: _c, strokes: strokes ?? [_stroke(_s1, 50), _stroke(_s2, 150), _stroke(_s3, 250)]);
+
+LocalAdjustment _local(BrushComponent c, {LocalEffect? effect}) =>
+    LocalAdjustment(id: _l, components: [c], effect: effect ?? ParamsEffect(LocalParamValues(const {'exposure': 1})));
+
+BrushComponent _brushOf(EditDocument d, [NodeId local = _l]) => d.localById(local)!.componentById(_c)! as BrushComponent;
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  group('画笔组件里的一笔', () {
+    test('换掉一笔：别的笔画还是原来的对象；找不到、换成它自己时是原来的组件', () {
+      final c = _brush();
+      final next = c.replaceStroke(_s2, c.strokes[1].copyWith(radius: 40));
+      expect(next.strokes.map((s) => s.radius), [20, 40, 20]);
+      expect(identical(next.strokes[0], c.strokes[0]), isTrue);
+      expect(identical(next.strokes[2], c.strokes[2]), isTrue);
+      expect((next.id, next.op, next.opacity), (c.id, c.op, c.opacity));
+      expect(identical(c.replaceStroke(const NodeId('s_x'), c.strokes[0]), c), isTrue);
+      expect(identical(c.replaceStroke(_s2, c.strokes[1]), c), isTrue);
+      expect(c.strokeById(_s3), same(c.strokes[2]));
+      expect(c.strokeById(const NodeId('s_x')), isNull);
+    });
+
+    test('去掉一笔：次序不变；找不到时是原来的组件；一笔不剩时组件还在', () {
+      final c = _brush();
+      final next = c.removeStroke(_s2);
+      expect(next.strokes.map((s) => s.id), [_s1, _s3]);
+      expect(identical(next.strokes[0], c.strokes[0]), isTrue);
+      expect(identical(c.removeStroke(const NodeId('s_x')), c), isTrue);
+      final none = next.removeStroke(_s1).removeStroke(_s3);
+      expect(none.strokes, isEmpty);
+      expect(none.id, _c);
+    });
+  });
+
+  group('改一笔、删一笔', () {
+    late Directory dir;
+    late ProviderContainer c;
+
+    setUp(() async {
+      SharedPreferences.setMockInitialValues({'sidecar_enabled': false});
+      SourceProbe.debugClear();
+      SourceProbe.debugOverride = (_) async => _grid;
+      dir = await Directory.systemTemp.createTemp('e4pix_stroke_edits_');
+      c = ProviderContainer(
+        overrides: [
+          activeSourceInfoProvider.overrideWith((ref) => ref.watch(activeShotPathProvider) == null ? null : _grid),
+        ],
+      );
+      c.listen(documentProvider, (_, _) {});
+      addTearDown(() async {
+        SourceProbe.debugOverride = null;
+        c.dispose();
+        await dir.delete(recursive: true);
+      });
+      final path = p.join(dir.path, 'a.jpg');
+      File(path).writeAsBytesSync([0, 1, 2, 3]);
+      await c.read(shotsNotifierProvider.notifier).addFiles([path]);
+      c.read(selectShotProvider)(c.read(shotsNotifierProvider.notifier).shotByPath(path)!);
+      c.read(documentProvider.notifier).apply((d) => d.addLocal(_local(_brush())));
+    });
+
+    DocumentState st() => c.read(documentProvider);
+    LocalAdjustmentActions actions() => LocalAdjustmentActions.reading(c.read);
+    List<double> radii() => [for (final s in _brushOf(st().doc!).strokes) s.radius];
+
+    test('不拖着改：一步历史，名字是「修改笔画」；别的笔画、别的字段不变', () {
+      final before = st().doc!, n = st().history.length;
+      actions().editStroke(_l, _c, _s2, (s) => s.copyWith(radius: 35));
+      expect(radii(), [20, 35, 20]);
+      expect(st().history, hasLength(n + 1));
+      expect(st().history.last.labelKeys, ['localStrokeEdit']);
+      final now = _brushOf(st().doc!), was = _brushOf(before);
+      expect(identical(now.strokes[0], was.strokes[0]), isTrue);
+      expect(now.strokes[1], was.strokes[1].copyWith(radius: 35));
+    });
+
+    test('拖着滑块改几次：一步历史；撤销回到拖之前，重做回来', () {
+      final n = st().history.length;
+      final drag = c.read(isUserDraggingSliderProvider.notifier);
+      drag.set(true);
+      for (final r in [22.0, 30.0, 40.0]) {
+        actions().editStroke(_l, _c, _s1, (s) => s.copyWith(radius: r));
+      }
+      expect(st().history, hasLength(n));
+      expect(radii(), [40, 20, 20]);
+      drag.set(false);
+      expect(st().history, hasLength(n + 1));
+      c.read(documentProvider.notifier).undo();
+      expect(radii(), [20, 20, 20]);
+      c.read(documentProvider.notifier).redo();
+      expect(radii(), [40, 20, 20]);
+    });
+
+    test('找不到那一笔、那个组件、那个局部调整，或者改完和原来一样：文档是同一个对象，不进历史', () {
+      final before = st().doc!, n = st().history.length;
+      actions().editStroke(_l, _c, const NodeId('s_x'), (s) => s.copyWith(radius: 99));
+      actions().editStroke(_l, const NodeId('c_x'), _s1, (s) => s.copyWith(radius: 99));
+      actions().editStroke(const NodeId('l_x'), _c, _s1, (s) => s.copyWith(radius: 99));
+      actions().editStroke(_l, _c, _s1, (s) => s);
+      actions().deleteStroke(_l, _c, const NodeId('s_x'));
+      expect(identical(st().doc, before), isTrue);
+      expect(st().history, hasLength(n));
+    });
+
+    test('删一笔：一步历史，名字是「删除笔画」；删到一笔不剩，组件还在；撤销回来', () {
+      final n = st().history.length;
+      actions().deleteStroke(_l, _c, _s2);
+      expect(_brushOf(st().doc!).strokes.map((s) => s.id), [_s1, _s3]);
+      expect(st().history, hasLength(n + 1));
+      expect(st().history.last.labelKeys, ['localStrokeDelete']);
+      actions().deleteStroke(_l, _c, _s1);
+      actions().deleteStroke(_l, _c, _s3);
+      expect(_brushOf(st().doc!).strokes, isEmpty);
+      expect(st().doc!.localById(_l)!.components, hasLength(1));
+      c.read(documentProvider.notifier).undo();
+      expect(_brushOf(st().doc!).strokes.map((s) => s.id), [_s3]);
+    });
+  });
+
+  group('存盘', () {
+    Map<String, dynamic> json(SidecarV2 f) => jsonDecode(utf8.decode(encodeV2Bytes(f))) as Map<String, dynamic>;
+    Map<String, dynamic> strokeJson(SidecarV2 f, int i) =>
+        (json(f)['document']['locals'][0]['components'][0]['strokes'][i]) as Map<String, dynamic>;
+
+    test('读不懂的字段跟着改过的一笔走：写出来只有半径变了', () {
+      final odd = _stroke(
+        _s2,
+        150,
+        extras: JsonExtras(const {'futureField': 7}, {
+          'pressure': JsonExtras(const {'futureCurve': 'x'}),
+        }),
+      );
+      SidecarV2 file(BrushComponent c) => SidecarV2(
+        document: EditDocument(source: kSampleSource, locals: [_local(c)]),
+        writer: kTestWriter,
+      );
+      final c0 = _brush([_stroke(_s1, 50), odd]);
+      final before = strokeJson(file(c0), 1);
+      final after = strokeJson(file(c0.replaceStroke(_s2, odd.copyWith(radius: 33))), 1);
+      expect(before['futureField'], 7);
+      expect((before['pressure'] as Map)['futureCurve'], 'x');
+      expect(after, {...before, 'radius': 33});
+      expect(after.keys.toList(), before.keys.toList());
+    });
+
+    test('快照里的同一笔不跟着变：存、读、再存逐字节相同；改回原来的数，写出来和改之前一样', () {
+      final old = _brush();
+      HistorySnapshot snap(int day) => HistorySnapshot(
+        label: 'd$day',
+        at: DateTime.utc(2026, 1, day),
+        fromRevision: day,
+        locals: [_local(old)],
+      );
+      final doc0 = EditDocument(
+        source: kSampleSource,
+        locals: [_local(old)],
+        snapshots: {const NodeId('h_1'): snap(1), const NodeId('h_2'): snap(2)},
+      );
+      EditDocument scaled(EditDocument d, double k) => d.updateLocal(
+        _l,
+        (l) => l.updateComponent(_c, (c) {
+          final b = c as BrushComponent, s = b.strokeById(_s2)!;
+          return b.replaceStroke(_s2, s.copyWith(radius: s.radius * k));
+        }),
+      );
+      final doc1 = scaled(doc0, 2);
+      final bytes = encodeV2Bytes(SidecarV2(document: doc1, writer: kTestWriter));
+      final back = decodeV2Bytes(bytes);
+      expect(encodeV2Bytes(back), bytes);
+      expect(back.document, doc1);
+      expect(_brushOf(back.document).strokes[1].radius, 40);
+      for (final s in back.document.snapshots.values) {
+        final inSnap = (s as HistorySnapshot).locals.single.components.single as BrushComponent;
+        expect(inSnap.strokes[1].radius, 20, reason: '快照是那个时刻的文档');
+        expect(inSnap.strokes[1], old.strokes[1]);
+      }
+      // 200 % 再 50 %：回到原来的数
+      final doc2 = scaled(doc1, 0.5);
+      expect(doc2, doc0);
+      expect(
+        encodeV2Bytes(SidecarV2(document: doc2, writer: kTestWriter)),
+        encodeV2Bytes(SidecarV2(document: doc0, writer: kTestWriter)),
+      );
+    });
+  });
+}
