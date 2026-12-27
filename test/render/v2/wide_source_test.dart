@@ -152,6 +152,17 @@ void main() {
     wide.pixels!.release();
   });
 
+  test('the guides of subject and smart select are 8-bit and match those of a standard photo', () async {
+    final doc = sampleDocs(kW, kH)['retouch']!;
+    final wide = wideSource(widened(photo, kW, kH), kW, kH);
+    for (final purpose in [DocPurpose.samGuide, DocPurpose.smartRegionGuide]) {
+      final a = await render(doc, plain, purpose: purpose);
+      final b = await render(onWide(doc), wide, purpose: purpose);
+      expect(worst(a, b), lessThanOrEqualTo(3), reason: purpose.name);
+    }
+    wide.pixels!.release();
+  });
+
   group('content above white', () {
     test('3 EV brighter with exposure −3 equals the original', () async {
       final wide = wideSource(brighter(3), kW, kH);

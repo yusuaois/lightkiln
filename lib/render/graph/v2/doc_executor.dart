@@ -1444,9 +1444,17 @@ class DocRenderExecutor {
         final hit = cache!.get(kind, key, keep: run.priority);
         if (hit != null) return result(hit);
       }
+      var out = await run.execute(p.nodes, p.tap);
+      // The guides of smart select and subject are read as 8 bits. A snapshot goes back into the
+      // graph and stays wide.
+      if (run.wide && p.tap.canonical && req.purpose != DocPurpose.historySnapshot) {
+        final wide = out;
+        out = await narrowImage(shaders, wide);
+        wide.dispose();
+      }
       // Detach the result from its chain; a failed rasterization throws here instead of returning a
       // black image. Also wait until the GPU has finished it.
-      final image = await GpuPacer.settled(await detachImage(await run.execute(p.nodes, p.tap)));
+      final image = await GpuPacer.settled(await detachImage(out));
       if (key != null) {
         run.store(kind, key, image.clone(), at: layer);
         run.linkOutput(kind, key, p.nodes, p.tap, layer!, layer);
