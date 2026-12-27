@@ -7,6 +7,7 @@
 
 #define E4PIX_BUILDING_DLL
 #include "e4pix_raw.h"
+#include "jxl_decode.h"
 #include "raw_internal.h"
 #include "wide_image.h"
 
@@ -464,6 +465,42 @@ namespace
         result->pixels_size = bytes;
     }
 
+    // JPEG XL 的内嵌预览解成 8 位 RGB，照照片的方向转正：
+    // flip 的 1、2、4 位依次是左右翻、上下翻、行列对调，按这个次序做
+    void decode_jxl_thumb(LibRaw &raw, E4pixDecodeResult *result)
+    {
+        using namespace e4pix::wide;
+        constexpr size_t kMaxPixels = size_t(1) << 27;
+        const auto &thumb = raw.imgdata.thumbnail;
+        const size_t width = thumb.twidth, height = thumb.theight, pixels = width * height;
+        const int flip = raw.imgdata.sizes.flip;
+        const bool turned = (flip & 4) != 0;
+        if (pixels && pixels <= kMaxPixels)
+            result->pixels = static_cast<uint8_t *>(std::malloc(pixels * 3));
+        const auto put = [&](size_t x, size_t y, size_t n, const void *rgb) {
+            const auto *from = static_cast<const uint16_t *>(rgb);
+            const size_t row = flip & 2 ? height - 1 - y : y;
+            for (size_t i = 0; i < n; i++)
+            {
+                const size_t column = flip & 1 ? width - 1 - x - i : x + i;
+                uint8_t *to = result->pixels + (turned ? column * height + row : row * width + column) * 3;
+                for (size_t c = 0; c < 3; c++)
+                    to[c] = static_cast<uint8_t>(from[i * 3 + c]);
+            }
+        };
+        const JxlImage image = {static_cast<int>(width), static_cast<int>(height), false, 8};
+        if (!result->pixels || decode_jxl(reinterpret_cast<const uint8_t *>(thumb.thumb), thumb.tlength, image,
+                                          e4pix::internal::decode_threads(), nullptr, put) != Status::ok)
+            return set_error(result, LIBRAW_UNSUPPORTED_THUMBNAIL, libraw_strerror(LIBRAW_UNSUPPORTED_THUMBNAIL));
+        result->is_embedded_thumb = 1;
+        result->width = static_cast<int32_t>(turned ? height : width);
+        result->height = static_cast<int32_t>(turned ? width : height);
+        result->channels = 3;
+        result->bits_per_channel = 8;
+        result->pixels_size = pixels * 3;
+        copy_metadata(raw, result);
+    }
+
     // 解码成 8 位 sRGB 的 RGBA（阶段 6 子步骤 g）。
     //
     // 像素与 decode_internal 的 16 位结果经 lut 查表之后逐字节相同：16 位的值由同一个 LibRaw::copy_mem_image
@@ -712,7 +749,8 @@ const char *e4pix::internal::missing_decoder(LibRaw &raw)
     return unsupported_compression(raw);
 }
 
-extern "C" E4pixDecodeResult *e4pix_extract_thumb(const char *path)
+// [jxl]：挑最大的一张时，JPEG XL 的也算在里面
+static E4pixDecodeResult *extract_thumb(const char *path, bool jxl)
 {
     auto *result = alloc_result();
     if (!result)
@@ -723,6 +761,8 @@ extern "C" E4pixDecodeResult *e4pix_extract_thumb(const char *path)
     if (!holder)
         return result;
     Raw &raw = *holder;
+    if (jxl)
+        raw.imgdata.rawparams.options |= LIBRAW_RAWOPTIONS_ALLOW_JPEGXL_PREVIEWS;
     if (!open_file(raw, path, stream, result))
         return result;
     int err = 0;
@@ -732,6 +772,13 @@ extern "C" E4pixDecodeResult *e4pix_extract_thumb(const char *path)
     if (err != LIBRAW_SUCCESS)
     {
         set_error(result, err, libraw_strerror(err));
+        raw.recycle();
+        return result;
+    }
+
+    if (raw.imgdata.thumbnail.tformat == LIBRAW_THUMBNAIL_JPEGXL)
+    {
+        decode_jxl_thumb(raw, result);
         raw.recycle();
         return result;
     }
@@ -768,6 +815,16 @@ extern "C" E4pixDecodeResult *e4pix_extract_thumb(const char *path)
     LibRaw::dcraw_clear_mem(thumb);
     raw.recycle();
     return result;
+}
+
+extern "C" E4pixDecodeResult *e4pix_extract_thumb(const char *path)
+{
+    auto *result = extract_thumb(path, /*jxl=*/true);
+    if (!result || result->error_code != LIBRAW_UNSUPPORTED_THUMBNAIL)
+        return result;
+    // 最大的那张解不了：不要 JPEG XL 的，再挑一张
+    e4pix_free_result(result);
+    return extract_thumb(path, /*jxl=*/false);
 }
 
 extern "C" E4pixDecodeResult *e4pix_decode_preview_fast(const char *path)

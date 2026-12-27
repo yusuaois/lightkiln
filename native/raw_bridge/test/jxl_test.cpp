@@ -1,4 +1,5 @@
 // JPEG XL 压缩的 DNG 的测试：块都是这里用 libjxl 的编码器造的。带参数时当小工具用：
+//   jxl_test write <文件夹>             把造的几种文件写进去
 //   jxl_test fuzz <路径> <次数> [种子]   把文件随机改坏、截断，再走一遍所有的入口
 //   jxl_test dump <路径> <输出>          把主图按 float32（小端，行优先，RGB）倒出来
 #include "check.h"
@@ -516,6 +517,11 @@ namespace
         std::vector<uint16_t> black, white, table;
         std::vector<Polynomial> curves;
         bool mosaic = false;
+        // JPEG XL 的 8 位预览；另外一张小的不压缩的
+        Buffer preview;
+        int preview_width = 0, preview_height = 0;
+        bool small_preview = false;
+        uint16_t orientation = 1;
         // 上下左右各裁掉多少
         int margin = 0;
         double exposure = 0;
@@ -586,14 +592,47 @@ namespace
             const uint32_t m = static_cast<uint32_t>(how.margin);
             main.longs(50829, {m, m, height - m, width - m});
         }
-        const uint32_t main_at = static_cast<uint32_t>(out.size());
+        std::vector<uint32_t> children = {static_cast<uint32_t>(out.size())};
         main.write(out);
+        if (!how.preview.empty())
+        {
+            const uint32_t at = static_cast<uint32_t>(out.size());
+            out.insert(out.end(), how.preview.begin(), how.preview.end());
+            out.resize((out.size() + 1) & ~size_t(1));
+            Ifd preview(how.big);
+            preview.longs(254, {1});
+            preview.longs(256, {static_cast<uint32_t>(how.preview_width)});
+            preview.longs(257, {static_cast<uint32_t>(how.preview_height)});
+            preview.shorts(258, {8, 8, 8});
+            preview.shorts(259, {52546});
+            preview.shorts(262, {2});
+            preview.longs(273, {at});
+            preview.shorts(277, {3});
+            preview.longs(278, {static_cast<uint32_t>(how.preview_height)});
+            preview.longs(279, {static_cast<uint32_t>(how.preview.size())});
+            children.push_back(static_cast<uint32_t>(out.size()));
+            preview.write(out);
+        }
 
         Ifd first(how.big);
+        if (how.small_preview)
+        {
+            first.longs(254, {1});
+            first.longs(256, {16});
+            first.longs(257, {12});
+            first.shorts(258, {8, 8, 8});
+            first.shorts(259, {1});
+            first.shorts(262, {2});
+            first.longs(273, {static_cast<uint32_t>(out.size())});
+            first.shorts(277, {3});
+            first.longs(278, {12});
+            first.longs(279, {16 * 12 * 3});
+            out.resize(out.size() + 16 * 12 * 3, 77);
+        }
         first.raw(271, 2, 6, {'E', '4', 'p', 'i', 'x', 0});
         first.raw(272, 2, 4, {'J', 'x', 'l', 0});
-        first.shorts(274, {1});
-        first.longs(330, {main_at});
+        first.shorts(274, {how.orientation});
+        first.longs(330, children);
         first.raw(50706, 1, 4, {1, 7, 0, 0});
         first.raw(50707, 1, 4, {1, 7, 0, 0});
         first.raw(50708, 2, 10, {'E', '4', 'p', 'i', 'x', ' ', 'J', 'x', 'l', 0});
@@ -943,7 +982,86 @@ namespace
         std::remove(path.c_str());
     }
 
+    void test_thumb()
+    {
+        SECTION("thumb");
+        const std::string path = temp_path("e4pix_jxl.dng");
+        const Picture p = picture(300, 200, false, 16), small = picture(150, 100, false, 8);
+        const Buffer bytes(small.rgb.begin(), small.rgb.end());
+        Dng how;
+        how.preview = encode(small);
+        how.preview_width = small.width;
+        how.preview_height = small.height;
+        const auto thumb = [&] {
+            CHECK(save(path, make_dng(p, how)));
+            return take(e4pix_extract_thumb(path.c_str()));
+        };
+        // 只有 JPEG XL 的；另外还有一张小的时取大的
+        for (const bool another : {false, true})
+        {
+            how.small_preview = another;
+            const Result got = thumb();
+            CHECK_OP(got.error, ==, 0);
+            CHECK_OP(got.format, ==, 0);
+            CHECK_OP(got.width, ==, small.width);
+            CHECK_OP(got.height, ==, small.height);
+            CHECK_OP(got.channels, ==, 3);
+            CHECK(got.pixels == bytes);
+        }
+        // 照片的方向：exif 的 1…8，(x, y) 是转正以后的位置
+        how.small_preview = false;
+        for (uint16_t turn = 1; turn <= 8; turn++)
+        {
+            how.orientation = turn;
+            const Result got = thumb();
+            const int w = small.width, h = small.height;
+            CHECK_OP(got.width, ==, turn > 4 ? h : w);
+            CHECK_OP(got.height, ==, turn > 4 ? w : h);
+            bool same = got.pixels.size() == bytes.size();
+            for (int y = 0; same && y < got.height; y++)
+                for (int x = 0; same && x < got.width; x++)
+                {
+                    const int at[8][2] = {{x, y}, {w - 1 - x, y}, {w - 1 - x, h - 1 - y}, {x, h - 1 - y},
+                                          {y, x}, {y, h - 1 - x}, {w - 1 - y, h - 1 - x}, {w - 1 - y, x}};
+                    const size_t from = static_cast<size_t>(at[turn - 1][1] * w + at[turn - 1][0]) * 3;
+                    const size_t to = static_cast<size_t>(y * got.width + x) * 3;
+                    same = std::equal(&bytes[from], &bytes[from] + 3, &got.pixels[to]);
+                }
+            CHECK(same);
+        }
+        how.orientation = 1;
+        how.small_preview = true;
+        // 坏了：取另外那张；没有就报错
+        std::fill(how.preview.begin() + 20, how.preview.end(), uint8_t(0x5a));
+        const Result other = thumb();
+        CHECK_OP(other.error, ==, 0);
+        CHECK_OP(other.width, ==, 16);
+        CHECK(other.pixels == Buffer(16 * 12 * 3, 77));
+        how.small_preview = false;
+        CHECK(thumb().error != 0);
+        std::remove(path.c_str());
+    }
+
     // ---------- 小工具 ----------
+    int write_samples(const std::string &folder)
+    {
+        bool ok = true;
+        for (const bool floating : {false, true})
+            for (const float distance : {0.0f, 1.0f})
+            {
+                Dng how;
+                how.encoding.distance = distance;
+                how.curves = {{0, 3, {0, 0.4, 0.6}}};
+                how.preview = encode(picture(75, 50, false, 8));
+                how.preview_width = 75;
+                how.preview_height = 50;
+                how.small_preview = true;
+                ok = save(folder + (floating ? "/float_" : "/int_") + (distance > 0 ? "lossy.dng" : "lossless.dng"),
+                          make_dng(picture(300, 200, floating, 16), how)) && ok;
+            }
+        return ok ? 0 : 1;
+    }
+
     int dump(const std::string &from, const std::string &to)
     {
         FileBytes file;
@@ -1004,6 +1122,8 @@ namespace
 int main(int argc, char **argv)
 {
     const std::string mode = argc > 1 ? argv[1] : "";
+    if (mode == "write" && argc > 2)
+        return write_samples(argv[2]);
     if (mode == "dump" && argc > 3)
         return dump(argv[2], argv[3]);
     if (mode == "fuzz" && argc > 3)
@@ -1017,5 +1137,6 @@ int main(int argc, char **argv)
     test_same_as_plain();
     test_merge_decode();
     test_api_errors();
+    test_thumb();
     return check_summary();
 }
