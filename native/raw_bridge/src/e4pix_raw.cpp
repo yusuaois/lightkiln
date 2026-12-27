@@ -465,8 +465,22 @@ namespace
         result->pixels_size = bytes;
     }
 
-    // JPEG XL 的内嵌预览解成 8 位 RGB，照照片的方向转正：
-    // flip 的 1、2、4 位依次是左右翻、上下翻、行列对调，按这个次序做
+    // 预览里从 (x, y) 起的 n 个 RGB 写到转正以后的位置：flip 的 1、2、4 位依次是左右翻、上下翻、行列对调，
+    // 按这个次序做。width、height 是转正以前的
+    template <typename T>
+    void put_upright(uint8_t *out, size_t width, size_t height, int flip, size_t x, size_t y, size_t n, const T *rgb)
+    {
+        const size_t row = flip & 2 ? height - 1 - y : y;
+        for (size_t i = 0; i < n; i++, rgb += 3)
+        {
+            const size_t column = flip & 1 ? width - 1 - x - i : x + i;
+            uint8_t *to = out + (flip & 4 ? column * height + row : row * width + column) * 3;
+            for (size_t c = 0; c < 3; c++)
+                to[c] = static_cast<uint8_t>(rgb[c]);
+        }
+    }
+
+    // JPEG XL 的内嵌预览解成 8 位 RGB，转正
     void decode_jxl_thumb(LibRaw &raw, E4pixDecodeResult *result)
     {
         using namespace e4pix::wide;
@@ -474,27 +488,18 @@ namespace
         const auto &thumb = raw.imgdata.thumbnail;
         const size_t width = thumb.twidth, height = thumb.theight, pixels = width * height;
         const int flip = raw.imgdata.sizes.flip;
-        const bool turned = (flip & 4) != 0;
         if (pixels && pixels <= kMaxPixels)
             result->pixels = static_cast<uint8_t *>(std::malloc(pixels * 3));
         const auto put = [&](size_t x, size_t y, size_t n, const void *rgb) {
-            const auto *from = static_cast<const uint16_t *>(rgb);
-            const size_t row = flip & 2 ? height - 1 - y : y;
-            for (size_t i = 0; i < n; i++)
-            {
-                const size_t column = flip & 1 ? width - 1 - x - i : x + i;
-                uint8_t *to = result->pixels + (turned ? column * height + row : row * width + column) * 3;
-                for (size_t c = 0; c < 3; c++)
-                    to[c] = static_cast<uint8_t>(from[i * 3 + c]);
-            }
+            put_upright(result->pixels, width, height, flip, x, y, n, static_cast<const uint16_t *>(rgb));
         };
         const JxlImage image = {static_cast<int>(width), static_cast<int>(height), false, 8};
         if (!result->pixels || decode_jxl(reinterpret_cast<const uint8_t *>(thumb.thumb), thumb.tlength, image,
                                           e4pix::internal::decode_threads(), nullptr, put) != Status::ok)
             return set_error(result, LIBRAW_UNSUPPORTED_THUMBNAIL, libraw_strerror(LIBRAW_UNSUPPORTED_THUMBNAIL));
         result->is_embedded_thumb = 1;
-        result->width = static_cast<int32_t>(turned ? height : width);
-        result->height = static_cast<int32_t>(turned ? width : height);
+        result->width = static_cast<int32_t>(flip & 4 ? height : width);
+        result->height = static_cast<int32_t>(flip & 4 ? width : height);
         result->channels = 3;
         result->bits_per_channel = 8;
         result->pixels_size = pixels * 3;
@@ -793,15 +798,24 @@ static E4pixDecodeResult *extract_thumb(const char *path, bool jxl)
         return result;
     }
 
+    // JPEG 自己带着方向；没有压缩的 RGB 不带，在这里转正
+    const size_t width = thumb->width, height = thumb->height;
+    const bool rgb = thumb->type == LIBRAW_IMAGE_BITMAP && thumb->colors == 3 && thumb->data_size == width * height * 3;
+    const int flip = rgb ? raw.imgdata.sizes.flip : 0;
     result->is_embedded_thumb = 1;
     result->thumb_format = (thumb->type == LIBRAW_IMAGE_JPEG) ? 1 : 0;
-    result->width = thumb->width;
-    result->height = thumb->height;
+    result->width = static_cast<int32_t>(flip & 4 ? height : width);
+    result->height = static_cast<int32_t>(flip & 4 ? width : height);
     result->channels = thumb->colors;
     result->bits_per_channel = thumb->bits;
     result->pixels_size = thumb->data_size;
     result->pixels = static_cast<uint8_t *>(std::malloc(thumb->data_size));
-    if (result->pixels)
+    if (result->pixels && flip)
+    {
+        for (size_t y = 0; y < height; y++)
+            put_upright(result->pixels, width, height, flip, 0, y, width, thumb->data + y * width * 3);
+    }
+    else if (result->pixels)
     {
         std::memcpy(result->pixels, thumb->data, thumb->data_size);
     }

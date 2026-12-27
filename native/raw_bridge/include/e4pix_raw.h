@@ -102,7 +102,7 @@ extern "C"
     int32_t wide;
   } E4pixDecodeResult;
 
-  // 解码相机内嵌缩略图。thumb_format 为 0 时是 8 位 RGB（JPEG XL 的预览解好、转正了给）
+  // 解码相机内嵌缩略图。thumb_format 为 0 时是 8 位 RGB，已经照照片的方向转正（JPEG XL 的预览也解好了给）
   E4PIX_API E4pixDecodeResult *e4pix_extract_thumb(const char *path);
 
   // 解码为预览RGB

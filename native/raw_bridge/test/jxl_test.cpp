@@ -507,6 +507,15 @@ namespace
         return d;
     }
 
+    // 16 × 12 的小预览
+    Buffer small_rgb()
+    {
+        Buffer rgb(16 * 12 * 3);
+        for (size_t i = 0; i < rgb.size(); i++)
+            rgb[i] = static_cast<uint8_t>(i * 37 % 251);
+        return rgb;
+    }
+
     struct Dng
     {
         bool jxl = true;
@@ -517,7 +526,7 @@ namespace
         std::vector<uint16_t> black, white, table;
         std::vector<Polynomial> curves;
         bool mosaic = false;
-        // JPEG XL 的 8 位预览；另外一张小的不压缩的
+        // JPEG XL 的 8 位预览；另外一张小的不压缩的（small_rgb）
         Buffer preview;
         int preview_width = 0, preview_height = 0;
         bool small_preview = false;
@@ -627,7 +636,8 @@ namespace
             first.shorts(277, {3});
             first.longs(278, {12});
             first.longs(279, {16 * 12 * 3});
-            out.resize(out.size() + 16 * 12 * 3, 77);
+            const Buffer rgb = small_rgb();
+            out.insert(out.end(), rgb.begin(), rgb.end());
         }
         first.raw(271, 2, 6, {'E', '4', 'p', 'i', 'x', 0});
         first.raw(272, 2, 4, {'J', 'x', 'l', 0});
@@ -1008,37 +1018,57 @@ namespace
             CHECK_OP(got.channels, ==, 3);
             CHECK(got.pixels == bytes);
         }
-        // 照片的方向：exif 的 1…8，(x, y) 是转正以后的位置
-        how.small_preview = false;
-        for (uint16_t turn = 1; turn <= 8; turn++)
-        {
-            how.orientation = turn;
-            const Result got = thumb();
-            const int w = small.width, h = small.height;
-            CHECK_OP(got.width, ==, turn > 4 ? h : w);
-            CHECK_OP(got.height, ==, turn > 4 ? w : h);
-            bool same = got.pixels.size() == bytes.size();
-            for (int y = 0; same && y < got.height; y++)
-                for (int x = 0; same && x < got.width; x++)
-                {
-                    const int at[8][2] = {{x, y}, {w - 1 - x, y}, {w - 1 - x, h - 1 - y}, {x, h - 1 - y},
-                                          {y, x}, {y, h - 1 - x}, {w - 1 - y, h - 1 - x}, {w - 1 - y, x}};
-                    const size_t from = static_cast<size_t>(at[turn - 1][1] * w + at[turn - 1][0]) * 3;
-                    const size_t to = static_cast<size_t>(y * got.width + x) * 3;
-                    same = std::equal(&bytes[from], &bytes[from] + 3, &got.pixels[to]);
-                }
-            CHECK(same);
-        }
-        how.orientation = 1;
         how.small_preview = true;
         // 坏了：取另外那张；没有就报错
         std::fill(how.preview.begin() + 20, how.preview.end(), uint8_t(0x5a));
         const Result other = thumb();
         CHECK_OP(other.error, ==, 0);
         CHECK_OP(other.width, ==, 16);
-        CHECK(other.pixels == Buffer(16 * 12 * 3, 77));
+        CHECK(other.pixels == small_rgb());
         how.small_preview = false;
         CHECK(thumb().error != 0);
+        std::remove(path.c_str());
+    }
+
+    // 照片的方向是 exif 的 1…8，普通的图和宽图，两种预览：都转正了给
+    void test_thumb_orientation()
+    {
+        SECTION("thumb orientation");
+        const std::string path = temp_path("e4pix_jxl.dng");
+        const Picture small = picture(150, 100, false, 8);
+        for (const bool wide : {false, true})
+            for (const bool plain : {false, true})
+                for (uint16_t turn = 1; turn <= 8; turn++)
+                {
+                    Dng how;
+                    how.orientation = turn;
+                    how.small_preview = plain;
+                    if (!plain)
+                        how.preview = encode(small);
+                    how.preview_width = small.width;
+                    how.preview_height = small.height;
+                    CHECK(save(path, make_dng(picture(300, 200, wide, 16), how)));
+                    const Buffer stored = plain ? small_rgb() : Buffer(small.rgb.begin(), small.rgb.end());
+                    const int w = plain ? 16 : small.width, h = plain ? 12 : small.height;
+                    CHECK_OP(take(e4pix_read_metadata(path.c_str())).wide, ==, wide ? 1 : 0);
+                    const Result got = take(e4pix_extract_thumb(path.c_str()));
+                    CHECK_OP(got.error, ==, 0);
+                    CHECK_OP(got.format, ==, 0);
+                    CHECK_OP(got.width, ==, turn > 4 ? h : w);
+                    CHECK_OP(got.height, ==, turn > 4 ? w : h);
+                    // (x, y) 是转正以后的位置
+                    bool same = got.pixels.size() == stored.size();
+                    for (int y = 0; same && y < got.height; y++)
+                        for (int x = 0; same && x < got.width; x++)
+                        {
+                            const int at[8][2] = {{x, y}, {w - 1 - x, y}, {w - 1 - x, h - 1 - y}, {x, h - 1 - y},
+                                                  {y, x}, {y, h - 1 - x}, {w - 1 - y, h - 1 - x}, {w - 1 - y, x}};
+                            const size_t from = static_cast<size_t>(at[turn - 1][1] * w + at[turn - 1][0]) * 3;
+                            const size_t to = static_cast<size_t>(y * got.width + x) * 3;
+                            same = std::equal(&stored[from], &stored[from] + 3, &got.pixels[to]);
+                        }
+                    CHECK(same);
+                }
         std::remove(path.c_str());
     }
 
@@ -1138,5 +1168,6 @@ int main(int argc, char **argv)
     test_merge_decode();
     test_api_errors();
     test_thumb();
+    test_thumb_orientation();
     return check_summary();
 }

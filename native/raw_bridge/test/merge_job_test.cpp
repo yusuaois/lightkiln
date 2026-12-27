@@ -979,6 +979,33 @@ namespace
         }
     }
 
+    // 取出来的预览是转正了的；文件里存的没有转
+    void check_upright_thumb(const Group &g, int flip)
+    {
+        const std::unique_ptr<LibRaw> raw(new LibRaw);
+        CHECK(raw->open_file(g.output.c_str()) == LIBRAW_SUCCESS);
+        CHECK(raw->unpack_thumb() == LIBRAW_SUCCESS);
+        const auto &stored = raw->imgdata.thumbnail;
+        const int w = stored.twidth, h = stored.theight;
+        CHECK(w > h);
+        E4pixDecodeResult *thumb = e4pix_extract_thumb(g.output.c_str());
+        CHECK(thumb && thumb->error_code == 0 && thumb->thumb_format == 0);
+        CHECK(thumb->width == (flip & 4 ? h : w));
+        CHECK(thumb->height == (flip & 4 ? w : h));
+        CHECK(thumb->pixels_size == static_cast<size_t>(w) * static_cast<size_t>(h) * 3 && stored.tlength == thumb->pixels_size);
+        size_t wrong = 0;
+        for (int row = 0; row < thumb->height; row++)
+            for (int col = 0; col < thumb->width; col++)
+            {
+                int x, y;
+                unrotate(flip, w, h, row, col, x, y);
+                const size_t from = static_cast<size_t>(y * w + x) * 3, to = static_cast<size_t>(row * thumb->width + col) * 3;
+                wrong += std::memcmp(thumb->pixels + to, stored.thumb + from, 3) != 0;
+            }
+        CHECK(wrong == 0);
+        e4pix_free_result(thumb);
+    }
+
     // 方向标记 0、3、5、6；参考张的数据没到满量程时平时那条路会把它拉亮，BaselineExposure 要跟上
     void test_orientation()
     {
@@ -1017,6 +1044,7 @@ namespace
             CHECK(look.count > 100000);
             CHECK_OP(look.worst, <=, 2);
             CHECK_OP(look.mean, <, 0.2);
+            check_upright_thumb(g, flips[i]);
             check_wide_image(g, image, tags);
         }
     }
