@@ -1822,7 +1822,8 @@ final class LiveSession {
   }
 
   /// 缓存里组件 [c] 包住 [need]（规范层像素网格上）的已提交覆盖率：一块包住 [need]、它画过的笔画里碰到它整块的
-  /// 那些正好是现在碰到它的那些（在它的**整个**矩形上核对：之后的帧只要落在它里面就接着用）。只查表，不光栅化；
+  /// 那些正好是现在碰到它的那些（在它的**整个**矩形上核对：之后的帧只要落在它里面就接着用）；带颜色门的，容差、
+  /// 导向图、各笔的参照色也要与画它的时候相同（[_Run._coverageFromCache] 同样的两条）。只查表，不光栅化；
   /// 有几块时取最大的。没有时为 null。
   ///
   /// [behind] > 0：没有画全的时，只差现在的末尾至多这么几笔的那一块也算（差的那几笔在 `tail` 里，差得少的优先）
@@ -1834,9 +1835,11 @@ final class LiveSession {
       for (final e in cache.coverageRegions(frameKey, DocRenderExecutor.coverageLineage(c)))
         if (e.rect.contains(need)) e,
     ]..sort((a, b) => b.rect.area.compareTo(a.rect.area));
+    final gate = run.keys.gateOf(c);
     CoverageRegion? short;
     var shortTail = const <Stroke>[];
     for (final e in found) {
+      if (gate != null && e.gate != run._gateKey(gate, e.rect)) continue;
       final q = run._strokeQueryRect(e.rect);
       bool touches(Stroke s) {
         final b = s.bounds;
@@ -1844,12 +1847,14 @@ final class LiveSession {
       }
 
       final now = [for (final s in run._strokesIn(c, e.rect)) if (touches(s)) s];
-      final had = [for (final s in e.strokes) if (touches(s)) s];
+      final had = [for (var i = 0; i < e.strokes.length; i++) if (touches(e.strokes[i])) i];
       final missing = now.length - had.length;
       if (missing < 0 || missing > behind) continue;
       var same = true;
       for (var i = 0; i < had.length && same; i++) {
-        same = identical(had[i], now[i]) || had[i].fp == now[i].fp;
+        final s = e.strokes[had[i]];
+        same = identical(s, now[i]) || s.fp == now[i].fp;
+        if (gate != null) same = same && e.refs?[had[i]] == run.keys.refKey(now[i]);
       }
       if (!same) continue;
       if (missing > 0) {
