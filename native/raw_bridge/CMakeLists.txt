@@ -192,7 +192,9 @@ target_include_directories(e4pix_raw PUBLIC
 )
 
 if(MSVC)
-    target_compile_definitions(e4pix_raw PRIVATE _CRT_SECURE_NO_WARNINGS)
+    # 新的 MSVC 把 std::mutex 改成编译时初始化，系统里旧的 msvcp140.dll（< 14.40）一加锁就空指针崩溃；
+    # 这个定义让它照旧在运行时初始化
+    target_compile_definitions(e4pix_raw PRIVATE _CRT_SECURE_NO_WARNINGS _DISABLE_CONSTEXPR_MUTEX_CONSTRUCTOR)
     target_compile_options(e4pix_raw PRIVATE /utf-8 /wd4005)
 endif()
 
