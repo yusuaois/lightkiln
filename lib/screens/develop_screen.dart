@@ -144,7 +144,7 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
     _cameraArrivals.dispose();
     FocusManager.instance.removeListener(_keepKeysFocused);
     _keysNode.dispose();
-    SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+    _showSystemBars();
     super.dispose();
   }
 
@@ -468,11 +468,22 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
       _immersiveOn = landscape;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
-        SystemChrome.setEnabledSystemUIMode(
-          landscape ? SystemUiMode.immersiveSticky : SystemUiMode.edgeToEdge,
-        );
+        if (landscape) {
+          SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+        } else {
+          _showSystemBars();
+        }
       });
     }
+  }
+
+  /// Shows the system bars, with the app drawn behind them.
+  ///
+  /// On Android, [SystemUiMode.edgeToEdge] alone leaves them hidden after
+  /// [SystemUiMode.immersiveSticky].
+  static void _showSystemBars() {
+    SystemChrome.setEnabledSystemUIMode(SystemUiMode.manual, overlays: SystemUiOverlay.values);
+    SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
   }
 
   void _setupListeners(WidgetRef ref) {

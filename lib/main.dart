@@ -9,6 +9,7 @@ import 'package:e4pix/services/notifications/notification_manager.dart';
 import 'package:e4pix/widgets/app/app_exit_guard.dart';
 import 'package:e4pix/widgets/app/stylus_mode_guard.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import './core/theme/app_theme.dart';
 import 'screens/develop_screen.dart';
 import '../../state/providers.dart';
@@ -26,6 +27,11 @@ void main() async {
     debugPrint('[Uncaught] $error\n$stack');
     return false;
   };
+
+  // No light scrim over the app behind the navigation bar of Android.
+  SystemChrome.setSystemUIOverlayStyle(
+    SystemUiOverlayStyle.light.copyWith(systemNavigationBarContrastEnforced: false),
+  );
 
   registerThirdPartyLicenses();
   // Before the localization, which reads the language from the settings.
