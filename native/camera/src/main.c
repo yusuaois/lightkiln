@@ -611,6 +611,9 @@ tether (Camera *camera, GPContext *context)
 
 		if (captures)
 			capture (camera, context);
+		/* 事件丢过，里面可能有新照片 */
+		if (missed == NONE_MISSED && channel_dropped ())
+			missed = MISSED;
 		result = gp_camera_wait_for_event (camera, 0, &type, &data, context);
 		if (result != GP_OK) {
 			if (quitting || channel_lost ())

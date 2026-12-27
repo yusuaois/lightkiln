@@ -154,6 +154,17 @@ def test_shutter_while_receiving(brand):
         assert any(line.startswith(f"101b {first}") for line in commands[shutter:]), "快门等到了取完才按"
 
 
+def test_events_dropped(brand):
+    """取一张大的时候来的事件多到放不下、丢了最早的：那时拍的回头找得到"""
+    camera = Camera(brand, files="RAW", size=8_000_000, speed=4000).connected().hand("press")
+    camera.until(lambda: (camera.inbox / "tmpfile").exists() or brand == "sony")
+    camera.hand("press")
+    for _ in range(12):
+        camera.hand("noise")
+    camera.saved(2).quit()
+    same(camera.received(), camera.on_card())
+
+
 def test_replug(brand):
     """断开时拍的，接回来补上；卡里以前就有的不收"""
     camera = Camera(brand, old=3, memory=0).connected()

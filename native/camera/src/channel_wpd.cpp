@@ -25,7 +25,8 @@ static const uint16_t ptp_object_added = 0x4002;
 static SRWLOCK lock = SRWLOCK_INIT;
 static CONDITION_VARIABLE changed = CONDITION_VARIABLE_INIT;
 static std::deque<channel_message> events;
-static bool lost, news; /* news：上一次 channel_wait 之后有过动静 */
+static bool lost, news;     /* news：上一次 channel_wait 之后有过动静 */
+static bool taken, dropped; /* taken：上一次丢了之后有人拿过事件；dropped：放不下，丢过 */
 
 static void
 change (void (*what) (const channel_message *), const channel_message *message = nullptr)
@@ -40,9 +41,12 @@ change (void (*what) (const channel_message *), const channel_message *message =
 static void
 push (const channel_message *message)
 {
-	/* 不断去问的牌子不看这个队列 */
-	if (events.size () == max_events)
+	/* 不断去问的牌子不看这个队列，丢了不算 */
+	if (events.size () == max_events) {
 		events.pop_front ();
+		dropped |= taken;
+		taken = false;
+	}
 	events.push_back (*message);
 }
 
@@ -113,6 +117,7 @@ channel_event (struct channel_message *event)
 	int found;
 
 	AcquireSRWLockExclusive (&lock);
+	taken = true;
 	found = !events.empty ();
 	if (found) {
 		*event = events.front ();
@@ -120,6 +125,18 @@ channel_event (struct channel_message *event)
 	}
 	ReleaseSRWLockExclusive (&lock);
 	return found;
+}
+
+int
+channel_dropped (void)
+{
+	int result;
+
+	AcquireSRWLockExclusive (&lock);
+	result = dropped;
+	dropped = false;
+	ReleaseSRWLockExclusive (&lock);
+	return result;
 }
 
 void
@@ -234,7 +251,7 @@ channel_close (void)
 	if (device)
 		device->Close ();
 	device.Reset ();
-	change ([] (const channel_message *) { events.clear (); lost = false; });
+	change ([] (const channel_message *) { events.clear (); lost = taken = dropped = false; });
 }
 
 int

@@ -48,6 +48,9 @@ int channel_run (const struct channel_message *command, enum channel_direction d
 /* 拿走最早的一个事件，没有时返回 0 */
 int channel_event (struct channel_message *event);
 
+/* 事件放不下、丢过最早的：问一次清一次。上一次丢了之后没有人拿过事件的，不算 */
+int channel_dropped (void);
+
 /* 等到来了新的事件、相机不在了、有人叫 channel_wake，或者过了这么久。
  * 上一次等过之后已经有过的也算；一直没有人拿走的事件不算 */
 void channel_wait (int milliseconds);

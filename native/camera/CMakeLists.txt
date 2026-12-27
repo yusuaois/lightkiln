@@ -66,7 +66,7 @@ if(WIN32)
   add_executable(e4pix_camera_fake EXCLUDE_FROM_ALL src/channel_wpd.cpp test/fake_wpd.cpp test/fake_camera.c)
   target_link_libraries(e4pix_camera_fake camera_helper gphoto2_ptp2 ole32 uuid ws2_32 pthread -static)
   set_source_files_properties(test/fake_wpd.cpp test/fake_camera.c PROPERTIES COMPILE_DEFINITIONS
-    "channel_list=fake_list;channel_open=fake_open;channel_close=fake_close;channel_lost=fake_lost;channel_run=fake_run;channel_event=fake_event;channel_wait=fake_wait;channel_wake=fake_wake")
+    "channel_list=fake_list;channel_open=fake_open;channel_close=fake_close;channel_lost=fake_lost;channel_run=fake_run;channel_event=fake_event;channel_dropped=fake_dropped;channel_wait=fake_wait;channel_wake=fake_wake")
 else()
   add_executable(e4pix_camera test/fake_camera.c)
   target_link_libraries(e4pix_camera camera_helper gphoto2_ptp2 m pthread)

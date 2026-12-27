@@ -3,7 +3,7 @@
  *   FAKE_BRAND   panasonic、canon、nikon、sony、fuji
  *   FAKE_DIR     相机「卡里」的文件写在 card/<卡槽>/，收到的命令记在 commands，
  *                从 control 这个文件接手里的动作，一行一个：
- *                press 按机身快门、unplug 拔线、plug 插回去、format 格式化
+ *                press 按机身快门、unplug 拔线、plug 插回去、format 格式化、noise 一下子来 100 个别的事件
  *   FAKE_PRODUCT 换一个 USB 产品号
  *   FAKE_FILES   按一次快门存哪几个，如 RW2,JPG
  *   FAKE_OLD     一开始卡里就有几张
@@ -213,7 +213,7 @@ memory_object (int *count)
 
 static int plugged = 1, opened, news;
 static struct channel_message events[1024];
-static int event_first, event_last;
+static int event_first, event_last, events_taken, events_dropped;
 static struct buffer pending; /* 佳能、尼康：等着来问的 */
 static int pending_count;
 static int control_mode, remote_mode, event_mode, half_pressed;
@@ -221,6 +221,11 @@ static int control_mode, remote_mode, event_mode, half_pressed;
 static void
 push_event (uint16_t code, uint32_t param)
 {
+	if (event_last - event_first == 1024) {
+		event_first++;
+		events_dropped |= events_taken;
+		events_taken = 0;
+	}
 	events[event_last++ % 1024] = (struct channel_message) { code, 1, { param } };
 	news = 1;
 	pthread_cond_broadcast (&changed);
@@ -541,6 +546,8 @@ control (void *unused)
 			pthread_mutex_lock (&lock);
 			if (!strncmp (line, "press", 5))
 				press ();
+			for (int i = 0; i < 100 && !strncmp (line, "noise", 5); i++)
+				push_event (0x400d, 0);
 			if (!strncmp (line, "format", 6)) {
 				object_count = kept_objects;
 				photos = 0;
@@ -680,11 +687,24 @@ channel_event (struct channel_message *event)
 	int found;
 
 	pthread_mutex_lock (&lock);
+	events_taken = 1;
 	found = event_first != event_last;
 	if (found)
 		*event = events[event_first++ % 1024];
 	pthread_mutex_unlock (&lock);
 	return found;
+}
+
+int
+channel_dropped (void)
+{
+	int dropped;
+
+	pthread_mutex_lock (&lock);
+	dropped = events_dropped;
+	events_dropped = 0;
+	pthread_mutex_unlock (&lock);
+	return dropped;
 }
 
 void
