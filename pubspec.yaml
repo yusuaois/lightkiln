@@ -26,7 +26,6 @@ dependencies:
   cupertino_icons: ^1.0.8
   dynamic_color: ^1.8.1
   flex_color_picker: ^3.8.0
-  flutter_launcher_icons: ^0.14.4
 
   # ── Localization ──
   easy_localization: ^3.0.8

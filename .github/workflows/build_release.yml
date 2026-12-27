@@ -309,6 +309,7 @@ jobs:
           Exec=lightkiln
           Icon=lightkiln
           Type=Application
+          StartupWMClass=com.lightkiln.lightkiln
           Categories=Graphics;Photography;
           EOF
 
@@ -378,6 +379,7 @@ jobs:
           Exec=/opt/lightkiln/lightkiln
           Icon=lightkiln
           Type=Application
+          StartupWMClass=com.lightkiln.lightkiln
           Categories=Graphics;Photography;
           EOF
 

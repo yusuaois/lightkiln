@@ -137,6 +137,11 @@ it again.
 - Use one name for one thing. Look for an existing text before you add a new word.
 - The section titles in the panels, such as `CURVES`, are constants in `SectionTags` and aren't translated.
 
+### App icon
+
+[tool/app_icons.dart](../tool/app_icons.dart) draws the app icon for all platforms from a few shapes and colors. After a
+change, run `fvm flutter test tool/app_icons.dart` and commit the files it writes.
+
 ## Before you commit
 
 1. Run `fvm flutter analyze`.

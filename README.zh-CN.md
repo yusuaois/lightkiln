@@ -1,6 +1,9 @@
 <div align="center">
 
-<img src="docs/logo_horizontal.svg" alt="Lightkiln Logo" width="350"/>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/logo_dark.svg">
+  <img src="docs/logo.svg" alt="Lightkiln Logo" width="350">
+</picture>
 
 # Lightkiln
 

@@ -22,7 +22,7 @@ class ExportNotificationService {
     if (_initialized) return;
 
     const androidSettings = AndroidInitializationSettings(
-      '@drawable/ic_launcher_foreground',
+      '@drawable/ic_notification',
     );
     const darwinSettings = DarwinInitializationSettings();
     const linuxSettings = LinuxInitializationSettings(
@@ -102,7 +102,7 @@ class ExportNotificationService {
       channelDescription: 'Lightkiln export results',
       importance: Importance.defaultImportance,
       priority: Priority.defaultPriority,
-      icon: '@drawable/ic_launcher_foreground',
+      icon: '@drawable/ic_notification',
     ),
   );
 }

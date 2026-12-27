@@ -26,7 +26,7 @@ class TetherNotificationService {
     if (_initialized) return;
 
     const androidSettings = AndroidInitializationSettings(
-      '@drawable/ic_launcher_foreground',
+      '@drawable/ic_notification',
     );
     const darwinSettings = DarwinInitializationSettings();
     const linuxSettings = LinuxInitializationSettings(
@@ -123,7 +123,7 @@ class TetherNotificationService {
         priority: Priority.low,
         ongoing: true,
         autoCancel: false,
-        icon: '@drawable/ic_launcher_foreground',
+        icon: '@drawable/ic_notification',
       ),
     );
   }

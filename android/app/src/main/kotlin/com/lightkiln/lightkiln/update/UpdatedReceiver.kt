@@ -41,7 +41,7 @@ class UpdatedReceiver : BroadcastReceiver() {
         manager.createNotificationChannel(NotificationChannel(CHANNEL, name, NotificationManager.IMPORTANCE_HIGH))
         val version = context.packageManager.getPackageInfo(context.packageName, 0).versionName
         val notification = Notification.Builder(context, CHANNEL)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(context.getString(R.string.update_done, version))
             .setContentText(context.getString(R.string.update_open))
             .setContentIntent(PendingIntent.getActivity(context, 0, open, PendingIntent.FLAG_IMMUTABLE))
