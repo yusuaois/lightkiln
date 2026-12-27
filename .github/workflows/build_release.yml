@@ -126,7 +126,8 @@ jobs:
           for apk in e4pix_*.apk; do
             INFO=$("$AAPT" dump badging "$apk" | head -1)
             echo "$apk: $INFO"
-            [[ "$INFO" =~ versionCode=\'([0-9]+)\'\ versionName=\'([0-9]+)\.([0-9]+)\.([0-9]+) ]]
+            [[ "$INFO" =~ versionCode=\'([0-9]+)\'\ versionName=\'([0-9]+)\.([0-9]+)\.([0-9]+) ]] ||
+              { echo "::error::$apk: no version code found, aapt2 may print it differently now"; exit 1; }
             CODE=${BASH_REMATCH[1]}
             [ $((CODE / 10000)) = $((BASH_REMATCH[2] * 10000 + BASH_REMATCH[3] * 100 + BASH_REMATCH[4])) ] ||
               { echo "::error::$apk: version code $CODE does not match the version"; exit 1; }
