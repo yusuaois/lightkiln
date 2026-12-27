@@ -15,14 +15,6 @@ typedef StartProcess =
       String? workingDirectory,
       Map<String, String>? environment,
     });
-typedef RunProcess =
-    Future<ProcessResult> Function(
-      String executable,
-      List<String> arguments, {
-      Map<String, String>? environment,
-      Encoding? stdoutEncoding,
-      Encoding? stderrEncoding,
-    });
 
 /// 桌面上联机：Linux、macOS 用装好的 `gphoto2`，Windows 用随应用带着的 `e4pix_camera.exe`（`native/camera`）。
 /// 两个的参数和输出一样；怎么停、怎么按快门不同，后一个断开了会等相机回来。
@@ -35,11 +27,11 @@ class Gphoto2CameraController implements CameraController {
     String? command,
     List<String>? fallbacks,
     StartProcess start = Process.start,
-    RunProcess run = Process.run,
+    Duration detectWait = const Duration(seconds: 8),
     DateTime Function()? now,
   }) : _bundled = bundled ?? Platform.isWindows,
        _start = start,
-       _run = run,
+       _detectWait = detectWait,
        _now = now ?? (() => DateTime.now()) {
     _commands = [
       command ?? (_bundled ? p.join(p.dirname(Platform.resolvedExecutable), _helper) : 'gphoto2'),
@@ -55,7 +47,7 @@ class Gphoto2CameraController implements CameraController {
   /// 用的是 [_helper]
   final bool _bundled;
   final StartProcess _start;
-  final RunProcess _run;
+  final Duration _detectWait;
   final DateTime Function() _now;
 
   /// 依次试；找到了就只剩那一个
@@ -92,25 +84,54 @@ class Gphoto2CameraController implements CameraController {
     _ => tr('cameraStartFailed', args: ['$e']),
   };
 
+  /// 正在看接着哪些相机的进程。每看一次用一个新的控制器，所以放在一处
+  static final _detecting = <Process>{};
+
+  /// 结束还在看相机的进程，等它们退出。开始联机之前：两个进程同时碰相机，会说相机忙；
+  /// 退出、装新版本之前：留下的会占着安装文件夹里的文件
+  static Future<void> stopDetecting() async {
+    final running = _detecting.toList();
+    for (final process in running) {
+      process.kill(ProcessSignal.sigkill);
+    }
+    await Future.wait([
+      for (final process in running) process.exitCode,
+    ]).timeout(const Duration(seconds: 2), onTimeout: () => const []);
+  }
+
   // 探测相机
   @override
   Future<List<DetectedCamera>> detectCameras() async {
-    final ProcessResult res;
+    final Process process;
     try {
-      res = await _withCommand(
-        (command) => _run(command, ['--auto-detect'], stdoutEncoding: _encoding, stderrEncoding: _encoding),
-      ).timeout(const Duration(seconds: 8));
-    } on TimeoutException {
-      throw CameraException(tr('cameraUsbTimeout'));
+      process = await _withCommand((command) => _start(command, ['--auto-detect']));
     } catch (e) {
       throw CameraException(_startError(e));
     }
-
-    if (_bundled && res.exitCode == _exitNoChannel) throw CameraException(tr('cameraNoMediaFeature'));
-    if (res.exitCode != 0) {
-      throw CameraException(tr('cameraDetectFailed', args: ['${res.stderr}'.trim()]));
+    _detecting.add(process);
+    final out = StringBuffer(), err = StringBuffer();
+    final read = Future.wait([
+      process.stdout.transform(_encoding.decoder).forEach(out.write),
+      process.stderr.transform(_encoding.decoder).forEach(err.write),
+    ]);
+    final int exitCode;
+    try {
+      exitCode = await process.exitCode.timeout(_detectWait);
+    } on TimeoutException {
+      // 只是不等的话它还在：每看一次多一个
+      process.kill(ProcessSignal.sigkill);
+      read.ignore();
+      throw CameraException(tr('cameraUsbTimeout'));
+    } finally {
+      _detecting.remove(process);
     }
-    return _parseAutoDetect(res.stdout as String);
+    await read.timeout(const Duration(seconds: 1), onTimeout: () => const []);
+
+    if (_bundled && exitCode == _exitNoChannel) throw CameraException(tr('cameraNoMediaFeature'));
+    if (exitCode != 0) {
+      throw CameraException(tr('cameraDetectFailed', args: ['$err'.trim()]));
+    }
+    return _parseAutoDetect('$out');
   }
 
   static final _cameraLineRe = RegExp(r'^(.+?)\s{2,}(usb:\S+|ptpip:\S+)\s*$');
@@ -166,6 +187,7 @@ class Gphoto2CameraController implements CameraController {
         onError: (e) => emit(CameraError('$e')),
       );
       await box.recoverOthers(now: _now());
+      await stopDetecting();
       final process = _process = await _launch(camera, box.path);
       // 它退出之后再写的，出错不管
       process.stdin.done.ignore();

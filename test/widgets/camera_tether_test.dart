@@ -1,4 +1,5 @@
 // 联机时的界面：快门按钮、断开时的状态栏、选相机的对话框
+import 'dart:async';
 import 'dart:io';
 
 import 'package:e4pix/core/theme/app_theme.dart';
@@ -235,6 +236,29 @@ void main() {
       await tester.pump();
       expect(find.text('缺少组件'), findsNothing);
       expect(find.text('DC-S5'), findsOneWidget);
+    });
+
+    testWidgets('自己看的那一次出错：列出来的不动；点「重新检测」出错才写原因，不同时看两次', (tester) async {
+      camera.found = const [_s5];
+      await open(tester);
+      camera.error = CameraException('缺少组件');
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pump();
+      expect(find.text('DC-S5'), findsOneWidget);
+      expect(find.text('缺少组件'), findsNothing);
+
+      final hold = camera.hold = Completer<void>();
+      await tester.pump(const Duration(seconds: 2));
+      final detects = camera.detects;
+      await tester.tap(find.byIcon(Icons.refresh));
+      await tester.pump();
+      expect(camera.detects, detects, reason: '还没回来的那一次就算这一次');
+      expect(find.byType(CircularProgressIndicator), findsOneWidget);
+      hold.complete();
+      await tester.pump();
+      await tester.pump();
+      expect(find.text('缺少组件'), findsOneWidget);
+      expect(find.text('DC-S5'), findsNothing);
     });
   });
 }

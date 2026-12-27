@@ -29,7 +29,8 @@ class _CameraPickerDialogState extends ConsumerState<CameraPickerDialog> {
   List<DetectedCamera> _cameras = [];
   DetectedCamera? _selected;
   String? _folder;
-  bool _detecting = false;
+  /// 点了「重新检测」在等结果；[_looking]：有一次检测还没回来（自己隔一会儿看一次的也算）
+  bool _detecting = false, _looking = false;
   String? _error;
   bool _rememberAsDefault = false;
   bool _loadedDefault = false;
@@ -64,20 +65,28 @@ class _CameraPickerDialogState extends ConsumerState<CameraPickerDialog> {
         _error = null;
       });
     }
-    var list = const <DetectedCamera>[];
+    // 还没回来的那一次就算这一次，不同时起两个
+    if (_looking) return;
+    _looking = true;
+    List<DetectedCamera>? found;
     String? error;
     try {
-      list = await widget.controller.detectCameras();
+      found = await widget.controller.detectCameras();
     } catch (e) {
       error = e is CameraException ? e.message : e.toString();
     }
+    _looking = false;
     if (!mounted) return;
-    setState(() {
-      _cameras = list;
-      _selected = list.where((c) => c.port == _selected?.port).firstOrNull ?? list.firstOrNull;
-      _error = error;
-      _detecting = false;
-    });
+    // 自己看的那一次出错：已经列出来的不动
+    if (found != null || _detecting) {
+      final list = found ?? const <DetectedCamera>[];
+      setState(() {
+        _cameras = list;
+        _selected = list.where((c) => c.port == _selected?.port).firstOrNull ?? list.firstOrNull;
+        _error = error;
+        _detecting = false;
+      });
+    }
     // 插上就自己出现。安卓上每看一次都可能问 USB 权限，不看
     if (Platform.isAndroid) return;
     _next?.cancel();

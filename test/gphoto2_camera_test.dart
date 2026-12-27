@@ -55,6 +55,24 @@ done
 echo closed >> "$here/log"
 ''';
 
+/// 假的探测：旁边有 hang 就一直不回话，没有就过半秒才回。进程号记进旁边的 detect.pid。
+/// 联机的那一次只记一行；那时探测的进程还在的话，先记一行 overlap
+const _fakeDetect = r'''#!/bin/sh
+here=${0%/*}
+case "$*" in
+*--auto-detect*)
+  echo $$ > "$here/detect.pid"
+  while [ -f "$here/hang" ]; do sleep 0.05; done
+  sleep 0.5
+  echo "DC-S5                          usb:04da,2382"
+  ;;
+*)
+  kill -0 "$(cat "$here/detect.pid")" 2>/dev/null && echo overlap >> "$here/log"
+  echo tether >> "$here/log"
+  ;;
+esac
+''';
+
 void main() {
   late Directory root;
   late Directory saves;
@@ -231,6 +249,50 @@ void main() {
       expect(names(), isEmpty, reason: '收件夹删了');
     }, skip: here);
 
+    group('探测的进程', () {
+      late File pid;
+
+      setUp(() {
+        pid = File(p.join(root.path, 'detect.pid'));
+        addTearDown(() {
+          if (pid.existsSync()) Process.runSync('kill', ['-9', pid.readAsStringSync().trim()]);
+        });
+      });
+
+      Gphoto2CameraController detector({Duration wait = const Duration(seconds: 8)}) =>
+          Gphoto2CameraController(command: script('fake detect', _fakeDetect), bundled: true, detectWait: wait);
+
+      Future<void> running() => until(() => pid.existsSync() && pid.readAsStringSync().trim().isNotEmpty);
+
+      bool alive() => Process.runSync('kill', ['-0', pid.readAsStringSync().trim()]).exitCode == 0;
+
+      test('一直不回话：到时间说超时，进程也结束了', () async {
+        File(p.join(root.path, 'hang')).createSync();
+        await expectLater(
+          detector(wait: const Duration(milliseconds: 300)).detectCameras(),
+          throwsA(isA<CameraException>().having((e) => e.message, 'message', 'cameraUsbTimeout')),
+        );
+        await until(() => !alive());
+      }, skip: here);
+
+      test('还没回来就开始联机：先结束它，两个进程不同时碰相机', () async {
+        final found = detector().detectCameras().then<Object>((cameras) => cameras, onError: (Object e) => e);
+        await running();
+        await collect(detector().startTether(camera: _camera, saveFolder: saves.path));
+        expect(log.readAsLinesSync(), ['tether']);
+        expect(await found, isA<CameraException>());
+      }, skip: here);
+
+      test('退出应用时还没回来：结束它', () async {
+        File(p.join(root.path, 'hang')).createSync();
+        final found = detector().detectCameras().then<Object>((cameras) => cameras, onError: (Object e) => e);
+        await running();
+        await Gphoto2CameraController.stopDetecting();
+        expect(alive(), isFalse);
+        expect(await found, isA<CameraException>());
+      }, skip: here);
+    });
+
     final helper = File('build/camera/test/e4pix_camera').absolute;
     test('真的小程序连着假相机：认出来、拍、拔线再插、停', () async {
       final camera = Directory(p.join(root.path, 'camera'))..createSync();
@@ -242,13 +304,6 @@ void main() {
         bundled: true,
         start: (command, arguments, {workingDirectory, environment}) =>
             Process.start(command, arguments, workingDirectory: workingDirectory, environment: fake),
-        run: (command, arguments, {environment, stdoutEncoding, stderrEncoding}) => Process.run(
-          command,
-          arguments,
-          environment: fake,
-          stdoutEncoding: stdoutEncoding,
-          stderrEncoding: stderrEncoding,
-        ),
       );
       final found = await controller.detectCameras();
       expect(found.map((c) => '$c'), ['DC-S5 (usb:04da,2382)']);
@@ -278,7 +333,7 @@ void main() {
     late _FakeProcess process;
     late List<List<String>> started, ran;
     late List<Map<String, String>?> environments;
-    late Future<ProcessResult> Function(String command) answer;
+    late Future<Process> Function(String command) answer;
     late Future<Process> Function(String command) launch;
 
     setUp(() {
@@ -287,7 +342,7 @@ void main() {
       ran = [];
       environments = [];
       launch = (_) async => process;
-      answer = (_) async => ProcessResult(1, 0, '', '');
+      answer = (_) async => _FakeProcess.ended(0);
     });
 
     Gphoto2CameraController controller({required bool bundled, String? command, List<String>? fallbacks}) =>
@@ -297,13 +352,13 @@ void main() {
           fallbacks: fallbacks,
           now: () => DateTime(2026, 3, 4, 5, 6, 7),
           start: (exe, args, {workingDirectory, environment}) {
+            if (args.contains('--auto-detect')) {
+              ran.add([exe, ...args]);
+              return answer(exe);
+            }
             started.add([exe, ...args, 'in: $workingDirectory']);
             environments.add(environment);
             return launch(exe);
-          },
-          run: (exe, args, {environment, stdoutEncoding, stderrEncoding}) {
-            ran.add([exe, ...args]);
-            return answer(exe);
           },
         );
 
@@ -345,7 +400,7 @@ void main() {
 
     test('PATH 里没有 gphoto2：再试别的地方，找到之后只用那一个；都没有就说没有装', () async {
       launch = (command) async => command == '/b/gphoto2' ? process : missing(command);
-      answer = (command) async => command == '/b/gphoto2' ? ProcessResult(1, 0, '', '') : missing(command);
+      answer = (command) async => command == '/b/gphoto2' ? _FakeProcess.ended(0) : missing(command);
       final camera = controller(bundled: false, fallbacks: ['/a/gphoto2', '/b/gphoto2', '/c/gphoto2']);
       await camera.detectCameras();
       await camera.detectCameras();
@@ -374,7 +429,7 @@ void main() {
           '----------------------------------------------------------\n'
           'DC-S5                          usb:04da,2382\r\n'
           'Nikon Z 6                      usb:001,004\n';
-      answer = (_) async => ProcessResult(1, 0, table, '');
+      answer = (_) async => _FakeProcess.ended(0, out: table);
       for (final bundled in [true, false]) {
         final found = await controller(bundled: bundled).detectCameras();
         expect(found.map((c) => '$c'), ['DC-S5 (usb:04da,2382)', 'Nikon Z 6 (usb:001,004)']);
@@ -388,7 +443,7 @@ void main() {
         return '';
       }
 
-      answer = (_) async => ProcessResult(1, 3, '', '*** Error: no camera channel');
+      answer = (_) async => _FakeProcess.ended(3, err: '*** Error: no camera channel');
       expect(await error(bundled: true), 'cameraNoMediaFeature');
       expect(await error(bundled: false), 'cameraDetectFailed');
       answer = (command) async => missing(command);
@@ -567,6 +622,12 @@ class _FakeProcess implements Process {
   _FakeProcess() {
     _typing.stream.transform(utf8.decoder).listen((text) => typed += text, onDone: () => _asked(stdinClosed = true));
   }
+
+  /// 已经说完、退出了的
+  factory _FakeProcess.ended(int code, {String out = '', String err = ''}) => _FakeProcess()
+    ..out.add(utf8.encode(out))
+    ..err.add(utf8.encode(err))
+    ..exit(code);
 
   final out = StreamController<List<int>>(), err = StreamController<List<int>>();
   final _typing = StreamController<List<int>>();

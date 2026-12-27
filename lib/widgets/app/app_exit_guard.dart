@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../services/camera/gphoto2_camera_controller.dart';
 import '../../state/providers.dart';
 import 'blocking_dialog.dart';
 
@@ -144,6 +145,7 @@ class AppExitGuard extends ConsumerStatefulWidget {
       if (!await _commitAndFlush(container, remind: true).timeout(exitWait, onTimeout: () => false)) {
         return refuse('updateUnsaved');
       }
+      await Gphoto2CameraController.stopDetecting();
       if (!await container.read(updateProvider.notifier).install(reopen: true, language: language)) return;
       await quit();
     } finally {
@@ -151,8 +153,9 @@ class AppExitGuard extends ConsumerStatefulWidget {
     }
   }
 
-  /// 停掉联机，再存一次：停的那几秒里界面还能改。出错、停不下来都不拦着退出。没有在联机时什么都不做
+  /// 停掉联机，再存一次：停的那几秒里界面还能改。出错、停不下来都不拦着退出。没有在联机时只结束还在看相机的进程
   static Future<void> _stopTether(ProviderContainer container) async {
+    await Gphoto2CameraController.stopDetecting();
     if (!isTethering(container)) return;
     try {
       await stopTethering(container).timeout(tetherWait);
