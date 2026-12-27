@@ -20,21 +20,17 @@ import '../../services/image/raw_full_decode.dart';
 import '../providers.dart';
 
 class ActiveFilePathNotifier extends Notifier<String?> {
-  /// Number of the last call of [set].
-  int _request = 0;
-
   @override
   String? build() => null;
 
-  /// Switches the photo after preloading its LUT, so that LutNotifier finds it in the cache and the
-  /// picture does not flicker.
+  /// Switches the photo at once. Its LUT starts loading along with the decode; a render that needs
+  /// it earlier waits for it itself.
   ///
-  /// The caller need not await it. After several quick calls only the last counts, even when an
-  /// earlier LUT loads later.
-  Future<void> set(String? newPath) async {
-    final request = ++_request;
-    if (newPath != null) await _preloadLut(newPath);
-    if (request == _request) state = newPath;
+  /// The caller need not await it. Completes when the LUT is read.
+  Future<void> set(String? newPath) {
+    final lut = newPath == null ? null : _preloadLut(newPath);
+    state = newPath;
+    return lut ?? Future.value();
   }
 
   Future<void> _preloadLut(String path) async {

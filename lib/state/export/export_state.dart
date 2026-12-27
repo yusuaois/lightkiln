@@ -142,9 +142,8 @@ final exportTasksProvider = Provider<List<ExportTask>>((ref) {
   if (path == null) return const [];
   final (current, doc) = ref.watch(documentProvider.select((s) => (s.path, s.doc)));
   if (current == path) return [ExportTask(path: path, document: doc, filename: p.basename(path))];
-  // When switching photos the document changes first and the file follows after its LUT is loaded.
-  // In between, use the document of the file itself. When a RAW has just replaced it, it is not in
-  // the list.
+  // When switching photos the document changes first, then the file. In between, use the document of
+  // the file itself. When a RAW has just replaced it, it is not in the list.
   return [
     for (final s in shots)
       if (s.path == path) ExportTask(path: path, document: s.document, filename: s.filename),

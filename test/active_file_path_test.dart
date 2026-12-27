@@ -1,5 +1,5 @@
-// Opening several photos in quick succession ends on the last one. A photo's LUT is read before the
-// switch, and one that is slow to read must not replace a photo opened later.
+// Opening a photo makes it the current file at once, together with its document. Its LUT is read
+// meanwhile, and one that is slow to read holds nothing back.
 import 'dart:async';
 import 'dart:io';
 
@@ -63,18 +63,35 @@ void main() {
 
   String? shown() => c.read(activeFilePathProvider);
   ActiveFilePathNotifier file() => c.read(activeFilePathProvider.notifier);
+  void tap(String path) => c.read(selectShotProvider)(c.read(shotsNotifierProvider.notifier).shotByPath(path)!);
 
-  test("tapping the second photo while the first one's LUT is loading ends on the second", () async {
-    final first = file().set(slow), second = file().set(plain);
-    await second;
+  test('a photo whose LUT is still being read is the current file and document at once', () async {
+    tap(plain);
+    await pumpEventQueue();
     expect(shown(), plain);
+    tap(slow);
+    expect([shown(), c.read(documentProvider).path], [slow, slow]);
+    expect(LutTextureCache.instance.peek(lutName), isNull);
     gate.complete();
-    await first;
-    expect(shown(), plain);
+    // Nothing renders here: the switch itself reads the LUT.
+    while (LutTextureCache.instance.peek(lutName) == null) {
+      await Future<void>.delayed(const Duration(milliseconds: 1));
+    }
+    expect([shown(), c.read(documentProvider).path], [slow, slow]);
+  });
+
+  test('tapping several photos in a row ends on the one tapped last', () async {
+    for (final path in [slow, plain, slow, plain]) {
+      tap(path);
+    }
+    expect([shown(), c.read(documentProvider).path], [plain, plain]);
+    gate.complete();
+    await file().set(plain);
+    await pumpEventQueue();
+    expect([shown(), c.read(documentProvider).path], [plain, plain]);
   });
 
   test('clearing the active photo while a LUT is loading leaves none active', () async {
-    await file().set(plain);
     final first = file().set(slow);
     unawaited(file().set(null));
     expect(shown(), isNull);
@@ -83,25 +100,15 @@ void main() {
     expect(shown(), isNull);
   });
 
-  test('tapping away and back ends on the photo tapped last', () async {
-    final requests = [file().set(slow), file().set(plain), file().set(slow)];
-    await requests[1];
-    gate.complete();
-    await Future.wait(requests);
+  test('a LUT folder that cannot be listed does not keep the photo from opening', () async {
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
+      const MethodChannel('plugins.flutter.io/path_provider'),
+      (_) async => throw PlatformException(code: 'unavailable'),
+    );
+    final opened = file().set(slow);
     expect(shown(), slow);
-  });
-
-  test('tapping two photos in a row in the strip leaves the image and the document on the same photo', () async {
-    final shots = c.read(shotsNotifierProvider.notifier);
-    c.read(selectShotProvider)(shots.shotByPath(slow)!);
-    c.read(selectShotProvider)(shots.shotByPath(plain)!);
-    gate.complete();
-    // The switch to the first photo can finish only once its LUT has been read.
-    while (LutTextureCache.instance.peek(lutName) == null) {
-      await Future<void>.delayed(const Duration(milliseconds: 1));
-    }
-    await pumpEventQueue();
-    expect(shown(), plain);
-    expect(c.read(documentProvider).path, plain);
+    await opened;
+    expect(shown(), slow);
+    expect(LutTextureCache.instance.peek(lutName), isNull);
   });
 }

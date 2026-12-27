@@ -36,7 +36,7 @@ const _w = 96, _h = 64;
 const _grid = SourceInfo(_w, _h);
 const _local = NodeId('l_same');
 
-/// The file changes over once the LUT is read. The test decides when ([arrive]).
+/// Keeps the file on the previous photo after the document has changed, until [arrive].
 class _File extends ActiveFilePathNotifier {
   String? _next;
 

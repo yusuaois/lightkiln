@@ -165,8 +165,7 @@ class LutNotifier extends Notifier<LutState> {
       documentProvider.select((s) => s.doc?.develop.lutNameB ?? ''),
     );
 
-    // Preloaded before the photo changes: a cache hit is applied synchronously, so nothing
-    // flickers. Otherwise load and update later.
+    // A LUT in the cache is taken at once. Others are read and follow later.
     final cachedA = nameA.isEmpty ? null : _cache.peek(nameA);
     final cachedB = nameB.isEmpty ? null : _cache.peek(nameB);
 

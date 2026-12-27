@@ -177,11 +177,11 @@ EditDocument _docV2([AdjustmentParams? p]) => V1ToV2.toModel(
 /// Global fields of the v1 view. Local adjustments and brush marks are compared separately.
 const _localKeys = {'locals', 'brushMarks'};
 
-/// Records every photo change. `ActiveFilePathNotifier.set` is asynchronous (it loads the LUT into
-/// the cache before switching) and `addFiles` does not wait for it. Listing the LUT library creates
-/// a `luts` folder in the application support folder, which is the temp folder here. Without
-/// waiting, that could happen while tearDown deletes the folder, so that the deletion fails, or
-/// after it, so that the folder comes back. tearDown therefore waits for these changes first.
+/// Records every photo change. `ActiveFilePathNotifier.set` starts loading the photo's LUT into the
+/// cache, and `addFiles` does not wait for it. Listing the LUT library creates a `luts` folder in
+/// the application support folder, which is the temp folder here. Without waiting, that could happen
+/// while tearDown deletes the folder, so that the deletion fails, or after it, so that the folder
+/// comes back. tearDown therefore waits for these changes first.
 class _TrackedActivePath extends ActiveFilePathNotifier {
   final pending = <Future<void>>[];
 
