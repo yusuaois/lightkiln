@@ -348,7 +348,7 @@ class _RawGridTileState extends State<_RawGridTile> {
           ),
         ),
         child: selected
-            ? const Icon(Icons.check, size: 14, color: AppColors.text)
+            ? Icon(Icons.check, size: 14, color: Theme.of(context).colorScheme.onPrimary)
             : null,
       ),
     );

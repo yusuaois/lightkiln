@@ -8,6 +8,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_spacing.dart';
+import '../../core/theme/app_typography.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -60,7 +61,7 @@ class PreviewArea extends ConsumerWidget {
       },
       error: (e, _) => _CenterMessage(
         icon: Icons.warning_amber_rounded,
-        color: AppColors.semanticWarning,
+        color: AppColors.warning,
         title: tr("decodeFailed"),
         // 认识的错误（不支持的压缩格式）给出「文件名 + 原因」，其余的原样显示
         body: userErrorText(e, path: ref.watch(activeFilePathProvider)),
@@ -77,10 +78,10 @@ class PreviewArea extends ConsumerWidget {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(
+          const Icon(
             Icons.photo_library_outlined,
             size: 64,
-            color: AppColors.disabledText,
+            color: AppColors.textOff,
           ),
           const SizedBox(height: 20),
           FilledButton.icon(
@@ -600,11 +601,7 @@ class _FormatMarqueeState extends State<_FormatMarquee>
   static const _speed = 30.0;
   static const _gap = ' · ';
 
-  static final _style = TextStyle(
-    fontSize: 11,
-    color: AppColors.disabledText,
-    fontFamily: 'monospace',
-  );
+  static final _style = AppTypography.caption.copyWith(color: AppColors.text3);
 
   @override
   void initState() {
@@ -626,11 +623,12 @@ class _FormatMarqueeState extends State<_FormatMarquee>
     _scroll.jumpTo(_offset);
   }
 
-  double _measure(String s, double maxWidth) {
+  double _measure(String s, TextScaler scaler) {
     final tp = TextPainter(
       text: TextSpan(text: s, style: _style),
       maxLines: 1,
       textDirection: ui.TextDirection.ltr,
+      textScaler: scaler,
     )..layout();
     return tp.width;
   }
@@ -644,12 +642,13 @@ class _FormatMarqueeState extends State<_FormatMarquee>
 
   @override
   Widget build(BuildContext context) {
+    final scaler = MediaQuery.textScalerOf(context);
     return SizedBox(
-      height: 18,
+      height: 7 + scaler.scale(11),
       child: LayoutBuilder(
         builder: (ctx, constraints) {
           final avail = constraints.maxWidth;
-          final textW = _measure(widget.text, avail);
+          final textW = _measure(widget.text, scaler);
           final overflow = textW > avail;
 
           // 放得下时不滚：滚着的话，开始页会一直重画
@@ -692,7 +691,7 @@ class _CenterMessage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Center(
-      child: Padding(
+      child: SingleChildScrollView(
         padding: const EdgeInsets.all(24),
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -717,11 +716,8 @@ class _CenterMessage extends StatelessWidget {
         const SizedBox(height: 16),
         Text(
           title,
-          style: TextStyle(
-            fontSize: 16,
-            fontWeight: FontWeight.w600,
-            color: color,
-          ),
+          textAlign: TextAlign.center,
+          style: AppTypography.headline.copyWith(color: color),
         ),
       ],
     );
@@ -733,11 +729,7 @@ class _CenterMessage extends StatelessWidget {
       child: SelectableText(
         body,
         textAlign: TextAlign.center,
-        style: TextStyle(
-          fontSize: 12,
-          color: AppColors.mediumText,
-          fontFamily: 'monospace',
-        ),
+        style: AppTypography.label.copyWith(color: AppColors.text2),
       ),
     );
   }

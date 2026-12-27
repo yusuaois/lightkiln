@@ -27,20 +27,9 @@ class QualityTiles extends ConsumerWidget {
     final pq = ref.watch(previewQualityProvider);
     return Column(
       children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
-          child: Row(
-            children: [
-              const Icon(Icons.speed, size: 20),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Text(
-                  tr("settingsPreviewQuality"),
-                  style: AppTypography.title,
-                ),
-              ),
-            ],
-          ),
+        ListTile(
+          leading: const Icon(Icons.speed, size: 20),
+          title: Text(tr("settingsPreviewQuality"), style: AppTypography.title),
         ),
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
@@ -85,13 +74,7 @@ class QualityTiles extends ConsumerWidget {
             tr("settingsExportQualityHint"),
             style: AppTypography.label.copyWith(color: AppColors.text3),
           ),
-          trailing: Text(
-            '$eq',
-            style: AppTypography.label.copyWith(
-              fontFeatures: const [FontFeature.tabularFigures()],
-              color: AppColors.text2,
-            ),
-          ),
+          trailing: _Value(eq),
         ),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -121,17 +104,7 @@ class QualityTiles extends ConsumerWidget {
             tr('imageCacheCapacityHint'),
             style: AppTypography.label.copyWith(color: AppColors.text3),
           ),
-          trailing: SizedBox(
-            width: 44,
-            child: Text(
-              '${ref.watch(imageCacheCapacityProvider)}',
-              style: AppTypography.label.copyWith(
-                fontFeatures: const [FontFeature.tabularFigures()],
-                color: AppColors.text2,
-              ),
-              textAlign: TextAlign.center,
-            ),
-          ),
+          trailing: _Value(ref.watch(imageCacheCapacityProvider)),
         ),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -147,6 +120,15 @@ class QualityTiles extends ConsumerWidget {
       ],
     );
   }
+}
+
+/// 滑块那一行右边的数
+class _Value extends StatelessWidget {
+  const _Value(this.value);
+  final int value;
+
+  @override
+  Widget build(BuildContext context) => Text('$value', style: AppTypography.value.copyWith(color: AppColors.text2));
 }
 
 class _ExportConcurrencyTile extends StatefulWidget {
@@ -185,17 +167,7 @@ class _ExportConcurrencyTileState extends State<_ExportConcurrencyTile> {
             tr('settingsExportConcurrencyHint'),
             style: AppTypography.label.copyWith(color: AppColors.text3),
           ),
-          trailing: SizedBox(
-            width: 44,
-            child: Text(
-              '$_concurrency',
-              style: AppTypography.label.copyWith(
-                fontFeatures: const [FontFeature.tabularFigures()],
-                color: AppColors.text2,
-              ),
-              textAlign: TextAlign.center,
-            ),
-          ),
+          trailing: _Value(_concurrency),
         ),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16),

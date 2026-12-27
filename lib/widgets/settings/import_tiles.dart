@@ -27,29 +27,35 @@ class ImportModeTiles extends ConsumerWidget {
       ImportMode.all => tr('importModeAllDesc'),
     };
 
+    final picker = DropdownButton<ImportMode>(
+      value: mode,
+      items: [
+        for (final m in ImportMode.values)
+          DropdownMenuItem(
+            value: m,
+            child: Text(label(m), style: AppTypography.label),
+          ),
+      ],
+      onChanged: (v) {
+        if (v != null) notifier.set(v);
+      },
+    );
+    // 系统字号放大时下拉框放到说明下面：留在右边会把说明挤成一字一行
+    final below = MediaQuery.textScalerOf(context).scale(10) > 13;
+    final description = Text(
+      desc(mode),
+      style: AppTypography.label.copyWith(color: AppColors.text3),
+    );
     return ListTile(
       shape: tileBorderRadius != null
           ? RoundedRectangleBorder(borderRadius: tileBorderRadius!)
           : null,
       leading: const Icon(Icons.filter_alt_outlined, size: 20),
       title: Text(tr('importMode'), style: AppTypography.title),
-      subtitle: Text(
-        desc(mode),
-        style: AppTypography.label.copyWith(color: AppColors.text3),
-      ),
-      trailing: DropdownButton<ImportMode>(
-        value: mode,
-        items: [
-          for (final m in ImportMode.values)
-            DropdownMenuItem(
-              value: m,
-              child: Text(label(m), style: AppTypography.label),
-            ),
-        ],
-        onChanged: (v) {
-          if (v != null) notifier.set(v);
-        },
-      ),
+      subtitle: below
+          ? Column(crossAxisAlignment: CrossAxisAlignment.start, children: [description, picker])
+          : description,
+      trailing: below ? null : picker,
     );
   }
 }

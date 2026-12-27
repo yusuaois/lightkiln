@@ -138,6 +138,7 @@
   "isolateMode": "Single Edit",
   "preserveModeDescription": "Auto-Sync: adjustments also apply to photos you haven't edited on their own. Click to switch to Single Edit.",
   "isolateModeDescription": "Single Edit: Adjustments apply only to the current photo. Click to switch to Auto-Sync.",
+  "thumbCurrent": "Current",
   "multiSelect": "Multi-select",
   "multiSelectExit": "Exit Multi-select",
   "selectedShots": "{} selected",

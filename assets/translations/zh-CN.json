@@ -138,6 +138,7 @@
   "isolateMode": "隔离模式",
   "preserveModeDescription": "参数同步：改一张，没单独调过的照片都跟着变\n点击切换为隔离模式",
   "isolateModeDescription": "参数隔离：每张 shot 独立\n点击切换为同步模式",
+  "thumbCurrent": "当前",
   "multiSelect": "多选",
   "multiSelectExit": "退出多选",
   "selectedShots": "已选 {} 张",

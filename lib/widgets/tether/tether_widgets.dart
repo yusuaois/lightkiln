@@ -53,8 +53,10 @@ class TetherStatusBar extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     ref.watch(tickerProvider);
-    final isPhone = MediaQuery.of(context).size.shortestSide < 600;
-    return isPhone ? _buildPhone(context) : _buildDesktop(context);
+    final size = MediaQuery.sizeOf(context);
+    // 带文件夹路径的那种要够宽，系统字号放大时按比例更宽
+    final compact = size.shortestSide < 600 || size.width < MediaQuery.textScalerOf(context).scale(560);
+    return compact ? _buildPhone(context) : _buildDesktop(context);
   }
 
   Widget _buildPhone(BuildContext context) {
@@ -66,7 +68,7 @@ class TetherStatusBar extends ConsumerWidget {
           _PulsingDot(color: _dotColor),
           const SizedBox(width: 8),
           Text(
-            'Tether',
+            tr('settingsTether'),
             style: AppTypography.label.copyWith(
               color: AppColors.text,
               fontWeight: FontWeight.w600,
@@ -124,7 +126,7 @@ class TetherStatusBar extends ConsumerWidget {
           _PulsingDot(color: _dotColor),
           const SizedBox(width: 10),
           Text(
-            'Tether',
+            tr('settingsTether'),
             style: AppTypography.label.copyWith(
               color: AppColors.text,
               fontWeight: FontWeight.w600,
@@ -487,7 +489,9 @@ class _TetherThumbStripState extends State<TetherThumbStrip> {
                               borderRadius: BorderRadius.circular(2),
                             ),
                             child: Text(
-                              'Now',
+                              tr('thumbCurrent'),
+                              // 缩略图的大小不跟着系统字号变
+                              textScaler: TextScaler.noScaling,
                               style: AppTypography.caption.copyWith(
                                 color: AppColors.text,
                                 letterSpacing: 0.5,
@@ -520,10 +524,10 @@ class _TetherThumbStripState extends State<TetherThumbStrip> {
                     ),
                   ),
                   child: isPicked
-                      ? const Icon(
+                      ? Icon(
                           Icons.check,
                           size: 11,
-                          color: AppColors.text,
+                          color: Theme.of(context).colorScheme.onPrimary,
                         )
                       : null,
                 ),
