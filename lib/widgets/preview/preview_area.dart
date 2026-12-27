@@ -590,7 +590,7 @@ class _FormatMarqueeState extends State<_FormatMarquee>
   @override
   void initState() {
     super.initState();
-    _ticker = createTicker(_onTick)..start();
+    _ticker = createTicker(_onTick);
   }
 
   void _onTick(Duration elapsed) {
@@ -633,6 +633,15 @@ class _FormatMarqueeState extends State<_FormatMarquee>
           final textW = _measure(widget.text, avail);
           final overflow = textW > avail;
 
+          // 放得下时不滚：滚着的话，开始页会一直重画
+          if (overflow != _ticker.isActive) {
+            _last = null;
+            if (overflow) {
+              _ticker.start();
+            } else {
+              _ticker.stop();
+            }
+          }
           if (!overflow) {
             return Center(child: Text(widget.text, style: _style, maxLines: 1));
           }

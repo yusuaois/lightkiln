@@ -103,6 +103,23 @@ void main() {
     return (c, at);
   }
 
+  testWidgets('开始页：支持的格式一行放得下时画面停着，放不下时滚动', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    tester.view.physicalSize = const Size(1400, 900);
+    await preview(tester);
+    expect(tester.binding.hasScheduledFrame, isFalse);
+    tester.view.physicalSize = const Size(420, 900);
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pump(const Duration(seconds: 1));
+    expect(tester.state<ScrollableState>(find.byType(Scrollable)).position.pixels, closeTo(30, 1));
+    tester.view.physicalSize = const Size(1400, 900);
+    await tester.pump();
+    await tester.pump();
+    expect(tester.binding.hasScheduledFrame, isFalse);
+  });
+
   for (final (name, error) in [('开始页', null), ('打不开的提示', StateError('打不开'))]) {
     testWidgets('$name上的按钮', (tester) async {
       final (c, at) = await preview(tester, error: error, files: ['a.jpg']);
