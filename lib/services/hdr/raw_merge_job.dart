@@ -245,7 +245,7 @@ class RawMergeJob {
     final n = paths.length;
     debugPrint('[RawMerge] Merging $n photos');
 
-    // 不解码就知道的：不收的、放不到一起的、内存和盘不够的，不开始
+    // 不解码就知道的：不收的、放不到一起的、内存和盘不够的、存不下结果的，不开始
     final infos = <RawMergeInfo>[];
     for (final path in paths) {
       infos.add(await _guard(path, () => _native.probe(path)));
@@ -254,6 +254,8 @@ class RawMergeJob {
     }
     final width = infos.first.width, height = infos.first.height;
     _ensureMemory(width, height);
+    // 结果存在第一张旁边，那里要建得了文件（写保护的卡、只读的网络盘）
+    await NewFile.create(dir: p.dirname(paths.first), base: stamp, extension: 'dng', write: (file) => file.delete());
     await clearLeftovers(tempDir: _tempDir);
     final temp = Directory(p.join((await _tempDir()).path, kTempFolder));
     await temp.create(recursive: true);

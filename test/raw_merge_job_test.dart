@@ -408,6 +408,14 @@ void main() {
       expect(await job(['a.dng', 'b.dng']).run(), isNotNull);
     });
 
+    test('照片所在的文件夹里建不了文件：不解码', () async {
+      final photos = Directory(p.join(dir.path, 'photos'))..deleteSync();
+      await expectLater(job(['a.dng', 'b.dng']).run(), throwsA(isA<FileSystemException>()));
+      expect(native.log, ['probe a.dng', 'probe b.dng']);
+      photos.createSync();
+      expectNothingLeft();
+    });
+
     test('上一次留下的临时文件先扫掉：只扫自己的文件夹里带前缀的', () async {
       final temp = Directory(p.join(dir.path, 'tmp', RawMergeJob.kTempFolder))..createSync(recursive: true);
       File(p.join(temp.path, '${RawMergeJob.kTempPrefix}1-2-0.tmp')).writeAsBytesSync([1]);
