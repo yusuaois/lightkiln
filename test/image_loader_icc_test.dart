@@ -1,0 +1,205 @@
+// 带着颜色配置的照片从 ImageLoader 打开：JPEG、PNG、WebP、TIFF 都换算成 sRGB，全图、缩略图一样；
+// 没有配置的、本来就是 sRGB 的逐字节不变；引擎换算过的不再换
+//
+// 设备上运行：flutter run test/image_loader_icc_test.dart -d <设备>
+
+import 'dart:io';
+import 'dart:math' as math;
+import 'dart:ui' as ui;
+
+import 'package:e4pix/services/image/icc_to_srgb.dart';
+import 'package:e4pix/services/image/image_loader.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:image/image.dart' as img;
+
+import 'helpers/icc_samples.dart';
+
+const _green = [90, 160, 110], _orange = [200, 120, 60];
+
+final _image = swatches([_green, _orange], width: 24);
+
+Future<Uint8List> _rgba(ui.Image image) async => (await image.toByteData())!.buffer.asUint8List();
+
+/// 两块颜色中间的像素，差不超过 [within] 级
+Future<void> _expectColors(ui.Image image, List<List<int>> colors, {String? reason, int within = 1}) async {
+  final px = await _rgba(image);
+  for (final (i, color) in colors.indexed) {
+    final at = (image.height ~/ 2 * image.width + image.width * (2 * i + 1) ~/ (2 * colors.length)) * 4;
+    for (var c = 0; c < color.length; c++) {
+      expect(px[at + c], closeTo(color[c], within), reason: '$reason：${px.sublist(at, at + 4)}，应当是 $color');
+    }
+  }
+  image.dispose();
+}
+
+Future<Uint8List> _byEngine(Uint8List bytes, {int? width}) async {
+  final codec = await ui.instantiateImageCodec(bytes, targetWidth: width);
+  return _rgba((await codec.getNextFrame()).image);
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  tearDown(() => ImageLoader.debugEngineConverts = null);
+
+  // 应当的数是 lcms2 算的
+  final cases = {
+    'Display P3': (
+      p3,
+      const [
+        [61, 162, 105],
+        [213, 115, 42],
+      ],
+    ),
+    'Adobe RGB': (
+      adobe,
+      const [
+        [0, 161, 108],
+        [224, 121, 53],
+      ],
+    ),
+    'ProPhoto RGB': (
+      proPhoto,
+      const [
+        [0, 187, 120],
+        [255, 114, 57],
+      ],
+    ),
+  };
+  final writers = <String, Uint8List Function(img.Image, [Uint8List?])>{
+    'JPEG': jpeg,
+    'PNG': png,
+    'TIFF': tiff,
+    'WebP': webp,
+  };
+
+  for (final MapEntry(key: name, value: (profile, colors)) in cases.entries) {
+    test('$name：四种格式的全图、缩略图', () async {
+      final dir = await Directory.systemTemp.createTemp('e4pix_icc_');
+      addTearDown(() => dir.delete(recursive: true));
+      for (final MapEntry(key: format, value: write) in writers.entries) {
+        final path = '${dir.path}${Platform.pathSeparator}photo.$format';
+        await File(path).writeAsBytes(write(_image, profile));
+        // JPEG 压过一次，换算之前已经可以差 1 级
+        final within = format == 'JPEG' ? 3 : 1;
+
+        final (full, meta) = await ImageLoader.decodeFull(path);
+        expect((full.width, full.height, meta.s0Width, meta.s0Height), (48, 8, 48, 8));
+        await _expectColors(full, colors, reason: format, within: within);
+
+        final small = await ImageLoader.decodeThumbnail(path, maxEdge: 24);
+        expect((small.width, small.height), (24, 4));
+        await _expectColors(small, colors, reason: '$format 缩略图', within: within);
+      }
+    });
+  }
+
+  test('安卓上的 TIFF', () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    try {
+      final image = await ImageLoader.decodeBytes(tiff(_image, adobe));
+      await _expectColors(image, cases['Adobe RGB']!.$2);
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
+  test('没有配置、带的是 sRGB、配置是坏的：和引擎解出来的逐字节相同', () async {
+    final broken = Uint8List.fromList(p3)..fillRange(36, 40, 0);
+    for (final write in [jpeg, png, webp]) {
+      for (final profile in [null, srgb, broken]) {
+        final bytes = write(_image, profile);
+        for (final width in [null, 24]) {
+          final image = await ImageLoader.decodeBytes(bytes, targetWidth: width);
+          expect(await _rgba(image), await _byEngine(write(_image), width: width));
+          image.dispose();
+        }
+      }
+    }
+    for (final profile in [srgb, broken]) {
+      final image = await ImageLoader.decodeBytes(tiff(_image, profile));
+      expect(await _rgba(image), _image.convert(numChannels: 4).getBytes());
+      image.dispose();
+    }
+  });
+
+  test('引擎换算过的不再换', () async {
+    ImageLoader.debugEngineConverts = true;
+    final image = await ImageLoader.decodeBytes(png(_image, p3));
+    expect(await _rgba(image), await _byEngine(png(_image, p3)));
+    image.dispose();
+  });
+
+  test('带透明度的 PNG：颜色按没有预乘的换算，透明度不变', () async {
+    final bytes = png(
+      swatches([
+        [..._green, 255],
+        [..._green, 153],
+        [..._green, 0],
+      ]),
+      p3,
+    );
+    final image = await ImageLoader.decodeBytes(bytes);
+    final px = (await image.toByteData(format: ui.ImageByteFormat.rawStraightRgba))!.buffer.asUint8List();
+    image.dispose();
+    for (final (x, alpha) in [(4, 255), (12, 153), (20, 0)]) {
+      final p = px.sublist(x * 4, x * 4 + 4);
+      expect(p[3], alpha);
+      if (alpha == 0) continue;
+      for (var c = 0; c < 3; c++) {
+        // 预乘再除回来，差的级数跟着不透明度放大
+        expect(p[c], closeTo(const [61, 162, 105][c], alpha == 255 ? 1 : 2), reason: '$p');
+      }
+    }
+  });
+
+  test('灰度的 TIFF 带着伽马 1.75 的配置', () async {
+    final gray = img.Image(width: 16, height: 8, numChannels: 1)..clear(img.ColorUint8(1)..r = 90);
+    final image = await ImageLoader.decodeBytes(tiff(gray, icc(const [], gamma(1.75), space: 'GRAY')));
+    await _expectColors(image, const [
+      [112, 112, 112],
+    ]);
+  });
+
+  test('大照片一条一条换算：每一行都在原来的位置', () async {
+    const w = 2048, h = 2200;
+    final rgb = Uint8List(w * h * 3);
+    for (var y = 0, i = 0; y < h; y++) {
+      for (var x = 0; x < w; x++, i += 3) {
+        rgb
+          ..[i] = x
+          ..[i + 1] = y
+          ..[i + 2] = (x + y) >> 4;
+      }
+    }
+    final photo = img.Image.fromBytes(width: w, height: h, bytes: rgb.buffer);
+    final image = await ImageLoader.decodeBytes(png(photo, p3));
+    expect((image.width, image.height), (w, h));
+    final actual = await _rgba(image);
+    image.dispose();
+
+    final expected = photo.convert(numChannels: 4).getBytes();
+    IccToSrgb.of(jpeg(_image, p3))!.apply(expected);
+    var worst = 0;
+    for (var i = 0; i < expected.length; i++) {
+      worst = math.max(worst, (actual[i] - expected[i]).abs());
+    }
+    expect(worst, lessThanOrEqualTo(1));
+  });
+
+  test('随便一张照片：PNG（引擎解的）和 TIFF 换算出来最多差 1 级', () async {
+    final random = math.Random(3);
+    final photo = img.Image(width: 61, height: 47);
+    for (final p in photo) {
+      p.setRgb(random.nextInt(256), random.nextInt(256), random.nextInt(256));
+    }
+    final fromPng = await ImageLoader.decodeBytes(png(photo, adobe));
+    final fromTiff = await ImageLoader.decodeBytes(tiff(photo, adobe));
+    final a = await _rgba(fromPng), b = await _rgba(fromTiff);
+    for (var i = 0; i < a.length; i++) {
+      expect(a[i], closeTo(b[i], 1), reason: '$i');
+    }
+    fromPng.dispose();
+    fromTiff.dispose();
+  });
+}

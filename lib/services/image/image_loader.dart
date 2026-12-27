@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
 import 'dart:math' as math;
@@ -9,7 +10,9 @@ import 'package:image/image.dart' as img_pkg;
 
 import '../../native/raw_bridge.dart';
 import '../../render/gpu_limits.dart';
+import '../../render/graph/intermediate_format.dart';
 import '../debug/debug_log_service.dart';
+import 'icc_to_srgb.dart';
 
 /// 图片加载：RAW LibRaw，标准图片 Flutter 原生解码
 /// 产物为 8-bit sRGB ui.Image
@@ -66,24 +69,108 @@ class ImageLoader {
   /// 得到同一个像素网格（S4 ①：标准图的规范空间是 Flutter 解出的网格，不按 EXIF 摆正）。
   ///
   /// 没有给 [targetWidth]、照片又比一张纹理放得下的还大时，按比例缩小（[GpuLimits.fitted]），
-  /// 并用原来的宽高调一次 [onShrunk]
+  /// 并用原来的宽高调一次 [onShrunk]。
+  ///
+  /// 照片带着不是 sRGB 的颜色配置时换算成 sRGB（[IccToSrgb]）：引擎解码时换算过的不再换
   static Future<ui.Image> decodeBytes(
     Uint8List bytes, {
     int? targetWidth,
     void Function(int width, int height)? onShrunk,
   }) async {
     final tiff = isTiff(bytes);
+    final toSrgb = IccToSrgb.of(bytes);
     if (tiff && defaultTargetPlatform == TargetPlatform.android) {
-      return _decodeTiff(bytes, targetWidth: targetWidth, onShrunk: onShrunk);
+      return _decodeTiff(bytes, toSrgb, targetWidth: targetWidth, onShrunk: onShrunk);
     }
+    final ui.Image image;
     try {
-      return await _decodeWithEngine(bytes, targetWidth: targetWidth, onShrunk: onShrunk);
+      image = await _decodeWithEngine(bytes, targetWidth: targetWidth, onShrunk: onShrunk);
     } catch (e) {
       if (!tiff) rethrow;
       debugPrint('[ImageLoader] Flutter 解不了这个 TIFF，改用 package:image：$e');
-      return _decodeTiff(bytes, targetWidth: targetWidth, onShrunk: onShrunk);
+      return _decodeTiff(bytes, toSrgb, targetWidth: targetWidth, onShrunk: onShrunk);
+    }
+    if (toSrgb == null) return image;
+    final width = image.width, height = image.height;
+    final Uint8List rgba;
+    try {
+      if (await _engineConverts(tiff: tiff)) return image.clone();
+      rgba = Uint8List(width * height * 4);
+      // 一条一条读回来换算：多占的内存只有结果这一份
+      final rows = math.max(1, _stripPixels ~/ width);
+      for (var top = 0; top < height; top += rows) {
+        final strip = await _pixelsAsDrawn(image, top, math.min(rows, height - top));
+        rgba.setAll(top * width * 4, await _convert(strip, toSrgb));
+      }
+    } finally {
+      image.dispose();
+    }
+    return _imageOf(rgba, width, height);
+  }
+
+  static const _stripPixels = 4 << 20;
+
+  /// 后台换算。单独一个函数：交给那边的闭包只带着这两样
+  static Future<Uint8List> _convert(Uint8List rgba, IccToSrgb toSrgb) => Isolate.run(() {
+    toSrgb.apply(rgba);
+    return rgba;
+  });
+
+  /// [image] 从 [top] 起的 [rows] 行画进渲染的中间图之后的像素（预乘的 RGBA）。不能直接读 [image]：Skia 的图带着
+  /// 照片的颜色空间，读回来时照它换算，画进中间图时却不换算
+  static Future<Uint8List> _pixelsAsDrawn(ui.Image image, int top, int rows) async {
+    final recorder = ui.PictureRecorder();
+    ui.Canvas(recorder).drawImage(image, ui.Offset(0, -1.0 * top), ui.Paint()..blendMode = ui.BlendMode.src);
+    final picture = recorder.endRecording();
+    final ui.Image drawn;
+    try {
+      // 小图也等它画完再读
+      drawn = await rasterizePass(picture, image.width, rows, heavy: true);
+    } finally {
+      picture.dispose();
+    }
+    try {
+      return (await drawn.toByteData())!.buffer.asUint8List();
+    } finally {
+      drawn.dispose();
     }
   }
+
+  /// 引擎解出来的图照没照颜色配置换算过：解一张 1×1、Display P3 的，看数变了没有，一次运行只量一次。
+  /// JPEG、PNG、WebP 在引擎里是同一条路，缩不缩小也一样；TIFF 是系统解的，另量
+  static Future<bool> _engineConverts({required bool tiff}) async {
+    if (debugEngineConverts case final forced?) return forced;
+    if (_engineConvertsMeasured[tiff] case final known?) return known;
+    final image = await _decodeWithEngine(base64Decode(tiff ? _p3Tiff : _p3Png));
+    try {
+      return _engineConvertsMeasured[tiff] = (await _pixelsAsDrawn(image, 0, 1))[0] < 75;
+    } finally {
+      image.dispose();
+    }
+  }
+
+  static final _engineConvertsMeasured = <bool, bool>{};
+
+  /// 测试钩子：当作引擎换算过（true）、没有换算过（false）；null = 量出来的
+  @visibleForTesting
+  static bool? debugEngineConverts;
+
+  /// 1×1，Display P3 的 (90, 160, 110)，换算过是 (61, 162, 105)
+  static const _p3Png =
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAA3WlDQ1BQMwAAeNpjYGBcwgAELAoMDLl5JUVB7k4KEZFRCuyvGBiBEAwSk4sLGPCC'
+      'b9cgai/rMpAOOFNSi5OB9AcgVkguKCphYGAUALJVyksKQGwTIFukCOgoINsDxE6HsGNA7CQIuwCsJiTIGchuAZmTjsROQmLn5pQmQ+0FuZgnNS80'
+      'GOR9IJZhCGAwxiHPBpZ3BkIDBgZQ+KD7GyHWfJ+BwXb/////dyPEvPYzMGw0Z2Dg2okQ07BgYBDkZmA4sbMgsSgRLMQMxExpaQwMn5YzMPBGMjAI'
+      'XwDqiQYAj8E8UwEgzU8AAAAMSURBVHjaY4hakAcAAsABaUKvo+IAAAAASUVORK5CYII=';
+
+  /// 同一张图的 TIFF
+  static const _p3Tiff =
+      'SUkqAAgAAAAKAAABAwABAAAAAQAAAAEBAwABAAAAAQAAAAIBAwADAAAAhgAAAAMBAwABAAAAAQAAAAYBAwABAAAAAgAAABEBBAABAAAAMgIAABUB'
+      'AwABAAAAAwAAABYBAwABAAAAAQAAABcBBAABAAAAAwAAAHOHBwCkAQAAjgAAAAAAAAAIAAgACAAAAAAAAaQAAAAABCAAAG1udHJSR0IgWFlaIAfq'
+      'AAEAAQAAAAAAAGFjc3AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD21gABAAAAANMtAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'
+      'AAAAAAAAAAAAAAAAAAAAAAAAAAAACWRlc2MAAADwAAAAIGNwcnQAAAEQAAAAJHd0cHQAAAE0AAAAFHJYWVoAAAFIAAAAFGdYWVoAAAFcAAAAFGJY'
+      'WVoAAAFwAAAAFHJUUkMAAAGEAAAAIGdUUkMAAAGEAAAAIGJUUkMAAAGEAAAAIG1sdWMAAAAAAAAAAQAAAAxlblVTAAAABAAAABwAUAAzbWx1YwAA'
+      'AAAAAAABAAAADGVuVVMAAAAGAAAAHABDAEMAMAAAWFlaIAAAAAAAAPbWAAEAAAAA0y1YWVogAAAAAAAAg98AAD2/////u1hZWiAAAAAAAABKvwAA'
+      'sTcAAAq5WFlaIAAAAAAAACg4AAARCwAAyLlwYXJhAAAAAAADAAAAAmZmAADypwAADVkAABPQAAAKW1qgbg==';
 
   static Future<ui.Image> _decodeWithEngine(
     Uint8List bytes, {
@@ -142,21 +229,26 @@ class ImageLoader {
   /// package:image 解 TIFF（后台 isolate）：只取第一页，转成 8 位 RGBA，不应用 EXIF 方向。
   /// 有 [targetWidth] 且比原图窄时按面积平均缩小（不放大）；没有给它时，比纹理放得下的还大才缩
   static Future<ui.Image> _decodeTiff(
-    Uint8List bytes, {
+    Uint8List bytes,
+    IccToSrgb? toSrgb, {
     int? targetWidth,
     void Function(int width, int height)? onShrunk,
   }) async {
     debugTiffFallbackCount++;
     final maxEdge = targetWidth != null ? null : GpuLimits.maxTextureSize ?? await GpuLimits.probe();
     final (rgba, w, h, shrunkFrom) = await Isolate.run(
-      () => _tiffToRgba(bytes, targetWidth, maxEdge),
+      () => _tiffToRgba(bytes, toSrgb, targetWidth, maxEdge),
     );
     if (shrunkFrom case (final width, final height)?) onShrunk?.call(width, height);
+    return _imageOf(rgba, w, h);
+  }
+
+  static Future<ui.Image> _imageOf(Uint8List rgba, int width, int height) async {
     final buffer = await ui.ImmutableBuffer.fromUint8List(rgba);
     final descriptor = ui.ImageDescriptor.raw(
       buffer,
-      width: w,
-      height: h,
+      width: width,
+      height: height,
       pixelFormat: ui.PixelFormat.rgba8888,
     );
     try {
@@ -171,7 +263,12 @@ class ImageLoader {
   }
 
   /// 第四项：长边超过 [maxEdge]、缩小了的，原来的宽高
-  static (Uint8List, int, int, (int, int)?) _tiffToRgba(Uint8List bytes, int? targetWidth, int? maxEdge) {
+  static (Uint8List, int, int, (int, int)?) _tiffToRgba(
+    Uint8List bytes,
+    IccToSrgb? toSrgb,
+    int? targetWidth,
+    int? maxEdge,
+  ) {
     var image = _decodeFirstPage(bytes).convert(format: img_pkg.Format.uint8, numChannels: 4);
     (int, int)? shrunkFrom;
     if (maxEdge != null && math.max(image.width, image.height) > maxEdge) {
@@ -187,6 +284,7 @@ class ImageLoader {
       );
     }
     final rgba = image.getBytes(order: img_pkg.ChannelOrder.rgba);
+    toSrgb?.apply(rgba);
     return (rgba, image.width, image.height, shrunkFrom);
   }
 
