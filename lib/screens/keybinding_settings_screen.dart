@@ -7,6 +7,7 @@ import '../core/theme/app_colors.dart';
 import '../core/theme/app_typography.dart';
 import '../core/keybindings/app_action.dart';
 import '../core/keybindings/keybinding_service.dart';
+import '../widgets/app/page_bar.dart';
 import '../widgets/preview/brush_resize_region.dart' show brushDragSupported;
 
 class KeybindingSettingsScreen extends ConsumerWidget {
@@ -50,10 +51,8 @@ class KeybindingSettingsScreen extends ConsumerWidget {
 
   PreferredSizeWidget _buildAppBar(BuildContext context, WidgetRef ref) {
     final notifier = ref.read(keybindingServiceProvider.notifier);
-    return AppBar(
-      title: Text(tr('settingsKeybindings')),
-      backgroundColor: AppColors.surround,
-      elevation: 0,
+    return PageBar(
+      title: tr('settingsKeybindings'),
       actions: [
         TextButton(
           onPressed: () async {

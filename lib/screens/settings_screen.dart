@@ -5,6 +5,7 @@ import '../core/theme/app_colors.dart';
 import '../core/theme/app_spacing.dart';
 import '../core/theme/neutral_slider.dart';
 import '../core/theme/app_typography.dart';
+import '../widgets/app/page_bar.dart';
 import '../widgets/settings/tether_tiles.dart';
 import '../widgets/settings/import_tiles.dart';
 import '../widgets/settings/ai_tiles.dart';
@@ -26,11 +27,7 @@ class SettingsScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     return Scaffold(
       backgroundColor: AppColors.surround,
-      appBar: AppBar(
-        title: Text(tr("settings")),
-        backgroundColor: AppColors.surround,
-        elevation: 0,
-      ),
+      appBar: PageBar(title: tr("settings")),
       // In wide windows the content is at most 720 wide and centered. The touch area of sliders
       // follows the platform (48 on touch screens).
       body: SliderTheme(

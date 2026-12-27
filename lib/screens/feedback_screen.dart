@@ -18,6 +18,7 @@ import '../services/feedback/feedback_log.dart';
 import '../services/feedback/feedback_report.dart';
 import '../state/providers.dart';
 import '../state/stored_setting.dart';
+import '../widgets/app/page_bar.dart';
 import '../widgets/app/text_dialog.dart';
 
 /// Reports a problem: write a description, save a log, open a prefilled GitHub page.
@@ -195,7 +196,7 @@ class _FeedbackScreenState extends ConsumerState<FeedbackScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: AppColors.surround,
-      appBar: keyboardLeavesLittle(context) ? null : AppBar(title: Text(tr('feedback'))),
+      appBar: keyboardLeavesLittle(context) ? null : PageBar(title: tr('feedback')),
       // In wide windows at most 720 wide and centered, like the settings.
       body: LayoutBuilder(
         builder: (context, c) {
@@ -489,7 +490,7 @@ class FeedbackLogScreen extends StatelessWidget {
     final lines = text.split('\n');
     return Scaffold(
       backgroundColor: AppColors.surround,
-      appBar: AppBar(title: Text(tr('feedbackLog'))),
+      appBar: PageBar(title: tr('feedbackLog')),
       body: SelectionArea(
         child: ListView.builder(
           padding: EdgeInsets.fromLTRB(16, 12, 16, 12 + MediaQuery.paddingOf(context).bottom),

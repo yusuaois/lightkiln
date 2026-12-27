@@ -14,6 +14,7 @@ import '../core/models/tethered_shot.dart';
 import '../state/providers.dart';
 import '../widgets/app/file_name_text.dart';
 import '../widgets/app/format_label.dart';
+import '../widgets/app/page_bar.dart';
 
 /// Picks a folder, then photos inside it. Lists only what [mode] would import.
 Future<List<String>?> openFolderImport(NavigatorState navigator, ImportMode mode) async {
@@ -114,12 +115,8 @@ class _FolderImportScreenState extends State<_FolderImportScreen> {
   }
 
   PreferredSizeWidget _buildAppBar(bool allSelected) {
-    return AppBar(
-      backgroundColor: AppColors.surround,
-      title: Text(
-        p.basename(widget.dirPath),
-        style: AppTypography.headline,
-      ),
+    return PageBar(
+      title: p.basename(widget.dirPath),
       actions: [
         if (_rawPaths.isNotEmpty)
           TextButton(

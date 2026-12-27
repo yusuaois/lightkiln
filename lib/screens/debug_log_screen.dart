@@ -10,6 +10,7 @@ import '../core/theme/app_colors.dart';
 import '../core/theme/app_typography.dart';
 import '../persistence/new_file.dart';
 import '../services/debug/debug_log_service.dart';
+import '../widgets/app/page_bar.dart';
 import '../widgets/app/text_dialog.dart';
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -478,12 +479,7 @@ class _DebugLogScreenState extends State<DebugLogScreen> {
       backgroundColor: AppColors.surround,
       appBar: keyboardLeavesLittle(context)
           ? null
-          : AppBar(
-              title: Text(tr('debugLog')),
-              backgroundColor: AppColors.surround,
-              elevation: 0,
-              actions: _buildAppBarActions(filtered),
-            ),
+          : PageBar(title: tr('debugLog'), actions: _buildAppBarActions(filtered)),
       body: Padding(
         padding: const EdgeInsets.all(12),
         child: Column(
