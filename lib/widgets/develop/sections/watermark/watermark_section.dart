@@ -104,7 +104,7 @@ class WatermarkSection extends ConsumerWidget {
           _ColorTile(
             label: tr('watermarkBgColor'),
             color: cfg.backgroundColor,
-            onChanged: (c) => set((cfg) => cfg.copyWith(backgroundColor: c)),
+            onChanged: (c) => set((cfg) => cfg.withBackgroundColor(c)),
           ),
         if (cfg.backgroundType == BackgroundType.image) ...[
           const SizedBox(height: 6),

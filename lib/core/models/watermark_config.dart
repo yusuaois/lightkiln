@@ -249,6 +249,18 @@ class WatermarkConfig {
 
   WatermarkConfig get toggled => copyWith(enabled: !enabled);
 
+  /// Changes the background to [color], and the text and logo to light or dark, whichever stands
+  /// out from it. Over the photo they stay as they are.
+  WatermarkConfig withBackgroundColor(Color color) => copyWith(
+    backgroundColor: color,
+    colorMode: switch (color.computeLuminance()) {
+      _ when infoPlacement.isOverlay => null,
+      // Black and white have the same contrast to 0.18.
+      > 0.18 => WatermarkColorMode.dark,
+      _ => WatermarkColorMode.light,
+    },
+  );
+
   WatermarkConfig copyWith({
     bool? enabled,
     double? blurRadius,
