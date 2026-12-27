@@ -139,11 +139,13 @@ void main() {
             data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(scale)),
             child: child!,
           ),
-          home: Builder(
-            builder: (context) => TextButton(
-              onPressed: () =>
-                  Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const FeedbackScreen())),
-              child: const Text('打开那一页'),
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => TextButton(
+                onPressed: () =>
+                    Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const FeedbackScreen())),
+                child: const Text('打开那一页'),
+              ),
             ),
           ),
         ),
@@ -255,6 +257,22 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
     expect(textIn(tester, whatField), '写错了');
     expect(container.read(feedbackDraftProvider), '写错了');
+  });
+
+  testWidgets('清空之后离开这一页，提示还在：撤销照样把字放回去', (tester) async {
+    await open(tester);
+    await tester.enterText(whatField, '写错了');
+    await tester.pump();
+    await press(tester, '清空');
+    await tester.pageBack();
+    await settle(tester);
+    expect(find.byType(FeedbackScreen), findsNothing);
+    await tester.tap(find.text('撤销'));
+    await settle(tester);
+    expect(container.read(feedbackDraftProvider), '写错了');
+    await tester.tap(find.text('打开那一页'));
+    await settle(tester);
+    expect(textIn(tester, whatField), '写错了');
   });
 
   testWidgets('不附日志：存日志那一步没有了，后面的往前编号', (tester) async {

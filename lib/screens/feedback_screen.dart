@@ -89,7 +89,8 @@ class _FeedbackScreenState extends ConsumerState<FeedbackScreen> {
     final before = _what.text;
     _what.clear();
     _saveDraft();
-    _say(tr('feedbackCleared'), undo: () => _what.text = before);
+    // 提示还在、这一页已经关了：直接改存着的那一份
+    _say(tr('feedbackCleared'), undo: () => mounted ? _what.text = before : unawaited(_draft.set(before)));
   }
 
   Future<void> _fillInfo() async {
@@ -182,7 +183,7 @@ class _FeedbackScreenState extends ConsumerState<FeedbackScreen> {
           content: Text(message),
           action: undo == null
               ? null
-              : SnackBarAction(label: tr('feedbackUndo'), onPressed: () => mounted ? undo() : null),
+              : SnackBarAction(label: tr('feedbackUndo'), onPressed: undo),
           persist: false,
         ),
       );
