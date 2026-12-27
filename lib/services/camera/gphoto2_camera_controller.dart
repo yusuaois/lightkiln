@@ -24,32 +24,44 @@ typedef RunProcess =
       Encoding? stderrEncoding,
     });
 
-/// 用 `gphoto2` 命令联机（Windows 上在 WSL 里跑）。
+/// 桌面上联机：Linux、macOS 用装好的 `gphoto2`，Windows 用随应用带着的 `e4pix_camera.exe`（`native/camera`）。
+/// 两个的参数和输出一样；怎么停、怎么按快门不同，后一个断开了会等相机回来。
 ///
 /// 一次联机从头到尾是 [_tether] 一个 Future：建收件夹、起进程、等它退出、把剩下的照片搬走。在哪一步失败、怎么停的，
 /// 最后都发 [CameraDisconnected]，界面才回到没连接的样子。
 class Gphoto2CameraController implements CameraController {
   Gphoto2CameraController({
-    this.command = 'gphoto2',
-    bool? viaWsl,
+    bool? bundled,
+    String? command,
+    List<String>? fallbacks,
     StartProcess start = Process.start,
     RunProcess run = Process.run,
     DateTime Function()? now,
-  }) : _viaWsl = viaWsl ?? Platform.isWindows,
+  }) : _bundled = bundled ?? Platform.isWindows,
        _start = start,
        _run = run,
-       _now = now ?? (() => DateTime.now());
+       _now = now ?? (() => DateTime.now()) {
+    _commands = [
+      command ?? (_bundled ? p.join(p.dirname(Platform.resolvedExecutable), _helper) : 'gphoto2'),
+      ...?fallbacks ?? (Platform.isMacOS ? _homebrew : null),
+    ];
+  }
 
-  final String command;
-  final bool _viaWsl;
+  static const _helper = 'e4pix_camera.exe';
+
+  /// 从访达打开的应用，PATH 里没有 Homebrew 的文件夹
+  static const _homebrew = ['/opt/homebrew/bin/gphoto2', '/usr/local/bin/gphoto2'];
+
+  /// 用的是 [_helper]
+  final bool _bundled;
   final StartProcess _start;
   final RunProcess _run;
   final DateTime Function() _now;
 
-  Process? _process;
+  /// 依次试；找到了就只剩那一个
+  late List<String> _commands;
 
-  /// WSL 里的进程号，[_launcher] 印出来的那一行到了才有
-  var _wslPid = Completer<int>();
+  Process? _process;
   Future<void>? _session;
   Future<void>? _stopping;
 
@@ -58,46 +70,45 @@ class Gphoto2CameraController implements CameraController {
 
   static const _encoding = Utf8Codec(allowMalformed: true);
 
-  /// 不设的话，`wsl` 自己的报错是 UTF-16
-  static const _wslEnvironment = {'WSL_UTF8': '1'};
+  static const _exitNoChannel = 3, _exitNoCamera = 4;
 
-  /// 在 WSL 里进到 `$1`、印出进程号，再换成后面的命令。
-  /// 里面不用引号（`IFS` 清空、`set -f`，变量就不会再被拆开）：少一层要转义的
-  static const _launcher =
-      'set -f; IFS=; cd \$1 || exit $_exitUnreachable; shift; echo $_pidMark\$\$; exec env LC_ALL=C \$@';
-  static const _pidMark = 'e4pix-pid:';
-  static const _exitUnreachable = 97;
+  static bool _isMissing(Object e) => e is ProcessException && e.errorCode == 2;
 
-  /// `--exec`：不经过 WSL 里的 shell，不然参数里的 `(`、`&`、`$` 会被它再解析一遍
-  Future<ProcessResult> _runWsl(List<String> command) => _run(
-    'wsl',
-    ['--exec', ...command],
-    environment: _wslEnvironment,
-    stdoutEncoding: _encoding,
-    stderrEncoding: _encoding,
-  ).timeout(const Duration(seconds: 8));
+  Future<T> _withCommand<T>(Future<T> Function(String command) launch) async {
+    for (var i = 0; ; i++) {
+      try {
+        final result = await launch(_commands[i]);
+        _commands = [_commands[i]];
+        return result;
+      } on ProcessException catch (e) {
+        if (!_isMissing(e) || i == _commands.length - 1) rethrow;
+      }
+    }
+  }
+
+  String _startError(Object e) => switch (e) {
+    CameraException(:final message) => message,
+    _ when _isMissing(e) => tr(_bundled ? 'cameraHelperMissing' : 'cameraGphoto2Missing'),
+    _ => tr('cameraStartFailed', args: ['$e']),
+  };
 
   // 探测相机
   @override
   Future<List<DetectedCamera>> detectCameras() async {
     final ProcessResult res;
     try {
-      res = _viaWsl
-          ? await _runWsl([command, '--auto-detect'])
-          : await _run(
-              command,
-              ['--auto-detect'],
-              stdoutEncoding: _encoding,
-              stderrEncoding: _encoding,
-            ).timeout(const Duration(seconds: 8));
+      res = await _withCommand(
+        (command) => _run(command, ['--auto-detect'], stdoutEncoding: _encoding, stderrEncoding: _encoding),
+      ).timeout(const Duration(seconds: 8));
     } on TimeoutException {
-      throw CameraException(tr('cameraGphoto2Timeout'));
+      throw CameraException(tr('cameraUsbTimeout'));
     } catch (e) {
-      throw CameraException(tr('cameraGphoto2StartFailed', args: [e.toString()]));
+      throw CameraException(_startError(e));
     }
 
+    if (_bundled && res.exitCode == _exitNoChannel) throw CameraException(tr('cameraNoMediaFeature'));
     if (res.exitCode != 0) {
-      throw CameraException(tr('cameraGphoto2Error', args: ['${res.stderr}']));
+      throw CameraException(tr('cameraDetectFailed', args: ['${res.stderr}'.trim()]));
     }
     return _parseAutoDetect(res.stdout as String);
   }
@@ -147,7 +158,6 @@ class Gphoto2CameraController implements CameraController {
   Future<void> _tether(DetectedCamera camera, String saveFolder, void Function(CameraEvent) emit) async {
     TetherInbox? inbox;
     Timer? timer;
-    final pid = _wslPid = Completer<int>();
     try {
       final box = inbox = await TetherInbox.open(
         saveFolder,
@@ -156,19 +166,27 @@ class Gphoto2CameraController implements CameraController {
         onError: (e) => emit(CameraError('$e')),
       );
       await box.recoverOthers(now: _now());
-      final process = _process = await _launch(camera, box.path, saveFolder);
+      final process = _process = await _launch(camera, box.path);
+      // 它退出之后再写的，出错不管
+      process.stdin.done.ignore();
       // 还在启动的时候就说停了
       if (_stopping != null) unawaited(_end(process));
-      emit(CameraConnected(camera.model));
+      if (!_bundled) emit(CameraConnected(camera.model));
 
+      // 连不上的原因等退出了一起说
+      var isBusy = false;
       final output = [
         _lines(process.stdout).forEach((line) {
-          if (line.startsWith(_pidMark) && !pid.isCompleted) pid.complete(int.parse(line.substring(_pidMark.length)));
-          if (line.contains('UNKNOWN PTP Event c107')) emit(const CameraTakingShot());
+          final event = _eventOf(line);
+          if (event != null) emit(event);
           box.sweep();
         }),
         _lines(process.stderr).forEach((line) {
-          if (line.contains('ERROR') || line.contains('*** Error')) emit(CameraError(line));
+          if (line.contains('Could not claim')) {
+            isBusy = true;
+          } else if (!line.startsWith(_cannotConnect) && (line.contains('ERROR') || line.contains('*** Error'))) {
+            emit(CameraError(_errorOf(line)));
+          }
         }),
       ];
       timer = Timer.periodic(const Duration(milliseconds: 500), (_) => box.sweep());
@@ -176,13 +194,18 @@ class Gphoto2CameraController implements CameraController {
       final exitCode = await process.exitCode;
       // 它退出时，最后几行（为什么退出）可能还没有读到。只等一会儿：有别的进程占着管子时等不到头
       await Future.wait(output).timeout(const Duration(seconds: 1), onTimeout: () => const []);
-      if (_viaWsl && exitCode == _exitUnreachable) {
-        emit(CameraError(tr('cameraFolderUnreachable', args: [saveFolder])));
-      } else if (exitCode != 0 && _stopping == null) {
-        emit(CameraError(tr('cameraGphoto2Exit', args: ['$exitCode'])));
+      if (exitCode != 0 && _stopping == null) {
+        emit(
+          CameraError(switch (exitCode) {
+            _ when isBusy => tr('cameraBusy'),
+            _exitNoChannel when _bundled => tr('cameraNoMediaFeature'),
+            _exitNoCamera when _bundled => tr('cameraNotFound'),
+            _ => tr('cameraExited', args: ['$exitCode']),
+          }),
+        );
       }
     } catch (e) {
-      emit(CameraError(e is CameraException ? e.message : tr('cameraStartFailed', args: ['$e'])));
+      emit(CameraError(_startError(e)));
     } finally {
       timer?.cancel();
       _process = null;
@@ -196,22 +219,55 @@ class Gphoto2CameraController implements CameraController {
       .map((line) => line.trim())
       .where((line) => line.isNotEmpty);
 
-  Future<Process> _launch(DetectedCamera camera, String inbox, String saveFolder) async {
-    // 当前目录就是收件夹，所以只写文件名：路径里要是有 `%`，在这里是格式符
-    final arguments = ['--port', camera.port, '--capture-tethered', '--filename', '%f.%C'];
-    if (!_viaWsl) {
-      return _start(command, arguments, workingDirectory: inbox, environment: const {'LC_ALL': 'C'});
+  static const _connected = 'Connected to ', _cannotConnect = '*** Error: cannot connect: ';
+
+  CameraEvent? _eventOf(String line) {
+    if (line.startsWith(_connected)) return CameraConnected(line.substring(_connected.length));
+    if (line == 'Disconnected') return const CameraLost();
+    if (line == 'Capturing' || line.contains('UNKNOWN PTP Event c107')) return const CameraTakingShot();
+    return null;
+  }
+
+  static final _errorRe = RegExp(r'^\*\*\* Error: (.+?): (.+)$');
+
+  String _errorOf(String line) {
+    final match = _bundled ? _errorRe.firstMatch(line) : null;
+    if (match == null) return line;
+    final what = match[1]!, why = match[2]!;
+    return switch (what) {
+      'capture failed' => tr('cameraCaptureFailed', args: [why]),
+      'camera does not answer' => tr('cameraNoResponse'),
+      _ => tr(why.startsWith('cannot save') ? 'cameraCannotSave' : 'cameraReceiveFailed', args: [what]),
+    };
+  }
+
+  Future<Process> _launch(DetectedCamera camera, String inbox) => _withCommand(
+    (command) => _start(
+      command,
+      [
+        '--port',
+        camera.port,
+        '--capture-tethered',
+        // 不加的话，收一张就删掉相机里的一张。富士联机时照片只在相机的内存里，不删会占满
+        if (!_bundled && !camera.model.startsWith('Fuji')) '--keep',
+        // 当前目录就是收件夹，所以只写文件名：路径里要是有 `%`，在这里是格式符
+        '--filename',
+        '%f.%C',
+      ],
+      workingDirectory: inbox,
+      environment: _bundled ? null : const {'LC_ALL': 'C'},
+    ),
+  );
+
+  @override
+  Future<void> triggerCapture() async {
+    final process = _process;
+    if (process == null || _stopping != null) return;
+    if (_bundled) {
+      process.stdin.writeln('capture');
+    } else {
+      process.kill(ProcessSignal.sigusr1);
     }
-    final converted = await _runWsl(['wslpath', '-a', '-u', inbox.replaceAll(r'\', '/')]);
-    final path = (converted.stdout as String).trim();
-    if (converted.exitCode != 0 || path.isEmpty) {
-      throw CameraException(tr('cameraFolderUnreachable', args: [saveFolder]));
-    }
-    return _start(
-      'wsl',
-      ['--exec', 'sh', '-c', _launcher, 'sh', path, command, ...arguments],
-      environment: _wslEnvironment,
-    );
   }
 
   // 停止
@@ -228,28 +284,15 @@ class Gphoto2CameraController implements CameraController {
 
   /// 先请它自己收尾（合上和相机的会话），不听再强行结束
   Future<void> _end(Process process) async {
-    Future<bool> exitedWithin(int seconds) =>
-        process.exitCode.then((_) => true).timeout(Duration(seconds: seconds), onTimeout: () => false);
-    if (!_viaWsl) {
+    if (_bundled) {
+      process.stdin.close().ignore();
+    } else {
       process.kill(ProcessSignal.sigint);
-      if (!await exitedWithin(2)) process.kill(ProcessSignal.sigkill);
-      return;
     }
-    // 结束 `wsl` 不等于结束 WSL 里的 `gphoto2`，它还占着相机：按进程号来。刚启动的等它印出来
-    final pid = await Future.any<int?>([
-      _wslPid.future,
-      process.exitCode.then((_) => null),
-    ]).timeout(const Duration(seconds: 2), onTimeout: () => null);
-    if (pid != null) {
-      for (final (signal, wait) in const [('INT', 3), ('KILL', 1)]) {
-        try {
-          await _runWsl(['sh', '-c', 'kill -$signal \$1', 'sh', '$pid']);
-        } catch (_) {
-          // WSL 叫不动，下面直接结束 `wsl`
-        }
-        if (await exitedWithin(wait)) return;
-      }
+    try {
+      await process.exitCode.timeout(const Duration(seconds: 2));
+    } on TimeoutException {
+      process.kill(ProcessSignal.sigkill);
     }
-    process.kill();
   }
 }

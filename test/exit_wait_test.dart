@@ -43,6 +43,9 @@ class _Camera implements CameraController {
   }
 
   @override
+  Future<void> triggerCapture() async {}
+
+  @override
   bool get isActive => true;
 }
 

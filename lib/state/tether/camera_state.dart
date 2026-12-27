@@ -16,12 +16,16 @@ class CameraState {
   final CameraController? controller;
   final String? modelName;
   final bool shutterFlash;
+
+  /// 相机断开了，在等它回来
+  final bool isWaiting;
   final String? lastError;
 
   const CameraState({
     this.controller,
     this.modelName,
     this.shutterFlash = false,
+    this.isWaiting = false,
     this.lastError,
   });
 
@@ -31,6 +35,7 @@ class CameraState {
     CameraController? controller,
     String? modelName,
     bool? shutterFlash,
+    bool? isWaiting,
     String? lastError,
     bool clearController = false,
     bool clearError = false,
@@ -38,6 +43,7 @@ class CameraState {
     controller: clearController ? null : (controller ?? this.controller),
     modelName: clearController ? null : (modelName ?? this.modelName),
     shutterFlash: shutterFlash ?? this.shutterFlash,
+    isWaiting: !clearController && (isWaiting ?? this.isWaiting),
     lastError: clearError ? null : (lastError ?? this.lastError),
   );
 }
@@ -111,7 +117,9 @@ class CameraNotifier extends Notifier<CameraState> {
     if (!ref.mounted) return;
 
     if (ev is CameraConnected) {
-      state = state.copyWith(modelName: ev.model);
+      state = state.copyWith(modelName: ev.model, isWaiting: false);
+    } else if (ev is CameraLost) {
+      state = state.copyWith(isWaiting: true);
     } else if (ev is CameraTakingShot) {
       state = state.copyWith(shutterFlash: true);
       _shutterDebouncer.run(const Duration(milliseconds: 200), () {
@@ -148,9 +156,12 @@ class CameraNotifier extends Notifier<CameraState> {
   }
 
   Future<void> triggerCapture() async {
-    final ctrl = state.controller;
-    if (ctrl is LibGphoto2AndroidController) {
-      await ctrl.triggerCapture();
+    // 同样的错误再来一次，也要再提示
+    state = state.copyWith(clearError: true);
+    try {
+      await state.controller?.triggerCapture();
+    } on CameraException catch (e) {
+      if (ref.mounted) state = state.copyWith(lastError: e.message);
     }
   }
 }

@@ -991,6 +991,7 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
       shotCount: shotCount,
       lastShotAt: session.lastShotAt,
       onStop: _stopAllTether,
+      waitingFor: cameraState.isWaiting ? cameraState.modelName : null,
       preserveParams: preserve,
       onPreserveChanged: _togglePreserve,
     );

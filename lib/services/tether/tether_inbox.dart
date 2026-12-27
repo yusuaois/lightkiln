@@ -6,10 +6,10 @@ import 'package:path/path.dart' as p;
 import '../../persistence/codec_v2/sidecar_v2_io.dart';
 import '../../persistence/new_file.dart';
 
-/// 联机下载用的收件夹：`gphoto2` 只往这里存，存好的由这里搬进保存的文件夹。
+/// 联机下载用的收件夹：下载的进程（`gphoto2`、`e4pix_camera`）只往这里存，存好的由这里搬进保存的文件夹。
 ///
-/// 让它直接存进保存的文件夹时，碰到同名的它会停下来问要不要盖掉，没有人答，这一张和后面的就都不再下载；替它答「不」，
-/// 它当作存好了，接着就删掉相机里的那张。收件夹开始时是空的，问不到；名字由 [NewFile] 占，不盖掉已有的。
+/// 让 `gphoto2` 直接存进保存的文件夹时，碰到同名的它会停下来问要不要盖掉，没有人答，这一张和后面的就都不再下载；替它答「不」，
+/// 它当作存好了，不留照片的相机里那张就删掉了。收件夹开始时是空的，问不到；名字由 [NewFile] 占，不盖掉已有的。
 ///
 /// 它先下载成 `tmpfile…`，再在同一个文件夹里改名：看到正式的名字就是传完了的。
 class TetherInbox {
@@ -27,7 +27,7 @@ class TetherInbox {
   /// 有搬不动的。留在收件夹里，下一遍再试；同样的原因只报一次
   final void Function(FileSystemException error)? onError;
 
-  /// 不用点开头：应用被强行结束时，里面的照片（相机里已经没有了）要用户自己找得到
+  /// 不用点开头：应用被强行结束时，里面的照片（相机里可能已经没有了）要用户自己找得到
   static final _name = RegExp(r'^e4pix-in-\d+-\d+$');
   static const _partPrefix = 'tmpfile';
 
@@ -124,7 +124,7 @@ class TetherInbox {
       extension: extension.isEmpty ? '' : extension.substring(1),
       // 旁边留着同名的编辑文件也算占了，不然新照片一进来就带着别的照片的调整
       isTaken: (path) => File(SidecarV2Io.sidecarPath(path)).exists(),
-      // 只有改名这一句：它抛错时占着的文件会被删掉，改名成功之后再抛，删掉的就是相机里已经没有的这一张
+      // 只有改名这一句：它抛错时占着的文件会被删掉，改名成功之后再抛，删掉的就是相机里可能已经没有的这一张
       write: (claimed) => file.rename(claimed.path),
     );
     onSaved?.call(saved.path);

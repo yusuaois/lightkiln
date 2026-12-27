@@ -20,6 +20,9 @@ class TetherStatusBar extends ConsumerWidget {
   final DateTime? lastShotAt;
   final VoidCallback onStop;
 
+  /// 断开了、在等它回来的相机
+  final String? waitingFor;
+
   final bool preserveParams;
   final ValueChanged<bool> onPreserveChanged;
 
@@ -29,6 +32,7 @@ class TetherStatusBar extends ConsumerWidget {
     required this.shotCount,
     required this.lastShotAt,
     required this.onStop,
+    this.waitingFor,
     required this.preserveParams,
     required this.onPreserveChanged,
   });
@@ -41,6 +45,10 @@ class TetherStatusBar extends ConsumerWidget {
     if (m < 60) return tr("minutesAgo", args: [m.toString()]);
     return tr("hoursAgo", args: [(m ~/ 60).toString()]);
   }
+
+  String? get _waiting => waitingFor == null ? null : tr('cameraWaiting', args: [waitingFor!]);
+
+  Color get _dotColor => waitingFor == null ? AppColors.success : AppColors.warning;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -55,7 +63,7 @@ class TetherStatusBar extends ConsumerWidget {
       decoration: const BoxDecoration(color: Colors.transparent),
       child: Row(
         children: [
-          const _PulsingDot(color: AppColors.success),
+          _PulsingDot(color: _dotColor),
           const SizedBox(width: 8),
           Text(
             'Tether',
@@ -67,8 +75,9 @@ class TetherStatusBar extends ConsumerWidget {
           const SizedBox(width: 8),
           Expanded(
             child: Text(
-              '${tr("shotCount", args: [shotCount.toString()])}'
-              '${lastShotAt == null ? '' : ' · ${_ago(lastShotAt!)}'}',
+              _waiting ??
+                  '${tr("shotCount", args: [shotCount.toString()])}'
+                      '${lastShotAt == null ? '' : ' · ${_ago(lastShotAt!)}'}',
               style: AppTypography.label.copyWith(
                 color: AppColors.text2,
               ),
@@ -112,7 +121,7 @@ class TetherStatusBar extends ConsumerWidget {
       decoration: const BoxDecoration(color: Colors.transparent),
       child: Row(
         children: [
-          const _PulsingDot(color: AppColors.success),
+          _PulsingDot(color: _dotColor),
           const SizedBox(width: 10),
           Text(
             'Tether',
@@ -124,7 +133,7 @@ class TetherStatusBar extends ConsumerWidget {
           const SizedBox(width: 6),
           Expanded(
             child: Text(
-              watchPath,
+              _waiting ?? watchPath,
               style: AppTypography.label.copyWith(
                 color: AppColors.text2,
                 fontFeatures: const [FontFeature.tabularFigures()],

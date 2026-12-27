@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:easy_localization/easy_localization.dart';
@@ -32,12 +33,19 @@ class _CameraPickerDialogState extends ConsumerState<CameraPickerDialog> {
   String? _error;
   bool _rememberAsDefault = false;
   bool _loadedDefault = false;
+  Timer? _next;
 
   @override
   void initState() {
     super.initState();
     _detect();
     _useDefaultFolder();
+  }
+
+  @override
+  void dispose() {
+    _next?.cancel();
+    super.dispose();
   }
 
   Future<void> _useDefaultFolder() async {
@@ -49,24 +57,31 @@ class _CameraPickerDialogState extends ConsumerState<CameraPickerDialog> {
     });
   }
 
-  Future<void> _detect() async {
-    setState(() {
-      _detecting = true;
-      _error = null;
-    });
-    try {
-      final list = await widget.controller.detectCameras();
+  Future<void> _detect({bool quiet = false}) async {
+    if (!quiet) {
       setState(() {
-        _cameras = list;
-        _selected = list.isNotEmpty ? list.first : null;
-        _detecting = false;
-      });
-    } catch (e) {
-      setState(() {
-        _error = e.toString();
-        _detecting = false;
+        _detecting = true;
+        _error = null;
       });
     }
+    var list = const <DetectedCamera>[];
+    String? error;
+    try {
+      list = await widget.controller.detectCameras();
+    } catch (e) {
+      error = e is CameraException ? e.message : e.toString();
+    }
+    if (!mounted) return;
+    setState(() {
+      _cameras = list;
+      _selected = list.where((c) => c.port == _selected?.port).firstOrNull ?? list.firstOrNull;
+      _error = error;
+      _detecting = false;
+    });
+    // 插上就自己出现。安卓上每看一次都可能问 USB 权限，不看
+    if (Platform.isAndroid) return;
+    _next?.cancel();
+    _next = Timer(const Duration(seconds: 2), () => _detect(quiet: true));
   }
 
   Future<void> _pickFolder() async {
@@ -105,23 +120,25 @@ class _CameraPickerDialogState extends ConsumerState<CameraPickerDialog> {
       children: [
         Row(
           children: [
-            Text(
-              tr("detectedCameras"),
-              style: AppTypography.label.copyWith(
-                fontWeight: FontWeight.w600,
+            Expanded(
+              child: Text(
+                tr("detectedCameras"),
+                style: AppTypography.label.copyWith(
+                  fontWeight: FontWeight.w600,
+                ),
               ),
             ),
-            const Spacer(),
             IconButton(
               icon: const Icon(Icons.refresh, size: 16),
               visualDensity: VisualDensity.compact,
               tooltip: tr("reDetect"),
-              onPressed: _detecting ? null : _detect,
+              onPressed: _detecting ? null : () => _detect(),
             ),
           ],
         ),
         const SizedBox(height: 6),
         Container(
+          width: double.infinity,
           decoration: BoxDecoration(
             color: AppColors.inset,
             borderRadius: BorderRadius.circular(4),
@@ -145,30 +162,12 @@ class _CameraPickerDialogState extends ConsumerState<CameraPickerDialog> {
                   ),
                 )
               : _cameras.isEmpty
-              ? Platform.isAndroid
-                    ? Text(
-                        '${tr("noCamerasFound")}\n· Android: ${tr("tetherOtherModeHint")}',
-                        style: AppTypography.label.copyWith(
-                          color: AppColors.text2,
-                        ),
-                      )
-                    : (Platform.isWindows
-                          ? Text(
-                              '${tr("noCamerasFound")}\n'
-                              '· Windows: ${tr("tetherWindowsModeHint")}\n'
-                              '   - usbipd list\n'
-                              '   - usbipd attach --wsl --busid <busid>\n',
-                              style: AppTypography.label.copyWith(
-                                color: AppColors.text2,
-                              ),
-                            )
-                          : Text(
-                              '${tr("noCamerasFound")}\n'
-                              '· Linux/macOS: ${tr("tetherOtherModeHint")}',
-                              style: AppTypography.label.copyWith(
-                                color: AppColors.text2,
-                              ),
-                            ))
+              ? Text(
+                  '${tr("cameraNotFound")}\n${tr("cameraUnsupportedHint")}',
+                  style: AppTypography.label.copyWith(
+                    color: AppColors.text2,
+                  ),
+                )
               : Column(
                   children: _cameras.map((c) {
                     final isSel = c == _selected;
@@ -189,16 +188,20 @@ class _CameraPickerDialogState extends ConsumerState<CameraPickerDialog> {
                             ),
                             const SizedBox(width: 8),
                             Expanded(
-                              child: Text(
-                                c.model,
-                                style: AppTypography.label,
-                              ),
-                            ),
-                            Text(
-                              c.port,
-                              style: AppTypography.caption.copyWith(
-                                fontFeatures: const [FontFeature.tabularFigures()],
-                                color: AppColors.text3,
+                              child: Wrap(
+                                alignment: WrapAlignment.spaceBetween,
+                                crossAxisAlignment: WrapCrossAlignment.center,
+                                spacing: 8,
+                                children: [
+                                  Text(c.model, style: AppTypography.label),
+                                  Text(
+                                    c.port,
+                                    style: AppTypography.caption.copyWith(
+                                      fontFeatures: const [FontFeature.tabularFigures()],
+                                      color: AppColors.text3,
+                                    ),
+                                  ),
+                                ],
                               ),
                             ),
                           ],
@@ -232,10 +235,12 @@ class _CameraPickerDialogState extends ConsumerState<CameraPickerDialog> {
                 color: Theme.of(context).colorScheme.primary,
               ),
               const SizedBox(width: 4),
-              Text(
-                tr("settingsUsingDefaultFolder"),
-                style: AppTypography.caption.copyWith(
-                  color: AppColors.text3,
+              Expanded(
+                child: Text(
+                  tr("settingsUsingDefaultFolder"),
+                  style: AppTypography.caption.copyWith(
+                    color: AppColors.text3,
+                  ),
                 ),
               ),
             ],
@@ -255,9 +260,11 @@ class _CameraPickerDialogState extends ConsumerState<CameraPickerDialog> {
                 ),
               ),
               const SizedBox(width: 6),
-              Text(
-                tr("settingsRememberAsDefault"),
-                style: AppTypography.label,
+              Expanded(
+                child: Text(
+                  tr("settingsRememberAsDefault"),
+                  style: AppTypography.label,
+                ),
               ),
             ],
           ),

@@ -1,5 +1,4 @@
 // 开始联机要等文件夹监听就绪。等着的时候又点了一次：只开一个，停得掉
-import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -11,27 +10,8 @@ import 'package:e4pix/services/camera/camera_controller.dart';
 import 'package:e4pix/services/notifications/tether_notification_service.dart';
 import 'package:e4pix/state/providers.dart';
 
+import 'helpers/fake_camera.dart';
 import 'helpers/temp_dir.dart';
-
-class _Camera implements CameraController {
-  final _events = StreamController<CameraEvent>();
-  int starts = 0;
-
-  @override
-  Future<List<DetectedCamera>> detectCameras() async => const [];
-
-  @override
-  Stream<CameraEvent> startTether({required DetectedCamera camera, required String saveFolder}) {
-    starts++;
-    return _events.stream;
-  }
-
-  @override
-  Future<void> stopTether() async {}
-
-  @override
-  bool get isActive => true;
-}
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -74,9 +54,9 @@ void main() {
   });
 
   test('相机：连着点两次只连一次', () async {
-    final first = _Camera(), second = _Camera();
+    final first = FakeCamera(), second = FakeCamera();
     final notifier = c.read(cameraNotifierProvider.notifier);
-    Future<void> start(_Camera camera) => notifier.start(
+    Future<void> start(FakeCamera camera) => notifier.start(
       controller: camera,
       camera: const DetectedCamera(model: 'Test', port: 'usb:1'),
       saveFolder: dir.path,

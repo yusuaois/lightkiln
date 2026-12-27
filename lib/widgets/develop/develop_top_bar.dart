@@ -12,6 +12,7 @@ import '../../screens/settings_screen.dart';
 import '../../state/providers.dart';
 import '../app/file_name_text.dart';
 import '../export/export_queue_panel.dart';
+import '../tether/camera_shutter_button.dart';
 
 class DevelopTopBar extends ConsumerWidget {
   final VoidCallback onExport;
@@ -293,7 +294,7 @@ class DevelopTopBar extends ConsumerWidget {
         ),
       if (hasImage && !isVertical)
         const VerticalDivider(width: 1, indent: 8, endIndent: 8),
-      if (cameraState.isActive)
+      if (cameraState.isActive) ...[
         _iconBtn(
           Icons.photo_camera,
           tr(
@@ -306,6 +307,8 @@ class DevelopTopBar extends ConsumerWidget {
               ? AppColors.success
               : AppColors.text,
         ),
+        CameraShutterButton(size: _barBtnSize(isVertical), iconSize: _barIconSize(isVertical)),
+      ],
     ];
   }
 

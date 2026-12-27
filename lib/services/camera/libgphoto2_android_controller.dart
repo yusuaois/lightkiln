@@ -155,9 +155,13 @@ class LibGphoto2AndroidController implements CameraController {
     _cleanup();
   }
 
-  /// 远程触发快门
+  @override
   Future<void> triggerCapture() async {
-    await _channel.invokeMethod('triggerCapture');
+    try {
+      await _channel.invokeMethod('triggerCapture');
+    } on PlatformException catch (e) {
+      throw CameraException(tr('cameraCaptureFailed', args: [e.message ?? e.code]));
+    }
   }
 
   /// libgphoto2 版本字符串
