@@ -88,15 +88,24 @@ class UpdateDownloader {
         throw const UpdateException(UpdateProblem.mismatch);
       }
     } on UpdateException {
-      if (await part.exists()) await part.delete();
+      await _discard(part);
       rethrow;
     } catch (e) {
       if (!stop) throw UpdateException(_isDiskFull(e) ? UpdateProblem.diskFull : UpdateProblem.download, e);
     } finally {
       client.close(force: true);
     }
-    if (await part.exists()) await part.delete();
+    await _discard(part);
     return null;
+  }
+
+  /// 删不掉（别的程序占着）不算出错：留着的下次核对，对得上的接着用，对不上的再删
+  static Future<void> _discard(File part) async {
+    try {
+      if (await part.exists()) await part.delete();
+    } on FileSystemException catch (e) {
+      debugPrint('[Update] 删不掉 ${part.path}：$e');
+    }
   }
 
   Future<void> _receive(

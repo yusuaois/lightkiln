@@ -9,6 +9,33 @@ import 'package:e4pix/services/app/update_service.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 
+/// 别的程序占着时的样子：读写照常，删不掉
+class _HeldFile implements File {
+  _HeldFile(this._file);
+  final File _file;
+
+  @override
+  String get path => _file.path;
+  @override
+  Future<bool> exists() => _file.exists();
+  @override
+  Future<int> length() => _file.length();
+  @override
+  Future<RandomAccessFile> open({FileMode mode = FileMode.read}) => _file.open(mode: mode);
+  @override
+  Future<File> rename(String newPath) => _file.rename(newPath);
+  @override
+  Future<FileSystemEntity> delete({bool recursive = false}) async =>
+      throw FileSystemException('Cannot delete file', path, const OSError('Used by another process', 32));
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+final class _HeldParts extends IOOverrides {
+  @override
+  File createFile(String path) => path.endsWith('.part') ? _HeldFile(super.createFile(path)) : super.createFile(path);
+}
+
 void main() {
   late Directory dir;
   late HttpServer server;
@@ -149,6 +176,39 @@ void main() {
     expect(await result, isNull);
     expect(files(), isEmpty);
     gate.complete();
+  });
+
+  test('下到一半的被别的程序占着、删不掉：对不上的照样说对不上，取消的照样停下', () async {
+    Future<T> held<T>(Future<T> Function() body) => IOOverrides.runWithIOOverrides(body, _HeldParts());
+
+    await expectLater(held(() => download(asset(digest: '0' * 64))), failsWith(UpdateProblem.mismatch));
+    expect(files(), hasLength(1));
+    dir.deleteSync(recursive: true);
+
+    final gate = Completer<void>();
+    answer = (request) async {
+      request.response.contentLength = bytes.length;
+      request.response.add(bytes.sublist(0, 1 << 20));
+      await request.response.flush();
+      await gate.future;
+    };
+    final cancel = Completer<void>();
+    final result = held(
+      () => download(
+        asset(),
+        cancelled: cancel.future,
+        onProgress: (n) {
+          if (n > 0 && !cancel.isCompleted) cancel.complete();
+        },
+      ),
+    );
+    expect(await result, isNull);
+    gate.complete();
+
+    // 留下的那一半还能接着下
+    answer = null;
+    expect(await download(asset()), isNotNull);
+    expect(files(), ['e4pix_v3.0.1_Windows_Setup.exe']);
   });
 
   test('服务器出错、连不上', () async {
