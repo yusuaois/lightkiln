@@ -149,6 +149,7 @@ add_library(e4pix_raw SHARED
     src/hdr_merge.cpp
     src/merge_job.cpp
     src/wide_dng.cpp
+    src/wide_image.cpp
 )
 
 target_include_directories(e4pix_raw PUBLIC
@@ -215,6 +216,9 @@ if(E4PIX_RAW_TESTS)
 
     e4pix_raw_test(wide_dng_test src/wide_dng.cpp src/file_io.cpp)
     target_link_libraries(wide_dng_test PRIVATE e4pix_deflate Threads::Threads)
+
+    e4pix_raw_test(wide_image_test src/wide_image.cpp src/wide_dng.cpp src/file_io.cpp)
+    target_link_libraries(wide_image_test PRIVATE e4pix_deflate Threads::Threads)
 
     # 走导出的 C 接口（和 Dart 用的是同一份），自己再编一份读文件的代码来核对结果
     e4pix_raw_test(merge_job_test src/wide_dng.cpp src/file_io.cpp)

@@ -87,6 +87,11 @@ final class SourceDecoder {
   const SourceDecoder.libraw(String version, String demosaic)
     : this('libraw', version: version, demosaic: demosaic);
 
+  /// 宽范围的线性 DNG
+  const SourceDecoder.wide(String version) : this(_wide, version: version);
+
+  static const _wide = 'wide-dng';
+
   SourceDecoder withDemosaic(String? demosaic) =>
       SourceDecoder(name, version: version, demosaic: demosaic);
 
@@ -124,6 +129,9 @@ final class SourceInfo {
     this.orientation = SourceOrientation.unknown,
     this.decoder = SourceDecoder.unknown,
   });
+
+  /// 像素是「宽图」：一个像素占左右两个纹素（高 8 位、低 8 位），装得下比白更亮的内容（`core/wide.glsl`）
+  bool get wide => decoder.name == SourceDecoder._wide;
 
   /// 网格相同（Q8：sidecar 记录的尺寸与解码结果不符时进入「几何不匹配」）
   bool sameGrid(SourceInfo other) =>

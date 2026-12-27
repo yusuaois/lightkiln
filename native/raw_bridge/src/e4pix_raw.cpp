@@ -8,6 +8,7 @@
 #define E4PIX_BUILDING_DLL
 #include "e4pix_raw.h"
 #include "raw_internal.h"
+#include "wide_image.h"
 
 #include <libraw/libraw.h>
 #include <cerrno>
@@ -16,9 +17,11 @@
 #include <cstdlib>
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <memory>
 #include <mutex>
 #include <new>
+#include <thread>
 #include <sys/stat.h>
 #include <sys/types.h>
 
@@ -203,6 +206,13 @@ namespace
         return true;
     }
 
+    // 宽范围的线性 DNG（见 E4pixDecodeResult::wide）
+    bool is_wide(LibRaw &raw)
+    {
+        const auto &d = raw.imgdata.idata;
+        return raw.is_floating_point() && d.dng_version && !d.filters && d.colors == 3;
+    }
+
     void copy_metadata(LibRaw &raw, E4pixDecodeResult *r)
     {
         const auto &d = raw.imgdata;
@@ -258,6 +268,8 @@ namespace
 
         // LensMount — 使用数字 ID
         std::snprintf(r->lens_mount, sizeof(r->lens_mount), "%u", mn.LensMount);
+
+        r->wide = is_wide(raw);
     }
 
     // ── CA 校正全局状态（被 e4pix_set_ca_correction 和 decode_internal 共享）──
@@ -388,6 +400,66 @@ namespace
         return result;
     }
 
+    // 像素自己读，颜色和方向是 LibRaw 从同一个文件里认的
+    void decode_wide(const char *path, LibRaw &raw, E4pixCancel *cancel, E4pixDecodeResult *result)
+    {
+        using namespace e4pix::wide;
+        const auto &d = raw.imgdata;
+        Look look;
+        look.left = d.sizes.left_margin;
+        look.top = d.sizes.top_margin;
+        look.width = d.sizes.width;
+        look.height = d.sizes.height;
+        look.flip = d.sizes.flip;
+        const float *wb = d.color.cam_mul;
+        const float least = std::min(wb[0], std::min(wb[1], wb[2]));
+        const float ev = d.color.dng_levels.baseline_exposure;
+        const float exposure = ev > -100 ? std::exp2(ev) : 1; // 文件里没有时 LibRaw 给 −999
+        for (int c = 0; c < 3; c++)
+        {
+            look.gain[c] = exposure * (least > 0 ? wb[c] / least : 1);
+            for (int k = 0; k < 3; k++)
+                look.matrix[c * 3 + k] = d.color.rgb_cam[c][k];
+        }
+
+        const size_t bytes = static_cast<size_t>(look.width) * static_cast<size_t>(look.height) * 8;
+        std::unique_ptr<uint8_t, decltype(&std::free)> pixels(nullptr, &std::free);
+        FileBytes file;
+        Layout layout;
+        Status status = file.open(path) ? probe(file, layout) : Status::io_failed;
+        if (status == Status::ok)
+        {
+            pixels.reset(static_cast<uint8_t *>(std::malloc(bytes)));
+            const int threads = static_cast<int>(std::min(std::thread::hardware_concurrency(), 8u));
+            const auto cancelled = [cancel] { return cancel && cancel->requested.load() != 0; };
+            status = pixels ? develop(file, layout, look, threads, cancelled, pixels.get()) : Status::out_of_memory;
+        }
+        switch (status)
+        {
+        case Status::ok:
+            break;
+        case Status::cancelled:
+            return set_error(result, E4PIX_ERR_CANCELLED, "Cancelled");
+        case Status::out_of_memory:
+            return set_error(result, -1002, "Out of memory reading pixels");
+        case Status::io_failed:
+            return set_error(result, LIBRAW_IO_ERROR, "Cannot read file");
+        case Status::unsupported:
+            return set_error(result, E4PIX_ERR_UNSUPPORTED_COMPRESSION, "floating point DNG");
+        default:
+            return set_error(result, LIBRAW_DATA_ERROR, "Damaged floating point DNG");
+        }
+
+        copy_metadata(raw, result);
+        const bool turned = look.flip & 4;
+        result->width = turned ? look.height : look.width;
+        result->height = turned ? look.width : look.height;
+        result->channels = 8;
+        result->bits_per_channel = 8;
+        result->pixels = pixels.release();
+        result->pixels_size = bytes;
+    }
+
     // 解码成 8 位 sRGB 的 RGBA（阶段 6 子步骤 g）。
     //
     // 像素与 decode_internal 的 16 位结果经 lut 查表之后逐字节相同：16 位的值由同一个 LibRaw::copy_mem_image
@@ -426,6 +498,13 @@ namespace
         if (!open_file(raw, path, stream, result))
         {
             cancelled(LIBRAW_SUCCESS); // 打开途中被取消的也报 E4PIX_ERR_CANCELLED
+            return result;
+        }
+
+        if (is_wide(raw))
+        {
+            fill_s0(raw, result);
+            decode_wide(path, raw, cancel, result);
             return result;
         }
 

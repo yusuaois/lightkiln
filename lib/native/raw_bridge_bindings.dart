@@ -88,6 +88,10 @@ final class E4pixDecodeResult extends Struct {
   external int s0Width;
   @Int32()
   external int s0Height;
+
+  /// 1 = 宽范围的线性 DNG；[pixels] 是「宽图」（格式见 e4pix_raw.h 的 `e4pix_decode_rgba8`）
+  @Int32()
+  external int wide;
 }
 
 // ============================================================================

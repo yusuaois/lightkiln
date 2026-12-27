@@ -781,6 +781,63 @@ namespace
         return e;
     }
 
+    // 渲染用的宽图：和文件里的值照同一套算法算出来的一样（摆正之后）
+    void check_wide_image(const Group &g, const Wide &image, const Tags &tags)
+    {
+        const auto free_result = [](E4pixDecodeResult *r) { e4pix_free_result(r); };
+        using Result = std::unique_ptr<E4pixDecodeResult, decltype(free_result)>;
+        const Result meta(e4pix_read_metadata(g.output.c_str()), free_result);
+        const Result source(e4pix_read_metadata(g.inputs[0].c_str()), free_result);
+        CHECK(meta && meta->wide == 1);
+        CHECK(source && source->wide == 0);
+        const Result r(e4pix_decode_rgba8(g.output.c_str(), 0, lut(), nullptr), free_result);
+        CHECK(r && r->error_code == 0);
+        if (!meta || !r || r->error_code != 0)
+            return;
+        const int width = tags.flip & 4 ? image.height : image.width, height = tags.flip & 4 ? image.width : image.height;
+        CHECK(r->width == width && r->height == height);
+        CHECK(r->s0_width == width && r->s0_height == height);
+        CHECK(meta->s0_width == width && meta->s0_height == height);
+        CHECK(r->wide == 1 && r->channels == 8 && r->bits_per_channel == 8);
+        CHECK(std::string(r->camera_model) == tags.model);
+        const double gain = std::pow(2.0, tags.baseline);
+        const float least = std::min(tags.wb[0], std::min(tags.wb[1], tags.wb[2]));
+        const auto perceptual = [](double v) {
+            return v <= 0.0031308 ? 12.92 * v : 1.055 * std::pow(v, 1 / 2.4) - 0.055;
+        };
+        double worst = 0, most = 0;
+        for (int y = 0; y < height; y++)
+            for (int x = 0; x < width; x++)
+            {
+                int fx = 0, fy = 0;
+                unrotate(tags.flip, image.width, image.height, y, x, fx, fy);
+                const float *in =
+                    &image.rgb[(static_cast<size_t>(fy) * static_cast<size_t>(image.width) + static_cast<size_t>(fx)) * 3];
+                const uint8_t *out = r->pixels + (static_cast<size_t>(y) * static_cast<size_t>(width) + static_cast<size_t>(x)) * 8;
+                for (int c = 0; c < 3; c++)
+                {
+                    double v = 0;
+                    for (int k = 0; k < 3; k++)
+                        v += tags.rgb_cam[c * 3 + k] * gain * tags.wb[k] / least * in[k];
+                    const double expected =
+                        std::min(1.0, std::max(0.0, perceptual(v) / perceptual(16))) * 65535;
+                    most = std::max(most, expected);
+                    worst = std::max(worst, std::fabs(expected - (out[c] * 256 + out[4 + c])));
+                }
+            }
+        std::printf("   wide image: worst %.2f of 65535, brightest %.0f\n", worst, most);
+        CHECK_OP(worst, <, 1);
+        CHECK_OP(most, >, 20000);
+        E4pixCancel *token = e4pix_cancel_new();
+        e4pix_cancel_request(token);
+        const Result stopped(e4pix_decode_rgba8(g.output.c_str(), 0, lut(), token), free_result);
+        CHECK(stopped && stopped->error_code == E4PIX_ERR_CANCELLED && !stopped->pixels);
+        e4pix_cancel_free(token);
+        CHECK(e4pix::File::remove(g.output.c_str()));
+        const Result gone(e4pix_decode_rgba8(g.output.c_str(), 0, lut(), nullptr), free_result);
+        CHECK(gone && gone->error_code != 0 && !gone->pixels);
+    }
+
     // ---------- 检查 ----------
     void test_layout()
     {
@@ -913,6 +970,7 @@ namespace
             g.frames.clear();
             for (const std::string &temp : g.temps)
                 CHECK(!exists(temp));
+            check_wide_image(g, image, tags);
         }
     }
 
@@ -954,6 +1012,7 @@ namespace
             CHECK(look.count > 100000);
             CHECK_OP(look.worst, <=, 2);
             CHECK_OP(look.mean, <, 0.2);
+            check_wide_image(g, image, tags);
         }
     }
 

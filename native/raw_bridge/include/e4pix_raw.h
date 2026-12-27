@@ -97,6 +97,9 @@ extern "C"
     // 追加在末尾：前面字段的偏移不变；DLL 与 Dart 绑定（raw_bridge_bindings.dart）必须同时更新
     int32_t s0_width;
     int32_t s0_height;
+
+    // 1 = 宽范围的线性 DNG（浮点、三通道、没有马赛克），e4pix_decode_rgba8 给的是「宽图」
+    int32_t wide;
   } E4pixDecodeResult;
 
   // 解码相机内嵌缩略图
@@ -116,6 +119,9 @@ extern "C"
   // 结果的像素可以交给调用方长期持有：把 result->pixels 记下、置空，再 e4pix_free_result；像素用
   // e4pix_free_pixels 释放。没有交出去的像素仍由 e4pix_free_result 释放
   // cancel：取消令牌（可以是 NULL = 不能取消）
+  // result->wide 为 1 时像素是「宽图」（quality、lut 不看）：每个像素 8 字节（channels = 8），三个通道的高 8 位、255、
+  // 三个通道的低 8 位、255。存的是 P(L) ÷ P(16) 的 16 位：L 是照文件里的白平衡、颜色矩阵、BaselineExposure
+  // 得到的线性 sRGB（1 = 第一眼的白），P 是 sRGB 的编码函数，1 以上照它的幂函数延伸
   E4PIX_API E4pixDecodeResult *e4pix_decode_rgba8(const char *path, int32_t quality, const uint8_t *lut,
                                                   E4pixCancel *cancel);
 

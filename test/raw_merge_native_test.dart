@@ -11,9 +11,13 @@
 import 'dart:ffi';
 import 'dart:io';
 
+import 'package:ffi/ffi.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 
+import 'package:e4pix/core/geometry/source_info.dart';
+import 'package:e4pix/native/raw_bridge.dart';
+import 'package:e4pix/native/raw_bridge_bindings.dart';
 import 'package:e4pix/native/raw_merge.dart';
 import 'package:e4pix/native/raw_merge_bindings.dart';
 import 'package:e4pix/services/hdr/raw_merge_job.dart';
@@ -94,6 +98,23 @@ void main() {
       expect(temps(), isEmpty);
       expect(Directory(p.dirname(paths.first)).listSync().where((e) => e.path.contains('.part.')), isEmpty);
       if (keep != null) output.file.copySync(keep);
+      // 读回来是宽图：一个像素 8 字节，尺寸是摆正后的画面
+      final raw = RawBridgeBindings(DynamicLibrary.open(lib!));
+      final path = output.file.path.toNativeUtf8();
+      final table = malloc<Uint8>(65536);
+      final decoded = raw.decodeRgba8(path, 0, table, nullptr);
+      try {
+        final meta = RawBridge.debugConvertResult(decoded.ref).metadata;
+        expect(meta.wide, isTrue);
+        final source = meta.rawSourceInfo(librawVersion: '1', demosaic: Demosaic.ahd)!;
+        expect(source.wide, isTrue);
+        expect((source.width, source.height), (decoded.ref.width, decoded.ref.height));
+        expect(decoded.ref.pixelsSize, source.width * source.height * 8);
+      } finally {
+        raw.freeResult(decoded);
+        malloc.free(table);
+        malloc.free(path);
+      }
       // 合出来的是浮点的 DNG：自己不再收它
       await expectLater(
         native.probe(output.file.path),

@@ -158,6 +158,11 @@ abstract final class RawFullDecoder {
       job._cancelRunning = null;
       cancel.dispose();
     }
+    if (raw.metadata.wide) {
+      // 还不会显示它
+      SourcePixels.adopt(raw.address, raw.width * 2, raw.height, free: RawBridge.freePixels).release();
+      throw RawUnsupportedCompressionException('floating point DNG');
+    }
     return (
       pixels: SourcePixels.adopt(raw.address, raw.width, raw.height, free: RawBridge.freePixels),
       metadata: raw.metadata,

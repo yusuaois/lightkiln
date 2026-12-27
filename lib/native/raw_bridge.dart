@@ -12,8 +12,8 @@ import '../services/debug/debug_log_service.dart';
 import 'raw_bridge_bindings.dart';
 
 /// 解码成 8 位 sRGB RGBA 的全尺寸结果（[RawBridge.decodeRgba8]）：像素在原生内存里，[address] 起
-/// `width × height × 4` 字节（行优先，alpha = 255）。接收方负责用 [RawBridge.freePixels] 释放
-/// （`SourcePixels.adopt(address, width, height, free: RawBridge.freePixels)`）
+/// `width × height × 4` 字节（行优先，alpha = 255；`metadata.wide` 时是宽图，每个像素 8 字节）。
+/// 接收方负责用 [RawBridge.freePixels] 释放（`SourcePixels.adopt(address, width, height, free: RawBridge.freePixels)`）
 class RawNativeRgba8 {
   final int address;
   final int width;
@@ -91,6 +91,9 @@ class RawMetadata {
   final double minAperture;
   final String lensMake;
 
+  /// 宽范围的线性 DNG（几张 RAW 合成出来的），解出来的是 `SourceInfo.wide` 的像素
+  final bool wide;
+
   const RawMetadata({
     this.librawFlip,
     this.exifOrientation,
@@ -117,6 +120,7 @@ class RawMetadata {
     this.maxAperture = 0.0,
     this.minAperture = 0.0,
     this.lensMake = '',
+    this.wide = false,
   });
 
   RawMetadata withS0(int width, int height) => RawMetadata(
@@ -145,9 +149,10 @@ class RawMetadata {
     maxAperture: maxAperture,
     minAperture: minAperture,
     lensMake: lensMake,
+    wide: wide,
   );
 
-  /// RAW 的源图描述（规范空间 C）：S0 宽高、LibRaw 默认方向约定、解码器版本和去马赛克质量
+  /// RAW 的源图描述（规范空间 C）：S0 宽高、LibRaw 默认方向约定、解码器版本和去马赛克质量（[wide] 的没有）
   /// （[Demosaic.ppg] = `e4pix_decode_preview`，[Demosaic.ahd] = `e4pix_decode_full`）。
   /// 没有 S0 或不是 RAW 时为 null
   SourceInfo? rawSourceInfo({
@@ -160,7 +165,7 @@ class RawMetadata {
       w,
       h,
       orientation: SourceOrientation.libraw(flip),
-      decoder: SourceDecoder.libraw(librawVersion, demosaic),
+      decoder: wide ? SourceDecoder.wide(librawVersion) : SourceDecoder.libraw(librawVersion, demosaic),
     );
   }
 
@@ -423,7 +428,7 @@ class RawBridge {
       if (r.errorCode == kRawErrCancelled) return null;
       // 出错时在这里抛；元数据照常读
       final meta = _convertResult(r, isMetadataOnly: true).metadata;
-      if (r.channels != 4 || r.bitsPerChannel != 8 || r.pixels == nullptr) {
+      if (r.channels != (meta.wide ? 8 : 4) || r.bitsPerChannel != 8 || r.pixels == nullptr) {
         throw StateError('e4pix_decode_rgba8 返回了 ${r.channels} 通道 ${r.bitsPerChannel} 位');
       }
       final out = RawNativeRgba8(address: r.pixels.address, width: r.width, height: r.height, metadata: meta);
@@ -596,6 +601,7 @@ class RawBridge {
       maxAperture: r.maxAperture,
       minAperture: r.minAperture,
       lensMake: _readFixedCString(r.lensMakeBytes, 128),
+      wide: r.wide != 0,
     );
 
     return RawDecodedImage(
