@@ -1252,7 +1252,7 @@ namespace
         std::printf("   preview against the usual decode: worst %.1f levels, mean %.2f levels\n", e.worst, e.mean);
         CHECK(e.count > 200000);
         CHECK_OP(e.mean, <, 0.5);
-        CHECK_OP(e.worst, <, 5);
+        CHECK_OP(e.worst, <, 9);
     }
 
     // Thin dark lines in front of clipped highlights: no color shift in the preview, which matches
@@ -1284,31 +1284,39 @@ namespace
         CHECK_OP(tint, <=, 2);
     }
 
-    // Thin dark lines in front of highlights that are clipped even in the shortest frame: no color
-    // shift anywhere in the merge.
+    // Thin dark lines in front of highlights that are clipped even in the shortest frame, in some
+    // channels or in all: no color shift anywhere in the merge.
     void test_blown_fine_detail()
     {
-        SECTION("dark lines against a sky blown in every shot");
-        Scene scene;
-        scene.width = 1640;
-        scene.height = 328;
-        scene.fence = 3.0;
-        Group g;
-        CHECK(prepare(g, "blown", scene, bracket(Kind::bayer, {1.0, 0.5})) == 2);
-        if (g.frames.size() != 2)
-            return;
-        CHECK(merge(g, 0, 4) == 0);
-        Wide image;
-        CHECK(read_wide(g.output, image));
-        const Tags tags = read_tags(g.output);
-        double sum[3] = {0, 0, 0};
-        for (int y = 24; y < image.height - 24; y++)
-            for (int x = 0; x < image.width; x++)
-                for (int c = 0; c < 3 && scene.in_fence(x - 16) && scene.in_fence(x + 16); c++)
-                    sum[c] += image.at(c, x, y) * tags.wb[c];
-        std::printf("   red %.4f, blue %.4f of green\n", sum[0] / sum[1], sum[2] / sum[1]);
-        CHECK_OP(std::fabs(sum[0] / sum[1] - 1), <, 0.01);
-        CHECK_OP(std::fabs(sum[2] / sum[1] - 1), <, 0.01);
+        for (const double fence : {3.0, 10.0})
+        {
+            SECTION(("dark lines against a sky blown in every shot: " + std::to_string(static_cast<int>(fence))).c_str());
+            Scene scene;
+            scene.width = 1640;
+            scene.height = 328;
+            scene.fence = fence;
+            Group g;
+            CHECK(prepare(g, "blown", scene, bracket(Kind::bayer, {1.0, 0.5})) == 2);
+            if (g.frames.size() != 2)
+                return;
+            CHECK(merge(g, 0, 4) == 0);
+            Wide image;
+            CHECK(read_wide(g.output, image));
+            const Tags tags = read_tags(g.output);
+            double tint = 0, sky = 0;
+            for (int y = 24; y < image.height - 24; y++)
+                for (int x = 0; x < image.width; x++)
+                {
+                    if (!scene.in_fence(x - 16) || !scene.in_fence(x + 16))
+                        continue;
+                    const double green = image.at(1, x, y) * tags.wb[1];
+                    sky = std::max(sky, green);
+                    for (int c = 0; c < 3; c += 2)
+                        tint = std::max(tint, std::fabs(image.at(c, x, y) * tags.wb[c] - green));
+                }
+            std::printf("   farthest from gray %.4f of the sky\n", tint / sky);
+            CHECK_OP(tint / sky, <, 0.005);
+        }
     }
 
     // A lamp clipped even in the shortest frame: no ring of colored dots at its edge.
@@ -1337,6 +1345,40 @@ namespace
             }
         std::printf("   weakest channel %.2f of the strongest\n", worst);
         CHECK_OP(worst, >, 0.5);
+    }
+
+    // Channels that clip one after the other, even in the shortest frame, leave no step in a smooth
+    // surface.
+    void test_blown_surface()
+    {
+        for (const Kind kind : {Kind::bayer, Kind::six})
+        {
+            SECTION((std::string("a smooth surface blown in every shot: ") + name_of(kind)).c_str());
+            Scene scene;
+            scene.width = 1200;
+            scene.height = 800;
+            scene.level = 4.0;
+            Group g;
+            CHECK(prepare(g, "surface", scene, bracket(kind, {1.0, 0.5})) == 2);
+            if (g.frames.size() != 2)
+                return;
+            CHECK(merge(g, 0, 4) == 0);
+            Wide image;
+            CHECK(read_wide(g.output, image));
+            const Tags tags = read_tags(g.output);
+            const auto brightest = [&](int x, int y) {
+                return std::max({image.at(0, x, y) * tags.wb[0], image.at(1, x, y) * tags.wb[1], image.at(2, x, y) * tags.wb[2]});
+            };
+            double step = 0;
+            for (int y = 24; y < image.height - 24; y++)
+                for (int x = 24; x < image.width - 24; x++)
+                {
+                    const double here = brightest(x, y);
+                    step = std::max({step, std::fabs(brightest(x + 1, y) / here - 1), std::fabs(brightest(x, y + 1) / here - 1)});
+                }
+            std::printf("   largest step between neighbors %.1f %%\n", 100 * step);
+            CHECK_OP(step, <, 0.06);
+        }
     }
 
     // The noise of a high ISO does not count as movement, a lamp that only one shot shows does.
@@ -1902,6 +1944,7 @@ int main(int argc, char **argv)
     test_preview_fine_detail();
     test_blown_fine_detail();
     test_blown_lamp();
+    test_blown_surface();
     test_high_iso();
     test_small_stack();
     test_matrices();

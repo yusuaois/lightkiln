@@ -295,48 +295,69 @@ namespace
             }
         }
 
-        // Raises clipped mosaic samples to the median of their four direct neighbors after white
-        // balance, where clipped neighbors count as the brightest white. Areas that are clipped
-        // completely become white.
+        // Raises mosaic samples near saturation, after white balance, to the median of the other
+        // colors in the 3 × 3 around them: red and blue for green, green for red and blue. In this
+        // median, samples near saturation count as the brightest one of the 3 × 3, so that blown
+        // areas become white. Both set in by smoothstep over the last tenth below saturation, which
+        // leaves no step in a surface.
         //
         // Left to the demosaic, clipped green next to dark detail would give a magenta tint.
-        // Raising everything to the maximum would give a cyan ring around lamps.
+        // Raising everything to the brightest would give a yellow ring around warm lamps.
         void lift_clipped()
         {
             const Measured &m = measured;
             if (imgdata.idata.filters == 0 || !m.done)
                 return;
             const int w = m.width, h = m.height;
-            double line[3], white = 0;
+            double line[3];
             for (int c = 0; c < 3; c++)
             {
                 const int pile = merge::pile_up(m.histogram.data() + static_cast<size_t>(c) * 65536, 65536,
                                                 static_cast<int>(m.maximum));
                 line[c] = (pile > 0 ? pile : m.maximum) * 65535.0 / m.maximum * imgdata.color.pre_mul[c];
-                white = std::max(white, line[c]);
-                line[c] -= 1; // rounding in the white balance can lose a little
             }
+            const auto near_line = [&](double v, int c) {
+                const double u = std::min(std::max(10 * v / line[c] - 9, 0.0), 1.0);
+                return u * u * (3 - 2 * u);
+            };
             const auto own = [&](int y, int x) -> ushort & {
                 return imgdata.image[static_cast<size_t>(y) * static_cast<size_t>(w) + static_cast<size_t>(x)][COLOR(y, x)];
             };
-            // Raised samples stay above the line, so working in place does not spread them.
-            const auto seen = [&](int y, int x) -> double {
-                const ushort v = own(y, x);
-                return v < line[COLOR(y, x)] ? v : white;
-            };
+            // Rows y − 1 and y without the change.
+            std::vector<ushort> before[2] = {std::vector<ushort>(static_cast<size_t>(w)), std::vector<ushort>(static_cast<size_t>(w))};
             for (int y = 0; y < h; y++)
+            {
+                before[0].swap(before[1]);
+                for (int x = 0; x < w; x++)
+                    before[1][static_cast<size_t>(x)] = own(y, x);
                 for (int x = 0; x < w; x++)
                 {
-                    ushort &v = own(y, x);
-                    if (v < line[COLOR(y, x)])
+                    const int c = COLOR(y, x);
+                    const double v = own(y, x), share = near_line(v, c);
+                    if (share <= 0)
                         continue;
-                    const double beside[4] = {seen(y > 0 ? y - 1 : 1, x), seen(y + 1 < h ? y + 1 : y - 1, x),
-                                              seen(y, x > 0 ? x - 1 : 1), seen(y, x + 1 < w ? x + 1 : x - 1)};
-                    const double sum = beside[0] + beside[1] + beside[2] + beside[3];
-                    const double around =
-                        (sum - *std::max_element(beside, beside + 4) - *std::min_element(beside, beside + 4)) / 2;
-                    v = std::max(v, static_cast<ushort>(std::min(around, 65535.0)));
+                    double beside[8], shares[8], brightest = v;
+                    int n = 0;
+                    for (int j = std::max(y - 1, 0); j <= std::min(y + 1, h - 1); j++)
+                        for (int i = std::max(x - 1, 0); i <= std::min(x + 1, w - 1); i++)
+                        {
+                            const int color = COLOR(j, i);
+                            const double there = j > y ? own(j, i) : before[j - y + 1][static_cast<size_t>(i)];
+                            brightest = std::max(brightest, there);
+                            if ((color == 1) == (c == 1))
+                                continue;
+                            beside[n] = there;
+                            shares[n++] = near_line(there, color);
+                        }
+                    if (n == 0)
+                        continue;
+                    for (int k = 0; k < n; k++)
+                        beside[k] += shares[k] * (brightest - beside[k]);
+                    std::sort(beside, beside + n);
+                    const double around = (beside[(n - 1) / 2] + beside[n / 2]) / 2;
+                    own(y, x) = static_cast<ushort>(v + share * std::max(around - v, 0.0));
                 }
+            }
         }
     };
 

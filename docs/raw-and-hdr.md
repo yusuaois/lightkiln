@@ -119,7 +119,8 @@ flowchart LR
    and disk space, and stops before it starts if there isn't enough. If all exposures are about equal, it asks whether
    to go on.
 1. **Decode.** Each file is demosaiced to linear values in the color space of the camera and written to a temporary
-   file. Only small copies stay in memory.
+   file. Only small copies stay in memory. Before the demosaic, sensor values close to saturation are raised to the
+   level of the other colors around them. Otherwise the edges of blown areas would get a tint.
 1. **Exposures.** The exposure ratio of two neighboring frames is measured from pixels that are well exposed in both.
    The values in the metadata are rounded, and serve as a fallback. The frame in the middle becomes the *reference*. It
    defines the framing, the white balance, and what counts as standing still.
