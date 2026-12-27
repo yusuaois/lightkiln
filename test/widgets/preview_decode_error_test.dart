@@ -44,15 +44,15 @@ Future<void> _pump(WidgetTester tester, Object error, String path) async {
 }
 
 void main() {
-  const path = '/sdcard/Download/DSC_0001.NEF';
+  const path = '/sdcard/Download/DSC_0001.DNG';
 
   testWidgets('不支持的压缩格式：显示的是带文件名的说明，不是异常的 toString', (tester) async {
-    final error = RawUnsupportedCompressionException('Nikon High Efficiency (HE / HE*)');
+    final error = RawUnsupportedCompressionException('JPEG XL mosaic DNG');
     await _pump(tester, error, path);
     // 标题仍是「解码失败」
     expect(find.text('decodeFailed'), findsOneWidget);
     // 正文 = userErrorText(错误, 当前文件)：没有加载翻译时就是键
-    expect(userErrorMessage(error, path: path).args, ['DSC_0001.NEF', 'Nikon High Efficiency (HE / HE*)']);
+    expect(userErrorMessage(error, path: path).args, ['DSC_0001.DNG', 'JPEG XL mosaic DNG']);
     expect(find.text(userErrorText(error, path: path)), findsOneWidget);
     expect(find.text(kRawUnsupportedCompressionKey), findsOneWidget);
     expect(find.textContaining('RawDecodeException'), findsNothing);

@@ -1,7 +1,7 @@
 // 原生侧的解码错误 → Dart 的异常：不支持的压缩格式（E4PIX_ERR_UNSUPPORTED_COMPRESSION = -1003）是
 // RawUnsupportedCompressionException，带压缩格式的名字；其余的错误码仍是 RawDecodeException。
 //
-// 这里不需要编译好的原生库：结构体在 Dart 里分配、按原生侧的写法填。真实文件（Nikon Z 8 / Z 9 的高效压缩）
+// 这里不需要编译好的原生库：结构体在 Dart 里分配、按原生侧的写法填。真实文件
 // 走原生库的检查在 test/device/raw_decode_device_suite.dart。
 
 import 'dart:ffi';
@@ -26,7 +26,7 @@ Pointer<E4pixDecodeResult> _failed(int code, String message) {
 
 void main() {
   test('错误码 -1003：RawUnsupportedCompressionException，带压缩格式的名字', () {
-    const name = 'Nikon High Efficiency (HE / HE*)';
+    const name = 'JPEG XL mosaic DNG';
     final ptr = _failed(kRawErrUnsupportedCompression, name);
     addTearDown(() => calloc.free(ptr));
     expect(kRawErrUnsupportedCompression, -1003, reason: '与 e4pix_raw.h 的 E4PIX_ERR_UNSUPPORTED_COMPRESSION 相同');

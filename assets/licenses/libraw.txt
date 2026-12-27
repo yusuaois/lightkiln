@@ -1,10 +1,10 @@
-LibRaw 0.22 (https://www.libraw.org), built from the unmodified source in
+LibRaw 0.23 snapshot (https://www.libraw.org), built from the unmodified source in
 third_party/libraw. e4pix uses it under the GNU Lesser General Public
 License, version 2.1; the full text is below.
 
  ** LibRaw: Raw images processing library **
 
-Copyright (C) 2008-2025 LibRaw LLC (http://www.libraw.org, info@libraw.org)
+Copyright (C) 2008-2026 LibRaw LLC (http://www.libraw.org, info@libraw.org)
 
 LibRaw is free software; you can redistribute it and/or modify
 it under the terms of the one of two licenses as you choose:

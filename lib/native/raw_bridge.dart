@@ -307,13 +307,13 @@ final class RawDecodeCancel {
   }
 }
 
-/// LibRaw 认得这个文件，但不支持它用的压缩格式（例：Nikon Z 8 / Z 9 / Z f 的高效压缩 HE / HE*）。
+/// LibRaw 认得这个文件，但不支持它用的压缩格式（例：GoPro 的 VC-5 DNG）。
 /// 文件本身没有坏：缩略图、元数据都读得出来，只是解不出像素。界面上按「文件名 + 不支持这种压缩格式」提示
 /// （`userErrorMessage`），不是笼统的解码失败
 class RawUnsupportedCompressionException extends RawDecodeException {
   RawUnsupportedCompressionException(String compression) : super(kRawErrUnsupportedCompression, compression);
 
-  /// 压缩格式的名字（原生侧给的，英文），例如 `Nikon High Efficiency (HE / HE*)`
+  /// 压缩格式的名字（原生侧给的，英文），例如 `JPEG XL mosaic DNG`
   String get compression => message;
 
   @override

@@ -58,16 +58,8 @@ namespace
     }
 
 #ifndef _WIN32
-    // LibRaw 0.22 默认不编 iostream 数据流（libraw.h 定义了 LIBRAW_NO_IOSTREAMS_DATASTREAM），
-    // 非 Windows 上 LibRaw::open_file(const char*) 用 LibRaw_bigfile_datastream。它的构造函数
-    // 在 stat() 失败时不初始化 _fsize，open_file 随后拿这个未初始化的值和文件大小上限比较
-    // （open.cpp 的 open_file / open_datastream）。于是文件暂时打不开时，报什么错取决于那块
-    // 堆内存里碰巧是什么：值大就是 LIBRAW_TOO_BIG「Image too big for processing」，否则是
-    // IO 错误（S8 B8：PLK110 上一个 14MP 的 ARW 偶发一次，重试正常）。
-    // Windows 上 LibRaw 用 LibRaw_bigfile_buffered_datastream（_fsize 初始化为 0），不受影响。
-    //
-    // 这里建同一种流，构造后用 fstat 取「已经打开的这个文件」的大小，打不开时记下 errno，
-    // 交给 open_datastream；LibRaw 自己的 open_file 不再用。
+    // 不用 LibRaw 自己的 open_file：它打不开文件时只说 IO 错误。这里建同一种流，打不开时记下 errno，
+    // 大小用 fstat 取「已经打开的这个文件」的，交给 open_datastream
     class FileStream : public LibRaw_bigfile_datastream
     {
     public:
@@ -192,9 +184,7 @@ namespace
     // LibRaw 认得这个文件（open 成功，相机在支持列表里），但没有它用的压缩格式的解码器：load_raw 是一个只会抛
     // LIBRAW_EXCEPTION_UNSUPPORTED_FORMAT 的占位函数，unpack() 因此返回 LIBRAW_FILE_UNSUPPORTED，说明是
     // 「Unsupported file format or not RAW file」，和「根本不是 RAW」是同一句话。get_decoder_info 在 unpack 之前
-    // 就能看出来（decoder_flags 带 LIBRAW_DECODER_UNSUPPORTED_FORMAT）。LibRaw 0.22 里有三种：
-    //   nikon_he_load_raw             Nikon Z 8 / Z 9 / Z f / Z6III 的高效压缩（HE / HE*：TicoRAW，基于 JPEG XS；
-    //                                 tiff.cpp 按原始数据开头的 ff 10 ff 50 认出来）
+    // 就能看出来（decoder_flags 带 LIBRAW_DECODER_UNSUPPORTED_FORMAT）。有两种：
     //   jxl_dng_load_raw_placeholder  JPEG XL 压缩的 DNG（要 Adobe DNG SDK，我们没有编进来）。三通道、解过马赛克的
     //                                 自己解，走到这里的是别的
     //   vc5_dng_load_raw_placeholder  GoPro 的 VC-5 DNG（要 GPR SDK，同上）
@@ -208,8 +198,6 @@ namespace
         if (!(info.decoder_flags & LIBRAW_DECODER_UNSUPPORTED_FORMAT))
             return nullptr;
         const char *name = info.decoder_name ? info.decoder_name : "";
-        if (std::strstr(name, "nikon_he"))
-            return "Nikon High Efficiency (HE / HE*)";
         if (std::strstr(name, "jxl_dng"))
             return raw.imgdata.idata.filters ? "JPEG XL mosaic DNG" : "JPEG XL DNG";
         if (std::strstr(name, "vc5_dng"))

@@ -37,22 +37,22 @@ void main() {
   });
 
   test('不支持的压缩格式：说明是「文件名 + 不支持此压缩格式 + 格式的名字」，不是笼统的解码失败', () {
-    final e = RawUnsupportedCompressionException('Nikon High Efficiency (HE / HE*)');
-    const args = ['DSC_0001.NEF', 'Nikon High Efficiency (HE / HE*)'];
+    final e = RawUnsupportedCompressionException('JPEG XL mosaic DNG');
+    const args = ['DSC_0001.DNG', 'JPEG XL mosaic DNG'];
     // 两种路径分隔符都只留文件名
-    expect(userErrorMessage(e, path: '/sdcard/Download/DSC_0001.NEF'), const DisplayName.key(kRawUnsupportedCompressionKey, args));
+    expect(userErrorMessage(e, path: '/sdcard/Download/DSC_0001.DNG'), const DisplayName.key(kRawUnsupportedCompressionKey, args));
     expect(
-      userErrorMessage(e, path: r'C:\Users\someone\Pictures\DSC_0001.NEF'),
+      userErrorMessage(e, path: r'C:\Users\someone\Pictures\DSC_0001.DNG'),
       const DisplayName.key(kRawUnsupportedCompressionKey, args),
     );
     expectTranslated(kRawUnsupportedCompressionKey, 2);
     // 按 easy_localization 的规则（依次替换 {}）代入之后的文字
     String filled(String locale) =>
         args.fold(_translations(locale)[kRawUnsupportedCompressionKey]! as String, (t, a) => t.replaceFirst('{}', a));
-    expect(filled('zh-CN'), 'DSC_0001.NEF：不支持此压缩格式（Nikon High Efficiency (HE / HE*)）');
-    expect(filled('en-US'), 'DSC_0001.NEF: unsupported compression format (Nikon High Efficiency (HE / HE*))');
+    expect(filled('zh-CN'), 'DSC_0001.DNG：不支持此压缩格式（JPEG XL mosaic DNG）');
+    expect(filled('en-US'), 'DSC_0001.DNG: unsupported compression format (JPEG XL mosaic DNG)');
     // 不知道是哪个文件时不拼半句话，原样显示异常自己的说明
-    expect(userErrorMessage(e), const DisplayName.literal('Unsupported RAW compression: Nikon High Efficiency (HE / HE*)'));
+    expect(userErrorMessage(e), const DisplayName.literal('Unsupported RAW compression: JPEG XL mosaic DNG'));
   });
 
   test('几张合不成一张：每一种原因一句话，是哪一张的带文件名；认不出的不说', () {

@@ -2,15 +2,13 @@
 // 这里，用 flutter run 跑；文件名故意不以 _test.dart 结尾。
 //
 //   fvm flutter run test/device/raw_decode_device_suite.dart -d windows \
-//     --dart-define=RAW_UNSUPPORTED=<高效压缩的 NEF>[;<…>] --dart-define=RAW_SUPPORTED=<能解的 RAW>[;<…>]
+//     --dart-define=RAW_UNSUPPORTED=<GoPro 的 VC-5 DNG>[;<…>] --dart-define=RAW_SUPPORTED=<能解的 RAW>[;<…>]
 //
-// 样张不入库（docs/plan/E4PIX_EXAMPLE/45MP/ 里有 Nikon Z 8 / Z 9 的高效压缩和无损压缩）；手机上先把文件推到
-// /sdcard/Download/ 下。不给路径时对应的用例跳过。
+// 样张不入库；手机上先把文件推到 /sdcard/Download/ 下。不给路径时对应的用例跳过。
 //
-// 查的是：解码器不支持的压缩格式（LibRaw 0.22：Nikon Z 8 / Z 9 / Z f / Z6III 的 HE / HE*）报
-// RawUnsupportedCompressionException、带格式的名字，而不是笼统的「Unsupported file format or not RAW file」；
-// 这类文件的缩略图和元数据照常读得出；能解的文件不受影响。LibRaw 升级后如果支持了 HE，第一组会失败：
-// 那时把样张移到 RAW_SUPPORTED 里，并更新 CHANGELOG。
+// 查的是：解码器不支持的压缩格式报 RawUnsupportedCompressionException、带格式的名字，
+// 而不是笼统的「Unsupported file format or not RAW file」；这类文件的缩略图和元数据照常读得出；能解的文件
+// 不受影响。LibRaw 升级后支持了某一种时，第一组会失败：把样张移到 RAW_SUPPORTED 里。
 
 import 'package:flutter_test/flutter_test.dart';
 
