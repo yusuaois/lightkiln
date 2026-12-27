@@ -145,7 +145,8 @@ void main() {
     Directory(SidecarService.sidecarPath(photo)).createSync();
     await tester.tap(find.text('updateRestart'));
     expect(await until(tester, () => find.text('updateUnsaved').evaluate().isNotEmpty), isTrue);
-    expect(find.text('updateInstalling'), findsNothing);
+    // 写得慢时盖住界面的提示已经出来了：收起要几帧
+    expect(await until(tester, () => find.text('updateInstalling').evaluate().isEmpty), isTrue);
     expect(installs, isEmpty);
     expect(exits, 0);
 
