@@ -71,6 +71,7 @@ Future<ExportDialogResult?> showExportDialog(
                 ButtonSegment(value: ExportFormat.png, label: Text('PNG')),
                 ButtonSegment(value: ExportFormat.jpeg, label: Text('JPEG')),
               ],
+              showSelectedIcon: false,
               selected: {format},
               onSelectionChanged: (s) => setS(() => format = s.first),
             ),

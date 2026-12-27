@@ -80,6 +80,7 @@ class _HslSectionState extends State<HslSection> {
                 ButtonSegment(value: 1, label: SegmentLabel(tr("sat"))),
                 ButtonSegment(value: 2, label: SegmentLabel(tr("lum"))),
               ],
+              showSelectedIcon: false,
               selected: {_mode},
               onSelectionChanged: (s) => setState(() => _mode = s.first),
             ),

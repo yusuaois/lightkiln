@@ -51,6 +51,7 @@ class QualityTiles extends ConsumerWidget {
                 label: Text(tr("qualityHigh"), style: AppTypography.label),
               ),
             ],
+            showSelectedIcon: false,
             selected: {pq},
             onSelectionChanged: (s) =>
                 ref.read(previewQualityProvider.notifier).set(s.first),
