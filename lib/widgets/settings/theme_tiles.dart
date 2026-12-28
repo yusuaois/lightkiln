@@ -14,13 +14,13 @@ class ThemeTiles extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final dynamicEnabled = ref.watch(dynamicColorEnabledProvider);
+    final dynamicEnabled = dynamicColorSupported && ref.watch(dynamicColorEnabledProvider);
     final seed = ref.watch(seedColorProvider);
     final seedColor = Color(seed);
 
     return Column(
       children: [
-        _buildDynamicColorTile(ref, dynamicEnabled),
+        if (dynamicColorSupported) _buildDynamicColorTile(ref, dynamicEnabled),
         if (!dynamicEnabled) _buildSeedColorTile(context, ref, seedColor),
         if (iconStyleSupported) const IconStyleTile(),
       ],

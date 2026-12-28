@@ -99,7 +99,7 @@
 
 ## App
 
-- **Theme**: Material You, with the wallpaper or accent color of the system, or a custom color
+- **Theme**: Material You, with the wallpaper or accent color of the system, or a custom color (iOS: custom color only)
 - **Icon style**: Seven colors (Windows, Android, iOS)
 - **Shortcuts**: Customizable
 - **Languages**: English, Simplified Chinese

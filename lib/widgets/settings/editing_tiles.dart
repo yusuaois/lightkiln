@@ -1,4 +1,5 @@
 import 'package:easy_localization/easy_localization.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -17,7 +18,8 @@ class EditingTiles extends ConsumerWidget {
       children: [
         _buildPreserveHistoryTile(ref),
         _buildSidecarTile(ref),
-        _buildExitConfirmTile(ref),
+        // Nothing in an iOS app closes it.
+        if (defaultTargetPlatform != TargetPlatform.iOS) _buildExitConfirmTile(ref),
         _buildStylusModeTile(ref),
         _buildKeybindingsTile(context),
       ],
