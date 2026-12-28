@@ -187,7 +187,9 @@ class LogRedactor {
   static final _keyShapes = RegExp(
     [
       r'\b(?:sk|pk|rk)-[\w*.-]{6,}',
-      r'\bAIza[\w-]{10,}',
+      r'\b(?:AIza|AQ\.)[\w-]{10,}',
+      // An id and a secret.
+      r'\b[0-9a-f]{32}\.\w{10,}',
       r'\bBearer\s+[^\s"]+',
       r'''(?<=(?:api[-_ ]?key|token|secret|password|authorization)["']?\s*[:=]\s*["']?)[^\s"',}<]{8,}''',
       // Long strings that mix letters and digits, except C++ functions, and ids in the form 8-4-4-4-12.
