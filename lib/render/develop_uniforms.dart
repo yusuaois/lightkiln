@@ -102,20 +102,12 @@ void applyDocDevelopUniforms({
   // Curves
   u.float('uHasCurve', curveTexture != null ? 1.0 : 0.0);
 
-  u.float('uGrainAmount', g.amount / 100.0);
-  u.float('uGrainSize', g.size);
-  u.float('uGrainShadowThr', g.shadowThreshold / 255.0);
-  u.float('uGrainHighlightThr', g.highlightThreshold / 255.0);
-  u.float('uGrainShadowStr', g.shadowStrength);
-  u.float('uGrainHighlightStr', g.highlightStrength);
-  u.float('uGrainShadowSize', g.shadowSize);
-  u.float('uGrainHighlightSize', g.highlightSize);
-  u.float('uGrainRedRatio', g.redRatio);
-  u.float('uGrainBlueRatio', g.blueRatio);
-  u.float('uGrainCorrelation', g.correlation);
-  u.float('uGrainColorPreserve', g.colorPreservation);
-  u.float('uGrainOriginX', placement.originX);
-  u.float('uGrainOriginY', placement.originY);
+  u.vec4('uGrain', g.amount / 100.0, g.size, g.correlation, g.colorPreservation);
+  u.vec2('uGrainZones', g.shadowThreshold / 255.0, g.highlightThreshold / 255.0);
+  u.vec2('uGrainShadows', g.shadowStrength, g.shadowSize);
+  u.vec2('uGrainHighlights', g.highlightStrength, g.highlightSize);
+  u.vec2('uGrainRedBlue', g.redRatio, g.blueRatio);
+  u.vec2('uGrainOrigin', placement.originX, placement.originY);
   u.float('uGrainLodScale', placement.lodScale);
   u.float('uGrainRefHeight', placement.refHeight);
 

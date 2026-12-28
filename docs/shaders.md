@@ -1,8 +1,8 @@
 # Shaders
 
 All pixel work of the renderer runs in fragment shaders, loaded through Flutter's `FragmentProgram`. They run on two
-different backends: Skia on desktop and Impeller (Vulkan) on Android. This page lists what a shader needs in order to
-give the same result on both, and how to add one.
+different backends: Skia on desktop and Impeller on Android (Vulkan) and iOS (Metal). This page lists what a shader needs
+in order to give the same result on both, and how to add one.
 
 ## Where things are
 
@@ -33,6 +33,8 @@ several of the rules below by scanning them.
 - Dispose of the shader after the draw. A living shader keeps its input textures alive. `passToRect` does this.
 - Vulkan limits the size of the uniform block. The stroke shader is close to that limit, and the architecture test
   checks it.
+- Metal gives each uniform a buffer of its own and has 31 of them, so a shader with more draws nothing on iOS. An array
+  counts once. Combine values that belong together into a `vec2` or `vec4`. The architecture test checks this too.
 
 ### Uniform arrays
 
@@ -102,7 +104,7 @@ source works for both. Wide shaders are loaded when the first wide-range photo i
 
 ## Differences between backends
 
-| Topic | Skia (desktop) | Impeller (Android) |
+| Topic | Skia (desktop) | Impeller (Android, iOS) |
 |---|---|---|
 | Rasterizing a pass | `toImageSync`, stays on the GPU | `toImage`, stays on the GPU |
 | Reading the result of a failed pass | black picture, no exception | exception |

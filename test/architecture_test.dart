@@ -525,6 +525,12 @@ void main() {
     }
   });
 
+  test('no shader has more uniforms than Metal has buffers', () {
+    for (final MapEntry(key: shader, value: names) in shaderUniformNames.entries) {
+      expect(names.length - shaderSamplerNames[shader]!.length, lessThanOrEqualTo(31), reason: shader.asset);
+    }
+  });
+
   test('samplers are bound by declaration index: shaderSamplerNames has the order of the .frag', () {
     // On Impeller (Vulkan), getImageSampler(name) of dart:ui does not return the declaration index,
     // although the engine binds by it (see named_uniforms.dart). The index may come only from this

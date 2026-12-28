@@ -76,23 +76,16 @@ uniform float uHasLutB;
 uniform float uHasCurve;         // On when > 0.5
 
 // ---- Grain ----
-uniform float uGrainAmount;      // Strength, 0–1
-uniform float uGrainSize;        // Relative size, 0.1–10
-uniform float uGrainShadowThr;   // Shadow threshold, 0–1
-uniform float uGrainHighlightThr;// Highlight threshold, 0–1
-uniform float uGrainShadowStr;   // Strength ratio in the shadows
-uniform float uGrainHighlightStr;// Strength ratio in the highlights
-uniform float uGrainShadowSize;  // Size ratio in the shadows
-uniform float uGrainHighlightSize;// Size ratio in the highlights
-uniform float uGrainRedRatio;    // Red channel factor
-uniform float uGrainBlueRatio;   // Blue channel factor
-uniform float uGrainCorrelation; // Correlation between channels
-uniform float uGrainColorPreserve;// Color preservation
+uniform vec4  uGrain;            // Strength (0–1), relative size (0.1–10), correlation between channels, color
+                                 // preservation
+uniform vec2  uGrainZones;       // Luma where the shadows end and where the highlights start, 0–1
+uniform vec2  uGrainShadows;     // Strength ratio, size ratio
+uniform vec2  uGrainHighlights;  // Strength ratio, size ratio
+uniform vec2  uGrainRedBlue;     // Factors of the red and the blue channel
 
 // ---- Grain position: the noise lives in output L0 coordinates and does not depend on the LOD ----
 // At LOD k a pixel takes the mean of the L0 noise over its 2^k footprint.
-uniform float uGrainOriginX;     // L0 x of the drawn rectangle's left edge
-uniform float uGrainOriginY;     // L0 y of the drawn rectangle's top edge
+uniform vec2  uGrainOrigin;      // Top-left corner of the drawn rectangle in L0
 uniform float uGrainLodScale;    // L0 pixels per rendered pixel (2^k)
 uniform float uGrainRefHeight;   // Reference height for the grain size, in L0 pixels
 
@@ -424,9 +417,9 @@ vec3 grainAt(vec2 p) {
     // Each channel mixes its own noise with the shared noise by the correlation. Green is the
     // reference (1.0).
     float base = grainNoise(p, SEED);
-    float rN = mix(grainNoise(p, SEED + 0.1), base, uGrainCorrelation) * uGrainRedRatio;
-    float gN = mix(grainNoise(p, SEED + 0.2), base, uGrainCorrelation);
-    float bN = mix(grainNoise(p, SEED + 0.3), base, uGrainCorrelation) * uGrainBlueRatio;
+    float rN = mix(grainNoise(p, SEED + 0.1), base, uGrain.z) * uGrainRedBlue.x;
+    float gN = mix(grainNoise(p, SEED + 0.2), base, uGrain.z);
+    float bN = mix(grainNoise(p, SEED + 0.3), base, uGrain.z) * uGrainRedBlue.y;
     return vec3(rN, gN, bN);
 }
 
@@ -458,7 +451,7 @@ vec3 grainField(vec2 center, float cellPx) {
 // fragCoord: center of the rendered pixel. The noise is defined in output L0 coordinates and added
 // to sRGB-encoded values.
 vec3 applyGrain(vec3 c, vec2 fragCoord) {
-    if (uGrainAmount < 0.001) return c;
+    if (uGrain.x < 0.001) return c;
     const float REF  = 1000.0;  // Reference height, makes the size independent of the resolution
     const float CELL = 1.6;     // Cell size in pixels at grain size 1
     const float AMP  = 0.15;    // Overall amplitude
@@ -467,18 +460,18 @@ vec3 applyGrain(vec3 c, vec2 fragCoord) {
     // Position t between two tone zones, each with a (strength, size) ratio: from shadows to
     // midtones, or from midtones to highlights. Tones are Rec. 601 luma.
     float l = dot(c, vec3(0.299, 0.587, 0.114));
-    bool dark = l < 0.5 * (uGrainShadowThr + uGrainHighlightThr);
-    vec2 from = dark ? vec2(uGrainShadowStr, uGrainShadowSize) : vec2(1.0);
-    vec2 to = dark ? vec2(1.0) : vec2(uGrainHighlightStr, uGrainHighlightSize);
-    float t = smoothstep(-TW, TW, l - (dark ? uGrainShadowThr : uGrainHighlightThr));
+    bool dark = l < 0.5 * (uGrainZones.x + uGrainZones.y);
+    vec2 from = dark ? uGrainShadows : vec2(1.0);
+    vec2 to = dark ? vec2(1.0) : uGrainHighlights;
+    float t = smoothstep(-TW, TW, l - (dark ? uGrainZones.x : uGrainZones.y));
 
     // Cell sizes in L0 pixels, scaled with the reference height. A transition mixes the noise of
     // both zones, scaled to keep its strength. A cell size that followed the tone would shift the
     // noise from pixel to pixel and tear it into streaks.
-    vec2 center = fragCoord * max(uGrainLodScale, 1.0) + vec2(uGrainOriginX, uGrainOriginY);
+    vec2 center = fragCoord * max(uGrainLodScale, 1.0) + uGrainOrigin;
     float ref = max(uGrainRefHeight, 1.0) / REF;
-    float fromCell = max(uGrainSize * from.y * CELL * ref, 0.5);
-    float toCell = max(uGrainSize * to.y * CELL * ref, 0.5);
+    float fromCell = max(uGrain.y * from.y * CELL * ref, 0.5);
+    float toCell = max(uGrain.y * to.y * CELL * ref, 0.5);
     vec3 noise = vec3(0.0);
     if (t < 1.0) noise += grainField(center, fromCell) * (1.0 - t);
     if (t > 0.0) noise += grainField(center, toCell) * t;
@@ -492,7 +485,7 @@ vec3 applyGrain(vec3 c, vec2 fragCoord) {
     if (uSaturation < 0.0) noise = mix(vec3(luma(noise)), noise, 1.0 + uSaturation);
 
     // Strength = amount × tone ratio × AMP × color preservation.
-    float amp = uGrainAmount * mix(from.x, to.x, t) * AMP * uGrainColorPreserve;
+    float amp = uGrain.x * mix(from.x, to.x, t) * AMP * uGrain.w;
     return clamp(c + noise * amp, 0.0, TOP);
 }
 

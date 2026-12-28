@@ -166,10 +166,8 @@ final Map<ShaderId, List<String>> shaderUniformNames = {
     'uSize', 'uExposure', 'uTempScale', 'uTint', 'uSaturation', 'uVibrance', 'uTone', 'uToneInfo', //
     'uHueROYG', 'uHueCBPM', 'uSatROYG', 'uSatCBPM',
     'uLumROYG', 'uLumCBPM', 'uLutIntensity', 'uLutSize', 'uHasLut', 'uLutIntensityB', 'uLutSizeB',
-    'uHasLutB', 'uHasCurve', 'uGrainAmount', 'uGrainSize', 'uGrainShadowThr', 'uGrainHighlightThr',
-    'uGrainShadowStr', 'uGrainHighlightStr', 'uGrainShadowSize', 'uGrainHighlightSize',
-    'uGrainRedRatio', 'uGrainBlueRatio', 'uGrainCorrelation', 'uGrainColorPreserve',
-    'uGrainOriginX', 'uGrainOriginY', 'uGrainLodScale', 'uGrainRefHeight', 'uDither', //
+    'uHasLutB', 'uHasCurve', 'uGrain', 'uGrainZones', 'uGrainShadows', 'uGrainHighlights', 'uGrainRedBlue',
+    'uGrainOrigin', 'uGrainLodScale', 'uGrainRefHeight', 'uDither', //
     'uImage', 'uLut', 'uLutB', 'uCurve',
   ],
   ShaderId.denoise: const [
