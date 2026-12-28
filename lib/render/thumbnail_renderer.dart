@@ -287,7 +287,7 @@ class ThumbnailRenderer extends Notifier<ThumbnailRenderState> {
       if (result != null) _commit(task.key, result);
     } catch (e, st) {
       if (!_disposed && task.sourceKey == _lastSourceKey) {
-        debugPrint('[Thumbnail] ${logName(task.entry.name)} failed: ${describeError(e, st)}');
+        debugPrint('[Thumbnail] ${logName(task.entry.filePath)} failed: ${describeError(e, st)}');
       }
     } finally {
       state = state.copyWith(rendering: {...state.rendering}..remove(task.key));
