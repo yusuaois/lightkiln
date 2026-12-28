@@ -195,6 +195,9 @@ const _wallClockAllowed = <String, Map<String, String>>{
   'lib/screens/develop_screen.dart': {
     'final baseId = DateTime.now().microsecondsSinceEpoch;': 'id of an export job',
   },
+  'lib/screens/photo_picker_screen.dart': {
+    'final today = DateUtils.dateOnly(DateTime.now());': 'the day of a photo: today and yesterday have a name',
+  },
   'lib/services/ai/ai_color_service.dart': {
     'final ts = DateTime.now().millisecondsSinceEpoch;': 'ids of the local adjustments made from an AI suggestion',
   },

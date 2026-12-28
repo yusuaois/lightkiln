@@ -1,4 +1,3 @@
-import 'dart:io' as io;
 import 'dart:ui' as ui;
 
 import 'package:easy_localization/easy_localization.dart';
@@ -152,15 +151,11 @@ class _HistogramInfoComboState extends ConsumerState<HistogramInfoCombo> {
       child: Row(
         children: [
           IconButton(
-            icon: Icon(
-              io.Platform.isAndroid
-                  ? Icons.folder_copy_outlined
-                  : Icons.add_photo_alternate_outlined,
+            icon: const Icon(
+              Icons.add_photo_alternate_outlined,
               size: 16,
             ),
-            tooltip: io.Platform.isAndroid
-                ? tr("folderImport")
-                : tr("imageChoose"),
+            tooltip: tr("imageChoose"),
             visualDensity: VisualDensity.compact,
             padding: EdgeInsets.zero,
             constraints: const BoxConstraints(minWidth: 28, minHeight: 28),

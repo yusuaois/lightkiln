@@ -41,6 +41,9 @@ final exportTemplateProvider = NotifierProvider<StoredSetting<String>, String>(
   ),
 );
 
+/// Where photos were picked last: an album, `folder:` with a path, or empty for all photos.
+final photoSourceProvider = NotifierProvider<StoredSetting<String>, String>(() => StoredSetting('photo_source', ''));
+
 /// Unfinished text of a problem report.
 final feedbackDraftProvider = NotifierProvider<StoredSetting<String>, String>(() => StoredSetting('feedback_draft', ''));
 
@@ -74,6 +77,7 @@ Future<void> loadSettings(ProviderContainer container) => Future.wait([
     exportFormatProvider,
     exportFolderProvider,
     exportTemplateProvider,
+    photoSourceProvider,
     rawMergeDngProvider,
     rawMergeDeghostProvider,
     rawMergeAutoProvider,

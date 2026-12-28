@@ -1,5 +1,3 @@
-import 'dart:io';
-
 import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/material.dart';
 import '../../core/theme/app_colors.dart';
@@ -92,15 +90,11 @@ class ImageInfoBar extends ConsumerWidget {
               if (image != null) ...[
                 const SizedBox(width: 8),
                 IconButton(
-                  icon: Icon(
-                    Platform.isAndroid
-                        ? Icons.folder_copy_outlined
-                        : Icons.add_photo_alternate_outlined,
+                  icon: const Icon(
+                    Icons.add_photo_alternate_outlined,
                     size: 18,
                   ),
-                  tooltip: Platform.isAndroid
-                      ? tr("folderImport")
-                      : tr("imageChoose"),
+                  tooltip: tr("imageChoose"),
                   padding: EdgeInsets.zero,
                   visualDensity: VisualDensity.compact,
                   constraints: const BoxConstraints(

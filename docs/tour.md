@@ -43,5 +43,3 @@ that have lost their button or a text:
 ```bash
 fvm flutter test test/widgets/tour_test.dart
 ```
-
-If only Android has the button of a new step, add its title to `_androidOnly` in the test.

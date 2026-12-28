@@ -72,6 +72,7 @@
 
 ## Photo management
 
+- **Photo picker (Android)**: Albums or a folder, selection by day; opens the original files without copying them
 - **Non-destructive editing**: Edits saved next to the photo in `.lightkiln.json` files, large selections in a
   `.lightkiln.assets` folder; both can move to another device with the photo
 - **Earlier edits**: Reads `.e4pix.json` files from e4pix 2.x and leaves them unchanged; new edits are saved in

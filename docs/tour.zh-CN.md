@@ -39,5 +39,3 @@ TourStep(Icons.compare, 'tourCompare', 'tourCompareText'),
 ```bash
 fvm flutter test test/widgets/tour_test.dart
 ```
-
-新按钮只有 Android 才有时，把它的标题键名加到测试里的 `_androidOnly`。

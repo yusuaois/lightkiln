@@ -4,8 +4,7 @@ import 'package:flutter/material.dart';
 ///
 /// A step whose icon is not on the screen is skipped, so buttons of one layout or platform can be listed too.
 const tourSteps = [
-  TourStep(Icons.folder_copy_outlined, 'folderImport', 'tourImport'), // Android
-  TourStep(Icons.add_photo_alternate_outlined, 'imageChoose', 'tourImport'), // Other platforms
+  TourStep(Icons.add_photo_alternate_outlined, 'imageChoose', 'tourImport'),
   TourStep(Icons.light_mode_outlined, 'tourTools', 'tourToolsText', wholeRow: true),
   TourStep(Icons.compare, 'tourCompare', 'tourCompareText'),
   TourStep(Icons.checklist_rounded, 'multiSelect', 'tourMultiSelect'),

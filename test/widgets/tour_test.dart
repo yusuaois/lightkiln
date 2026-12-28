@@ -21,9 +21,6 @@ import '../helpers/fake_permissions.dart';
 
 const _phone = Size(393, 852), _phoneFlat = Size(852, 393), _window = Size(1280, 800);
 
-/// Steps whose button only Android has. The tests run on other platforms.
-const _androidOnly = {'folderImport'};
-
 void main() {
   late FakePermissions permissions;
   setUp(() => permissions = FakePermissions());
@@ -81,7 +78,7 @@ void main() {
       await tester.tap(find.text('done'));
       await h.settle();
     }
-    final missing = {for (final s in tourSteps) s.name}.difference({...found, ..._androidOnly});
+    final missing = {for (final s in tourSteps) s.name}.difference(found);
     expect(missing, isEmpty, reason: 'no button has the icon of these steps, see docs/tour.md');
   });
 

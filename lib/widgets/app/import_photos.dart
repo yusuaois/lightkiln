@@ -5,12 +5,10 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../screens/folder_import_screen.dart';
-import '../../services/permission/storage_permission_service.dart';
+import '../../screens/photo_picker_screen.dart';
 import '../../state/providers.dart';
 
-/// Lets the user pick photos and imports them. Android asks for a folder first and then for photos
-/// in it. Reports how many were not imported and why.
+/// Lets the user pick photos and imports them. Reports how many were not imported and why.
 Future<void> importPhotos(BuildContext context) async {
   // The widget with the button may be gone after picking (a tethered photo arrived, the phone was
   // rotated), and [context] is invalid then.
@@ -19,12 +17,8 @@ Future<void> importPhotos(BuildContext context) async {
   final navigator = Navigator.of(context);
   final List<String> paths;
   if (Platform.isAndroid) {
-    // RAW files are read by path.
-    if (!await StoragePermissionService.requestAllFilesAccess()) {
-      messenger.showSnackBar(SnackBar(content: Text(tr('folderAccessNeeded'))));
-      return;
-    }
-    paths = await openFolderImport(navigator, container.read(importModeProvider)) ?? const [];
+    // The file picker would copy the photos.
+    paths = await pickPhotos(navigator) ?? const [];
   } else {
     final FilePickerResult? picked;
     try {

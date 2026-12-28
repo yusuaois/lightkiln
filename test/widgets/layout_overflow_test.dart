@@ -3,6 +3,7 @@
 // crop pages, the photo must also keep a minimum size: a layout can fit and still leave it too
 // small to use.
 import 'dart:async';
+import 'dart:io';
 
 import 'package:easy_localization/easy_localization.dart' hide TextDirection;
 import 'package:flutter/foundation.dart';
@@ -11,6 +12,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:package_info_plus/package_info_plus.dart';
+import 'package:path/path.dart' as p;
+import 'package:permission_handler/permission_handler.dart';
 
 import 'package:lightkiln/core/document/document.dart';
 import 'package:lightkiln/core/geometry/vec.dart';
@@ -29,6 +32,7 @@ import 'package:lightkiln/screens/debug_log_screen.dart';
 import 'package:lightkiln/screens/develop_screen.dart';
 import 'package:lightkiln/screens/feedback_screen.dart';
 import 'package:lightkiln/screens/keybinding_settings_screen.dart';
+import 'package:lightkiln/screens/photo_picker_screen.dart';
 import 'package:lightkiln/screens/settings_screen.dart';
 import 'package:lightkiln/services/ai/ai_color_service.dart';
 import 'package:lightkiln/services/ai/ai_providers.dart';
@@ -56,8 +60,10 @@ import '../helpers/develop_harness.dart';
 import '../helpers/doc_v2_samples.dart';
 import '../helpers/fake_camera.dart';
 import '../helpers/fake_permissions.dart';
+import '../helpers/fake_photo_index.dart';
 import '../helpers/fake_window.dart';
 import '../helpers/plain_text.dart';
+import '../helpers/temp_dir.dart';
 import '../helpers/translations.dart';
 
 const _phone = Size(360, 780), _phoneFlat = Size(780, 360), _desktop = Size(1280, 720), _smallWindow = Size(400, 550);
@@ -532,7 +538,7 @@ void main() {
         camera.state = const CameraState();
         tether.state = null;
 
-        FakePermissions();
+        final permissions = FakePermissions();
         await b.page(
           'tour',
           develop,
@@ -553,6 +559,62 @@ void main() {
           },
         );
         await b.page('settings', const SettingsScreen());
+
+        const touch = [_phone, _phoneFlat, Size(673, 841), Size(1194, 834)];
+        Future<void> until(String text) async {
+          for (var i = 0; i < 40 && find.textContaining(text).evaluate().isEmpty; i++) {
+            await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 5)));
+            await t.pump();
+          }
+          expect(find.textContaining(text), findsWidgets);
+        }
+
+        await b.page(
+          'photos without access',
+          const PhotoPickerScreen(),
+          sizes: touch,
+          act: () => until(tr('tourAllow')),
+        );
+        permissions.status[Permission.manageExternalStorage] = PermissionStatus.granted;
+        final card = Directory.systemTemp.createTempSync('the folder of a memory card with a very long name ');
+        const long = 'a very long file name from the wedding in November edited v2';
+        for (final name in ['$long.JPG', '$long.RW2', 'P1.png', 'P2.RW2']) {
+          File(p.join(card.path, name)).createSync();
+        }
+        final now = DateTime.now().millisecondsSinceEpoch;
+        FakePhotoIndex(
+          () => [
+            for (var i = 0; i < 12000; i++)
+              (
+                path: '/DCIM/$long ${i % 7}/$i.${['jpg', 'heic', 'RW2'][i % 3]}',
+                time: now - i * 3600000,
+                width: i.isEven ? 3 : 2,
+                height: 2,
+              ),
+          ],
+        );
+        await b.page(
+          'photos',
+          const PhotoPickerScreen(),
+          sizes: touch,
+          act: () async {
+            await until(tr('photosToday'));
+            await t.tap(find.byWidgetPredicate((w) => w is Semantics && w.properties.label == tr('photosToday')));
+            await b.settle();
+            await t.tap(find.text(tr('photosRecent')));
+          },
+        );
+        await b.page(
+          'photos in a folder',
+          const PhotoPickerScreen(),
+          sizes: touch,
+          setup: (c) => c.read(photoSourceProvider.notifier).set('folder:${card.path}'),
+          act: () async {
+            await until(tr('selectAll'));
+            await t.tap(find.text(tr('selectAll')));
+          },
+        );
+        expect(await deleteTempDirIn(t, card), isTrue);
         await b.page('feedback', const FeedbackScreen(), sizes: const [_phone, _phoneFlat, _desktop], keyboard: true);
         for (var i = 0; i < 30; i++) {
           DebugLogService.instance.add('[HDR] $i.RW2 failed: a longer message about what went wrong');
