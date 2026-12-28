@@ -42,7 +42,9 @@ import '../../helpers/render_helpers.dart';
 const _exif = ExifMode.custom;
 
 const _cases = <String, WatermarkConfig>{
-  'default (blurred background, photo 0.85)': WatermarkConfig(enabled: true, exifMode: _exif, customExifText: 'Lightkiln 50mm f/1.8 1/250s ISO 100'),
+  // Skia places letters in steps of a quarter pixel. A letter halfway between two steps goes to either one,
+  // depending on the origin of the tile. This text has no such letter in the fonts of the tested platforms.
+  'default (blurred background, photo 0.85)': WatermarkConfig(enabled: true, exifMode: _exif, customExifText: 'Lightkiln 85mm f/1.4 1/500s ISO 200'),
   'solid color, photo 1.0': WatermarkConfig(
     enabled: true,
     backgroundType: BackgroundType.solidColor,
