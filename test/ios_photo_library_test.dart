@@ -51,8 +51,8 @@ void main() {
   /// A library with [photos], each with its name, the time and whether it has a RAW file.
   void library(List<(String, int, bool)> photos, [Map<String, List<int>> albums = const {}]) =>
       answers['list'] = (_) => {
-        'ids': [for (final (i, _) in photos.indexed) 'id$i'].join('\u0000'),
-        'names': [for (final (name, _, _) in photos) name].join('\u0000'),
+        'ids': [for (final (i, _) in photos.indexed) 'id$i'].join('\u001F'),
+        'names': [for (final (name, _, _) in photos) name].join('\u001F'),
         'times': Int64List.fromList([for (final (_, time, _) in photos) time]),
         'widths': Int32List.fromList(List.filled(photos.length, 6000)),
         'heights': Int32List.fromList(List.filled(photos.length, 4000)),

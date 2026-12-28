@@ -94,7 +94,7 @@ extension type PhotoColumns(Map<String, Object?> _columns) {
 
   List<String> _strings(String column) => switch (_columns[column]! as String) {
     '' => const [],
-    final all => all.split('\u0000'),
+    final all => all.split('\u001F'),
   };
 }
 

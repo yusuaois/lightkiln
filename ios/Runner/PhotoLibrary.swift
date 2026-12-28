@@ -121,7 +121,8 @@ final class PhotoLibrary {
       return ["id": album.localIdentifier, "name": album.localizedTitle ?? "", "photos": Self.data(photos)]
     }
     return [
-      "ids": ids.joined(separator: "\0"), "names": names.joined(separator: "\0"),
+      // Not separated by zeros: Flutter on iOS sends only what is before the first one.
+      "ids": ids.joined(separator: "\u{1F}"), "names": names.joined(separator: "\u{1F}"),
       "times": FlutterStandardTypedData(int64: times.withUnsafeBufferPointer { Data(buffer: $0) }),
       "widths": Self.data(widths), "heights": Self.data(heights),
       "raw": FlutterStandardTypedData(bytes: Data(isRaw)), "albums": albums,
