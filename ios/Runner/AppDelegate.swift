@@ -16,6 +16,7 @@ import UIKit
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
     let messenger = engineBridge.applicationRegistrar.messenger()
     FolderAccess.register(with: messenger)
+    PhotoSaver.register(with: messenger)
     ScreenLock.register(with: messenger)
     IconStyles.register(with: messenger)
     ExitReasons.register(with: messenger)

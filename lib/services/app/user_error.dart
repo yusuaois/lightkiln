@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:easy_localization/easy_localization.dart';
+import 'package:flutter/services.dart' show PlatformException;
 import 'package:path/path.dart' as p;
 
 import '../../core/models/export_errors.dart';
@@ -72,6 +73,8 @@ DisplayName userErrorMessage(Object error, {String? path}) {
   if (error is ExportEditsUnreadableException) return const DisplayName.key(kExportEditsUnreadableKey);
   if (error is LutMissingException) return DisplayName.key(kExportLutMissingKey, [error.name]);
   if (path != null && _unreadable(error, path)) return DisplayName.key(kPhotoUnreadableKey, [_fileName(path)]);
+  // The system writes it for the user. The rest is for the log.
+  if (error case PlatformException(:final message?)) return DisplayName.literal(message);
   return DisplayName.literal(error.toString());
 }
 

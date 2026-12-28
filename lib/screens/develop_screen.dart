@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
+import 'package:permission_handler/permission_handler.dart' show openAppSettings;
 
 import '../core/constants/raw_formats.dart';
 import '../core/document/document.dart';
@@ -29,6 +30,7 @@ import '../services/ai/ai_settings.dart';
 import '../services/lens/lensfun_update_service.dart';
 import '../services/notifications/export_notification_service.dart';
 import '../services/permission/notification_permission_service.dart';
+import '../services/photos/photo_saver.dart';
 import '../services/app/preferences_file.dart';
 import '../services/app/user_error.dart';
 import '../state/providers.dart';
@@ -340,18 +342,34 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
       initialFormat: ref.read(exportFormatProvider),
       initialQuality: ref.read(exportQualityProvider),
       initialTemplate: ref.read(exportTemplateProvider),
+      initialToPhotos: PhotoSaver.supported ? ref.read(exportToPhotosProvider) : null,
     );
     if (result == null) return;
     if (!mounted) return;
 
-    // Remember format, template and folder.
+    // Remember format, template and where to.
     ref.read(exportFormatProvider.notifier).set(result.format);
     ref.read(exportTemplateProvider.notifier).set(result.filenameTemplate);
-    final last = ref.read(exportFolderProvider);
-    // A folder that no longer exists causes an error on Windows.
-    final folder = await pickFolder(title: tr('saveTo'), initial: last == null ? null : await reopenFolder(last));
-    if (folder == null || !mounted) return;
-    ref.read(exportFolderProvider.notifier).set(folder);
+    if (PhotoSaver.supported) ref.read(exportToPhotosProvider.notifier).set(result.toPhotos);
+    String? folder;
+    if (result.toPhotos) {
+      final allowed = await PhotoSaver.access();
+      if (!mounted) return;
+      if (!allowed) {
+        _snack(
+          tr('exportToPhotosDenied'),
+          floating: true,
+          action: SnackBarAction(label: tr('settings'), onPressed: openAppSettings),
+        );
+        return;
+      }
+    } else {
+      final last = ref.read(exportFolderProvider);
+      // A folder that no longer exists causes an error on Windows.
+      folder = await pickFolder(title: tr('saveTo'), initial: last == null ? null : await reopenFolder(last));
+      if (folder == null || !mounted) return;
+      ref.read(exportFolderProvider.notifier).set(folder);
+    }
 
     final config = ExportConfig(
       format: result.format,

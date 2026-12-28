@@ -21,17 +21,20 @@ class ExportDialogResult {
   final int jpegQuality;
   final String filenameTemplate;
   final bool writeExif;
+  final bool toPhotos;
 
   const ExportDialogResult({
     required this.format,
     required this.jpegQuality,
     required this.filenameTemplate,
     required this.writeExif,
+    required this.toPhotos,
   });
 }
 
-/// Shows the export dialog. Returns null when cancelled. [tasks] decides whether it is a batch, and
-/// the first photo, whose [metadata] is null when unknown, gives the name in the preview.
+/// Shows the export dialog. Returns null when cancelled. [tasks] decides whether it is a batch, and the first photo,
+/// whose [metadata] is null when unknown, gives the name in the preview. [initialToPhotos] is null where photos cannot
+/// be exported into a photo library.
 Future<ExportDialogResult?> showExportDialog(
   BuildContext context, {
   required List<ExportTask> tasks,
@@ -39,12 +42,14 @@ Future<ExportDialogResult?> showExportDialog(
   required ExportFormat initialFormat,
   required int initialQuality,
   required String initialTemplate,
+  bool? initialToPhotos,
   bool withWatermark = false,
 }) {
   ExportFormat format = initialFormat;
   int quality = initialQuality;
   String template = initialTemplate;
   bool writeExif = true;
+  bool toPhotos = initialToPhotos ?? false;
 
   var srPixels = 0;
   for (final EditDocument(:output, :chain) in tasks.map((t) => t.document).nonNulls) {
@@ -155,6 +160,17 @@ Future<ExportDialogResult?> showExportDialog(
                 color: AppColors.text2,
               ),
             ),
+            if (initialToPhotos != null) ...[
+              const SizedBox(height: 8),
+              CheckboxListTile(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                controlAffinity: ListTileControlAffinity.leading,
+                value: toPhotos,
+                title: Text(tr('exportToPhotos'), style: AppTypography.label),
+                onChanged: (v) => setS(() => toPhotos = v ?? false),
+              ),
+            ],
             if (format == ExportFormat.jpeg) ...[
               const SizedBox(height: 8),
               CheckboxListTile(
@@ -192,6 +208,7 @@ Future<ExportDialogResult?> showExportDialog(
                     ? ExportTemplate.defaultTemplate
                     : template,
                 writeExif: writeExif,
+                toPhotos: toPhotos,
               ),
             ),
             child: Text(tr('export')),

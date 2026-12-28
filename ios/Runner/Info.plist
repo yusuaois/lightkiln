@@ -39,6 +39,8 @@
 	<true/>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>To connect to an AI service on your network.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>To save exported photos.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

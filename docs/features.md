@@ -61,6 +61,7 @@
 - **Batch export**: Background queue, cancel at any time, edit while exporting
 - **Filename templates**: `{name}`, `{seq}`, `{date}`, `{camera}`, `{iso}`, and more
 - **Super Resolution**: 2× AI upscaling, runs on the device
+- **Save to Photos**: Into the photo library or a folder (iOS)
 
 ### Watermark border
 

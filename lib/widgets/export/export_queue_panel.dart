@@ -165,7 +165,7 @@ class _JobRow extends StatelessWidget {
           _buildProgressRow()
         else if (job.status == ExportJobStatus.failed && job.error != null)
           _buildErrorText()
-        else if (job.status == ExportJobStatus.done && job.outputPath != null)
+        else if (job.status == ExportJobStatus.done)
           _buildOutputPath(),
       ],
     );
@@ -228,7 +228,10 @@ class _JobRow extends StatelessWidget {
       children: [
         const SizedBox(height: 2),
         Text(
-          shownPath(job.outputPath!),
+          switch (job.outputPath) {
+            final path? => shownPath(path),
+            null => tr('exportedToPhotos'),
+          },
           style: AppTypography.caption.copyWith(
             fontFeatures: const [FontFeature.tabularFigures()],
             color: AppColors.text3,

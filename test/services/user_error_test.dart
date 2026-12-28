@@ -5,6 +5,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:lightkiln/core/registry/display_names.dart';
@@ -120,6 +121,13 @@ void main() {
     ]) {
       expect(userErrorMessage(error, path: '/a/b.NEF'), DisplayName.literal('$error'));
     }
+  });
+
+  test('of an error of the system only the message is shown', () {
+    final error = PlatformException(code: 'photos', message: 'The operation couldn’t be completed.', stacktrace: '#0');
+    expect(userErrorMessage(error), DisplayName.literal(error.message!));
+    final silent = PlatformException(code: 'photos');
+    expect(userErrorMessage(silent), DisplayName.literal('$silent'));
   });
 
   test('unknown errors are shown as they are', () {

@@ -4,6 +4,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../render/export/export_template.dart';
 import '../render/export/exporter.dart';
+import '../services/photos/photo_saver.dart';
 import 'icon_style_state.dart';
 import 'image/image_cache_state.dart';
 import 'raw_merge_state.dart';
@@ -31,6 +32,11 @@ final exportFormatProvider = NotifierProvider<StoredSetting<ExportFormat>, Expor
 /// Folder of the last export.
 final exportFolderProvider = NotifierProvider<StoredSetting<String?>, String?>(
   () => StoredSetting('export_folder', null),
+);
+
+/// Export into the photo library where there is one ([PhotoSaver.supported]), not into a folder.
+final exportToPhotosProvider = NotifierProvider<StoredSetting<bool>, bool>(
+  () => StoredSetting('export_to_photos', true),
 );
 
 final exportTemplateProvider = NotifierProvider<StoredSetting<String>, String>(
@@ -76,6 +82,7 @@ Future<void> loadSettings(ProviderContainer container) => Future.wait([
     tetherFolderProvider,
     exportFormatProvider,
     exportFolderProvider,
+    exportToPhotosProvider,
     exportTemplateProvider,
     photoSourceProvider,
     rawMergeDngProvider,

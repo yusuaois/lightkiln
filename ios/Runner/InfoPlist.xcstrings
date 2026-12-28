@@ -6,6 +6,12 @@
         "en" : { "stringUnit" : { "state" : "translated", "value" : "To connect to an AI service on your network." } },
         "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "用于连接局域网中的 AI 服务。" } }
       }
+    },
+    "NSPhotoLibraryAddUsageDescription" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "To save exported photos." } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "用于保存导出的照片。" } }
+      }
     }
   },
   "version" : "1.0"

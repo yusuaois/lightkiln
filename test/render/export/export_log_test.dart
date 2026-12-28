@@ -1,10 +1,11 @@
 // What the debug log tells about exports: which photo, with which edits, how far it came, and why it failed.
-// And on iOS, again when the user comes back.
+// And on iOS: into the photo library, and again when the user comes back.
 
 import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -39,10 +40,10 @@ void main() {
     dir.deleteSync(recursive: true);
   });
 
-  /// [meanwhile] starts together with the queue.
+  /// [to] is where to, null the photo library. [meanwhile] starts together with the queue.
   Future<List<String>> export(
     Map<String, EditDocument?> photos, {
-    String? to,
+    String? Function()? to,
     bool shaders = true,
     Future<void> Function()? meanwhile,
   }) async {
@@ -58,7 +59,7 @@ void main() {
       format: ExportFormat.jpeg,
       jpegQuality: 90,
       filenameTemplate: '{name}_out',
-      outputDir: to ?? dir.path,
+      outputDir: to == null ? dir.path : to(),
       writeExif: false,
     );
     final lines = await logLines(() async {
@@ -108,7 +109,7 @@ void main() {
   });
 
   test('a failure has the stage and the error of the system', () async {
-    final lines = await export({'a.jpg': null}, to: p.join(dir.path, 'a.jpg'));
+    final lines = await export({'a.jpg': null}, to: () => p.join(dir.path, 'a.jpg'));
     expect(lines.sublist(2), [
       matches(RegExp(r'^\[Export\] "a\.jpg" failed in write, 24x16, \d+ B after 0 s \(.*\): .*Exception: .* \(OS Error: ')),
       '[Export] batch ended: 0 done, 1 failed, 0 cancelled',
@@ -122,6 +123,20 @@ void main() {
     expect(lines[2], '[Export] "a.jpg" failed in render after 0 s (decode 0 ms, render 0 ms): LutMissingException: gone');
   });
 
+  test('the photo library gets the file, with the name for it', () async {
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    const channel = MethodChannel('lightkiln/photo_saver');
+    final added = <String>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      added.add(p.basename(call.arguments as String));
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    final lines = await export({'a.jpg': null}, to: () => null);
+    expect(added, ['a_out.jpg']);
+    expect(lines.last, '[Export] batch ended: 1 done, 0 failed, 0 cancelled');
+  });
+
   test('iOS: what fails after the user has left the app starts again when they are back', () async {
     final binding = TestWidgetsFlutterBinding.instance;
     debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
@@ -133,7 +148,7 @@ void main() {
     final to = p.join(dir.path, 'a.jpg');
     final lines = await export(
       {'a.jpg': null, 'b.jpg': null},
-      to: to,
+      to: () => to,
       meanwhile: () async {
         final stopped = Completer<void>(), log = debugPrint;
         debugPrint = (message, {wrapWidth}) {

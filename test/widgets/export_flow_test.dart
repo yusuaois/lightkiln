@@ -17,7 +17,9 @@ import 'package:lightkiln/widgets/export/export_dialog.dart';
 import 'package:lightkiln/widgets/export/export_queue_panel.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:file_picker/src/platform/file_picker_platform_interface.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:permission_handler/permission_handler.dart';
@@ -106,6 +108,67 @@ void main() {
     await export(tester, h);
     expect(picker.asked, [null, out.path, null]);
     expect(h.c.read(exportQueueProvider).map((j) => j.config.format), everyElement(ExportFormat.jpeg));
+    await h.finish();
+  });
+
+  testWidgets('iOS: into the photo library unless switched off, which is remembered', (tester) async {
+    final calls = <String>[];
+    var allowed = false;
+    void mock(String channel, Object? Function(MethodCall call) answer) {
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(MethodChannel(channel), (call) async {
+        calls.add(call.method);
+        return answer(call);
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(MethodChannel(channel), null));
+    }
+
+    mock('lightkiln/photo_saver', (call) => call.method == 'access' ? allowed : null);
+    mock('lightkiln/folders', (_) => Directory.systemTemp.path);
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    try {
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      final h = await DevelopHarness.pump(tester);
+      List<String?> queued() => [for (final job in h.c.read(exportQueueProvider)) job.config.outputDir];
+
+      await export(tester, h);
+      expect(find.widgetWithText(SnackBar, '需要「照片」权限才能保存到相册'), findsOneWidget);
+      expect(calls, ['access']);
+      expect(queued(), isEmpty);
+
+      allowed = true;
+      await export(tester, h);
+      expect(calls, isNot(contains('pick')));
+      expect(queued(), [null]);
+
+      await tester.tap(find.byIcon(Icons.ios_share_rounded).first);
+      await h.settle();
+      await tester.tap(find.text('保存到相册'));
+      await tester.pump();
+      await tester.tap(find.text('取消'));
+      await h.settle();
+      expect(h.c.read(exportToPhotosProvider), isTrue, reason: 'cancelled');
+
+      h.c.read(exportToPhotosProvider.notifier).set(false);
+      await export(tester, h);
+      expect(calls.last, 'pick');
+      expect(queued(), [null, Directory.systemTemp.path]);
+      while (h.c.read(exportQueueProvider).any((job) => !job.isFinished)) {
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 10)));
+        await tester.pump();
+      }
+      await h.finish();
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
+  testWidgets('elsewhere there is only the folder', (tester) async {
+    final h = await DevelopHarness.pump(tester);
+    await tester.tap(find.byIcon(Icons.ios_share_rounded).first);
+    await h.settle();
+    expect(find.text('保存到相册'), findsNothing);
+    await tester.tap(find.text('取消'));
     await h.finish();
   });
 

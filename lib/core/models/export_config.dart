@@ -9,7 +9,9 @@ class ExportConfig {
   final ExportFormat format;
   final int jpegQuality;
   final String filenameTemplate;
-  final String outputDir;
+
+  /// Null adds the photos to the photo library of the system.
+  final String? outputDir;
   final bool writeExif;
 
   /// Watermark border to add, null when off.

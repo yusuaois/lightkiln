@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
@@ -19,6 +20,7 @@ import '../../services/debug/file_facts.dart';
 import '../../services/debug/task_log.dart';
 import '../../services/image/source_probe.dart';
 import '../../services/notifications/export_notification_service.dart';
+import '../../services/photos/photo_saver.dart';
 import '../providers.dart';
 
 /// Export queue: jobs run in the background, one after the other.
@@ -245,10 +247,10 @@ class ExportQueueNotifier extends Notifier<List<ExportJob>> {
         return;
       }
       final document = job.editsUnread ? await _readEdits(job.inputPath) : job.document;
-      final file = await _untilRendered(
+      Future<File> export(String folder) => _untilRendered(
         () => Exporter.exportDocument(
           inputPath: job.inputPath,
-          outputDir: cfg.outputDir,
+          outputDir: folder,
           filenameTemplate: cfg.filenameTemplate,
           seq: job.seq,
           format: cfg.format,
@@ -262,12 +264,15 @@ class ExportQueueNotifier extends Notifier<List<ExportJob>> {
           log: log,
         ),
       );
+      final outputDir = cfg.outputDir;
+      final file = outputDir == null ? null : await export(outputDir);
+      if (file == null) await PhotoSaver.add(export);
       log.done();
       _patch(
         job.id,
         status: ExportJobStatus.done,
         progress: 1.0,
-        outputPath: file.path,
+        outputPath: file?.path,
         selectionMissing: document != null && DocGraphBuilder.selectionDataMissing(document),
       );
     } on ExportCancelledException {

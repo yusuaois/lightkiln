@@ -27,6 +27,8 @@ class ExportJob {
   final double progress; // 0-1
   final String? stage;
   final String? error;
+
+  /// The file. Null in the photo library.
   final String? outputPath;
 
   /// Whether the photo was exported without a selection because the data of the selection is
