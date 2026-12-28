@@ -930,6 +930,11 @@ List<String> filterByImportMode(List<String> paths, ImportMode mode) {
 /// mode excludes it, or the format is unsupported.
 enum ImportSkip { rawTwin, notRaw, unsupported }
 
+/// Why [filterByImportMode] drops a file.
+ImportSkip importSkip(String path, ImportMode mode) => !RawFormats.isSupported(path)
+    ? ImportSkip.unsupported
+    : (mode == ImportMode.rawOnly ? ImportSkip.notRaw : ImportSkip.rawTwin);
+
 /// Number of [paths] dropped by [filterByImportMode] for each reason. Ignores files already in the
 /// list ([listed]) and sidecars, which are picked along when selecting a whole folder.
 Map<ImportSkip, int> importSkips(List<String> paths, ImportMode mode, {Set<String> listed = const {}}) {
@@ -938,9 +943,7 @@ Map<ImportSkip, int> importSkips(List<String> paths, ImportMode mode, {Set<Strin
   final counts = <ImportSkip, int>{};
   for (final path in paths) {
     if (kept.contains(path) || listed.contains(path) || editFile.hasMatch(p.basename(path))) continue;
-    final why = !RawFormats.isSupported(path)
-        ? ImportSkip.unsupported
-        : (mode == ImportMode.rawOnly ? ImportSkip.notRaw : ImportSkip.rawTwin);
+    final why = importSkip(path, mode);
     counts[why] = (counts[why] ?? 0) + 1;
   }
   return counts;

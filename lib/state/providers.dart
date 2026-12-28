@@ -28,6 +28,9 @@ export 'render/hi_res_display_size_state.dart';
 export 'tether/tether_state.dart';
 export 'tether/camera_state.dart';
 
+// Photos to pick from
+export 'photos/photo_library.dart';
+
 // Tools
 export 'tools/color_picker_state.dart';
 export 'tools/component_sample_state.dart';

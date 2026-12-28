@@ -40,6 +40,7 @@ class MainActivity : FlutterActivity() {
         updater = UpdateInstaller(this, flutterEngine.dartExecutor.binaryMessenger)
         ExitReasons.register(applicationContext, flutterEngine.dartExecutor.binaryMessenger)
         IconStyles(this, flutterEngine.dartExecutor.binaryMessenger)
+        PhotoLibrary(applicationContext, flutterEngine.dartExecutor.binaryMessenger)
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
