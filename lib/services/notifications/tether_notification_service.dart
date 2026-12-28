@@ -6,7 +6,7 @@ import 'package:easy_localization/easy_localization.dart';
 
 import '../permission/notification_permission_service.dart';
 
-/// Ongoing notifications for tethering and folder watching.
+/// Ongoing notifications for tethering and folder watching. iOS has no ongoing ones, so none are shown there.
 class TetherNotificationService {
   TetherNotificationService._();
   static final instance = TetherNotificationService._();
@@ -24,7 +24,7 @@ class TetherNotificationService {
   static const int _watcherNotificationId = 2002;
 
   Future<void> init() async {
-    if (_initialized) return;
+    if (_initialized || Platform.isIOS) return;
 
     const androidSettings = AndroidInitializationSettings(
       '@drawable/ic_notification',
@@ -94,7 +94,7 @@ class TetherNotificationService {
   /// Nobody awaits these calls, and tethering works without a notification, such as on a Linux
   /// desktop without a notification service.
   Future<void> _guard(Future<void> Function() call) async {
-    if (debugDisabled) return;
+    if (debugDisabled || Platform.isIOS) return;
     try {
       await call();
     } catch (e) {

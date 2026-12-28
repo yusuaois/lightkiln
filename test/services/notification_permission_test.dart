@@ -1,4 +1,5 @@
 import 'package:lightkiln/services/permission/notification_permission_service.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:permission_handler/permission_handler.dart';
 
@@ -26,6 +27,18 @@ void main() {
     await requestOnce();
     await request();
     expect(permissions.asked, isEmpty);
+  });
+
+  test('iOS asks too, a computer does not', () async {
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+    await requestOnce();
+    expect(permissions.asked, isEmpty);
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    expect(await NotificationPermissionService.isGranted(), isFalse);
+    await requestOnce();
+    expect(permissions.asked, [Permission.notification]);
+    expect(await NotificationPermissionService.isGranted(), isTrue);
   });
 
   test('refused twice: on request the settings of the app open', () async {

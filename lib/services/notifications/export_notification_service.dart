@@ -25,6 +25,12 @@ class ExportNotificationService {
       '@drawable/ic_notification',
     );
     const darwinSettings = DarwinInitializationSettings();
+    // NotificationPermissionService asks for the permission.
+    const iosSettings = DarwinInitializationSettings(
+      requestAlertPermission: false,
+      requestSoundPermission: false,
+      requestBadgePermission: false,
+    );
     const linuxSettings = LinuxInitializationSettings(
       defaultActionName: 'Open notification',
     );
@@ -36,6 +42,7 @@ class ExportNotificationService {
 
     const settings = InitializationSettings(
       android: androidSettings,
+      iOS: iosSettings,
       macOS: darwinSettings,
       linux: linuxSettings,
       windows: windowsSettings,
