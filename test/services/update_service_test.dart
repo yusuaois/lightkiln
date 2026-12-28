@@ -16,6 +16,7 @@ void main() {
       expect(kind('windows', r'C:\Lightkiln\lightkiln.exe'), InstallKind.windows);
       expect(kind('macos', '/Applications/Lightkiln.app/Contents/MacOS/Lightkiln'), InstallKind.macos);
       expect(kind('android', '/system/bin/app_process64'), InstallKind.android);
+      expect(kind('ios', '/var/containers/Bundle/Application/A/Runner.app/Runner'), InstallKind.ios);
       expect(kind('fuchsia', '/pkg/bin/lightkiln'), isNull);
     });
 
@@ -43,6 +44,7 @@ void main() {
       asset('lightkiln_v3.0.0_Linux_Portable.tar.gz'),
       asset('lightkiln_v3.0.0_Windows_Portable.zip'),
       asset('lightkiln_v3.0.0_Windows_Setup.exe'),
+      asset('lightkiln_v3.0.0_iOS.ipa'),
       asset('lightkiln_v3.0.0_macOS.dmg'),
     ];
     String? pick(InstallKind kind, {String? abi, List<UpdateAsset>? from}) =>
@@ -51,6 +53,7 @@ void main() {
     test('each kind takes its own', () {
       expect(pick(InstallKind.windows), 'lightkiln_v3.0.0_Windows_Setup.exe');
       expect(pick(InstallKind.macos), 'lightkiln_v3.0.0_macOS.dmg');
+      expect(pick(InstallKind.ios), 'lightkiln_v3.0.0_iOS.ipa');
       expect(pick(InstallKind.appImage), 'lightkiln_v3.0.0_Linux_AppImage.AppImage');
       expect(pick(InstallKind.deb), 'lightkiln_3.0.0_Linux_amd64.deb');
       expect(pick(InstallKind.tarGz), 'lightkiln_v3.0.0_Linux_Portable.tar.gz');
@@ -75,6 +78,8 @@ void main() {
         asset('lightkiln_v3.2.0_Windows_Setup.exe'),
         asset('lightkiln_v3.2.0_Windows_Setup.exe.sig'),
         asset('lightkiln_v3.2.0_iOS_Simulator.dmg'),
+        asset('lightkiln_v3.2.0_iOS_Signed.ipa'),
+        asset('lightkiln_v3.2.0_iOS.ipa'),
         asset('lightkiln_v3.2.0_macOS.dmg'),
       ];
       expect(pick(InstallKind.appImage, from: later), 'lightkiln_v3.2.0_Linux_AppImage.AppImage');
@@ -82,12 +87,20 @@ void main() {
       expect(pick(InstallKind.tarGz, from: later), 'lightkiln_v3.2.0_Linux_Portable.tar.gz');
       expect(pick(InstallKind.windows, from: later), 'lightkiln_v3.2.0_Windows_Setup.exe');
       expect(pick(InstallKind.macos, from: later), 'lightkiln_v3.2.0_macOS.dmg');
+      expect(pick(InstallKind.ios, from: later), 'lightkiln_v3.2.0_iOS.ipa');
     });
 
     test('only packages for other architectures: counts as none', () {
       expect(pick(InstallKind.appImage, from: [asset('lightkiln_v3.2.0_Linux_AppImage-aarch64.AppImage')]), isNull);
       expect(pick(InstallKind.deb, from: [asset('lightkiln_3.2.0_Linux_arm64.deb')]), isNull);
       expect(pick(InstallKind.tarGz, from: [asset('lensfun-db.tar.gz')]), isNull);
+    });
+
+    test('nothing but iOS takes the file for iOS', () {
+      for (final kind in InstallKind.values) {
+        expect(pick(kind, from: [asset('lightkiln_v3.0.0_iOS.ipa')]), kind == InstallKind.ios ? isNotNull : isNull);
+      }
+      expect(pick(InstallKind.ios, from: [for (final a in release) if (!a.name.endsWith('.ipa')) a]), isNull);
     });
 
     test('what the release does not have is not replaced by another', () {
@@ -106,10 +119,11 @@ void main() {
       for (final m in RegExp(r'"(lightkiln_\$\{TAG[^"]+)"').allMatches(step!))
         m[1]!.replaceAll(r'${TAG#v}', '3.0.1').replaceAll(r'${TAG}', 'v3.0.1'),
     ];
-    expect(names, hasLength(9));
+    expect(names, hasLength(10));
     String? pick(InstallKind kind, [String? abi]) => pickAsset([for (final n in names) asset(n)], kind, abi: abi)?.name;
     expect(pick(InstallKind.windows), 'lightkiln_v3.0.1_Windows_Setup.exe');
     expect(pick(InstallKind.macos), 'lightkiln_v3.0.1_macOS.dmg');
+    expect(pick(InstallKind.ios), 'lightkiln_v3.0.1_iOS.ipa');
     expect(pick(InstallKind.appImage), 'lightkiln_v3.0.1_Linux_AppImage.AppImage');
     expect(pick(InstallKind.deb), 'lightkiln_3.0.1_Linux_amd64.deb');
     expect(pick(InstallKind.tarGz), 'lightkiln_v3.0.1_Linux_Portable.tar.gz');

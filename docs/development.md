@@ -97,7 +97,8 @@ fvm flutter run -d <device-id>
 ```
 
 A device needs a signature: open `ios/Runner.xcworkspace` in Xcode and choose your team in **Signing & Capabilities**.
-Don't commit that change.
+Don't commit that change. For the package without a signature that a release contains, see the job `build-ios` in
+[build_release.yml](../.github/workflows/build_release.yml).
 
 - A build phase of Xcode runs [build_native_library.sh](../ios/build_native_library.sh), which builds the native library
   as a framework.

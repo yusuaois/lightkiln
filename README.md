@@ -7,7 +7,7 @@
 
 # Lightkiln
 
-**Open-source RAW photo editor and tethering app for Windows, Android, macOS, and Linux**
+**Open-source RAW photo editor and tethering app for Windows, Android, macOS, Linux, and iOS**
 
 [![Release](https://img.shields.io/github/v/release/yusuaois/lightkiln)](https://github.com/yusuaois/lightkiln/releases/latest)
 [![License](https://img.shields.io/badge/license-GPL--3.0-blue)](LICENSE)
@@ -27,11 +27,11 @@ Get the latest version from [Releases](https://github.com/yusuaois/lightkiln/rel
 | Windows | Windows 10 / 11 | `Setup.exe`, `Portable.zip` (no installation) | ✅ Primary target |
 | Android | Android 7.0+ | `arm64-v8a`, `armeabi-v7a`, `universal` | ✅ Supported |
 | Linux | Ubuntu 24.04 / Debian 13 / Fedora 39+ | `AppImage`, `deb`, `tar.gz` | ✅ Built, lightly tested |
-| macOS | macOS 14+ | `dmg` | ✅ Built, untested |
-| iOS | — | — | 🚧 Planned |
+| macOS | macOS 14+ | `dmg` | 🧪 Beta |
+| iOS / iPadOS | 15.1+ | `ipa` (unsigned, needs your own signature) | 🧪 Beta |
 
 - Linux requires `xdg-desktop-portal` for file dialogs
-- Linux and macOS require `gphoto2` for USB tethering
+- Linux and macOS require `gphoto2` for USB tethering; iOS has no USB tethering
 
 ## Features
 

@@ -601,8 +601,95 @@ jobs:
           path: lightkiln_*_macOS.dmg
           if-no-files-found: error
 
+  build-ios:
+    needs: check
+    runs-on: macos-latest
+    timeout-minutes: 90
+    env:
+      TAG: ${{ needs.check.outputs.tag }}
+      # The simulator of an Intel Mac is not needed.
+      FLUTTER_XCODE_ARCHS: arm64
+    steps:
+      - name: ⬇️ Checkout Repository
+        uses: actions/checkout@v4
+        with:
+          submodules: "true"
+
+      # Only the three that decoding needs, without its test images.
+      - name: 📥 Fetch libjxl Dependencies
+        run: git -C third_party/libjxl submodule update --init --depth 1 third_party/highway third_party/brotli third_party/skcms
+
+      - name: 🐦 Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: "stable"
+          flutter-version-file: .fvmrc
+
+      - name: 📥 Get Dependencies
+        run: flutter pub get --enforce-lockfile
+
+      - name: 📥 Get ONNX Runtime
+        run: bash scripts/get_onnxruntime_ios.sh
+
+      # There is no developer certificate, so users sign the app themselves.
+      - name: 🏗️ Build iOS Release
+        run: flutter build ios --release --no-codesign
+
+      - name: 📦 Create IPA
+        run: |
+          mkdir -p build/ipa/Payload
+          ditto build/ios/iphoneos/Runner.app build/ipa/Payload/Runner.app
+          (cd build/ipa && zip -qry "../../lightkiln_${TAG}_iOS.ipa" Payload)
+
+      - name: 🧪 Check the IPA
+        run: |
+          fail() { echo "::error::$1"; exit 1; }
+          unzip -q "lightkiln_${TAG}_iOS.ipa" -d build/ipa_check
+          [ "$(cd build/ipa_check && ls -d ./* ./*/*)" = $'./Payload\n./Payload/Runner.app' ] || fail "the IPA is not one app in Payload"
+          APP=build/ipa_check/Payload/Runner.app
+
+          info() { plutil -extract "$1" raw "$APP/Info.plist"; }
+          VERSION=$(sed -n 's/^version: *//p' pubspec.yaml)
+          [ "$(info CFBundleShortVersionString)+$(info CFBundleVersion)" = "$VERSION" ] || fail "the version is not $VERSION"
+          [ "$(info CFBundleIdentifier)" = com.lightkiln.lightkiln ] || fail "the bundle identifier is wrong"
+          [ "$(info MinimumOSVersion)" = 15.1 ] || fail "the lowest iOS version is not 15.1"
+          # Shaders write 8-bit sRGB.
+          [ "$(info FLTEnableWideGamut)" = false ] || fail "wide color is on"
+
+          # Runner itself, and the frameworks.
+          for f in "$APP/Runner" "$APP"/Frameworks/*.framework; do
+            [ -d "$f" ] && f="$f/$(basename "$f" .framework)"
+            [ "$(lipo -archs "$f")" = arm64 ] || fail "$f is not for arm64 only"
+          done
+          # The app opens the library when it needs it, and looks up the functions of ONNX Runtime by name.
+          [ -f "$APP/Frameworks/lightkiln_raw.framework/lightkiln_raw" ] || fail "the native library is missing"
+          EXPORTS=$(xcrun dyld_info -exports "$APP/Runner")
+          for f in OrtGetApiBase OrtSessionOptionsAppendExecutionProvider_CPU; do
+            grep -qw "_$f" <<< "$EXPORTS" || fail "$f cannot be found in the app"
+          done
+
+      - name: 🧪 Start in the Simulator
+        run: |
+          flutter build ios --simulator --debug
+          SIMULATOR=$(xcrun simctl list devices available | grep -m 1 -o "iPhone.*" | grep -oE "[0-9A-F-]{36}")
+          xcrun simctl boot "$SIMULATOR"
+          xcrun simctl bootstatus "$SIMULATOR" -b
+          xcrun simctl install "$SIMULATOR" build/ios/iphonesimulator/Runner.app
+
+          # A working build stays open. Exiting within 20 seconds is a failure.
+          PID=$(xcrun simctl launch "$SIMULATOR" com.lightkiln.lightkiln | grep -oE "[0-9]+$")
+          sleep 20
+          kill -0 "$PID" || { echo "::error::the app does not start in the simulator"; exit 1; }
+
+      - name: 📤 Upload iOS Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-release
+          path: lightkiln_*_iOS.ipa
+          if-no-files-found: error
+
   draft-release:
-    needs: [check, test, build-android, build-windows, build-linux, build-macos]
+    needs: [check, test, build-android, build-windows, build-linux, build-macos, build-ios]
     if: needs.check.outputs.draft == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -642,6 +729,7 @@ jobs:
             "lightkiln_${TAG}_Windows_Portable.zip"
             "lightkiln_${TAG}_Windows_Setup.exe"
             "lightkiln_${TAG}_macOS.dmg"
+            "lightkiln_${TAG}_iOS.ipa"
           )
           RC=0
           for name in "${WANT[@]}"; do

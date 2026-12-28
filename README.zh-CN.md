@@ -7,7 +7,7 @@
 
 # Lightkiln
 
-**开源的 RAW 照片编辑与联机拍摄软件，支持 Windows、Android、macOS 和 Linux**
+**开源的 RAW 照片编辑与联机拍摄软件，支持 Windows、Android、macOS、Linux 和 iOS**
 
 [![Release](https://img.shields.io/github/v/release/yusuaois/lightkiln)](https://github.com/yusuaois/lightkiln/releases/latest)
 [![License](https://img.shields.io/badge/license-GPL--3.0-blue)](LICENSE)
@@ -27,11 +27,11 @@
 | Windows | Windows 10 / 11 | `Setup.exe`、`Portable.zip`（免安装） | ✅ 主力开发平台 |
 | Android | Android 7.0+ | `arm64-v8a`、`armeabi-v7a`、`universal` | ✅ 已适配 |
 | Linux | Ubuntu 24.04 / Debian 13 / Fedora 39+ | `AppImage`、`deb`、`tar.gz` | ✅ 构建，少量测试 |
-| macOS | macOS 14+ | `dmg` | ✅ 构建，未测试 |
-| iOS | — | — | 🚧 计划中 |
+| macOS | macOS 14+ | `dmg` | 🧪 测试版 |
+| iOS / iPadOS | 15.1+ | `ipa`（未签名，需自行签名） | 🧪 测试版 |
 
 - Linux 选择文件需安装 `xdg-desktop-portal`
-- Linux / macOS 使用 USB 联机需安装 `gphoto2`
+- Linux / macOS 使用 USB 联机需安装 `gphoto2`，iOS 不支持 USB 联机
 
 ## 功能
 

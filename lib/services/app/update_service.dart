@@ -40,7 +40,7 @@ class UpdateInfo {
 }
 
 /// How this copy of the app was installed. Decides which file an update uses and who installs it.
-enum InstallKind { windows, macos, android, appImage, deb, tarGz }
+enum InstallKind { windows, macos, android, ios, appImage, deb, tarGz }
 
 /// [executable] is the running program. [environment] has `APPIMAGE` and `APPDIR` inside an
 /// AppImage, but programs started from it inherit them, so the program must also be inside
@@ -57,6 +57,8 @@ InstallKind? installKindOf({
       return InstallKind.macos;
     case 'android':
       return InstallKind.android;
+    case 'ios':
+      return InstallKind.ios;
     case 'linux':
       final mount = environment['APPDIR'] ?? '';
       if ((environment['APPIMAGE'] ?? '').isNotEmpty && mount.isNotEmpty && executable.startsWith('$mount/')) {
@@ -80,6 +82,7 @@ UpdateAsset? pickAsset(List<UpdateAsset> assets, InstallKind kind, {String? abi}
   final endings = switch (kind) {
     InstallKind.windows => const ['_windows_setup.exe'],
     InstallKind.macos => const ['_macos.dmg'],
+    InstallKind.ios => const ['_ios.ipa'],
     InstallKind.appImage => const ['_linux_appimage.appimage'],
     InstallKind.deb => const ['_linux_amd64.deb'],
     InstallKind.tarGz => const ['_linux_portable.tar.gz'],
