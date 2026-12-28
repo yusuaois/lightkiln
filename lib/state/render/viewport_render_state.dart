@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:collection';
-import 'dart:io' show Platform;
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
@@ -27,6 +26,7 @@ import '../../services/debug/document_facts.dart';
 import '../../services/debug/error_log.dart';
 import '../../services/debug/slow_log.dart';
 import '../../utils/debouncer.dart';
+import '../../utils/mobile.dart';
 import '../../utils/monotonic.dart';
 import '../../utils/shader_pass_util.dart';
 import '../providers.dart';
@@ -395,10 +395,10 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
   /// Time without changes before a base fully covered by tiles is rendered.
   static const Duration kHiddenBaseDelay = Duration(milliseconds: 500);
 
-  /// Whether tiles are one level coarser while a slider is dragged (see the class). Only on
-  /// Android, because at 1:1 a phone screen has nine full-size tiles and updates too slowly. Tests
-  /// may change it.
-  static bool dragCoarserTiles = Platform.isAndroid;
+  /// Whether tiles are one level coarser while a slider is dragged (see the class). Only on phones
+  /// and tablets, because at 1:1 a phone screen has nine full-size tiles and updates too slowly.
+  /// Tests may change it.
+  static bool dragCoarserTiles = isMobile;
 
   /// Average time per tile in milliseconds ([prefetchTileMs]) above which the ring is not rendered.
   ///

@@ -68,8 +68,7 @@ point you tap and refines its edge with a guided filter.
 - One photo runs at a time. Others wait.
 - `SrService.ensureMemoryFor` estimates the memory from the number of pixels and compares it with what the system has
   available. If it isn't enough, the export stops with `SrInsufficientMemoryException` before it starts to decode.
-  Android closes an app that uses too much memory without a warning, so the check also leaves a reserve for the rest of
-  the system.
+  Android and iOS close an app that uses too much memory without a warning, so the check also leaves a reserve.
 - To cancel, the main isolate writes a byte in shared native memory. The worker reads it before each block, releases its
   objects, and exits. If it doesn't exit in time, it is killed.
 - The app measures the speed on the device and uses it to show the expected time in the export dialog.

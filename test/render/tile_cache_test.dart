@@ -864,30 +864,30 @@ void main() {
 
   test('Android budget by device: 384 MB from a nominal 8 GB, 192 MB below or when unknown, 768 MB from 12 GB with a large screen', () {
     const gb = 1 << 30;
-    expect(TileCache.androidBudgetFor(null), 192 << 20);
-    expect(TileCache.androidBudgetFor((5.6 * gb).round()), 192 << 20, reason: 'nominal 6 GB');
-    expect(TileCache.androidBudgetFor((7.3 * gb).round()), 384 << 20, reason: 'nominal 8 GB (MemTotal is less than nominal)');
-    expect(TileCache.androidBudgetFor(11554244 * 1024), 384 << 20, reason: 'nominal 12 GB, screen unknown');
+    expect(TileCache.mobileBudgetFor(null), 192 << 20);
+    expect(TileCache.mobileBudgetFor((5.6 * gb).round()), 192 << 20, reason: 'nominal 6 GB');
+    expect(TileCache.mobileBudgetFor((7.3 * gb).round()), 384 << 20, reason: 'nominal 8 GB (MemTotal is less than nominal)');
+    expect(TileCache.mobileBudgetFor(11554244 * 1024), 384 << 20, reason: 'nominal 12 GB, screen unknown');
     // MemTotal from /proc/meminfo and the screen size of a phone and a tablet.
     const phone = 11554244 * 1024, tablet = 11791384 * 1024;
     expect(
-      TileCache.androidBudgetFor(phone, screenPixels: 1116 * 2480),
+      TileCache.mobileBudgetFor(phone, screenPixels: 1116 * 2480),
       384 << 20,
       reason: 'phone: 12 GB, 2.8 MP screen, stays at 384 MB',
     );
     expect(
-      TileCache.androidBudgetFor(tablet, screenPixels: 1800 * 2880),
+      TileCache.mobileBudgetFor(tablet, screenPixels: 1800 * 2880),
       768 << 20,
       reason: 'tablet: 12 GB, 5.2 MP screen',
     );
     // Both conditions are required.
-    expect(TileCache.androidBudgetFor((7.3 * gb).round(), screenPixels: 1800 * 2880), 384 << 20, reason: 'large screen with 8 GB');
-    expect(TileCache.androidBudgetFor((9.4 * gb).round(), screenPixels: 1800 * 2880), 384 << 20, reason: 'large screen with nominal 10 GB');
-    expect(TileCache.androidBudgetFor((5.6 * gb).round(), screenPixels: 1800 * 2880), 192 << 20, reason: 'large screen with 6 GB');
-    expect(TileCache.androidBudgetFor(tablet), 384 << 20, reason: 'unknown screen counts as small');
-    expect(TileCache.androidBudgetFor(tablet, screenPixels: 3999999), 384 << 20);
-    expect(TileCache.androidBudgetFor(tablet, screenPixels: 4000000), 768 << 20);
-    expect(TileCache.androidBudgetFor((10.9 * gb).round(), screenPixels: 4000000), 768 << 20, reason: '12 GB with a low reading');
+    expect(TileCache.mobileBudgetFor((7.3 * gb).round(), screenPixels: 1800 * 2880), 384 << 20, reason: 'large screen with 8 GB');
+    expect(TileCache.mobileBudgetFor((9.4 * gb).round(), screenPixels: 1800 * 2880), 384 << 20, reason: 'large screen with nominal 10 GB');
+    expect(TileCache.mobileBudgetFor((5.6 * gb).round(), screenPixels: 1800 * 2880), 192 << 20, reason: 'large screen with 6 GB');
+    expect(TileCache.mobileBudgetFor(tablet), 384 << 20, reason: 'unknown screen counts as small');
+    expect(TileCache.mobileBudgetFor(tablet, screenPixels: 3999999), 384 << 20);
+    expect(TileCache.mobileBudgetFor(tablet, screenPixels: 4000000), 768 << 20);
+    expect(TileCache.mobileBudgetFor((10.9 * gb).round(), screenPixels: 4000000), 768 << 20, reason: '12 GB with a low reading');
     // With 768 MB a whole-image coverage of 114 MB fits: a single entry and all versions together
     // may each take a quarter.
     expect((768 << 20) * TileCache.maxEntryFraction, greaterThan(114 << 20));
@@ -896,18 +896,18 @@ void main() {
     expect((192 << 20) ~/ TileCache.coverageVersionShare, 48 << 20);
   });
 
-  test('default budget and floor: 192 MB on Android, 768 MB elsewhere, and a memory floor only on real Android', () {
+  test('default budget and floor: 192 MB on Android, 768 MB elsewhere, and a memory floor only on a real phone or tablet', () {
     debugDefaultTargetPlatformOverride = TargetPlatform.android;
     expect(TileCache.defaultBudgetBytes, 192 << 20);
     debugDefaultTargetPlatformOverride = TargetPlatform.windows;
     expect(TileCache.defaultBudgetBytes, 768 << 20);
     debugDefaultTargetPlatformOverride = null;
-    // A host test is not Android and has no floor. Otherwise nothing could be stored on a machine
+    // A host test is on a computer and has no floor. Otherwise nothing could be stored on a machine
     // with little memory available.
     final c = TileCache();
     expect(c.stopBelowBytes, isNull);
     expect(c.clearBelowBytes, isNull);
-  }, skip: Platform.isAndroid ? 'a device has the default floor on (device suite)' : false);
+  }, skip: Platform.isAndroid || Platform.isIOS ? 'a device has the default floor on (device suite)' : false);
 
   test('coverage regions: a new block replaces the smaller blocks of the same component it contains; a rectangle keeps its 2 latest versions + 2 anchors; other components are untouched', () {
     final c = cache(budget: 1 << 20);

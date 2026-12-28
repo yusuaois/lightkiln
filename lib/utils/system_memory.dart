@@ -8,7 +8,7 @@ import 'package:flutter/foundation.dart' show debugPrint, visibleForTesting;
 /// Memory available now, to check before starting something large such as super-resolution of a
 /// whole image.
 ///
-/// When memory runs low, Android does not fail allocations but kills the process, and
+/// When memory runs low, Android and iOS do not fail allocations but kill the process, and
 /// `didHaveMemoryPressure` comes too late.
 abstract final class SystemMemory {
   /// Memory in bytes the system can still give, null when unknown. Do not treat that as 0.
@@ -17,6 +17,8 @@ abstract final class SystemMemory {
   ///   without swapping, including reclaimable caches.
   /// - Windows: the smaller of available physical memory and what this process can still commit
   ///   (`GlobalMemoryStatusEx`).
+  /// - iOS: what this process can take before it is killed, which is much less than the free memory.
+  ///   Null in the simulator, which has no such limit.
   /// - Others (macOS): null.
   static int? availableBytes() {
     try {
@@ -24,6 +26,10 @@ abstract final class SystemMemory {
         return parseMemAvailable(File('/proc/meminfo').readAsStringSync());
       }
       if (Platform.isWindows) return _windows();
+      if (Platform.isIOS) {
+        final bytes = _iosAvailable();
+        return bytes == 0 ? null : bytes;
+      }
     } catch (e) {
       debugPrint('[SystemMemory] cannot read the available memory: $e');
     }
@@ -33,12 +39,14 @@ abstract final class SystemMemory {
   /// Physical memory in bytes, null when unknown.
   ///
   /// Android and Linux: `MemTotal` in `/proc/meminfo`, a little less than advertised, because
-  /// kernel and firmware reserve some. Not implemented elsewhere.
+  /// kernel and firmware reserve some. iOS: `hw.memsize`, a little less too. Not implemented
+  /// elsewhere.
   static int? totalBytes() {
     try {
       if (Platform.isAndroid || Platform.isLinux) {
         return parseMemTotal(File('/proc/meminfo').readAsStringSync());
       }
+      if (Platform.isIOS) return _iosTotal();
     } catch (e) {
       debugPrint('[SystemMemory] cannot read the physical memory: $e');
     }
@@ -58,6 +66,20 @@ abstract final class SystemMemory {
     final m = RegExp(r'^MemAvailable:\s+(\d+)\s*kB', multiLine: true).firstMatch(meminfo);
     return m == null ? null : int.parse(m.group(1)!) * 1024;
   }
+
+  static final _iosAvailable = DynamicLibrary.process().lookupFunction<Size Function(), int Function()>(
+    'os_proc_available_memory',
+  );
+
+  static int? _iosTotal() => using((arena) {
+    final query = DynamicLibrary.process().lookupFunction<
+      Int32 Function(Pointer<Utf8>, Pointer<Uint64>, Pointer<Size>, Pointer<Void>, Size),
+      int Function(Pointer<Utf8>, Pointer<Uint64>, Pointer<Size>, Pointer<Void>, int)
+    >('sysctlbyname');
+    final bytes = arena<Uint64>(), size = arena<Size>()..value = sizeOf<Uint64>();
+    final failed = query('hw.memsize'.toNativeUtf8(allocator: arena), bytes, size, nullptr, 0) != 0;
+    return failed ? null : bytes.value;
+  });
 
   static int? _windows() {
     final status = calloc<_MemoryStatusEx>();

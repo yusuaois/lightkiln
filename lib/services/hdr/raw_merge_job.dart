@@ -429,7 +429,7 @@ class RawMergeJob implements MergeJob<RawMergeOutput> {
     final available = _availableMemory();
     if (available == null) return;
     final required = estimateBytes(width, height, paths.length, _threads);
-    final reserve = Platform.isAndroid ? SrService.kSrMemoryReserveAndroid : SrService.kSrMemoryReserveDesktop;
+    final reserve = SrService.memoryReserve;
     if (required + reserve > available) {
       throw HdrNotEnoughMemoryException(requiredBytes: required, availableBytes: available, reserveBytes: reserve);
     }

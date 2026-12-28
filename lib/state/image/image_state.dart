@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:io' show Platform;
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
@@ -20,6 +19,7 @@ import '../../services/debug/run_log.dart' show memoryNow;
 import '../../services/debug/error_log.dart';
 import '../../services/image/image_loader.dart';
 import '../../services/image/raw_full_decode.dart';
+import '../../utils/mobile.dart';
 import '../providers.dart';
 
 class ActiveFilePathNotifier extends Notifier<String?> {
@@ -110,9 +110,10 @@ class DecodedImageState {
 /// PPG result.
 ///
 /// Exports always use AHD, so the preview then shows the same demosaicing, at the cost of one more
-/// full-size decode per photo. Off on Android: a full-size decode of 61 megapixels takes almost 1
-/// GB more native memory, and the system kills processes when memory gets low. Tests may change it.
-bool upgradeRawToAhd = !Platform.isAndroid;
+/// full-size decode per photo. Off on phones and tablets: a full-size decode of 61 megapixels takes
+/// almost 1 GB more native memory, and the system kills processes when memory gets low. Tests may
+/// change it.
+bool upgradeRawToAhd = !isMobile;
 
 /// Delay of the background AHD decode after the photo appears, so that browsing does not decode
 /// every photo twice.
@@ -129,12 +130,12 @@ const Duration kPixelReloadDelay = Duration(milliseconds: 300);
 /// straighten, perspective, lens) and for the final preview with denoise
 /// (`DocRenderExecutor.benefitsFromFullSource`).
 /// - Desktop (null): [kPixelReloadDelay] after the photo appears.
-/// - Android: after this much idle time without painting, dragging or visible rendering
+/// - Phones and tablets: after this much idle time without painting, dragging or visible rendering
 ///   (`RenderScheduler.idleFor`), because a decode keeps a big core busy for seconds. When the
 ///   pixels are needed earlier, it does not wait (`ImageNotifier.requestFullSource`).
 ///
 /// Switching photos cancels it in both cases. Tests may change it.
-Duration? pixelReloadIdle = Platform.isAndroid ? const Duration(seconds: 2) : null;
+Duration? pixelReloadIdle = isMobile ? const Duration(seconds: 2) : null;
 
 /// Longest wait for idle time before the AHD result replaces PPG (`ImageNotifier._swapWhenIdle`).
 const Duration kAhdSwapMaxWait = Duration(seconds: 20);

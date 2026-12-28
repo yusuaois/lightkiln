@@ -4,6 +4,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart';
 
 import '../../core/document/stroke.dart';
+import '../../utils/mobile.dart';
 import '../../utils/monotonic.dart';
 import '../../utils/system_memory.dart';
 import 'tile_id.dart';
@@ -124,8 +125,8 @@ final class CoverageRegion {
 /// dispose. Eviction disposes only the handle of the cache, so a render pins entries by taking them
 /// at its start. Images must be detached first (`detachImage`).
 ///
-/// Budget: nominal bytes (8-bit RGBA), by platform and device memory ([androidBudgetFor]). Android
-/// has two hard limits on available system memory: below [stopBelowBytes] the cache no longer
+/// Budget: nominal bytes (8-bit RGBA), by platform and device memory ([mobileBudgetFor]). Phones and
+/// tablets have two hard limits on available memory: below [stopBelowBytes] the cache no longer
 /// grows, below [clearBelowBytes] it is cleared.
 ///
 /// Eviction order: first by [CachePriority]. Within a priority, intermediates of tiles (`warp`
@@ -145,37 +146,42 @@ final class CoverageRegion {
 /// crowd out tiles and masks.
 final class TileCache {
   static int get defaultBudgetBytes =>
-      debugDefaultBudgetBytes ?? (defaultTargetPlatform == TargetPlatform.android ? _androidBudget : 768 << 20);
+      debugDefaultBudgetBytes ??
+      switch (defaultTargetPlatform) {
+        TargetPlatform.android || TargetPlatform.iOS => _mobileBudget,
+        _ => 768 << 20,
+      };
 
-  /// Budgets for Android by device, chosen by [androidBudgetFor]. Offscreen images take twice their
-  /// nominal size there. The hard limits on available memory ([androidStopBelowBytes],
-  /// [androidClearBelowBytes]) are the same for all devices.
+  /// Budgets for phones and tablets by device, chosen by [mobileBudgetFor]. On Android, offscreen
+  /// images take twice their nominal size. The hard limits on available memory
+  /// ([androidStopBelowBytes], [androidClearBelowBytes], [iosStopBelowBytes], [iosClearBelowBytes])
+  /// are the same for all devices of a system.
   /// - Below a nominal 8 GB of memory: 192 MB.
   /// - From 8 GB: 384 MB.
-  /// - From 12 GB with a screen of at least [androidWideScreenPixels]: 768 MB. On such a screen the
+  /// - From 12 GB with a screen of at least [mobileWideScreenPixels]: 768 MB. On such a screen the
   ///   base at fit is one level finer, reads canonical L0 for documents that resample, and shows
   ///   more tiles, so entries for the whole layer would not fit in 384 MB.
-  static const int androidBudgetBytes = 192 << 20;
-  static const int androidLargeBudgetBytes = 384 << 20;
-  static const int androidWideBudgetBytes = 768 << 20;
+  static const int mobileBudgetBytes = 192 << 20;
+  static const int mobileLargeBudgetBytes = 384 << 20;
+  static const int mobileWideBudgetBytes = 768 << 20;
 
   /// Threshold for a nominal 8 GB or more. `MemTotal` reports less than the nominal size (7.2–7.7
   /// GB for 8 GB, 5.4–5.7 GB for 6 GB), so the line is at 7 GB.
-  static const int androidLargeMemoryBytes = 7 << 30;
+  static const int mobileLargeMemoryBytes = 7 << 30;
 
   /// Threshold for a nominal 12 GB or more, which devices report as 10.9–11.3 GiB: 10.5 GiB.
-  static const int androidWideMemoryBytes = 21 << 29;
+  static const int mobileWideMemoryBytes = 21 << 29;
 
   /// Smallest physical pixel count of a large screen. Tablets have about 5 MP, phones about 3 MP.
-  static const int androidWideScreenPixels = 4000000;
+  static const int mobileWideScreenPixels = 4000000;
 
-  /// Returns the budget of an Android device with [totalBytes] of memory (null when unreadable) and
+  /// Returns the budget of a phone or tablet with [totalBytes] of memory (null when unreadable) and
   /// [screenPixels] physical pixels (null when unknown, which counts as small).
-  static int androidBudgetFor(int? totalBytes, {int? screenPixels}) {
-    if (totalBytes == null || totalBytes < androidLargeMemoryBytes) return androidBudgetBytes;
+  static int mobileBudgetFor(int? totalBytes, {int? screenPixels}) {
+    if (totalBytes == null || totalBytes < mobileLargeMemoryBytes) return mobileBudgetBytes;
     final wide =
-        totalBytes >= androidWideMemoryBytes && screenPixels != null && screenPixels >= androidWideScreenPixels;
-    return wide ? androidWideBudgetBytes : androidLargeBudgetBytes;
+        totalBytes >= mobileWideMemoryBytes && screenPixels != null && screenPixels >= mobileWideScreenPixels;
+    return wide ? mobileWideBudgetBytes : mobileLargeBudgetBytes;
   }
 
   /// Returns the physical pixel count of the largest display, or null when the engine has not
@@ -192,20 +198,20 @@ final class TileCache {
     return best > 0 ? best : null;
   }
 
-  /// Reads the device memory only on a real Android device. In flutter_test `defaultTargetPlatform`
+  /// Reads the device memory only on a real phone or tablet. In flutter_test `defaultTargetPlatform`
   /// is also android and uses the smallest budget.
-  static final int? _androidTotal = Platform.isAndroid ? SystemMemory.totalBytes() : null;
-  static int? _androidBudgetMemo;
+  static final int? _mobileTotal = isMobile ? SystemMemory.totalBytes() : null;
+  static int? _mobileBudgetMemo;
 
   /// Budget of this device, determined **when the cache is created**, at the first render, when the
   /// display is known. If it is not known yet, assumes a small screen without memoizing it.
-  static int get _androidBudget {
-    if (!Platform.isAndroid) return androidBudgetBytes;
-    final memo = _androidBudgetMemo;
+  static int get _mobileBudget {
+    if (!isMobile) return mobileBudgetBytes;
+    final memo = _mobileBudgetMemo;
     if (memo != null) return memo;
     final screen = screenPixels();
-    final budget = androidBudgetFor(_androidTotal, screenPixels: screen);
-    if (screen != null) _androidBudgetMemo = budget;
+    final budget = mobileBudgetFor(_mobileTotal, screenPixels: screen);
+    if (screen != null) _mobileBudgetMemo = budget;
     return budget;
   }
 
@@ -214,10 +220,14 @@ final class TileCache {
   @visibleForTesting
   static int? debugDefaultBudgetBytes;
 
-  /// Android: available memory below which the cache stops growing, or is cleared. Not set on other
-  /// platforms.
+  /// Available memory below which the cache stops growing, or is cleared. Not set on a computer.
+  ///
+  /// On Android it is the memory of the whole system, on iOS what the app itself may still take
+  /// ([SystemMemory.availableBytes]). Both leave room to decode a large RAW file.
   static const int androidStopBelowBytes = 2000 << 20;
   static const int androidClearBelowBytes = 1500 << 20;
+  static const int iosStopBelowBytes = 1000 << 20;
+  static const int iosClearBelowBytes = 700 << 20;
 
   final int budgetBytes;
   final int? stopBelowBytes;
@@ -246,9 +256,9 @@ final class TileCache {
     AvailableMemory? availableMemory,
   }) : budgetBytes = budgetBytes ?? defaultBudgetBytes,
        stopBelowBytes =
-           stopBelowBytes ?? (Platform.isAndroid ? androidStopBelowBytes : null),
+           stopBelowBytes ?? (Platform.isAndroid ? androidStopBelowBytes : Platform.isIOS ? iosStopBelowBytes : null),
        clearBelowBytes =
-           clearBelowBytes ?? (Platform.isAndroid ? androidClearBelowBytes : null),
+           clearBelowBytes ?? (Platform.isAndroid ? androidClearBelowBytes : Platform.isIOS ? iosClearBelowBytes : null),
        _available = availableMemory ?? SystemMemory.availableBytes;
 
   final _map = <(CacheKind, int), _Entry>{};

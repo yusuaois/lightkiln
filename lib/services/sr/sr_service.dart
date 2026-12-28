@@ -69,7 +69,7 @@ class SrService {
       _fakeLoad = null,
       _exitGrace = const Duration(seconds: 10),
       _availableMemory = SystemMemory.availableBytes,
-      _memoryReserve = Platform.isAndroid ? kSrMemoryReserveAndroid : kSrMemoryReserveDesktop;
+      _memoryReserve = memoryReserve;
 
   /// For tests: whole images run [entry] in the isolate, without the ONNX model.
   ///
@@ -118,9 +118,18 @@ class SrService {
   ///
   /// Android kills processes when memory gets low, so 2 GB; the estimate includes neither heap
   /// fragmentation nor what other apps take meanwhile. A desktop does not kill but swaps until the
-  /// machine stalls, so 1 GB.
+  /// machine stalls, so 1 GB. On iOS the available memory is what the app itself may still take, so
+  /// other apps need nothing of it.
   static const int kSrMemoryReserveAndroid = 2 << 30;
+  static const int kSrMemoryReserveIos = 1 << 29;
   static const int kSrMemoryReserveDesktop = 1 << 30;
+
+  /// The one of this system.
+  static int get memoryReserve => Platform.isAndroid
+      ? kSrMemoryReserveAndroid
+      : Platform.isIOS
+      ? kSrMemoryReserveIos
+      : kSrMemoryReserveDesktop;
 
   final SrIsolateEntry _entry;
   final bool _forTesting;

@@ -1,11 +1,11 @@
 import 'dart:async';
 import 'dart:collection';
-import 'dart:io' show Platform;
 
 import 'package:flutter/foundation.dart';
 
 import '../../native/raw_bridge.dart';
 import '../../render/source_pixels.dart';
+import '../../utils/mobile.dart';
 
 /// Result of a full-size decode: 8-bit sRGB pixels in native memory, which the caller must
 /// `release`, and the metadata.
@@ -29,9 +29,8 @@ class RawDecodeSlot {
   RawDecodeSlot._();
   static final instance = RawDecodeSlot._();
 
-  /// Limited on Android only. Uses `Platform.isAndroid`, because `defaultTargetPlatform` is android
-  /// under flutter_test. Tests may change it.
-  static bool enabled = Platform.isAndroid;
+  /// Limited on phones and tablets only. Tests may change it.
+  static bool enabled = isMobile;
 
   _Waiter? _holder;
   final _queue = Queue<_Waiter>();

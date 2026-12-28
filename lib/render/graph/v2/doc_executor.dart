@@ -545,9 +545,11 @@ class DocRenderExecutor {
   static Future<void> Function()? debugAfterLastTile;
 
   /// Budget for patches and membranes within one [renderRegions] request, in nominal bytes. Lower
-  /// on Android, where images take twice their nominal size.
-  static int get batchPatchBudgetBytes =>
-      defaultTargetPlatform == TargetPlatform.android ? 80 << 20 : 256 << 20;
+  /// on phones and tablets. On Android, images take twice their nominal size.
+  static int get batchPatchBudgetBytes => switch (defaultTargetPlatform) {
+    TargetPlatform.android || TargetPlatform.iOS => 80 << 20,
+    _ => 256 << 20,
+  };
 
   /// Maximum size of a denoised region that is kept in the cache, in pixels.
   static const int kDenoisedCacheMaxPixels = 8 << 20;

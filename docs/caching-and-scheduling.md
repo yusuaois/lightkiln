@@ -61,8 +61,8 @@ stroke and the later ones that touch it.
 
 ### Budget and eviction
 
-The cache has a budget in bytes. On Android, `TileCache.androidBudgetFor` picks it from the memory and the screen of the
-device. When an entry doesn't fit, others are evicted in this order:
+The cache has a budget in bytes. On phones and tablets, `TileCache.mobileBudgetFor` picks it from the memory and the
+screen of the device. When an entry doesn't fit, others are evicted in this order:
 
 1. By `CachePriority`: `transient` (made during a slider drag), `bulk` (coverage of components that you aren't painting,
    older source regions), `prefetch` (nobody has seen it yet), `normal`, and `pinned` (coverage of the component that
@@ -79,7 +79,8 @@ Details that matter when you change this code:
 - `get` returns a clone of the image. A render takes everything that it needs at the start, and an eviction during the
   render does no harm.
 - On Android the cache stops growing when the available memory of the system gets low, and is cleared when it gets lower
-  still. The system kills an app without warning in that state, so waiting for a memory callback isn't enough.
+  still. On iOS the same happens near the limit that the system sets for the app. Both systems kill an app without
+  warning in that state, so waiting for a memory callback isn't enough.
 
 ### Other caches
 
@@ -102,8 +103,8 @@ them switch in one frame. After one batch was interrupted by an edit, the next o
 can't keep the picture from updating. While you pan, tiles that are in the cache appear at once, and the missing ones
 start after `kViewSettle`. When tiles cover the base completely, the base waits.
 
-On Android, tiles use one level coarser during a slider drag (`dragCoarserTiles`), and return to the finer level when
-you let go.
+On phones and tablets, tiles use one level coarser during a slider drag (`dragCoarserTiles`), and return to the finer
+level when you let go.
 
 ## Scheduling
 

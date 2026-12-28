@@ -44,14 +44,14 @@ The app shows a photo quickly first and improves it afterwards:
    scheduler is idle, `ImageNotifier` replaces the pixels (`upgradeRawToAhd`). Coordinates stay valid, because both
    methods produce the same grid.
 
-On Android, the preview keeps the PPG result, because a second decode needs much memory. Export uses AHD on every
-platform.
+On phones and tablets, the preview keeps the PPG result, because a second decode needs much memory. Export uses AHD on
+every platform.
 
 ### Limits and cancellation
 
 A full-size decode needs several times the memory of its result. All full-size decodes go through
-`RawFullDecoder.decode` ([raw_full_decode.dart](../lib/services/image/raw_full_decode.dart)). On Android,
-`RawDecodeSlot` allows one at a time in the whole app, including exports.
+`RawFullDecoder.decode` ([raw_full_decode.dart](../lib/services/image/raw_full_decode.dart)). On phones and
+tablets, `RawDecodeSlot` allows one at a time in the whole app, including exports.
 
 A decode can be cancelled with a `RawDecodeCancel` token. LibRaw checks it between rows and between stages, so opening
 another photo doesn't wait for the previous one.
