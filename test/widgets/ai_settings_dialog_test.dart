@@ -10,6 +10,7 @@ import 'package:lightkiln/state/providers.dart';
 import 'package:lightkiln/widgets/ai/ai_model_dialog.dart';
 import 'package:lightkiln/widgets/ai/ai_settings_dialog.dart';
 import 'package:lightkiln/widgets/settings/ai_tiles.dart';
+import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -115,6 +116,21 @@ void main() {
         await tester.pumpWidget(const SizedBox());
         await choose(tester, {'ai_provider': preset.id, 'ai_model_${preset.id}': 'some-model'}, model.label);
         expect(await AISettings.getModel(), model.id, reason: preset.id);
+      }
+    }
+  });
+
+  test('the names of the providers and where to get a key are in the language of the interface', () {
+    for (final (language, expected) in [
+      ('en-US', ['Google Gemini', 'Qwen', 'Kimi', 'Zhipu GLM', 'Custom (OpenAI-Compatible)']),
+      ('zh-CN', ['Google Gemini', '通义千问', 'Kimi', '智谱 GLM', '自定义（兼容 OpenAI）']),
+    ]) {
+      loadTranslations(language);
+      expect([
+        for (final id in ['gemini', 'qwen', 'kimi', 'zhipu', 'custom_openai']) AIProviderPreset.byId(id).displayName,
+      ], expected);
+      for (final preset in AIProviderPreset.all) {
+        expect(tr(preset.apiKeyOriginTrKey!), isNot(preset.apiKeyOriginTrKey));
       }
     }
   });

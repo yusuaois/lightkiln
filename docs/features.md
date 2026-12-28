@@ -89,7 +89,7 @@
 
 ## AI suggestions
 
-- **Providers**: Claude, GPT, DeepSeek, OpenRouter, custom endpoint
+- **Providers**: Claude, GPT, Gemini, DeepSeek, Qwen, Kimi, Zhipu GLM, OpenRouter, custom endpoint
 - **Models**: Current list from the provider, or any model name
 - **Setup**: **Settings → AI Service Configuration**; the API key is stored only on the device
 - **Privacy**: A downscaled copy of the photo is sent to the selected provider

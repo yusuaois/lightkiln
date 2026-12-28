@@ -45,7 +45,16 @@ void main() {
     for (final (id, endpoint, address, header) in [
       ('anthropic', '', 'https://api.anthropic.com/v1/models?limit=1000', 'x-api-key'),
       ('openai', '', 'https://api.openai.com/v1/models', 'Authorization'),
+      ('gemini', '', 'https://generativelanguage.googleapis.com/v1beta/openai/models', 'Authorization'),
       ('deepseek', '', 'https://api.deepseek.com/models', 'Authorization'),
+      (
+        'qwen',
+        '',
+        'https://dashscope.aliyuncs.com/api/v1/models?capabilities=VU&page_size=100',
+        'Authorization',
+      ),
+      ('kimi', '', 'https://api.moonshot.cn/v1/models', 'Authorization'),
+      ('zhipu', '', 'https://open.bigmodel.cn/api/paas/v4/models', 'Authorization'),
       ('openrouter', '', 'https://openrouter.ai/api/v1/models?input_modalities=image&limit=1000', 'Authorization'),
       // An address that an old version saved is not used.
       ('openai', 'https://a.com/v1', 'https://api.openai.com/v1/models', 'Authorization'),
@@ -92,10 +101,13 @@ void main() {
             'input_modalities': ['text', 'file'],
           },
         },
+        {'id': 'kimi-text', 'supports_image_in': false},
+        {'id': 'kimi-both', 'supports_image_in': true},
         for (final other in [
           'text-embedding-3-large', 'nomic-embed-text', 'gpt-image-2.5-flare', 'dall-e-3', 'sora-2', 'tts-1-hd',
           'whisper-1', 'gpt-transcribe', 'gpt-audio-1.5', 'gpt-realtime-2.1-mini', 'gpt-live-1.2',
           'omni-moderation-latest', 'models/imagen-4.0-generate-001', 'BAAI/bge-reranker-v2-m3', 'Qwen-Image',
+          'models/gemini-nano-banana-2.1', 'models/lyria-3.5', 'qwen3-asr-flash',
         ])
           {'id': other},
         // Words that only contain one of those.
@@ -104,8 +116,87 @@ void main() {
         'x',
         {'name': 'no id'},
       ]),
-      ['unknown', 'claude-seeing', 'deepseek-both', 'olive-audiophile'],
+      ['unknown', 'claude-seeing', 'deepseek-both', 'kimi-both', 'olive-audiophile'],
     );
+  });
+
+  test('Gemini: the names have the form that a request needs', () async {
+    final [first, ...] = AIProviderPreset.byId('gemini').preconfiguredModels;
+    for (final id in ['gemini', 'custom_openai']) {
+      expect(await shown(id, [
+        {'id': 'models/gemini-next', 'object': 'model', 'owned_by': 'google', 'display_name': 'Gemini Next'},
+        {'id': 'models/gemma-9-31b-it', 'object': 'model', 'owned_by': 'google', 'display_name': 'Gemma 9'},
+        {'id': 'models/${first.id}', 'object': 'model', 'owned_by': 'google', 'display_name': first.label},
+        // A local server may list a path.
+        {'id': 'models/7b/model.gguf'},
+      ]), [
+        if (id == 'gemini') '${first.label} (${first.id})',
+        'Gemini Next (gemini-next)',
+        'Gemma 9 (gemma-9-31b-it)',
+        if (id != 'gemini') '${first.label} (${first.id})',
+        'models/7b/model.gguf',
+      ]);
+    }
+  });
+
+  group('Qwen, which sends its list in pages', () {
+    Map<String, Object?> model(int i, {String time = '2026-01-01 08:00:00', String input = 'Image'}) => {
+      'model': 'qwen-$i',
+      'name': 'Qwen-$i',
+      'capabilities': ['Reasoning', 'VU', 'TG'],
+      'published_time': time,
+      'inference_metadata': {
+        'request_modality': ['Text', input],
+        'response_modality': ['Text'],
+      },
+    };
+
+    /// Answers with the [pages] in turn, of a list that has [total] models. Returns what is shown, and the page numbers
+    /// that were asked for.
+    Future<(List<String>, List<String?>)> pages(int total, List<List<Object?>> pages) async {
+      final asked = <String?>[];
+      final models = await fetch(id: 'qwen', (request) {
+        expect(request.url.queryParameters, containsPair('capabilities', 'VU'));
+        asked.add(request.url.queryParameters['page_no']);
+        return http.Response(
+          jsonEncode({
+            'success': true,
+            'output': {'total': total, 'page_no': asked.length, 'page_size': 100, 'models': pages[asked.length - 1]},
+          }),
+          200,
+        );
+      });
+      return ([for (final m in models) '${m.label} (${m.id})'], asked);
+    }
+
+    test('every page is read, the newest model comes first, and one without images is left out', () async {
+      final (models, asked) = await pages(5, [
+        [model(1), model(2, time: '2026-08-02 12:14:32')],
+        [model(3, time: '2026-08-02 12:14:33'), model(4, input: 'Audio')],
+        [{...model(5), 'published_time': null}],
+      ]);
+      expect(models, ['Qwen-3 (qwen-3)', 'Qwen-2 (qwen-2)', 'Qwen-1 (qwen-1)', 'Qwen-5 (qwen-5)']);
+      expect(asked, [null, '2', '3']);
+    });
+
+    test('a page without models is the last one, even if the total is higher', () async {
+      final (models, asked) = await pages(9, [[model(1)], []]);
+      expect(models, ['Qwen-1 (qwen-1)']);
+      expect(asked, [null, '2']);
+    });
+
+    test('a page that fails gives its reason, and no part of the list', () async {
+      var asked = 0;
+      await expectLater(
+        fetch(id: 'qwen', (_) {
+          return asked++ == 0
+              ? http.Response(jsonEncode({'output': {'total': 2, 'models': [model(1)]}}), 200)
+              : http.Response('{"code": "Throttling", "message": "Requests rate limit exceeded"}', 429);
+        }),
+        fails('API error: Requests rate limit exceeded'),
+      );
+      expect(asked, 2);
+    });
   });
 
   test('recommended models come first, then the newest, and equal times keep the order of the provider', () async {

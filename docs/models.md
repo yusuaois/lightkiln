@@ -98,8 +98,12 @@ formats.
 **Get Model List** in the settings asks the provider for the models that it offers now. `AIModelList`
 ([ai_model_list.dart](../lib/services/ai/ai_model_list.dart)) sends only your API key, and only when you press the
 button. The models of `AIProviderPreset` come first. Models that say they accept no images are left out, and so are
-names that show another purpose, such as `tts`. Most providers list only names, so a model in the list may still not
+names that show another purpose, such as `tts`. Some providers list only names, so a model in the list may still not
 accept a photo. Nothing is saved until you pick a model and press **Save**.
+
+Qwen, Kimi, and Zhipu run separate platforms in and outside China, and an API key may work on only one of them. The
+built-in providers use the platforms in China. For a key of another platform, choose **Custom (OpenAI-Compatible)** and
+enter the base URL of that platform.
 
 Providers switch old models off. When you take such a model out of the list, add its name to `replacedModels`, so that a
 saved choice moves to the default. Leave out the name of a model that still works, because the user may have chosen it.

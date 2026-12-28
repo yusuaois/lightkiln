@@ -82,7 +82,7 @@
 
 ## AI 调色建议
 
-- **服务商**：Claude、GPT、DeepSeek、OpenRouter、自定义接口
+- **服务商**：Claude、GPT、Gemini、DeepSeek、通义千问、Kimi、智谱 GLM、OpenRouter、自定义接口
 - **模型**：从服务商获取最新列表，或自定义模型名称
 - **设置**：「设置 → AI 服务配置」，API Key 仅保存在本地
 - **隐私**：照片缩小后发送至所选服务商

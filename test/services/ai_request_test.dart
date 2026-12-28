@@ -79,7 +79,7 @@ void main() {
       expect(jsonEncode(content.first), contains(base64Encode([1, 2, 3])), reason: preset.id);
       expect(
         [for (final key in body.keys) if (key.startsWith('max_')) key],
-        [preset.id == 'openai' ? 'max_completion_tokens' : 'max_tokens'],
+        [{'openai', 'qwen', 'kimi'}.contains(preset.id) ? 'max_completion_tokens' : 'max_tokens'],
         reason: preset.id,
       );
     }
@@ -117,7 +117,11 @@ void main() {
     for (final (id, first, second) in [
       ('anthropic', {'max_tokens': 16000, 'output_config': {'effort': 'low'}}, {'max_tokens': 16000}),
       ('openai', {'max_completion_tokens': 16000, 'reasoning_effort': 'low'}, {'max_completion_tokens': 16000}),
+      ('gemini', {'max_tokens': 16000, 'reasoning_effort': 'low'}, <String, Object>{}),
       ('deepseek', {'max_tokens': 4096, 'thinking': {'type': 'disabled'}}, {'max_tokens': 4096}),
+      ('qwen', {'max_completion_tokens': 16000, 'enable_thinking': false}, <String, Object>{}),
+      ('kimi', {'max_completion_tokens': 16000, 'reasoning_effort': 'low'}, <String, Object>{}),
+      ('zhipu', {'max_tokens': 16000, 'reasoning_effort': 'low'}, <String, Object>{}),
       ('openrouter', {'max_tokens': 16000, 'reasoning': {'effort': 'low'}}, {'max_tokens': 16000}),
       ('custom_openai', {'max_tokens': 16000}, <String, Object>{}),
       ('custom_anthropic', {'max_tokens': 16000}, {'max_tokens': 4096}),

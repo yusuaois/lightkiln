@@ -13,6 +13,9 @@ class AIProviderPreset {
 
   /// Name of the provider. For a custom one, the name of the format.
   final String name;
+
+  /// Translation key of the name, if there is a Chinese one.
+  final String? nameTrKey;
   final AIProtocol protocol;
   final String? defaultEndpoint;
   final bool requiresEndpoint;
@@ -32,7 +35,7 @@ class AIProviderPreset {
   final String? apiKeyHint;
   final String? apiKeyOriginTrKey;
 
-  /// Fields of every request besides the model and the message.
+  /// Fields of every request besides the model and the message. Empty if the server needs no others.
   final Map<String, Object> requiredOptions;
 
   /// More fields, which replace [requiredOptions] of the same name. The user can choose any model, so a request that is
@@ -42,6 +45,7 @@ class AIProviderPreset {
   const AIProviderPreset({
     required this.id,
     required this.name,
+    this.nameTrKey,
     required this.protocol,
     this.defaultEndpoint,
     this.requiresEndpoint = false,
@@ -56,7 +60,10 @@ class AIProviderPreset {
     this.preferredOptions = const {},
   });
 
-  String get displayName => requiresEndpoint ? tr('aiCustomProvider', args: [name]) : name;
+  String get displayName => switch (nameTrKey) {
+    final key? => tr(key),
+    null => requiresEndpoint ? tr('aiCustomProvider', args: [name]) : name,
+  };
 
   // ---- Presets ----
 
@@ -104,6 +111,24 @@ class AIProviderPreset {
     ],
   );
 
+  static const _gemini = AIProviderPreset(
+    id: 'gemini',
+    name: 'Google Gemini',
+    protocol: AIProtocol.openai,
+    defaultEndpoint: 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions',
+    defaultModelId: 'gemini-helium',
+    modelList: (url: 'https://generativelanguage.googleapis.com/v1beta/openai/models', protocol: AIProtocol.openai),
+    apiKeyHint: 'AQ.Ab...',
+    apiKeyOriginTrKey: 'getGeminiKeyFromPlatform',
+    preferredOptions: {'max_tokens': 16000, 'reasoning_effort': 'low'},
+    preconfiguredModels: [
+      AIModelOption('gemini-helium', 'Gemini Helium'),
+      AIModelOption('gemini-4-neon', 'Gemini 4 Neon'),
+      AIModelOption('gemini-4-carbon', 'Gemini 4 Carbon'),
+      AIModelOption('gemini-3.5-flash-lite', 'Gemini 3.5 Flash-Lite'),
+    ],
+  );
+
   static const _deepseek = AIProviderPreset(
     id: 'deepseek',
     name: 'DeepSeek',
@@ -120,6 +145,69 @@ class AIProviderPreset {
     },
     // DeepSeek V4 Pro takes no images.
     preconfiguredModels: [AIModelOption('deepseek-flash', 'DeepSeek Flash')],
+  );
+
+  // Qwen, Kimi and Zhipu have separate platforms in and outside China, and a key may work on only one of them. These are
+  // the ones in China. The others work as custom providers.
+
+  static const _qwen = AIProviderPreset(
+    id: 'qwen',
+    name: 'Qwen',
+    nameTrKey: 'aiProviderQwen',
+    protocol: AIProtocol.openai,
+    defaultEndpoint: 'https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions',
+    defaultModelId: 'qwen3.7-plus',
+    // VU stands for models that understand images.
+    modelList: (
+      url: 'https://dashscope.aliyuncs.com/api/v1/models?capabilities=VU&page_size=100',
+      protocol: AIProtocol.openai,
+    ),
+    apiKeyHint: 'sk-...',
+    apiKeyOriginTrKey: 'getQwenKeyFromPlatform',
+    preferredOptions: {'max_completion_tokens': 16000, 'enable_thinking': false},
+    preconfiguredModels: [
+      AIModelOption('qwen3.7-plus', 'Qwen3.7-Plus'),
+      AIModelOption('qwen4-max', 'Qwen4-Max'),
+      AIModelOption('qwen3.8-flash', 'Qwen3.8-Flash'),
+    ],
+  );
+
+  static const _kimi = AIProviderPreset(
+    id: 'kimi',
+    name: 'Kimi',
+    protocol: AIProtocol.openai,
+    defaultEndpoint: 'https://api.moonshot.cn/v1/chat/completions',
+    defaultModelId: 'kimi-k3.1-pro',
+    modelList: (url: 'https://api.moonshot.cn/v1/models', protocol: AIProtocol.openai),
+    apiKeyHint: 'sk-...',
+    apiKeyOriginTrKey: 'getKimiKeyFromPlatform',
+    // The whole limit counts towards the tokens that an account may use per minute.
+    preferredOptions: {'max_completion_tokens': 16000, 'reasoning_effort': 'low'},
+    preconfiguredModels: [
+      AIModelOption('kimi-k3.1-pro', 'Kimi K3.1 Pro'),
+      AIModelOption('kimi-k3.1-pro-highspeed', 'Kimi K3.1 Pro Highspeed'),
+      AIModelOption('kimi-k3', 'Kimi K3'),
+    ],
+  );
+
+  static const _zhipu = AIProviderPreset(
+    id: 'zhipu',
+    name: 'Zhipu GLM',
+    nameTrKey: 'aiProviderZhipu',
+    protocol: AIProtocol.openai,
+    defaultEndpoint: 'https://open.bigmodel.cn/api/paas/v4/chat/completions',
+    defaultModelId: 'glm-5.3-flash',
+    modelList: (url: 'https://open.bigmodel.cn/api/paas/v4/models', protocol: AIProtocol.openai),
+    apiKeyHint: 'xxxxxxxx.xxxxxxxx',
+    apiKeyOriginTrKey: 'getZhipuKeyFromPlatform',
+    preferredOptions: {'max_tokens': 16000, 'reasoning_effort': 'low'},
+    // GLM-5.3 and most of the older models take no images.
+    preconfiguredModels: [
+      AIModelOption('glm-5.3-flash', 'GLM-5.3-Flash'),
+      AIModelOption('glm-5.3-flashx', 'GLM-5.3-FlashX'),
+      AIModelOption('glm-5.4', 'GLM-5.4'),
+      AIModelOption('glm-4.6v-flash', 'GLM-4.6V-Flash'),
+    ],
   );
 
   static const _openrouter = AIProviderPreset(
@@ -179,7 +267,11 @@ class AIProviderPreset {
   static const all = <AIProviderPreset>[
     _anthropic,
     _openai,
+    _gemini,
     _deepseek,
+    _qwen,
+    _kimi,
+    _zhipu,
     _openrouter,
     _customOpenAI,
     _customAnthropic,

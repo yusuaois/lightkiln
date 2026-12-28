@@ -14,8 +14,8 @@ class AIModelList {
 
   /// Words in the names of models that do something other than answer in text.
   static final _otherUse = RegExp(
-    r'(?<![a-z])(embed(ding)?s?|rerank(er)?|moderation|image|imagen|dall|video|veo|sora|audio|speech|tts|whisper|'
-    r'transcribe|realtime|live)(?![a-z])',
+    r'(?<![a-z])(embed(ding)?s?|rerank(er)?|moderation|image|imagen|dall|banana|video|veo|sora|audio|speech|tts|asr|'
+    r'whisper|transcribe|lyria|realtime|live)(?![a-z])',
     caseSensitive: false,
   );
 
@@ -35,23 +35,30 @@ class AIModelList {
     // them nor the message of the provider, which may repeat a part of the key.
     var outcome = '';
     try {
-      final request = http.AbortableRequest('GET', address, abortTrigger: abort)
-        ..headers.addAll(authHeaders(protocol, apiKey))
-        // The headers would go along, with the key.
-        ..followRedirects = false;
-      final http.Response res;
-      try {
-        res = await client.send(request).then(http.Response.fromStream).timeout(_timeout);
-      } catch (e) {
-        outcome = switch (e) {
-          http.RequestAbortedException() => 'cancelled',
-          SocketException(:final osError?) => 'no answer, $osError',
-          _ => 'no answer, ${e.runtimeType}',
-        };
-        throw AIException(tr("aiColorSuggestionNoConnection", args: [address.host]));
+      final listed = <dynamic>[];
+      Uri? page = address;
+      while (page != null) {
+        final request = http.AbortableRequest('GET', page, abortTrigger: abort)
+          ..headers.addAll(authHeaders(protocol, apiKey))
+          // The headers would go along, with the key.
+          ..followRedirects = false;
+        final http.Response res;
+        try {
+          res = await client.send(request).then(http.Response.fromStream).timeout(_timeout);
+        } catch (e) {
+          outcome = switch (e) {
+            http.RequestAbortedException() => 'cancelled',
+            SocketException(:final osError?) => 'no answer, $osError',
+            _ => 'no answer, ${e.runtimeType}',
+          };
+          throw AIException(tr("aiColorSuggestionNoConnection", args: [address.host]));
+        }
+        outcome = 'HTTP ${res.statusCode}';
+        final (entries, total) = _entries(readAnswer(res));
+        listed.addAll(entries);
+        page = entries.isEmpty || listed.length >= total ? null : _pageAfter(page);
       }
-      outcome = 'HTTP ${res.statusCode}';
-      final models = _read(readAnswer(res), preset);
+      final models = _read(listed, preset);
       outcome = '$outcome, ${models.length} models';
       if (models.isEmpty) throw AIException(tr("aiNoModels"));
       return models;
@@ -70,21 +77,34 @@ class AIModelList {
     );
   }
 
-  static List<AIModelOption> _read(Map<dynamic, dynamic> answer, AIProviderPreset preset) {
+  /// The models in one answer, and how many the provider has.
+  static (List<dynamic>, int) _entries(Map<dynamic, dynamic> answer) => switch (answer) {
+    {'data': final List<dynamic> models} => (models, models.length),
+    // Qwen sends its list in pages.
+    {'output': {'models': final List<dynamic> models, 'total': final int total}} => (models, total),
+    _ => (const [], 0),
+  };
+
+  static Uri _pageAfter(Uri page) {
+    final number = int.tryParse(page.queryParameters['page_no'] ?? '') ?? 1;
+    return page.replace(queryParameters: {...page.queryParameters, 'page_no': '${number + 1}'});
+  }
+
+  static List<AIModelOption> _read(List<dynamic> models, AIProviderPreset preset) {
     final found = [
-      if (answer['data'] case final List<dynamic> models)
-        for (final model in models)
-          if (model case {'id': final String id} when _seesPhotos(model) && !preset.replacedModels.contains(id))
-            (
-              option: AIModelOption(id, switch (model) {
-                {'display_name': final String name} || {'name': final String name} => name,
-                _ => id,
-              }),
-              created: switch (model) {
-                {'created': final num seconds} => seconds,
-                _ => 0,
-              },
-            ),
+      for (final model in models)
+        if (_idOf(model) case final id? when _seesPhotos(model, id) && !preset.replacedModels.contains(id))
+          (
+            option: AIModelOption(id, switch (model) {
+              {'display_name': final String name} || {'name': final String name} => name,
+              _ => id,
+            }),
+            created: switch (model) {
+              {'created': final num seconds} => seconds,
+              {'published_time': final String time} => DateTime.tryParse(time)?.millisecondsSinceEpoch ?? 0,
+              _ => 0,
+            },
+          ),
     ];
     // Keeps the order of the provider where the times are equal.
     mergeSort(found, compare: (a, b) => b.created.compareTo(a.created));
@@ -100,12 +120,20 @@ class AIModelList {
     ];
   }
 
+  /// The name of the model in a request, or null if there is none.
+  static String? _idOf(Object? model) => switch (model) {
+    // Gemini lists `models/gemini-…`.
+    {'id': final String id} || {'model': final String id} => id.replaceFirst(RegExp(r'^models/(?=gem(ini|ma)-)'), ''),
+    _ => null,
+  };
+
   /// False if the provider says that the model takes no images, or its name says that it is for something else.
-  static bool _seesPhotos(Map<dynamic, dynamic> model) => switch (model) {
-    {'id': final String id} when _otherUse.hasMatch(id) => false,
-    {'capabilities': {'image_input': {'supported': false}}} => false,
+  static bool _seesPhotos(Object? model, String id) => switch (model) {
+    _ when _otherUse.hasMatch(id) => false,
+    {'capabilities': {'image_input': {'supported': false}}} || {'supports_image_in': false} => false,
     {'architecture': {'input_modalities': final List<dynamic> kinds}} ||
     {'input_modalities': final List<dynamic> kinds} => kinds.contains('image'),
+    {'inference_metadata': {'request_modality': final List<dynamic> kinds}} => kinds.contains('Image'),
     _ => true,
   };
 }
