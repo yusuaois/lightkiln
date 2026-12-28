@@ -348,6 +348,8 @@ class RawBridge {
       return DynamicLibrary.open(
         '@executable_path/../Frameworks/lightkiln_raw.framework/lightkiln_raw',
       );
+    } else if (Platform.isIOS) {
+      return DynamicLibrary.open('lightkiln_raw.framework/lightkiln_raw');
     } else if (Platform.isLinux || Platform.isAndroid) {
       return DynamicLibrary.open('liblightkiln_raw.so');
     }

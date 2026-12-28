@@ -219,6 +219,16 @@ endif()
 
 set_target_properties(lightkiln_raw PROPERTIES OUTPUT_NAME "lightkiln_raw")
 
+# iOS loads libraries only from frameworks. ios/build_native_library.sh runs this build and copies the result.
+if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
+    set_target_properties(lightkiln_raw PROPERTIES
+        FRAMEWORK TRUE
+        MACOSX_FRAMEWORK_INFO_PLIST ${CMAKE_CURRENT_SOURCE_DIR}/ios/Info.plist.in
+        INSTALL_NAME_DIR "@rpath"
+        BUILD_WITH_INSTALL_NAME_DIR TRUE
+    )
+endif()
+
 if(WIN32 AND NOT ANDROID)
     set(lightkiln_raw_bundled_libraries
         $<TARGET_FILE:lightkiln_raw>

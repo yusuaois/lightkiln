@@ -12,6 +12,7 @@ import 'package:onnxruntime_v2/onnxruntime_v2.dart';
 
 import '../../utils/system_memory.dart';
 import '../debug/debug_log_service.dart';
+import '../local/ort_providers.dart';
 
 /// Super-resolution was cancelled: `isCancelled` of [SrService.upscaleFull] returned true.
 class SrCancelledException implements Exception {
@@ -60,8 +61,7 @@ class SrInsufficientMemoryException extends SrFailedException {
 /// is a double: 0.0 at the start, then the fraction done after each tile.
 typedef SrIsolateEntry = void Function(SrIsolateParams params);
 
-/// 2× super-resolution with a Real-ESRGAN ONNX model. `appendDefaultProviders()` of onnxruntime_v2
-/// picks the hardware.
+/// 2× super-resolution with a Real-ESRGAN ONNX model. [addProviders] picks the hardware.
 class SrService {
   static final instance = SrService._(_isolateUpscale);
   SrService._(this._entry)
@@ -161,7 +161,7 @@ class SrService {
     });
   }
 
-  /// Loads the model with the providers chosen by `appendDefaultProviders()`.
+  /// Loads the model.
   Future<bool> _load() async {
     OrtSessionOptions? options;
     try {
@@ -178,8 +178,8 @@ class SrService {
 
       options = OrtSessionOptions();
 
-      options.appendDefaultProviders();
-      debugPrint('[SrService] Providers configured via appendDefaultProviders');
+      addProviders(options);
+      debugPrint('[SrService] Providers configured');
 
       options.setIntraOpNumThreads(4);
 
@@ -563,7 +563,7 @@ Future<SrIsolateResult?> _upscaleTiles(SrIsolateParams p) async {
   final options = OrtSessionOptions();
   final OrtSession session;
   try {
-    options.appendDefaultProviders();
+    addProviders(options);
     options.setIntraOpNumThreads(4);
     session = OrtSession.fromBuffer(p.modelBytes, options);
   } finally {

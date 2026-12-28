@@ -12,6 +12,7 @@ Read [architecture.md](architecture.md) first to find your way in the source.
 | Android | Android SDK, NDK, CMake 3.22.1, JDK 17 |
 | Linux | See below |
 | macOS | Xcode, CMake |
+| iOS | Xcode 26 or later, CMake |
 
 On Ubuntu or Debian:
 
@@ -85,6 +86,21 @@ The native library must be a framework, and the Flutter build doesn't create it.
 [build_release.yml](../.github/workflows/build_release.yml) has the steps: build `native/raw_bridge` with CMake, put the
 result into `lightkiln_raw.framework`, build the app, copy the framework and the ONNX Runtime library into the app, and sign
 it again.
+
+### iOS
+
+This needs a Mac. Download ONNX Runtime once, then run the app in a simulator or on a device:
+
+```bash
+bash scripts/get_onnxruntime_ios.sh
+fvm flutter run -d <device-id>
+```
+
+A device needs a signature: open `ios/Runner.xcworkspace` in Xcode and choose your team in **Signing & Capabilities**.
+Don't commit that change.
+
+- A build phase of Xcode runs [build_native_library.sh](../ios/build_native_library.sh), which builds the native library
+  as a framework.
 
 ## Why versions are fixed
 

@@ -23,6 +23,10 @@ depend on that version:
 - On macOS the plugin contains no library. The [release workflow](../.github/workflows/build_release.yml) downloads it
   and puts it into the app.
 - On Android the plugin contains libraries for ARM only. On an x86_64 emulator, both models fail to load.
+- On iOS the plugin asks for a library in a way that the Flutter build doesn't read. The app links the official one,
+  which [get_onnxruntime_ios.sh](../scripts/get_onnxruntime_ios.sh) downloads, through a Swift package in
+  [ios/Packages/OnnxRuntime](../ios/Packages/OnnxRuntime). Both models run on the CPU there, because Core ML hasn't been
+  tried on a device.
 
 Without the install rule, Windows loads a different `onnxruntime.dll` from the system folder, which has no functions the
 plugin can use. The symptom is `Failed to lookup symbol 'OrtGetApiBase'` in the log.

@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:onnxruntime_v2/onnxruntime_v2.dart';
 
 import '../debug/error_log.dart';
+import 'ort_providers.dart';
 
 /// EdgeSAM inference.
 class SamSession {
@@ -40,7 +41,7 @@ class SamSession {
       OrtEnv.instance.init();
 
       final options = OrtSessionOptions();
-      options.appendDefaultProviders();
+      addProviders(options);
       options.setIntraOpNumThreads(4);
 
       final encBytes = await _loadAsset(_encoderAsset);
