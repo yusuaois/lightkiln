@@ -539,6 +539,7 @@ Future<void> importXmpPreset(BuildContext ctx, WidgetRef ref) async {
     dialogTitle: tr('xmpImport'),
     type: FileType.custom,
     allowedExtensions: ['xmp'],
+    lockParentWindow: true,
   );
   if (result == null || result.files.isEmpty) return;
   final path = result.files.first.path;

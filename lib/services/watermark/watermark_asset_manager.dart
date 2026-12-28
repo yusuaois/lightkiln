@@ -30,6 +30,7 @@ class WatermarkAssetManager {
         dialogTitle: dialogTitle,
         type: FileType.custom,
         allowedExtensions: _allowedExtensions,
+        lockParentWindow: true,
       );
       if (result == null || result.files.isEmpty) return null;
 

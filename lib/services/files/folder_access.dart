@@ -14,7 +14,7 @@ const _channel = MethodChannel('lightkiln/folders');
 Future<String?> pickFolder({required String title, String? initial}) =>
     defaultTargetPlatform == TargetPlatform.iOS
     ? _channel.invokeMethod<String>('pick', initial)
-    : FilePicker.getDirectoryPath(dialogTitle: title, initialDirectory: initial);
+    : FilePicker.getDirectoryPath(dialogTitle: title, initialDirectory: initial, lockParentWindow: true);
 
 /// Opens a folder that was picked in an earlier run. Returns its path, which can be a new one on iOS, or null when the
 /// folder is gone.

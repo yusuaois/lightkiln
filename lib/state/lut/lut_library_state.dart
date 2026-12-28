@@ -13,7 +13,11 @@ class LutLibraryNotifier extends AsyncNotifier<List<LutEntry>> {
   /// Lets the user pick .cube files and imports them. Returns the imported entries and the number
   /// of failures.
   Future<({List<LutEntry> imported, int failed})> importFromFiles() async {
-    final result = await FilePicker.pickFiles(dialogTitle: tr('importCube'), type: FileType.any);
+    final result = await FilePicker.pickFiles(
+      dialogTitle: tr('importCube'),
+      type: FileType.any,
+      lockParentWindow: true,
+    );
     return importAll([for (final file in result?.files ?? const <PlatformFile>[]) ?file.path]);
   }
 

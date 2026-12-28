@@ -150,6 +150,8 @@ const _uniformDivisionAllowed = <String, Map<String, String>>{
   },
 };
 
+final _fileDialog = RegExp(r'FilePicker\.(pickFiles?|getDirectoryPath)\([^;]*;');
+
 /// Tasks that wait until no animation is running. Riverpod always keeps a next-frame callback
 /// registered, which Flutter counts as a running animation: a task with a priority below animation
 /// never runs, and the idle app polls for it forever.
@@ -829,6 +831,16 @@ void main() {
 
   test('lib/ does not use scheduleTask', () {
     expect(_scan(_idleTask, everywhere: true), isEmpty);
+  });
+
+  test('a file dialog belongs to the window of the app, which cannot cover it', () {
+    final calls = [
+      for (final file in Directory('lib').listSync(recursive: true).whereType<File>())
+        if (file.path.endsWith('.dart'))
+          for (final m in _fileDialog.allMatches(file.readAsStringSync())) '${file.path}: ${m[0]}',
+    ];
+    expect(calls, isNotEmpty);
+    expect(calls.where((call) => !call.contains('lockParentWindow: true')), isEmpty);
   });
 
   test('DateTime.now() in lib/ is only a timestamp, listed one by one; elapsed time uses monotonicNow()', () {
