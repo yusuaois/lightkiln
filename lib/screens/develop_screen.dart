@@ -69,10 +69,12 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
   static const _miniHistogramW = 140.0;
   static const _miniHistogramH = 70.0;
 
-  double _bottomPanelHeight = 400;
+  // Null until the user drags the panel.
+  double? _bottomPanelHeight;
   // Height of the panel while cropping: the lowest until the user drags it. Forgotten afterwards,
   // and the height above does not change.
   double? _cropPanelHeight;
+  static const _bottomPanelFirstHeight = 400.0; // Until dragged, or half of a higher window
   static const _bottomPanelMinHeight = 250.0; // Below this the filmstrip does not fit
   static const _bottomPanelMaxHeight = 520.0;
   static const _bottomPanelLowest = 160.0; // Handle, info bar and tabs together
@@ -755,7 +757,7 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
     final cropLowest = _bottomPanelLowest + tabGrowth;
     double panelHeight() => d.cropEditMode
         ? (_cropPanelHeight ?? cropLowest).clamp(cropLowest, highest)
-        : _bottomPanelHeight.clamp(lowest, highest);
+        : (_bottomPanelHeight ?? math.max(_bottomPanelFirstHeight, windowHeight / 2)).clamp(lowest, highest);
     // No filmstrip while cropping, when collapsed, when the panel is too low, or behind the curve
     // overlay.
     final usesStrip = hasImage && d.shotCount > 0 && !d.cropEditMode;

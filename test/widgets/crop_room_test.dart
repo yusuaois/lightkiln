@@ -30,9 +30,10 @@ void main() {
       await h.settle();
     }
 
+    final first = tester.getSize(panel).height;
     await drag(60);
     final (before, preview) = (tester.getSize(panel).height, h.rect.height);
-    expect(before, lessThan(400));
+    expect(before, lessThan(first));
 
     for (final leave in [
       () => tester.tap(find.text('取消')),

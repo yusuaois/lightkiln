@@ -45,6 +45,27 @@ void main() {
     });
   }
 
+  for (final (size, bars, height) in [
+    (const Size(406, 902), (44.0, 17.0), 451.0),
+    (const Size(393, 852), (59.0, 34.0), 426.0),
+    (const Size(360, 780), (28.0, 16.0), 400.0),
+    (const Size(360, 640), (24.0, 0.0), 384.0),
+  ]) {
+    testWidgets('$size: the panel is $height high until it is dragged; on a tall phone a landscape photo keeps the full width', (tester) async {
+      final scale = tester.view.devicePixelRatio;
+      tester.view.padding = FakeViewPadding(top: bars.$1 * scale, bottom: bars.$2 * scale);
+      addTearDown(tester.view.resetPadding);
+      final h = await DevelopHarness.pump(tester, size: size);
+      final panel = find.ancestor(of: find.byType(VerticalAdjustmentPanel), matching: find.byType(AnimatedContainer)).first;
+      expect(tester.getSize(panel).height, height);
+      if (size.height > 780) expect(h.rect.height, greaterThanOrEqualTo(h.rect.width * 2 / 3));
+
+      await tester.dragFrom(tester.getTopLeft(panel) + const Offset(150, 5), const Offset(0, 60));
+      await h.settle();
+      expect(tester.getSize(panel).height, lessThan(height - 30));
+    });
+  }
+
   group('low window', () {
     final panel = find.ancestor(of: find.byType(VerticalAdjustmentPanel), matching: find.byType(AnimatedContainer)).first;
     final strip = find.byType(TetherThumbStrip);
