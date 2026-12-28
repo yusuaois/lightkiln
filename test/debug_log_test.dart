@@ -338,6 +338,26 @@ void main() {
     expect(messages(service).last, 'main ${2 * DebugLogService.maxEntries + 99}');
   });
 
+  test('a full log still tells the log page of new entries, from the background too', () async {
+    final service = await start();
+    for (var i = 0; i < DebugLogService.maxEntries; i++) {
+      service.add('main $i');
+    }
+    await service.syncNewEntriesFromDisk();
+    expect(service.length, DebugLogService.maxEntries);
+    var told = 0;
+    service.changes.addListener(() => told++);
+
+    service.add('one more');
+    expect(told, 1);
+    await background(service, 'worker');
+    await service.syncNewEntriesFromDisk();
+    expect(messages(service).last, 'worker');
+    expect(told, 2);
+    await service.syncNewEntriesFromDisk();
+    expect(told, 2, reason: 'nothing new was read');
+  });
+
   test('of a message that comes again and again only five are kept, then its number; what was logged before stays', () async {
     var now = Duration.zero;
     debugMonotonicNow = () => now;

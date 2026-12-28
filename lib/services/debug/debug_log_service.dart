@@ -109,8 +109,8 @@ class DebugLogService {
 
   static const _errorWords = ['failed', 'error', 'exception', 'cannot', 'could not', 'damaged'];
 
-  /// Changes when there are new entries.
-  final ValueNotifier<int> logCount = ValueNotifier(0);
+  /// Tells its listeners when the entries change. The value counts the changes: a full log keeps its length.
+  final ValueNotifier<int> changes = ValueNotifier(0);
 
   /// Receives lines from other isolates ([setupIsolateLogging]).
   RawReceivePort? _inbox;
@@ -122,14 +122,14 @@ class DebugLogService {
     IsolateNameServer.registerPortWithName(inbox.sendPort, _portName);
   }
 
-  /// Releases [logCount] and other resources.
+  /// Releases [changes] and other resources.
   void dispose() {
     _closeOut();
     _inbox?.close();
     if (_inbox?.sendPort == IsolateNameServer.lookupPortByName(_portName)) {
       IsolateNameServer.removePortNameMapping(_portName);
     }
-    logCount.dispose();
+    changes.dispose();
   }
 
   /// Parses an entry of [_decodeEntries].
@@ -194,7 +194,7 @@ class DebugLogService {
     // Entries logged during the read come after these.
     _entries.insertAll(0, _decodeEntries(tail).map(_parse));
     if (_entries.length > maxEntries) _entries.removeRange(0, _entries.length - maxEntries);
-    logCount.value = _entries.length;
+    changes.value++;
     if (size > _shrinkAbove) await AtomicFile.writeBytes(file.path, tail);
     _lastSyncedOffset = await file.length();
   }
@@ -255,7 +255,7 @@ class DebugLogService {
     if (_entries.length > maxEntries) {
       _entries.removeAt(0);
     }
-    logCount.value = _entries.length;
+    changes.value++;
 
     if (_logFile == null) {
       _early++;
@@ -317,6 +317,7 @@ class DebugLogService {
       final end = bytes.lastIndexOf(_newline) + 1;
       _lastSyncedOffset += end;
       final prevCount = _entries.length;
+      var added = false;
       // Entries of other isolates go between those of the main isolate, as in the file.
       final first = _own.isEmpty ? prevCount : max(0, _entries.indexOf(_own.first.$2));
       final waiting = ListQueue.of(_entries.skip(first));
@@ -324,6 +325,7 @@ class DebugLogService {
       for (final entry in _decodeEntries(Uint8List.sublistView(bytes, 0, end))) {
         if (_own.isEmpty || entry != _own.first.$1) {
           _entries.add(_parse(entry));
+          added = true;
           continue;
         }
         final written = _own.removeFirst().$2;
@@ -343,7 +345,7 @@ class DebugLogService {
       }
 
       if (_entries.length > maxEntries) _entries.removeRange(0, _entries.length - maxEntries);
-      if (_entries.length != prevCount) logCount.value = _entries.length;
+      if (added) changes.value++;
     } catch (_) {
     } finally {
       _syncing = false;
@@ -356,7 +358,7 @@ class DebugLogService {
     _counts.clear();
     _own.clear();
     _lastSyncedOffset = 0;
-    logCount.value = 0;
+    changes.value++;
     // Clear the file synchronously, so that no new line gets in between.
     try {
       final file = _logFile;

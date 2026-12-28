@@ -352,7 +352,7 @@ class _DebugLogScreenState extends State<DebugLogScreen> {
   @override
   void initState() {
     super.initState();
-    _service.logCount.addListener(_onNewLog);
+    _service.changes.addListener(_onNewLog);
     _syncTimer = Timer.periodic(
       const Duration(seconds: 3),
       (_) => _service.syncNewEntriesFromDisk(),
@@ -363,7 +363,7 @@ class _DebugLogScreenState extends State<DebugLogScreen> {
   void dispose() {
     _syncTimer?.cancel();
     _searchCtrl.dispose();
-    _service.logCount.removeListener(_onNewLog);
+    _service.changes.removeListener(_onNewLog);
     super.dispose();
   }
 
