@@ -41,14 +41,16 @@ Map<String, String> authHeaders(AIProtocol protocol, String apiKey) => switch (p
 Map<dynamic, dynamic> readAnswer(http.Response res) {
   Map<dynamic, dynamic>? json;
   try {
-    json = jsonDecode(utf8.decode(res.bodyBytes)) as Map;
+    final decoded = jsonDecode(utf8.decode(res.bodyBytes));
+    // Gemini puts an error into a list.
+    json = (decoded is List ? decoded.first : decoded) as Map;
   } catch (_) {
     // Not from the provider, or cut off.
   }
   // A provider that passes requests on may report a failure with status 200.
   if (res.statusCode == 200 && json != null && json['error'] == null) return json;
   final msg = switch (json) {
-    {'error': {'message': final Object message}} => '$message',
+    {'error': {'message': final Object message}} || {'message': final Object message} => '$message',
     _ => 'HTTP ${res.statusCode}',
   };
   // Some servers repeat the whole request in the message.

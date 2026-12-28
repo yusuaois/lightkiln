@@ -141,6 +141,24 @@ void main() {
     expect('$error', 'API error: no images');
   });
 
+  test('the reason of a failure is found in every form that the providers use', () async {
+    loadTranslations('en-US');
+    for (final body in [
+      '{"error": {"code": 401, "message": "wrong key"}}',
+      // Gemini.
+      '[{"error": {"code": 400, "message": "wrong key", "status": "INVALID_ARGUMENT"}}]',
+      // The list of Qwen.
+      '{"code": "InvalidApiKey", "message": "wrong key", "request_id": "r"}',
+    ]) {
+      final (_, error) = await sent('openai', [http.Response(body, 401)]);
+      expect('$error', 'API error: wrong key', reason: body);
+    }
+    for (final body in ['[]', '["x"]', 'null', '{"message": null}', '<html>', '']) {
+      final (_, error) = await sent('openai', [http.Response(body, 401)]);
+      expect('$error', 'API error: HTTP 401', reason: body);
+    }
+  });
+
   test('a key or model that is not accepted, or a busy provider, gets no second request', () async {
     for (final status in [401, 403, 404, 429, 500, 529]) {
       final (bodies, error) = await sent('anthropic', [refused(status, 'no')]);
