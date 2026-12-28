@@ -99,7 +99,7 @@ void main() {
   test('a failure has the stage and the error of the system', () async {
     final lines = await export({'a.jpg': null}, to: p.join(dir.path, 'a.jpg'));
     expect(lines.sublist(2), [
-      matches(RegExp(r'^\[Export\] "a\.jpg" failed in write, 24x16, \d+ B after 0 s \(.*\): .*FileSystemException')),
+      matches(RegExp(r'^\[Export\] "a\.jpg" failed in write, 24x16, \d+ B after 0 s \(.*\): .*Exception: .* \(OS Error: ')),
       '[Export] batch ended: 0 done, 1 failed, 0 cancelled',
     ]);
   });
