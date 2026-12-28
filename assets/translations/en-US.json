@@ -456,6 +456,7 @@
   "disabled": "Disabled",
   "colorPicker": "Color Picker",
   "colorCopied": "Copied {}",
+  "copyFailed": "Couldn't copy. Please try again.",
   "exportQueued": "Added to export queue ({})",
   "exportQueueTitle": "Export Queue",
   "exportQueueRemaining": "{} Remaining",

@@ -456,6 +456,7 @@
   "disabled": "禁用",
   "colorPicker": "取色器",
   "colorCopied": "已复制 {}",
+  "copyFailed": "复制失败，请重试",
   "exportQueued": "已加入导出队列（{}）",
   "exportQueueTitle": "导出队列",
   "exportQueueRemaining": "剩余 {}",

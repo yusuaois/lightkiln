@@ -251,6 +251,7 @@ void main() {
           '(answer 412 ms): Number of requests has exceeded your rate limit',
       '[AI] asking again without output_config: This model does not support the effort parameter.',
       '[AI] models of custom_openai: HTTP 200, 28 models',
+      '[Clipboard] cannot copy: PlatformException(Clipboard error, Unable to open clipboard, 5, null)',
       '[SrService] upscaleFull: 6000x4000 → 12000x8000',
       '[SrService:isolate] 12/96 (13%)',
       '[Warmup] develop (3/12)',

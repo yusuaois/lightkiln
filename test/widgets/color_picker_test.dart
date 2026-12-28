@@ -25,6 +25,7 @@ const _gray = '#404040', _blue = '#2040C0';
 void main() {
   late ShaderRegistry shaders;
   late List<String> copied;
+  late bool clipboardOpens;
 
   setUpAll(() async {
     TestWidgetsFlutterBinding.ensureInitialized();
@@ -34,9 +35,13 @@ void main() {
 
   setUp(() {
     copied = [];
+    clipboardOpens = true;
     final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
-      if (call.method == 'Clipboard.setData') copied.add((call.arguments as Map)['text'] as String);
+      if (call.method == 'Clipboard.setData') {
+        if (!clipboardOpens) throw PlatformException(code: 'Clipboard error', message: 'Unable to open clipboard', details: 5);
+        copied.add((call.arguments as Map)['text'] as String);
+      }
       return null;
     });
     addTearDown(() => messenger.setMockMethodCallHandler(SystemChannels.platform, null));
@@ -201,6 +206,21 @@ void main() {
     }
     expect(copied, [_blue, _gray, _blue]);
     expect(find.text('已复制 $_blue'), findsOneWidget);
+  });
+
+  testWidgets('another program has the clipboard open: says that copying failed, and the next click copies', (tester) async {
+    await open(tester, container());
+    await rendered(tester);
+    clipboardOpens = false;
+    await tester.tapAt(gray(tester));
+    await tester.pump();
+    expect(find.text('复制失败，请重试'), findsOneWidget);
+    clipboardOpens = true;
+    await tester.tapAt(gray(tester));
+    await tester.pump();
+    expect(copied, [_gray]);
+    expect(find.text('已复制 $_gray'), findsOneWidget);
+    expect(find.text('复制失败，请重试'), findsNothing);
   });
 
   testWidgets('develop page: at fit a click copies and does not enter full screen; zoomed in, a double click resets the zoom, a trackpad swipe pans, and neither copies', (tester) async {

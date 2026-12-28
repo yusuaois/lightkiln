@@ -71,6 +71,7 @@ void main() {
   late List<String> opened;
   late bool Function() browser;
   String? clipboard;
+  late bool clipboardOpens;
 
   final whatField = find.descendant(of: find.byKey(const ValueKey('feedbackWhat')), matching: find.byType(TextField));
   final infoField = find.descendant(of: find.byKey(const ValueKey('feedbackInfo')), matching: find.byType(TextField));
@@ -85,6 +86,7 @@ void main() {
     opened = [];
     browser = () => true;
     clipboard = null;
+    clipboardOpens = true;
 
     final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     void mock(MethodChannel channel, Object? Function(MethodCall call) answer) {
@@ -97,7 +99,10 @@ void main() {
       return browser();
     });
     mock(SystemChannels.platform, (call) {
-      if (call.method == 'Clipboard.setData') clipboard = (call.arguments as Map)['text'] as String;
+      if (call.method == 'Clipboard.setData') {
+        if (!clipboardOpens) throw PlatformException(code: 'Clipboard error', message: 'Unable to open clipboard', details: 5);
+        clipboard = (call.arguments as Map)['text'] as String;
+      }
       return null;
     });
     mock(
@@ -224,6 +229,18 @@ void main() {
     browser = () => true;
     await press(tester, '打开');
     expect(message, findsNothing);
+  });
+
+  testWidgets('another program has the clipboard open: says that copying failed, and the web page still opens', (tester) async {
+    await open(tester);
+    await tester.enterText(whatField, 'x');
+    clipboardOpens = false;
+    await press(tester, '复制内容');
+    expect(find.text('复制失败，请重试'), findsOneWidget);
+    await press(tester, '打开');
+    expect(opened, hasLength(1));
+    expect(find.text('复制失败，请重试'), findsOneWidget);
+    expect(clipboard, isNull);
   });
 
   testWidgets('left while writing: still there the next time it is opened and after a restart', (tester) async {

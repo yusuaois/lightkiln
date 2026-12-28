@@ -4,7 +4,6 @@ import 'dart:math';
 import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
 import 'package:url_launcher/url_launcher.dart';
@@ -19,6 +18,7 @@ import '../services/feedback/feedback_log.dart';
 import '../services/feedback/feedback_report.dart';
 import '../state/providers.dart';
 import '../state/stored_setting.dart';
+import '../utils/clipboard.dart';
 import '../widgets/app/page_bar.dart';
 import '../widgets/app/text_dialog.dart';
 
@@ -153,10 +153,7 @@ class _FeedbackScreenState extends ConsumerState<FeedbackScreen> {
     }
   }
 
-  Future<void> _copy() async {
-    await Clipboard.setData(ClipboardData(text: _report.text));
-    _say(tr('feedbackCopied'));
-  }
+  Future<void> _copy() async => _say(tr(await copyText(_report.text) ? 'feedbackCopied' : 'copyFailed'));
 
   Future<void> _openGitHub() async {
     if (_what.text.trim().isEmpty) {
@@ -166,7 +163,7 @@ class _FeedbackScreenState extends ConsumerState<FeedbackScreen> {
     }
     _saveDraft();
     final issue = _report.issue(pasteHint: tr('feedbackPasteHere'), platform: defaultTargetPlatform);
-    await Clipboard.setData(ClipboardData(text: _report.text));
+    final copied = await copyText(_report.text);
     var opened = false;
     try {
       opened = await launchUrl(issue.uri, mode: LaunchMode.externalApplication);
@@ -175,7 +172,7 @@ class _FeedbackScreenState extends ConsumerState<FeedbackScreen> {
     }
     if (!mounted) return;
     setState(() => _browserFailed = !opened);
-    if (opened) _say(tr(issue.complete ? 'feedbackOpened' : 'feedbackOpenedTooLong'));
+    if (opened) _say(tr(!copied ? 'copyFailed' : (issue.complete ? 'feedbackOpened' : 'feedbackOpenedTooLong')));
   }
 
   void _say(String message, {VoidCallback? undo}) {

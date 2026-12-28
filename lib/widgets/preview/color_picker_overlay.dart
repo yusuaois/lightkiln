@@ -1,10 +1,10 @@
 import 'dart:async';
+import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/document/document.dart';
@@ -17,6 +17,7 @@ import '../../render/graph/v2/doc_lod.dart';
 import '../../render/graph/v2/doc_purposes.dart';
 import '../../services/debug/error_log.dart';
 import '../../state/providers.dart';
+import '../../utils/clipboard.dart';
 import '../../utils/single_pointer_gesture_detector.dart';
 
 /// Color sampling layer: covers the preview and reads the color under the mouse from a small render
@@ -165,12 +166,15 @@ class _ColorPickerOverlayState extends ConsumerState<ColorPickerOverlay> {
     final hex = _colorAt(at)?.hex;
     if (hex == null) return;
     final messenger = ScaffoldMessenger.of(context);
-    await Clipboard.setData(ClipboardData(text: hex));
+    final copied = await copyText(hex);
     messenger
       // With hideCurrentSnackBar the messages of quick clicks queue up and show an older color.
       ..removeCurrentSnackBar()
       ..showSnackBar(
-        SnackBar(content: Text(tr('colorCopied', args: [hex])), duration: const Duration(seconds: 2)),
+        SnackBar(
+          content: Text(copied ? tr('colorCopied', args: [hex]) : tr('copyFailed')),
+          duration: const Duration(seconds: 2),
+        ),
       );
   }
 
