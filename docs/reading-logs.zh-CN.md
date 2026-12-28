@@ -60,7 +60,7 @@
 | 镜头校正 | `[LensfunDB]` | 照片的相机和镜头，数据库里有没有 |
 | 压感 | `[Pen]` | 第一笔的压力，和笔能报告的范围 |
 | 预设、LUT | `[Presets]`、`[LutLibrary]`、`[LutTextureCache]` | 哪个文件读不出来、为什么；LUT 是否已安装 |
-| 列表里缺照片 | `[Import]`、`left out`、`[Permission]` | 缺几张、为什么；安卓是否允许读取文件 |
+| 列表里缺照片 | `[Import]`、`left out`、`[Permission]` | 缺几张、为什么；Android 是否允许读取文件 |
 | 界面局部变灰、按钮没反应 | `[FlutterError]`、`[Uncaught]` | 错误、涉及的控件或文件、代码位置 |
 | 布局或标题栏不对 | `[Window]` | 窗口大小、方向、显示着哪些系统栏、标题栏是否由应用绘制 |
 
@@ -105,9 +105,9 @@
 
 闪退当时不会留下记录。下次启动时写入 `the last run did not close`，它上面的几条就是最后发生的事，例如 `open "<file 3>.dng"`。
 
-安卓、Windows 和 iOS 会自己记录闪退，反馈里以 `[Exit]` 附上：
+Android、Windows 和 iOS 会自己记录闪退，反馈里以 `[Exit]` 附上：
 
-- 安卓：信号 11、7 是内存访问错误，6 是主动中止；`low memory` 是被系统关闭。
+- Android：信号 11、7 是内存访问错误，6 是主动中止；`low memory` 是被系统关闭。
 - Windows：`c0000005` 是内存访问错误，`c0000409` 是主动中止，`c00000fd` 是栈溢出，`e06d7363` 是没有处理的 C++ 异常。
 - iOS：只有在库里的位置，没有函数名；下次启动时系统才交出记录；内存不足不会记录。
 - 库的名字说明出在哪一部分：`lightkiln_raw` 是 RAW 解码，`flutter` 是引擎；`vulkan`、`libGLES`、`nvwgf2umx.dll`、`atidxx64.dll`、
