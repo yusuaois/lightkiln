@@ -3,6 +3,7 @@
 #include <flutter/standard_method_codec.h>
 
 #include <optional>
+#include <string_view>
 
 #include "flutter/generated_plugin_registrant.h"
 #include "icon_style.h"
@@ -79,6 +80,24 @@ void FlutterWindow::OnDestroy() {
   Win32Window::OnDestroy();
 }
 
+void FlutterWindow::RequestExit() {
+  // The message that the engine sends, see didRequestAppExit in Dart.
+  constexpr std::string_view request =
+      R"({"method":"System.requestAppExit","args":[{"type":"cancelable"}]})";
+  flutter_controller_->engine()->messenger()->Send(
+      "flutter/platform", reinterpret_cast<const uint8_t*>(request.data()),
+      request.size(), [this](const uint8_t* reply, size_t size) {
+        const std::string_view answer(reinterpret_cast<const char*>(reply),
+                                      size);
+        // Empty when Dart does not listen.
+        if (answer.empty() || answer == R"([{"response":"exit"}])") {
+          may_exit_ = true;
+          // The engine must not be destroyed while it runs this callback.
+          ::PostMessage(GetHandle(), WM_CLOSE, 0, 0);
+        }
+      });
+}
+
 LRESULT
 FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
                               WPARAM const wparam,
@@ -87,6 +106,17 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
   // Space lparam is that character, which still opens the menu.
   if (message == WM_SYSCOMMAND && (wparam & 0xFFF0) == SC_KEYMENU &&
       lparam == 0) {
+    return 0;
+  }
+
+  // The engine asks the app only when the process has no other window, and it also counts the hidden
+  // ones that Windows keeps after a file dialog. So the window asks here, and the engine never sees
+  // the message.
+  if (message == WM_CLOSE && flutter_controller_) {
+    if (may_exit_) {
+      return Win32Window::MessageHandler(hwnd, message, wparam, lparam);
+    }
+    RequestExit();
     return 0;
   }
 

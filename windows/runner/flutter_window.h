@@ -26,6 +26,9 @@ class FlutterWindow : public Win32Window {
                          LPARAM const lparam) noexcept override;
 
  private:
+  // Asks the app whether it may exit, and closes the window when it agrees.
+  void RequestExit();
+
   // The project to run.
   flutter::DartProject project_;
 
@@ -40,6 +43,9 @@ class FlutterWindow : public Win32Window {
 
   // Lets Dart draw the title bar.
   std::unique_ptr<WindowFrame> frame_;
+
+  // Whether the app agreed to exit.
+  bool may_exit_ = false;
 };
 
 #endif  // RUNNER_FLUTTER_WINDOW_H_
