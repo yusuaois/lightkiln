@@ -168,6 +168,16 @@ void main() {
     );
   });
 
+  test('exposure values that the file has as no number are logged as they are, and the photos are merged', () async {
+    for (final name in ['a.dng', 'b.dng']) {
+      native.infos[name] = FakeRawMergeNative.info(iso: double.nan, shutter: double.infinity, aperture: double.nan);
+    }
+    late final RawMergeOutput? output;
+    final lines = await logLines(() async => output = await job(['a.dng', 'b.dng']).run());
+    expect(lines, contains('[RawMerge] "a.dng": Lightkiln X, mosaic, 6000x4000, Infinity s, ISO NaN, f/NaN'));
+    expect(p.basename(output!.file.path), 'a_HDR.dng');
+  });
+
   test('a name in use moves on to the next one; an edit file of that name next to it counts as in use too', () async {
     File(p.join(dir.path, 'photos', 'a_HDR.dng')).writeAsBytesSync([0]);
     final output = await job(['a.dng', 'b.dng'], deghost: RawMergeDeghost.off).run();

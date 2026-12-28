@@ -89,8 +89,8 @@ class RawMergeInfo {
 
   @override
   String toString() =>
-      '$make $model, ${kind.name}, ${width}x$height, ${shutter.toStringAsPrecision(3)} s, ISO ${iso.round()}, '
-      'f/${aperture.toStringAsFixed(1)}';
+      '$make $model, ${kind.name}, ${width}x$height, ${shutter.toStringAsPrecision(3)} s, '
+      'ISO ${iso.toStringAsFixed(0)}, f/${aperture.toStringAsFixed(1)}';
 }
 
 /// Error of the native merge. [code] is a `kRawErrMerge*`, a `kRawErr*` or a LibRaw code.
