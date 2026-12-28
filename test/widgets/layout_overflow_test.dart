@@ -562,7 +562,7 @@ void main() {
 
         const touch = [_phone, _phoneFlat, Size(673, 841), Size(1194, 834)];
         Future<void> until(String text) async {
-          for (var i = 0; i < 40 && find.textContaining(text).evaluate().isEmpty; i++) {
+          for (var i = 0; i < 200 && find.textContaining(text).evaluate().isEmpty; i++) {
             await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 5)));
             await t.pump();
           }

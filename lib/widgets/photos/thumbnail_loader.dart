@@ -157,7 +157,8 @@ class ThumbnailLoader {
       .._tried = width
       .._waiting = false;
     _arrived(thumbnail, image);
-    _putAway(thumbnail);
+    // The photo may be larger by now, after the phone was turned.
+    thumbnail._users > 0 ? _load(thumbnail) : _putAway(thumbnail);
     resume();
   }
 

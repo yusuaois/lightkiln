@@ -346,6 +346,24 @@ void main() {
     expect(photo('Trip/1.jpg'), findsOneWidget);
   });
 
+  testPage('the photos cannot be listed: a folder can still be picked', (tester) async {
+    phone
+      ..add('Trip/1.jpg')
+      ..add('Trip/2.jpg')
+      ..picked = phone.at('Trip')
+      ..index.error = 'no answer';
+    await open(tester, until: () => shows('重试'));
+    await tester.tap(find.byIcon(Icons.folder_open));
+    await waitFor(tester, () => shows('Trip'));
+    expect(shows('无法读取照片'), isFalse);
+    await tap(tester, find.text('Trip'));
+    expect(find.byType(AlbumCard), findsNothing, reason: 'there are no albums to choose from');
+    await tap(tester, find.text('全选'));
+    expect(await import(tester, 2), ['Trip/1.jpg', 'Trip/2.jpg']);
+    await open(tester);
+    expect(shows('Trip'), isTrue, reason: 'the folder opens again');
+  });
+
   testPage('back in the app: new photos are there, and deleted ones no longer count on the button', (tester) async {
     phone
       ..add('Old/1.jpg')

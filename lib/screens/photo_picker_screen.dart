@@ -51,7 +51,7 @@ class _PhotoPickerScreenState extends ConsumerState<PhotoPickerScreen> {
   );
   late final AppLifecycleListener _lifecycle;
 
-  /// Empty until they are read.
+  /// Empty until they are read, and when the system cannot list the photos.
   List<PhotoAlbum> _albums = const [];
 
   /// What is shown: one of [_albums] or a folder. Null until it is read.
@@ -118,6 +118,7 @@ class _PhotoPickerScreenState extends ConsumerState<PhotoPickerScreen> {
   /// Reads the photos, again when the user comes back to the app or pulls down.
   Future<void> _load() async {
     final run = ++_run;
+    var albums = const <PhotoAlbum>[];
     try {
       final allowed = await _library.access();
       if (!mounted || run != _run) return;
@@ -126,35 +127,37 @@ class _PhotoPickerScreenState extends ConsumerState<PhotoPickerScreen> {
         return;
       }
       final watch = Stopwatch()..start();
-      final albums = await _library.albums();
-      if (!mounted || run != _run) return;
+      albums = await _library.albums();
       debugPrint(
         '[Import] ${albums.first.photos.length} photos in ${albums.length - 1} albums, '
         '${watch.elapsedMilliseconds} ms${_leftOut(albums.first)}',
       );
-      final folder = await _readFolder();
-      final gone = {
-        for (final photo in [..._chosen.values])
-          if (photo.path case final path? when !await File(path).exists()) photo.id,
-      };
-      if (!mounted || run != _run) return;
-      // The user may have opened an album in the meantime.
-      final source = ref.read(photoSourceProvider), isFolder = source.startsWith(_folderSource);
-      if (isFolder && folder == null) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(tr('folderImportNotFound'))));
-        unawaited(ref.read(photoSourceProvider.notifier).set(''));
-      }
-      setState(() {
-        _problem = null;
-        _albums = albums;
-        gone.forEach(_chosen.remove);
-        final shown = isFolder ? folder : albums.where((album) => album.id == source).firstOrNull;
-        _show(shown ?? albums.first, isFolder: isFolder && shown != null);
-      });
     } catch (e, stack) {
       debugPrint('[Import] cannot list the photos: ${describeError(e, stack)}');
-      if (mounted && run == _run) setState(() => _problem = _Problem.unreadable);
     }
+    if (!mounted || run != _run) return;
+    // A folder can be shown without the albums.
+    final folder = await _readFolder();
+    final gone = {
+      for (final photo in [..._chosen.values])
+        if (photo.path case final path? when !await File(path).exists()) photo.id,
+    };
+    if (!mounted || run != _run) return;
+    // The user may have opened an album in the meantime.
+    final source = ref.read(photoSourceProvider), isFolder = source.startsWith(_folderSource);
+    if (isFolder && folder == null) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(tr('folderImportNotFound'))));
+      unawaited(ref.read(photoSourceProvider.notifier).set(''));
+    }
+    setState(() {
+      _albums = albums;
+      _choosesAlbum &= albums.isNotEmpty;
+      gone.forEach(_chosen.remove);
+      final shown = isFolder ? folder : albums.where((album) => album.id == source).firstOrNull;
+      final album = shown ?? albums.firstOrNull;
+      _problem = album == null ? _Problem.unreadable : null;
+      if (album != null) _show(album, isFolder: isFolder && shown != null);
+    });
   }
 
   /// The folder that was picked last. Null when an album was, or when the folder cannot be read, for example because
@@ -482,7 +485,7 @@ class _PhotoPickerScreenState extends ConsumerState<PhotoPickerScreen> {
     shape: StadiumBorder(side: BorderSide(color: AppColors.subtleBorder)),
     clipBehavior: Clip.antiAlias,
     child: InkWell(
-      onTap: () => setState(() => _choosesAlbum = !_choosesAlbum),
+      onTap: _albums.isEmpty ? null : () => setState(() => _choosesAlbum = !_choosesAlbum),
       child: Container(
         constraints: const BoxConstraints(minHeight: AppSpacing.hitTouch),
         padding: const EdgeInsets.only(left: AppSpacing.xl, right: AppSpacing.md),
@@ -507,7 +510,12 @@ class _PhotoPickerScreenState extends ConsumerState<PhotoPickerScreen> {
                 ),
               ),
             ),
-            Icon(_choosesAlbum ? Icons.keyboard_arrow_up : Icons.keyboard_arrow_down, size: 20, color: AppColors.text2),
+            if (_albums.isNotEmpty)
+              Icon(
+                _choosesAlbum ? Icons.keyboard_arrow_up : Icons.keyboard_arrow_down,
+                size: 20,
+                color: AppColors.text2,
+              ),
           ],
         ),
       ),

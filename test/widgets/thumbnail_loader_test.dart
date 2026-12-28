@@ -113,6 +113,21 @@ void main() {
     expect(library.news, ['slow 4 400']);
   });
 
+  test('a photo that became larger while its picture was made gets another one', () async {
+    final small = [hold('a', 200), hold('b', 200)];
+    await library.answer('quick a');
+    await library.answer('quick b');
+    final large = [hold('a', 400), hold('b', 400)];
+    expect(library.news, ['quick a', 'quick b', 'slow a 200', 'slow b 200']);
+    [small.last, large.last].forEach(loader.release);
+    await library.answer('slow a 200', 200);
+    await library.answer('slow b 200', 200);
+    expect(library.news, ['slow a 400'], reason: 'the other one was scrolled away');
+    final sharp = await library.answer('slow a 400', 400);
+    expect(large.first.image, sharp);
+    expect(library.news, isEmpty);
+  });
+
   test('makes no pictures from photos that pass quickly', () async {
     hurried = true;
     hold('a');
