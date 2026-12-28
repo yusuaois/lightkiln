@@ -21,6 +21,13 @@ void main() {
     });
   });
 
+  test('the same name in another folder is another photo', () {
+    const paths = ['/raw/a.arw', '/raw/a.jpg', '/edited/A.jpg', r'C:\raw\b.nef', r'C:\raw\B.JPG', r'C:\edited\b.jpg'];
+    const kept = ['/raw/a.arw', '/edited/A.jpg', r'C:\raw\b.nef', r'C:\edited\b.jpg'];
+    expect(filterByImportMode(paths, ImportMode.rawPriority), kept);
+    expect(importSkips(paths, ImportMode.rawPriority), {ImportSkip.rawTwin: 2});
+  });
+
   test('for any choice, imported plus skipped equals chosen', () {
     final rng = math.Random(7);
     const names = ['a', 'b', 'C', 'c'];
@@ -30,7 +37,8 @@ void main() {
     ];
     for (var i = 0; i < 500; i++) {
       final paths = {
-        for (var k = rng.nextInt(12); k > 0; k--) '/p/${names[rng.nextInt(4)]}${exts[rng.nextInt(exts.length)]}',
+        for (var k = rng.nextInt(12); k > 0; k--)
+          '/p${rng.nextInt(2)}/${names[rng.nextInt(4)]}${exts[rng.nextInt(exts.length)]}',
       }.toList();
       final listed = {for (final path in paths) if (rng.nextInt(4) == 0) path};
       for (final mode in ImportMode.values) {

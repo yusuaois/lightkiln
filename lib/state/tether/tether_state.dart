@@ -913,20 +913,21 @@ List<String> filterByImportMode(List<String> paths, ImportMode mode) {
     case ImportMode.all:
       return paths.where(RawFormats.isSupported).toList();
     case ImportMode.rawPriority:
-      final supported = paths.where(RawFormats.isSupported).toList();
-      final rawBases = <String>{};
-      for (final pth in supported) {
-        if (RawFormats.isRaw(pth)) rawBases.add(RawFormats.baseKey(pth));
-      }
-      return supported.where((pth) {
-        if (RawFormats.isRaw(pth)) return true;
-        return !rawBases.contains(RawFormats.baseKey(pth));
-      }).toList();
+      // Only in the same folder: photos of several folders can be picked at once.
+      String withoutExtension(String path) => path.substring(0, path.lastIndexOf('.')).toLowerCase();
+      final raws = {
+        for (final path in paths)
+          if (RawFormats.isRaw(path)) withoutExtension(path),
+      };
+      return [
+        for (final path in paths)
+          if (RawFormats.isRaw(path) || RawFormats.isStandard(path) && !raws.contains(withoutExtension(path))) path,
+      ];
   }
 }
 
-/// Why a picked file was not imported: a RAW of the same name was picked too, the import mode
-/// excludes it, or the format is unsupported.
+/// Why a picked file was not imported: a RAW of the same name in the same folder was picked too, the import
+/// mode excludes it, or the format is unsupported.
 enum ImportSkip { rawTwin, notRaw, unsupported }
 
 /// Number of [paths] dropped by [filterByImportMode] for each reason. Ignores files already in the
