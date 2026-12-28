@@ -1,4 +1,4 @@
-// How the last runs ended, as recorded by Android or Windows, and errors in the log of Android: sorted
+// How the last runs ended, as recorded by Android, Windows or iOS, and errors in the log of Android: sorted
 // into the log where it happened, with personal data removed.
 import 'dart:convert';
 
@@ -143,6 +143,23 @@ ${[for (var i = 0; i < 9; i++) '         1772604001.00$i  4100  4120 E flutter :
       '[Test] this time',
       '[Exit] not responding',
     ]);
+  });
+
+  test('iOS: each crash and hang of a report, one that cannot be read is left out', () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    const crash =
+        '{"crashDiagnostics": [{"diagnosticMetaData": {"appVersion": "3.0.0", "osVersion": "iPhone OS 17.2 (21C62)", '
+        '"signal": 11, "exceptionType": 1, "exceptionCode": 1}}]}';
+    answer = () => [
+      {'time': DateTime(2026, 3, 5, 9).millisecondsSinceEpoch, 'report': crash},
+      {'time': DateTime(2026, 3, 4, 9).millisecondsSinceEpoch, 'report': '{'},
+      {'time': DateTime(2026, 3, 3, 9).millisecondsSinceEpoch, 'report': crash.replaceAll('17.2', '17.1')},
+    ];
+    const what = '[Exit] crash: signal 11, exception 1, code 1, app 3.0.0, iPhone OS';
+    expect(
+      [for (final e in await recentExits()) e.toLine()],
+      ['[2026-03-03 09:00:00.000] $what 17.1 (21C62)', '[2026-03-05 09:00:00.000] $what 17.2 (21C62)'],
+    );
   });
 
   test('unreadable, or another platform: none', () async {

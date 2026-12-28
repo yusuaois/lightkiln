@@ -52,6 +52,47 @@ String? describeAnr(Uint8List bytes) {
       .join('\n');
 }
 
+/// The crashes and hangs in a report of iOS, the JSON form of an `MXDiagnosticPayload`, each with where the thread was,
+/// one frame per line. Empty when the report cannot be read.
+///
+/// Functions have no names there, only their place in a binary.
+List<String> describeDiagnostics(String json) {
+  try {
+    final report = jsonDecode(json) as Map<String, Object?>;
+    List<Map<String, Object?>> all(Object? list) => [for (final e in list as List? ?? const []) e as Map<String, Object?>];
+    String describe(Map<String, Object?> diagnostic, String Function(Map<String, Object?> data) what) {
+      final data = diagnostic['diagnosticMetaData'] as Map<String, Object?>? ?? const {};
+      final stacks = all((diagnostic['callStackTree'] as Map<String, Object?>?)?['callStacks']);
+      final stack = stacks.where((s) => s['threadAttributed'] == true).firstOrNull ?? stacks.firstOrNull;
+      final lines = ['${what(data)}, app ${data['appVersion']}, ${data['osVersion']}'];
+      // The innermost function stands at the root.
+      var frame = all(stack?['callStackRootFrames']).firstOrNull;
+      while (frame != null && lines.length <= _maxLines) {
+        final offset = frame['offsetIntoBinaryTextSegment'] as int? ?? 0;
+        lines.add('#${lines.length - 1} ${frame['binaryName']} 0x${_hex(offset)}');
+        frame = all(frame['subFrames']).firstOrNull;
+      }
+      return lines.join('\n');
+    }
+
+    return [
+      for (final crash in all(report['crashDiagnostics']))
+        describe(
+          crash,
+          (data) => [
+            'crash: signal ${data['signal']}, exception ${data['exceptionType']}, code ${data['exceptionCode']}',
+            ?data['terminationReason'],
+            ?data['virtualMemoryRegionInfo'],
+          ].join(', '),
+        ),
+      for (final hang in all(report['hangDiagnostics']))
+        describe(hang, (data) => 'not responding for ${data['hangDuration']}'),
+    ];
+  } catch (_) {
+    return const [];
+  }
+}
+
 final _path = RegExp(r'(?<=\s)/\S+');
 
 String _baseName(String path) => path.substring(path.lastIndexOf('/') + 1);

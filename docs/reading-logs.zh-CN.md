@@ -105,10 +105,11 @@
 
 闪退当时不会留下记录。下次启动时写入 `the last run did not close`，它上面的几条就是最后发生的事，例如 `open "<file 3>.dng"`。
 
-安卓和 Windows 会自己记录闪退，反馈里以 `[Exit]` 附上：
+安卓、Windows 和 iOS 会自己记录闪退，反馈里以 `[Exit]` 附上：
 
 - 安卓：信号 11、7 是内存访问错误，6 是主动中止；`low memory` 是被系统关闭。
 - Windows：`c0000005` 是内存访问错误，`c0000409` 是主动中止，`c00000fd` 是栈溢出，`e06d7363` 是没有处理的 C++ 异常。
+- iOS：只有在库里的位置，没有函数名；下次启动时系统才交出记录；内存不足不会记录。
 - 库的名字说明出在哪一部分：`lightkiln_raw` 是 RAW 解码，`flutter` 是引擎；`vulkan`、`libGLES`、`nvwgf2umx.dll`、`atidxx64.dll`、
   `amdxx64.dll`、`igd10….dll` 是显卡驱动。
 

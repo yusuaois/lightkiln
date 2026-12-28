@@ -18,5 +18,6 @@ import UIKit
     FolderAccess.register(with: messenger)
     ScreenLock.register(with: messenger)
     IconStyles.register(with: messenger)
+    ExitReasons.register(with: messenger)
   }
 }

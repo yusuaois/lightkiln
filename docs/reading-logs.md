@@ -110,11 +110,13 @@ Canon, `04b0` Nikon, `04cb` Fujifilm, `04da` Panasonic, `054c` Sony.
 A crash leaves no line. The next start logs `the last run did not close`, and the lines above it are the last thing that
 happened, such as `open "<file 3>.dng"`.
 
-Android and Windows record crashes themselves. A report adds them as `[Exit]`:
+Android, Windows, and iOS record crashes themselves. A report adds them as `[Exit]`:
 
 - Android: signal 11 or 7 is a wrong memory access, 6 an abort. `low memory` means that the system closed the app.
 - Windows: `c0000005` is a wrong memory access, `c0000409` an abort, `c00000fd` a stack overflow, `e06d7363` an uncaught
   C++ exception.
+- iOS: only places in a library, without names of functions. iOS hands out the record at the next start. Low memory
+  isn't recorded.
 - The name of the library tells which part crashed: `lightkiln_raw` is the RAW decoder and `flutter` the engine.
   `vulkan`, `libGLES`, `nvwgf2umx.dll`, `atidxx64.dll`, `amdxx64.dll`, and `igd10….dll` are graphics drivers.
 

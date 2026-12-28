@@ -118,4 +118,65 @@ DALVIK THREADS (52):
       'at android.os.Looper.loop(Looper.java:288)',
     );
   });
+
+  test('a report of iOS: crashes with the thread that crashed, innermost first, and hangs', () {
+    Map<String, Object?> stack(List<(String, int)> frames, {bool attributed = false}) => {
+      'threadAttributed': attributed,
+      'callStackRootFrames': [
+        frames.reversed.fold<Map<String, Object?>?>(
+          null,
+          (inner, frame) => {
+            'binaryUUID': '70B89F27-1634-3580-A695-57CDB41D7743',
+            'binaryName': frame.$1,
+            'offsetIntoBinaryTextSegment': frame.$2,
+            'address': 4096 + frame.$2,
+            'sampleCount': 1,
+            'subFrames': ?(inner == null ? null : [inner]),
+          },
+        ),
+      ],
+    };
+    const meta = {'appVersion': '3.0.0', 'appBuildVersion': '98', 'osVersion': 'iPhone OS 17.2 (21C62)'};
+    final report = {
+      'timeStampBegin': '2026-03-04 05:00:00',
+      'crashDiagnostics': [
+        {
+          'version': '1.0.0',
+          'callStackTree': {
+            'callStackPerThread': true,
+            'callStacks': [
+              stack([('libsystem_kernel.dylib', 16)]),
+              stack([('lightkiln_raw', 0x1a2b), ('App', 0x5c6d7e)], attributed: true),
+            ],
+          },
+          'diagnosticMetaData': {
+            ...meta,
+            'signal': 11,
+            'exceptionType': 1,
+            'exceptionCode': 1,
+            'terminationReason': 'Namespace SIGNAL, Code 0xb',
+          },
+        },
+      ],
+      'hangDiagnostics': [
+        {
+          'callStackTree': {
+            'callStacks': [
+              stack([('Flutter', 0x10)]),
+            ],
+          },
+          'diagnosticMetaData': {...meta, 'hangDuration': '20 sec'},
+        },
+      ],
+      'cpuExceptionDiagnostics': [<String, Object?>{}],
+    };
+    expect(describeDiagnostics(jsonEncode(report)), [
+      'crash: signal 11, exception 1, code 1, Namespace SIGNAL, Code 0xb, app 3.0.0, iPhone OS 17.2 (21C62)\n'
+          '#0 lightkiln_raw 0x1a2b\n'
+          '#1 App 0x5c6d7e',
+      'not responding for 20 sec, app 3.0.0, iPhone OS 17.2 (21C62)\n#0 Flutter 0x10',
+    ]);
+    expect(describeDiagnostics('{}'), isEmpty);
+    expect(describeDiagnostics('not a report'), isEmpty);
+  });
 }

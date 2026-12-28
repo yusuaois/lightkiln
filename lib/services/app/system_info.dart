@@ -20,7 +20,7 @@ class SystemInfo {
   /// `Windows 11 24H2 (26100)`, `Android 14 (API 34)`.
   final String os;
 
-  /// Maker and model of a phone, null on a computer.
+  /// Maker and model of a phone or tablet, null on a computer other than a Mac.
   final String? model;
 
   /// Board and firmware of an Android phone, which decide its graphics driver.
@@ -68,6 +68,16 @@ class SystemInfo {
           os: 'Android ${d.version.release} (API ${d.version.sdkInt}, ${d.supportedAbis.firstOrNull ?? '?'})',
           model: '${d.manufacturer} ${d.model}',
           firmware: '${d.board} ${d.display}',
+          memoryBytes: SystemMemory.totalBytes(),
+        );
+      }
+      if (Platform.isIOS) {
+        final d = await device.iosInfo;
+        // Not `name`: older versions of iOS put the name of the owner there.
+        return SystemInfo(
+          app: app,
+          os: '${d.systemName} ${d.systemVersion}',
+          model: '${d.modelName} (${d.utsname.machine})',
           memoryBytes: SystemMemory.totalBytes(),
         );
       }

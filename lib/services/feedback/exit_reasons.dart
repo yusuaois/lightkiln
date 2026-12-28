@@ -13,12 +13,14 @@ const _channel = MethodChannel('lightkiln/exit_reasons');
 /// How the last runs of the app ended, as recorded by the system (at most three, oldest first), in the form of log
 /// entries.
 ///
-/// The only trace of a crash outside of Dart. Needs Android 11 or Windows; empty elsewhere.
+/// The only trace of a crash outside of Dart. Needs Android 11, Windows or iOS; empty elsewhere. iOS tells nothing
+/// about other ends, such as low memory.
 Future<List<LogEntry>> recentExits() async {
   try {
     return switch (defaultTargetPlatform) {
       TargetPlatform.android => await _fromAndroid(),
       TargetPlatform.windows => await _fromWindows(),
+      TargetPlatform.iOS => await _fromIos(),
       _ => const [],
     };
   } catch (e) {
@@ -82,6 +84,15 @@ const _reasons = [
   'package state changed',
   'package updated',
 ];
+
+Future<List<LogEntry>> _fromIos() async {
+  final reports = await _channel.invokeListMethod<Map<Object?, Object?>>('recent') ?? const [];
+  return [
+    for (final report in reports.reversed)
+      for (final what in describeDiagnostics(report['report']! as String))
+        LogEntry(DateTime.fromMillisecondsSinceEpoch(report['time']! as int), '[Exit] $what'),
+  ];
+}
 
 /// From the application log, which every user may read. `wevtutil` is part of Windows.
 Future<List<LogEntry>> _fromWindows() async {
