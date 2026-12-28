@@ -1,6 +1,6 @@
 import 'dart:io';
 
-import 'package:flutter/foundation.dart' show visibleForTesting;
+import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:easy_localization/easy_localization.dart';
 
@@ -15,8 +15,7 @@ class TetherNotificationService {
   final _plugin = FlutterLocalNotificationsPlugin();
   bool _initialized = false;
 
-  /// Test hook: neither shows nor cancels. Host tests have no notification plugin, and calls nobody
-  /// awaits would throw.
+  /// Test hook: neither shows nor cancels, nor asks for the permission.
   @visibleForTesting
   static bool debugDisabled = false;
 
@@ -58,61 +57,51 @@ class TetherNotificationService {
     _initialized = true;
   }
 
-  Future<void> _ensureInit() async {
-    if (!_initialized) await init();
-    await NotificationPermissionService.requestOnce();
-  }
-
   // ---- Camera ----
 
   /// Shows or updates the ongoing notification for a tethered camera.
-  Future<void> showCameraOngoing({
-    required String model,
-    required String saveFolder,
-  }) async {
-    if (debugDisabled) return;
-    await _ensureInit();
+  Future<void> showCameraOngoing({required String model, required String saveFolder}) => _show(
+    _cameraNotificationId,
+    tr('tetherCameraNotificationTitle'),
+    '$model (${tr('saveTo')}: $saveFolder)',
+    _buildNotificationDetails('lightkiln_camera_tether', 'Camera Tethering'),
+  );
 
-    await _plugin.show(
-      id: _cameraNotificationId,
-      title: tr('tetherCameraNotificationTitle'),
-      body: '$model (${tr('saveTo')}: $saveFolder)',
-      notificationDetails: _buildNotificationDetails(
-        'lightkiln_camera_tether',
-        'Camera Tethering',
-      ),
-    );
-  }
-
-  Future<void> dismissCameraOngoing() async {
-    if (debugDisabled) return;
-    await _plugin.cancel(id: _cameraNotificationId);
-  }
+  Future<void> dismissCameraOngoing() => _dismiss(_cameraNotificationId);
 
   // ---- Folder watching ----
 
   /// Shows or updates the ongoing notification for folder watching.
-  Future<void> showWatcherOngoing({required String watchPath}) async {
-    if (debugDisabled) return;
-    await _ensureInit();
+  Future<void> showWatcherOngoing({required String watchPath}) => _show(
+    _watcherNotificationId,
+    tr('tetherWatcherNotificationTitle'),
+    watchPath,
+    _buildNotificationDetails('lightkiln_folder_watcher', 'Folder Watcher'),
+  );
 
-    await _plugin.show(
-      id: _watcherNotificationId,
-      title: tr('tetherWatcherNotificationTitle'),
-      body: watchPath,
-      notificationDetails: _buildNotificationDetails(
-        'lightkiln_folder_watcher',
-        'Folder Watcher',
-      ),
-    );
-  }
-
-  Future<void> dismissWatcherOngoing() async {
-    if (debugDisabled) return;
-    await _plugin.cancel(id: _watcherNotificationId);
-  }
+  Future<void> dismissWatcherOngoing() => _dismiss(_watcherNotificationId);
 
   // ---- Helpers ----
+
+  Future<void> _show(int id, String title, String body, NotificationDetails details) => _guard(() async {
+    await init();
+    await NotificationPermissionService.requestOnce();
+    await _plugin.show(id: id, title: title, body: body, notificationDetails: details);
+  });
+
+  Future<void> _dismiss(int id) => _guard(() => _plugin.cancel(id: id));
+
+  /// Nobody awaits these calls, and tethering works without a notification, such as on a Linux
+  /// desktop without a notification service.
+  Future<void> _guard(Future<void> Function() call) async {
+    if (debugDisabled) return;
+    try {
+      await call();
+    } catch (e) {
+      debugPrint('[Notification] $e');
+    }
+  }
+
   NotificationDetails _buildNotificationDetails(
     String channelId,
     String channelName,
