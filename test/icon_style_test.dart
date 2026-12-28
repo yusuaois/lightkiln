@@ -1,5 +1,5 @@
 // The icon style: what is sent to the platform, what is stored, and what happens on a failure. Each
-// style must also be known to the Android manifest and to the Windows resources.
+// style must also be known to the Android manifest, the Windows resources and the icons of iOS.
 import 'dart:io';
 
 import 'package:lightkiln/state/providers.dart';
@@ -23,8 +23,8 @@ void main() {
   /// The calls so far, such as "set navy".
   late List<String> calls;
 
-  /// The style that Android has enabled.
-  late String enabled;
+  /// The style that Android has enabled, or iOS, which calls the default null.
+  late String? enabled;
 
   /// Shortcuts that Windows couldn't change.
   late List<String> locked;
@@ -41,7 +41,7 @@ void main() {
       if (fails) throw PlatformException(code: 'icon');
       if (defaultTargetPlatform == TargetPlatform.windows) return locked;
       if (call.method == 'get') return enabled;
-      enabled = call.arguments as String;
+      enabled = call.arguments as String?;
       return null;
     });
     addTearDown(() {
@@ -73,6 +73,17 @@ void main() {
     expect(await c.read(iconStyleProvider.notifier).set(IconStyle.mono), isTrue);
     expect(c.read(iconStyleProvider), IconStyle.mono);
     expect(calls, ['get', 'set mono']);
+    expect(await stored(), isNull);
+  });
+
+  test('iOS: the default style is the main icon, which has no name', () async {
+    enabled = null;
+    final c = await start(TargetPlatform.iOS);
+    expect(c.read(iconStyleProvider), IconStyle.fire);
+    expect(await c.read(iconStyleProvider.notifier).set(IconStyle.navy), isTrue);
+    expect((await start(TargetPlatform.iOS)).read(iconStyleProvider), IconStyle.navy);
+    expect(await c.read(iconStyleProvider.notifier).set(IconStyle.fire), isTrue);
+    expect(calls, ['get', 'set navy', 'get', 'set']);
     expect(await stored(), isNull);
   });
 
@@ -118,7 +129,7 @@ void main() {
     expect(await stored(), 'navy');
   });
 
-  for (final platform in [TargetPlatform.android, TargetPlatform.windows]) {
+  for (final platform in [TargetPlatform.android, TargetPlatform.iOS, TargetPlatform.windows]) {
     test('${platform.name}: a failure keeps the old style', () async {
       final c = await start(platform);
       await c.read(iconStyleProvider.notifier).set(IconStyle.purple);
@@ -238,6 +249,22 @@ void main() {
       for (final m in icons) {
         expect(File('$runner/resources/${m[2]}').existsSync(), isTrue, reason: m[2]);
       }
+    });
+
+    test('the icons of iOS', () {
+      const runner = 'ios/Runner';
+      final folders = [
+        for (final folder in Directory('$runner/Assets.xcassets').listSync())
+          if (folder.path.endsWith('.appiconset')) folder.uri.pathSegments.lastWhere((name) => name.isNotEmpty),
+      ];
+      expect(folders, unorderedEquals([
+        for (final name in names) name == names.first ? 'AppIcon.appiconset' : 'AppIcon-$name.appiconset',
+      ]));
+      // Without it Xcode takes only the first.
+      expect(
+        File('$runner.xcodeproj/project.pbxproj').readAsStringSync(),
+        contains('ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = YES;'),
+      );
     });
   });
 }

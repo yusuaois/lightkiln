@@ -1,5 +1,5 @@
-// Draws the app icon for all platforms, and its other colors for Android and Windows. Run this after a change, and commit
-// the files it writes:
+// Draws the app icon for all platforms, and its other colors for Android, iOS and Windows. Run this after a change, and
+// commit the files it writes:
 //
 //   fvm flutter test tool/app_icons.dart
 //
@@ -99,7 +99,10 @@ void main() {
       File('windows/runner/resources/app_icon$suffix.ico').writeAsBytesSync(img.IcoEncoder().encodeImages(sizes));
       await _png(style.asset, 192, style: style);
       await _png(style.smallAsset, 40, style: style);
-      if (style.index > 0) await _png('$_res/mipmap-xxxhdpi/launcher_icon$suffix.png', 192, style: style);
+      if (style.index > 0) {
+        await _png('$_res/mipmap-xxxhdpi/launcher_icon$suffix.png', 192, style: style);
+        await _iosStyle(style);
+      }
       _xml('mipmap-anydpi-v26/launcher_icon$suffix', _adaptive(style));
     }
     // One color. Android tints it.
@@ -111,6 +114,28 @@ void main() {
     </group>
 </vector>''');
   });
+}
+
+/// Xcode makes the smaller sizes from one large image.
+Future<void> _iosStyle(IconStyle style) async {
+  final folder = Directory('ios/Runner/Assets.xcassets/AppIcon-${style.name}.appiconset')..createSync();
+  await _png('${folder.path}/icon.png', 1024, style: style, square: true);
+  File('${folder.path}/Contents.json').writeAsStringSync('''
+{
+  "images" : [
+    {
+      "filename" : "icon.png",
+      "idiom" : "universal",
+      "platform" : "ios",
+      "size" : "1024x1024"
+    }
+  ],
+  "info" : {
+    "author" : "xcode",
+    "version" : 1
+  }
+}
+''');
 }
 
 const _android = 'http://schemas.android.com/apk/res/android';

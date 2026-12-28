@@ -5,7 +5,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 /// Colors of the app icon, drawn by `tool/app_icons.dart`. The first is the default.
 ///
-/// AndroidManifest.xml has an activity-alias for each name, Runner.rc an icon for each index.
+/// AndroidManifest.xml has an activity-alias for each name, Runner.rc an icon for each index, and Assets.xcassets of
+/// iOS an icon for each name.
 enum IconStyle {
   fire,
   terracotta,
@@ -23,17 +24,18 @@ enum IconStyle {
 }
 
 /// Whether the app can change its icon.
-bool get iconStyleSupported => _android || _windows;
+bool get iconStyleSupported => _android || _windows || _ios;
 
 bool get _android => defaultTargetPlatform == TargetPlatform.android;
 bool get _windows => defaultTargetPlatform == TargetPlatform.windows;
+bool get _ios => defaultTargetPlatform == TargetPlatform.iOS;
 
 final iconStyleProvider = NotifierProvider<IconStyleNotifier, IconStyle>(IconStyleNotifier.new);
 
 /// The icon in use.
 ///
-/// Android keeps it (IconStyles.kt), so it isn't stored: it stays when the user clears the data of
-/// the app. Windows starts with the default icon, and the installer resets the shortcuts. There the
+/// Android and iOS keep it (IconStyles.kt, IconStyles.swift), so it isn't stored: on Android it stays when the user
+/// clears the data of the app. Windows starts with the default icon, and the installer resets the shortcuts. There the
 /// style is stored, and [restore] applies it at each start (icon_style.cpp).
 class IconStyleNotifier extends Notifier<IconStyle> {
   static const _channel = MethodChannel('lightkiln/icon');
@@ -52,7 +54,7 @@ class IconStyleNotifier extends Notifier<IconStyle> {
 
   Future<void> _load() async {
     try {
-      final name = _android
+      final name = _android || _ios
           ? await _channel.invokeMethod<String>('get')
           : (await SharedPreferences.getInstance()).getString(_key);
       if (name != null) state = IconStyle.values.byName(name);
@@ -87,6 +89,8 @@ class IconStyleNotifier extends Notifier<IconStyle> {
 
   Future<void> _apply(IconStyle style) async {
     if (_android) return _channel.invokeMethod('set', style.name);
+    // Null is the main icon.
+    if (_ios) return _channel.invokeMethod('set', style == IconStyle.values.first ? null : style.name);
     final left = await _channel.invokeListMethod<String>('set', style.index);
     if (left!.isNotEmpty) debugPrint('[Icon] shortcuts not changed: ${left.join(', ')}');
   }

@@ -91,7 +91,7 @@
 ## 应用
 
 - **主题**：Material You，跟随系统壁纸 / 强调色，或自选颜色
-- **图标风格**：七种配色（Windows、Android）
+- **图标风格**：七种配色（Windows、Android、iOS）
 - **快捷键**：可自定义
 - **语言**：简体中文、English
 - **应用内更新**：Windows、Android、Linux（AppImage）
