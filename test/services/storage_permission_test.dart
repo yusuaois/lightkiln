@@ -24,6 +24,14 @@ void main() {
     });
   }
 
+  test('refused for good: opens the settings of the app, because the system would not ask', () async {
+    final permissions = FakePermissions();
+    permissions.status[Permission.manageExternalStorage] = PermissionStatus.permanentlyDenied;
+    expect(await StoragePermissionService.requestAllFilesAccess(), isFalse);
+    expect(permissions.asked, isEmpty);
+    expect(permissions.settings, 1);
+  });
+
   test('granted before: does not ask and logs nothing', () async {
     final permissions = FakePermissions()..status[Permission.manageExternalStorage] = PermissionStatus.granted;
     final lines = await logLines(() async => expect(await StoragePermissionService.requestAllFilesAccess(), isTrue));

@@ -26,7 +26,13 @@ class StoragePermissionService {
   /// user to return.
   static Future<bool> requestAllFilesAccess() async {
     if (await isAllFilesAccessGranted()) return true;
-    final granted = await (await _permission()).request().isGranted;
+    final permission = await _permission();
+    // After two refusals the system shows no dialog, so the settings of the app open.
+    if (await permission.isPermanentlyDenied) {
+      await openAppSettings();
+      return false;
+    }
+    final granted = await permission.request().isGranted;
     debugPrint(
       granted
           ? '[Permission] access to all files was granted'
