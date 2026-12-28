@@ -22,6 +22,7 @@
 		4C4B20052F00000000000001 /* ScreenLock.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4C4B10052F00000000000001 /* ScreenLock.swift */; };
 		4C4B20042F00000000000001 /* ExitReasons.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4C4B10042F00000000000001 /* ExitReasons.swift */; };
 		4C4B20032F00000000000001 /* IconStyles.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4C4B10032F00000000000001 /* IconStyles.swift */; };
+		4C4B20022F00000000000001 /* PhotoLibrary.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4C4B10022F00000000000001 /* PhotoLibrary.swift */; };
 		4C4B20012F00000000000001 /* FolderAccess.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4C4B10012F00000000000001 /* FolderAccess.swift */; };
 /* End PBXBuildFile section */
 
@@ -71,6 +72,7 @@
 		4C4B10052F00000000000001 /* ScreenLock.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScreenLock.swift; sourceTree = "<group>"; };
 		4C4B10042F00000000000001 /* ExitReasons.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExitReasons.swift; sourceTree = "<group>"; };
 		4C4B10032F00000000000001 /* IconStyles.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IconStyles.swift; sourceTree = "<group>"; };
+		4C4B10022F00000000000001 /* PhotoLibrary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhotoLibrary.swift; sourceTree = "<group>"; };
 		4C4B10012F00000000000001 /* FolderAccess.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FolderAccess.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -137,6 +139,7 @@
 				1498D2331E8E89220040F4C2 /* GeneratedPluginRegistrant.m */,
 				74858FAE1ED2DC5600515810 /* AppDelegate.swift */,
 				4C4B10012F00000000000001 /* FolderAccess.swift */,
+				4C4B10022F00000000000001 /* PhotoLibrary.swift */,
 				4C4B10032F00000000000001 /* IconStyles.swift */,
 				4C4B10042F00000000000001 /* ExitReasons.swift */,
 				4C4B10052F00000000000001 /* ScreenLock.swift */,
@@ -324,6 +327,7 @@
 			files = (
 				74858FAF1ED2DC5600515810 /* AppDelegate.swift in Sources */,
 				4C4B20012F00000000000001 /* FolderAccess.swift in Sources */,
+				4C4B20022F00000000000001 /* PhotoLibrary.swift in Sources */,
 				4C4B20032F00000000000001 /* IconStyles.swift in Sources */,
 				4C4B20042F00000000000001 /* ExitReasons.swift in Sources */,
 				4C4B20052F00000000000001 /* ScreenLock.swift in Sources */,

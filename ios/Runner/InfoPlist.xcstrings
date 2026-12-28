@@ -12,6 +12,12 @@
         "en" : { "stringUnit" : { "state" : "translated", "value" : "To save exported photos." } },
         "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "用于保存导出的照片。" } }
       }
+    },
+    "NSPhotoLibraryUsageDescription" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "To open photos for editing." } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "用于打开照片进行编辑。" } }
+      }
     }
   },
   "version" : "1.0"

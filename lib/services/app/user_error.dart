@@ -10,6 +10,7 @@ import '../../native/raw_bridge.dart';
 import '../../native/raw_merge.dart';
 import '../hdr/hdr_merge_job.dart';
 import '../hdr/raw_merge_job.dart';
+import '../photos/photo_kit.dart';
 import '../sr/sr_service.dart';
 
 /// The compression of a RAW is not supported ([RawUnsupportedCompressionException]). Arguments:
@@ -41,7 +42,8 @@ const kRawMergeMismatchKey = 'rawMergeMismatch';
 /// The second key is for floating-point DNG files, which are merged HDR photos already.
 const kRawMergeUnsupportedKey = 'rawMergeUnsupported', kRawMergeAlreadyHdrKey = 'rawMergeAlreadyHdr';
 
-/// Not enough disk space ([RawMergeNotEnoughDiskException]). Arguments: needed and available space.
+/// Not enough disk space ([RawMergeNotEnoughDiskException], [PhotosDiskFullException]). Arguments: needed and available
+/// space.
 ///
 /// The second key has the drive letter before them.
 const kRawMergeDiskFullKey = 'rawMergeDiskFull', kRawMergeDriveFullKey = 'rawMergeDriveFull';
@@ -71,6 +73,9 @@ DisplayName userErrorMessage(Object error, {String? path}) {
   }
   if (mergeErrorMessage(error) case final message?) return message;
   if (error is ExportEditsUnreadableException) return const DisplayName.key(kExportEditsUnreadableKey);
+  if (error is PhotosDiskFullException) {
+    return DisplayName.key(kRawMergeDiskFullKey, [_size(error.needed), _size(error.free)]);
+  }
   if (error is LutMissingException) return DisplayName.key(kExportLutMissingKey, [error.name]);
   if (path != null && _unreadable(error, path)) return DisplayName.key(kPhotoUnreadableKey, [_fileName(path)]);
   // The system writes it for the user. The rest is for the log.

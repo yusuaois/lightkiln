@@ -89,7 +89,7 @@ class PreviewArea extends ConsumerWidget {
           FilledButton.icon(
             onPressed: () => importPhotos(context),
             icon: Icon(
-              Platform.isAndroid
+              Platform.isAndroid || Platform.isIOS
                   ? Icons.add_photo_alternate_outlined
                   : Icons.folder_open,
             ),
@@ -671,7 +671,7 @@ class _CenterMessage extends StatelessWidget {
     return FilledButton.icon(
       onPressed: () => importPhotos(context),
       icon: Icon(
-        Platform.isAndroid ? Icons.add_photo_alternate_outlined : Icons.folder_open,
+        Platform.isAndroid || Platform.isIOS ? Icons.add_photo_alternate_outlined : Icons.folder_open,
       ),
       label: Text(tr("imageChoose")),
     );

@@ -11,6 +11,7 @@ folders. This page describes those files and the rules for reading and writing t
 | Watermark pictures | `Lightkiln/custom_watermarks/` in the documents folder |
 | LUTs | `luts/` in the support folder of the app, as `.cube` or `.vlt` |
 | Lens database | `lensfun/` in the support folder of the app |
+| Photos picked from the library | `Photos/`, only on iOS. See [Photo library of iOS](#photo-library-of-ios) |
 | Settings | See [Settings](#settings) |
 
 On Android and iOS, both folders are private to the app. On iOS, `Lightkiln/` is the documents folder itself: the Files
@@ -176,6 +177,19 @@ without it, and an export fails with an error instead of writing a different loo
 Exports, merged photos, and downloads never replace an existing file. `NewFile`
 ([new_file.dart](../lib/persistence/new_file.dart)) creates the file in exclusive mode and adds `_1`, `_2`, and so on
 until a name is free. Checking first and writing later would leave a gap in which another program can take the name.
+
+## Photo library of iOS
+
+iOS doesn't tell where the photos of its library are, and an edit file has to be next to the photo. So `IosPhotoLibrary`
+([ios_photo_library.dart](../lib/state/photos/ios_photo_library.dart)) copies the photos that the user picks into
+`Photos/`:
+
+- A photo with a RAW file is copied as that file, also when there is a JPG next to it. Of any other photo, the current
+  version with the edits from the Photos app is copied, HEIC as JPG.
+- The extended attribute `com.lightkiln.photo` holds the id that the photo has in the library. A photo whose copy is
+  still there isn't copied again, so picking it a second time opens its edits. One that was changed in the Photos app
+  since then gets a second copy, without the attribute.
+- The copies are left out of iCloud backups. Deleting one in the Files app doesn't touch the photo in the library.
 
 ## Settings
 

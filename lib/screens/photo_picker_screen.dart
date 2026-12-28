@@ -9,6 +9,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../core/theme/app_colors.dart';
 import '../core/theme/app_spacing.dart';
 import '../core/theme/app_typography.dart';
+import '../services/app/user_error.dart';
 import '../services/debug/error_log.dart';
 import '../services/debug/file_facts.dart';
 import '../services/files/folder_access.dart';
@@ -16,6 +17,7 @@ import '../state/providers.dart';
 import '../widgets/app/delayed_progress.dart';
 import '../widgets/app/file_name_text.dart';
 import '../widgets/photos/album_card.dart';
+import '../widgets/photos/photo_copy_dialog.dart';
 import '../widgets/photos/photo_layout.dart';
 import '../widgets/photos/photo_picture.dart';
 import '../widgets/photos/photo_tray.dart';
@@ -62,6 +64,9 @@ class _PhotoPickerScreenState extends ConsumerState<PhotoPickerScreen> {
   List<int> _days = const [];
 
   _Problem? _problem;
+
+  /// Whether the photos in the albums can be read. Without this the page only shows folders, if at all.
+  bool _allowed = false;
 
   /// Number of the last call of [_load], the only one that counts.
   int _run = 0;
@@ -122,7 +127,8 @@ class _PhotoPickerScreenState extends ConsumerState<PhotoPickerScreen> {
     try {
       final allowed = await _library.access();
       if (!mounted || run != _run) return;
-      if (!allowed) {
+      _allowed = allowed;
+      if (!allowed && _library.foldersNeedAccess) {
         setState(() => _problem = _Problem.noAccess);
         return;
       }
@@ -138,9 +144,10 @@ class _PhotoPickerScreenState extends ConsumerState<PhotoPickerScreen> {
     if (!mounted || run != _run) return;
     // A folder can be shown without the albums.
     final folder = await _readFolder();
+    late final listed = {for (final photo in albums.first.photos) photo.id};
     final gone = {
-      for (final photo in [..._chosen.values])
-        if (photo.path case final path? when !await File(path).exists()) photo.id,
+      for (final MapEntry(key: id, value: LibraryPhoto(:path)) in [..._chosen.entries])
+        if (path == null ? albums.isNotEmpty && !listed.contains(id) : !await File(path).exists()) id,
     };
     if (!mounted || run != _run) return;
     // The user may have opened an album in the meantime.
@@ -184,6 +191,7 @@ class _PhotoPickerScreenState extends ConsumerState<PhotoPickerScreen> {
 
   void _show(PhotoAlbum album, {required bool isFolder}) {
     if (_scroll.hasClients && (album.id != _album?.id || isFolder != _isFolder)) _scroll.jumpTo(0);
+    _problem = _allowed || isFolder ? null : _Problem.noAccess;
     _album = album;
     _isFolder = isFolder;
     _days = isFolder ? const [] : _startsOfDays(album.photos);
@@ -268,8 +276,27 @@ class _PhotoPickerScreenState extends ConsumerState<PhotoPickerScreen> {
   });
 
   Future<void> _import() async {
-    final files = await _library.files([..._chosen.values]).toList();
-    if (mounted) Navigator.pop(context, [for (final file in files) ?file]);
+    final messenger = ScaffoldMessenger.of(context);
+    final List<String?>? files;
+    try {
+      files = await copyPhotos(context, _library, [..._chosen.values]);
+    } catch (e, stack) {
+      debugPrint('[Import] cannot copy the photos: ${describeError(e, stack)}');
+      messenger.showSnackBar(SnackBar(content: Text(userErrorText(e))));
+      return;
+    }
+    if (files == null) return;
+    final found = [for (final file in files) ?file];
+    if (found.length < files.length) {
+      final missing = _number(files.length - found.length);
+      messenger.showSnackBar(SnackBar(content: Text(tr('photosNotCopied', args: [missing]))));
+    }
+    if (mounted && found.isNotEmpty) Navigator.pop(context, found);
+  }
+
+  Future<void> _changeLimited() async {
+    await _library.changeLimited();
+    if (mounted) await _load();
   }
 
   // ---------------------------------------------------------------------------------------------- moving
@@ -464,9 +491,11 @@ class _PhotoPickerScreenState extends ConsumerState<PhotoPickerScreen> {
     children: [
       _button(Icons.arrow_back, MaterialLocalizations.of(context).backButtonTooltip, () => Navigator.maybePop(context)),
       Expanded(child: Center(child: _problem != null || _album == null ? null : _title(_album!))),
-      _button(Icons.folder_open, tr('photosPickFolder'), _problem == _Problem.noAccess ? null : _pickFolder),
+      _button(Icons.folder_open, tr('photosPickFolder'), _canPickFolder ? _pickFolder : null),
     ],
   );
+
+  bool get _canPickFolder => _problem != _Problem.noAccess || !_library.foldersNeedAccess;
 
   Widget _button(IconData icon, String tooltip, VoidCallback? onPressed) => IconButton(
     style: IconButton.styleFrom(
@@ -531,7 +560,7 @@ class _PhotoPickerScreenState extends ConsumerState<PhotoPickerScreen> {
         child: switch (_problem) {
           _Problem.noAccess => _message(
             Icons.photo_library_outlined,
-            tr('folderAccessNeeded'),
+            tr(_library.foldersNeedAccess ? 'folderAccessNeeded' : 'photosAccessNeeded'),
             tr('tourAllow'),
             _askAccess,
           ),
@@ -690,6 +719,7 @@ class _PhotoPickerScreenState extends ConsumerState<PhotoPickerScreen> {
   Widget _summary(PhotoAlbum album) {
     final style = AppTypography.label.copyWith(color: AppColors.text2);
     final single = album.id.isNotEmpty && album.photos.isNotEmpty;
+    final limited = album.id.isEmpty && _library.isLimited;
     return Padding(
       padding: const EdgeInsets.only(left: AppSpacing.sm),
       child: Row(
@@ -699,6 +729,7 @@ class _PhotoPickerScreenState extends ConsumerState<PhotoPickerScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 if (single) Text(_count(album.photos.length), style: style),
+                if (limited) Text(tr('photosLimited'), style: style),
                 for (final MapEntry(key: why, value: count) in album.skipped.entries)
                   Text(switch (why) {
                     ImportSkip.rawTwin => tr('folderImportTwins', args: [_number(count)]),
@@ -712,6 +743,11 @@ class _PhotoPickerScreenState extends ConsumerState<PhotoPickerScreen> {
             TextButton(
               onPressed: () => _toggle(_isFolder ? album.photos : album.photos.reversed),
               child: Text(_allChosen(album.photos) ? tr('selectNone') : tr('selectAll'), style: AppTypography.label),
+            ),
+          if (limited)
+            TextButton(
+              onPressed: _changeLimited,
+              child: Text(tr('photosChangeLimited'), style: AppTypography.label),
             ),
         ],
       ),

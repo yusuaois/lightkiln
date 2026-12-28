@@ -16,7 +16,7 @@ Future<void> importPhotos(BuildContext context) async {
   final messenger = ScaffoldMessenger.of(context);
   final navigator = Navigator.of(context);
   final List<String> paths;
-  if (Platform.isAndroid) {
+  if (Platform.isAndroid || Platform.isIOS) {
     // The file picker would copy the photos.
     paths = await pickPhotos(navigator) ?? const [];
   } else {

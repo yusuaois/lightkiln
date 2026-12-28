@@ -13,6 +13,7 @@ import '../../services/files/folder_access.dart';
 import '../../services/image/source_probe.dart';
 import '../tether/tether_state.dart';
 import 'android_photo_library.dart';
+import 'ios_photo_library.dart';
 
 /// A photo that can be picked.
 class LibraryPhoto {
@@ -63,6 +64,15 @@ abstract class PhotoLibrary {
 
   /// Whether the app may read the photos. With [ask], the user is asked if not.
   Future<bool> access({bool ask = false});
+
+  /// Whether folders can only be read with [access].
+  bool get foldersNeedAccess => true;
+
+  /// Whether the user lets the app see only some photos, as found by [access].
+  bool get isLimited => false;
+
+  /// Lets the user change which photos the app sees, when [isLimited].
+  Future<void> changeLimited() async {}
 
   /// All photos, then the albums, those with the newest photos first.
   Future<List<PhotoAlbum>> albums();
@@ -123,7 +133,13 @@ abstract class PhotoLibrary {
   }
 
   /// The files to import, one for each of [photos]. Null for a photo that cannot be fetched.
-  Stream<String?> files(List<LibraryPhoto> photos) => Stream.fromIterable([for (final photo in photos) photo.path]);
+  ///
+  /// [onProgress] gets the part that is done.
+  Stream<String?> files(List<LibraryPhoto> photos, {ValueChanged<double>? onProgress}) =>
+      Stream.fromIterable([for (final photo in photos) photo.path]);
 }
 
-final photoLibraryProvider = Provider<PhotoLibrary>((ref) => AndroidPhotoLibrary(ref.watch(importModeProvider)));
+final photoLibraryProvider = Provider<PhotoLibrary>((ref) {
+  final mode = ref.watch(importModeProvider);
+  return defaultTargetPlatform == TargetPlatform.iOS ? IosPhotoLibrary(mode) : AndroidPhotoLibrary(mode);
+});
