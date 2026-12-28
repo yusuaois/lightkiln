@@ -529,7 +529,7 @@
   "settingsStylusMode": "触控笔模式",
   "settingsStylusModeHint": "开启后禁用手指绘画",
   "stylusModeOnNotice": "已开启触控笔模式（禁用手指绘画），可在「设置 › 编辑」中关闭",
-  "stylusModePressureHint": "压感选项在画笔设置里",
+  "stylusModePressureHint": "压感选项位于画笔设置中",
   "lens": "镜头",
   "lensCAEnabled": "色差校正",
   "lensCARed": "红通道",
