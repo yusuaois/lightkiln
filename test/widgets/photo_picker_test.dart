@@ -13,6 +13,7 @@ import 'package:lightkiln/core/models/tethered_shot.dart';
 import 'package:lightkiln/screens/photo_picker_screen.dart';
 import 'package:lightkiln/state/photos/android_photo_library.dart';
 import 'package:lightkiln/state/providers.dart';
+import 'package:lightkiln/state/stored_setting.dart';
 import 'package:lightkiln/widgets/app/file_name_text.dart';
 import 'package:lightkiln/widgets/photos/album_card.dart';
 import 'package:lightkiln/widgets/photos/photo_picture.dart';
@@ -78,6 +79,33 @@ class _LateSizes extends AndroidPhotoLibrary {
 
   @override
   Future<double?> ratio(LibraryPhoto photo) => gate.then((_) => super.ratio(photo));
+}
+
+/// Cannot read the next folder, which it reports only when [lost] completes.
+class _LosesFolder extends AndroidPhotoLibrary {
+  _LosesFolder(super.mode);
+  Completer<void>? lost;
+
+  @override
+  Future<PhotoAlbum> folder(String path) async {
+    final lost = this.lost;
+    if (lost == null) return super.folder(path);
+    this.lost = null;
+    await lost.future;
+    throw FileSystemException('gone', path);
+  }
+}
+
+/// Takes until [saved] to write a new value, if that is set.
+class _SlowSetting extends StoredSetting<String> {
+  _SlowSetting() : super('photo_source', '');
+  Completer<void>? saved;
+
+  @override
+  Future<void> set(String v) async {
+    state = v;
+    await saved?.future;
+  }
 }
 
 void main() {
@@ -279,6 +307,40 @@ void main() {
     expect((shows('最近照片'), shows('文件夹不存在或无法访问')), (true, true));
     expect(lines, contains(startsWith('[Import] cannot list the folder: PathNotFoundException')));
     expect(container.read(photoSourceProvider), '');
+  });
+
+  testPage('a folder that is picked while the last one turns out to be gone opens', (tester) async {
+    final library = _LosesFolder(ImportMode.rawPriority);
+    final source = _SlowSetting();
+    container.dispose();
+    container = ProviderContainer(
+      overrides: [photoLibraryProvider.overrideWithValue(library), photoSourceProvider.overrideWith(() => source)],
+    );
+    phone
+      ..add('Trip/1.jpg')
+      ..picked = phone.at('Card');
+    File(phone.at('Card/a.jpg')).createSync(recursive: true);
+    File(phone.at('Other/b.jpg')).createSync(recursive: true);
+    await open(tester);
+    await tester.tap(find.byIcon(Icons.folder_open));
+    await waitFor(tester, () => shows('Card'));
+
+    // Back from the dialog of the system, the photos are read again. The dialog answers a moment later.
+    final lost = library.lost = Completer();
+    for (final state in [AppLifecycleState.inactive, AppLifecycleState.resumed]) {
+      tester.binding.handleAppLifecycleStateChanged(state);
+    }
+    await waitFor(tester, () => library.lost == null);
+    final saved = source.saved = Completer();
+    phone.picked = phone.at('Other');
+    await tester.tap(find.byIcon(Icons.folder_open));
+    await tester.pump();
+    lost.complete();
+    await tester.pump();
+    saved.complete();
+    await waitFor(tester, () => shows('Other'));
+    expect(shows('文件夹不存在或无法访问'), isFalse);
+    expect(container.read(photoSourceProvider), 'folder:${phone.at('Other')}');
   });
 
   testPage('an album that is opened while the photos are read again stays open', (tester) async {

@@ -237,7 +237,8 @@ class _PhotoPickerScreenState extends ConsumerState<PhotoPickerScreen> {
     setState(() => _choosesAlbum = false);
     final path = await FilePicker.getDirectoryPath(dialogTitle: tr('folderImportPickDir'));
     if (path == null || !mounted) return;
-    await ref.read(photoSourceProvider.notifier).set('$_folderSource$path');
+    // Not awaited: an earlier call of [_load] that is still running must not take this folder for the one it read.
+    unawaited(ref.read(photoSourceProvider.notifier).set('$_folderSource$path'));
     await _load();
   }
 
