@@ -30,7 +30,7 @@ class AIInputRenderer {
         DocRenderRequest(
           document: params,
           purpose: DocPurpose.aiInput,
-          source: CanonicalSource(source, params.source),
+          source: CanonicalSource(source, params.source, identityOf: sourceImage),
           outputLod: wholeImageLod(params, DocPurpose.aiInput, 2 * maxEdge),
         ),
       );
