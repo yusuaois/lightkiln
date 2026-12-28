@@ -793,6 +793,7 @@
   "tour": "App Tour",
   "tourWelcome": "Welcome to Lightkiln",
   "tourWelcomeText": "RAW photo editing and tethered shooting",
+  "tourWelcomeTextNoCamera": "RAW photo editing",
   "tourStart": "Start",
   "tourNext": "Continue",
   "tourSkip": "Skip",
@@ -810,5 +811,6 @@
   "tourExport": "Export photos. Long-press for the export queue.",
   "tourMore": "More",
   "tourMoreText": "AI color suggestion, tethered shooting, fullscreen, settings",
+  "tourMoreTextNoCamera": "AI color suggestion, watched folder, fullscreen, settings",
   "tourCamera": "Connect a camera and see each photo as you take it"
 }

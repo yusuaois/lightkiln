@@ -157,6 +157,9 @@ class CameraNotifier extends Notifier<CameraState> {
   }
 }
 
+/// Whether the app can connect to a camera. iOS has another interface to cameras, which nothing here uses yet.
+bool get cameraTetheringSupported => defaultTargetPlatform != TargetPlatform.iOS;
+
 /// Creates a controller for each connection and each camera search.
 final newCameraControllerProvider = Provider<CameraController Function()>(
   (_) => () => Platform.isAndroid ? LibGphoto2AndroidController() : Gphoto2CameraController(),

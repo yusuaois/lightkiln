@@ -793,6 +793,7 @@
   "tour": "新手引导",
   "tourWelcome": "欢迎使用 Lightkiln",
   "tourWelcomeText": "RAW 照片编辑与联机拍摄",
+  "tourWelcomeTextNoCamera": "RAW 照片编辑",
   "tourStart": "开始",
   "tourNext": "继续",
   "tourSkip": "跳过",
@@ -810,5 +811,6 @@
   "tourExport": "导出照片，长按打开导出队列",
   "tourMore": "更多",
   "tourMoreText": "AI 调色建议、联机拍摄、全屏预览、设置",
+  "tourMoreTextNoCamera": "AI 调色建议、文件夹监控、全屏预览、设置",
   "tourCamera": "连接相机，拍摄后自动显示照片"
 }

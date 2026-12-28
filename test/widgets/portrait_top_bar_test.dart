@@ -74,6 +74,20 @@ void main() {
 
   Color accent(WidgetTester tester) => Theme.of(tester.element(find.byType(PortraitTopBar))).colorScheme.primary;
 
+  testWidgets('iOS cannot connect to a camera, but can watch a folder', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    try {
+      final h = await portrait(tester);
+      await tester.tap(_button(Icons.more_vert));
+      await h.settle();
+      expect(find.text('联机拍摄'), findsNothing);
+      expect(find.text('文件夹监控'), findsOneWidget);
+      await h.finish();
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
   Future<void> openMenu(WidgetTester tester, DevelopHarness h) async {
     await tester.tap(_button(Icons.more_vert));
     await h.settle();

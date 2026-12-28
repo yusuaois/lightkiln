@@ -6,8 +6,8 @@ Tethering brings a photo into the editor right after the shot. There are two way
   files there.
 - **Camera over USB.** Lightkiln downloads photos from the camera into a folder, and watches that folder.
 
-Both ways end in the same place: a new file in a watched folder. The code that talks to a camera knows nothing about
-documents or previews.
+On iOS only folder watching works. Both ways end in the same place: a new file in a watched folder. The code that talks
+to a camera knows nothing about documents or previews.
 
 ```mermaid
 flowchart LR

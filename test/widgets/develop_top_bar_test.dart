@@ -1,5 +1,6 @@
 // The top bar of the wide layouts has a button for the export queue while the queue is not empty,
-// with the number of unfinished photos.
+// with the number of unfinished photos. On iOS there is none for the camera.
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -63,4 +64,16 @@ void main() {
       await h.finish();
     });
   }
+
+  testWidgets('iOS cannot connect to a camera, but can watch a folder', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    try {
+      final h = await DevelopHarness.pump(tester, size: const Size(1400, 900));
+      expect(find.byIcon(Icons.photo_camera_outlined), findsNothing);
+      expect(find.byIcon(Icons.cable_rounded), findsOneWidget);
+      await h.finish();
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
 }

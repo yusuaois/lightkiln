@@ -47,7 +47,7 @@
 
 ## 联机拍摄
 
-- **USB 直连**：Windows / Android 无需安装其他软件，macOS / Linux 需安装 `gphoto2`，机型见 [支持的格式与机型](supported-cameras.zh-CN.md)
+- **USB 直连**：Windows / Android 无需安装其他软件，macOS / Linux 需安装 `gphoto2`，iOS 不支持；机型见 [支持的格式与机型](supported-cameras.zh-CN.md)
 - **文件夹监控**：自动导入文件夹中的新照片，可配合 Dropbox、Syncthing 等同步软件
 - **导入模式**：RAW 优先、仅 RAW、全部
 

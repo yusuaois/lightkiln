@@ -8,6 +8,7 @@ import 'package:lightkiln/screens/settings_screen.dart';
 import 'package:lightkiln/state/providers.dart';
 import 'package:lightkiln/widgets/tour/tour.dart';
 import 'package:lightkiln/widgets/tour/tour_steps.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -102,7 +103,9 @@ void main() {
       final texts = jsonDecode(File('assets/translations/$lang.json').readAsStringSync()) as Map<String, dynamic>;
       expect(
         {
-          for (final s in tourSteps) ...{s.name, s.text},
+          'tourWelcomeText',
+          'tourWelcomeTextNoCamera',
+          for (final s in tourSteps) ...{s.name, s.text, ?s.textWithoutCamera},
         }.difference({...texts.keys}),
         isEmpty,
         reason: lang,
@@ -203,6 +206,25 @@ void main() {
       expect(h.c.read(tourSeenProvider), isTrue);
     }
     expect(listed(h), ['a.jpg', 'b.jpg'], reason: 'the photos of the user stay');
+  });
+
+  testWidgets('iOS has no camera connection, and the texts do not mention it', (tester) async {
+    final h = await open(tester);
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    await start(h);
+    expect(find.text('tourWelcomeTextNoCamera'), findsOneWidget);
+    await tester.tap(find.text('tourStart'));
+    final texts = <String>[];
+    while (true) {
+      await h.settle();
+      texts.add(tourSteps.map((step) => step.textHere).firstWhere((text) => find.text(text).evaluate().isNotEmpty));
+      if (find.text('done').evaluate().isNotEmpty) break;
+      await tester.tap(find.text('tourNext'));
+    }
+    debugDefaultTargetPlatformOverride = null;
+    expect(texts.first, 'tourImport');
+    expect(texts.last, 'tourMoreTextNoCamera');
+    expect(texts, isNot(contains('tourCamera')));
   });
 
   testWidgets('again from the settings', (tester) async {

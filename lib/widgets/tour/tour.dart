@@ -168,7 +168,7 @@ class _TourState extends ConsumerState<_Tour> {
           ? _Card(
               icon: const AppIcon(size: 48),
               name: tr('tourWelcome'),
-              text: tr('tourWelcomeText'),
+              text: tr(cameraTetheringSupported ? 'tourWelcomeText' : 'tourWelcomeTextNoCamera'),
               body: defaultTargetPlatform == TargetPlatform.android ? const _Permissions() : null,
               onSkip: end,
               next: tr('tourStart'),
@@ -176,7 +176,7 @@ class _TourState extends ConsumerState<_Tour> {
             )
           : _Card(
               name: tr(tourSteps[now].name),
-              text: tr(tourSteps[now].text),
+              text: tr(tourSteps[now].textHere),
               count: '${steps.indexOf(now) + 1} / ${steps.length}',
               onSkip: isLast ? null : end,
               next: tr(isLast ? 'done' : 'tourNext'),

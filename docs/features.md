@@ -50,7 +50,7 @@
 
 ## Tethered shooting
 
-- **USB connection**: No extra software on Windows and Android; `gphoto2` required on macOS and Linux. See
+- **USB connection**: No extra software on Windows and Android; `gphoto2` required on macOS and Linux; not on iOS. See
   [supported cameras](supported-cameras.md#tethering)
 - **Watched folders**: Imports new photos from a folder, including folders synced by Dropbox, Syncthing, and similar
   programs

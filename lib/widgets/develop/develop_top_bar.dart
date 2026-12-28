@@ -195,7 +195,7 @@ class DevelopTopBar extends ConsumerWidget {
           onPressed: onTetherFolder,
           priority: 35,
         ),
-      if (!cameraState.isActive && session == null)
+      if (cameraTetheringSupported && !cameraState.isActive && session == null)
         _BarAction(
           icon: Icons.photo_camera_outlined,
           tooltip: tr('tetherCamera'),

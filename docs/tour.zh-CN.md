@@ -22,6 +22,7 @@ TourStep(Icons.compare, 'tourCompare', 'tourCompareText'),
 | 按钮换了图标 | 把那一行的图标换成新的 |
 | 按钮换了位置 | 不用改 |
 | 圈住整排可滑动的按钮 | 加上 `wholeRow: true` |
+| iOS 不能连接相机，要换一句文字 | 加上 `textWithoutCamera:` 和键名 |
 | 换示例照片 | 替换 [sample.jpg](../assets/tour/sample.jpg) |
 | 改欢迎卡、权限 | [tour.dart](../lib/widgets/tour/tour.dart) 里的 `_TourState` 和 `_Permissions` |
 | 让所有人再看一次 | 给 [app_settings_state.dart](../lib/state/app_settings_state.dart) 里的 `tour_seen` 换个名字 |

@@ -172,7 +172,8 @@ class PortraitTopBar extends StatelessWidget {
   _Buttons _start(BuildContext context, WidgetRef ref) => (
     [
       if (ref.watch(tetherSessionNotifierProvider) == null) ...[
-        _button(context, Icons.photo_camera_outlined, tr('tetherCamera'), onTetherCamera),
+        if (cameraTetheringSupported)
+          _button(context, Icons.photo_camera_outlined, tr('tetherCamera'), onTetherCamera),
         _button(context, Icons.cable_rounded, tr('tetherFolderMonitor'), onTetherFolder),
       ],
     ],
@@ -218,7 +219,8 @@ class PortraitTopBar extends StatelessWidget {
           ),
           const PopupMenuDivider(),
           if (ref.read(tetherSessionNotifierProvider) == null) ...[
-            _row(const Icon(Icons.photo_camera_outlined), tr('tetherCamera'), onTetherCamera),
+            if (cameraTetheringSupported)
+              _row(const Icon(Icons.photo_camera_outlined), tr('tetherCamera'), onTetherCamera),
             _row(const Icon(Icons.cable_rounded), tr('tetherFolderMonitor'), onTetherFolder),
             const PopupMenuDivider(),
           ],

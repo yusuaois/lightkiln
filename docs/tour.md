@@ -24,6 +24,7 @@ begin with `tour`, such as `export`, are the names of the buttons in the rest of
 | A button has another icon | Write the new icon in its line |
 | A button has moved | Nothing |
 | Circle a whole scrolling row | Add `wholeRow: true` |
+| Another text on iOS, which has no camera connection | Add `textWithoutCamera:` and its key |
 | Sample photo | Replace [sample.jpg](../assets/tour/sample.jpg) |
 | Welcome card, permissions | `_TourState` and `_Permissions` in [tour.dart](../lib/widgets/tour/tour.dart) |
 | Show the tour to everyone again | Rename `tour_seen` in [app_settings_state.dart](../lib/state/app_settings_state.dart) |
