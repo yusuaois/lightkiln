@@ -124,6 +124,17 @@ void main() {
     expect(StrokeInputSampler.pressureOf(_down(Offset.zero, 0, pressure: 0.4, pressureMin: 0, pressureMax: 1)), 1.0);
   });
 
+  test('iOS reports 1 of about 4.17 for an average press, which becomes about half', () {
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    double pressure(double value, [PointerDeviceKind kind = PointerDeviceKind.stylus]) => StrokeInputSampler.pressureOf(
+      _move(Offset.zero, 0, kind: kind, pressure: value, pressureMin: 0, pressureMax: 25 / 6),
+    );
+    expect(pressure(1), closeTo(0.49, 0.001));
+    expect([pressure(0), pressure(25 / 6), pressure(5)], [0, 1, 1]);
+    expect(pressure(0.2, PointerDeviceKind.touch), 1);
+  });
+
   test('the pressure of the first pen stroke of a run is logged, not of fingers, dots and later strokes', () async {
     StrokeInputSampler.debugPenLogged = false;
     void stroke(PointerDeviceKind kind, int points) {
@@ -312,7 +323,7 @@ void main() {
         try {
           final s = StrokeInputSampler(toCanonical: _twice)..add(pen(true, const Offset(10, 20), 1000, 0.2));
           expect((s.length, s.hasHeld), (1, false), reason: '$platform');
-          expect(s.points.pressure, [51]);
+          expect(s.points.pressure, [platform == TargetPlatform.iOS ? 114 : 51]);
         } finally {
           debugDefaultTargetPlatformOverride = null;
         }

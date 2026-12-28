@@ -1,5 +1,5 @@
 import 'dart:collection';
-import 'dart:math' show max, min;
+import 'dart:math' show max, min, sqrt;
 import 'dart:typed_data';
 import 'dart:ui' show Offset, Rect;
 
@@ -97,12 +97,16 @@ final class StrokeInputSampler {
       event.kind == PointerDeviceKind.stylus || event.kind == PointerDeviceKind.invertedStylus;
 
   /// Normalized pressure of the event: by the range of the device for pens, 1 for everything else.
+  ///
+  /// iOS reports 1 for an average press and about 4.17 for the strongest. The square root makes the average one about
+  /// half, as on other systems.
   static double pressureOf(PointerEvent event) {
     if (!isPen(event)) return 1.0;
     final span = event.pressureMax - event.pressureMin;
     if (!(span > 0)) return 1.0;
     final v = (event.pressure - event.pressureMin) / span;
-    return v.isFinite ? v.clamp(0.0, 1.0) : 1.0;
+    if (!v.isFinite) return 1.0;
+    return defaultTargetPlatform == TargetPlatform.iOS ? sqrt(v.clamp(0.0, 1.0)) : v.clamp(0.0, 1.0);
   }
 
   /// Whether the pressure of this event is wrong and that of the next must be used: pen down on
