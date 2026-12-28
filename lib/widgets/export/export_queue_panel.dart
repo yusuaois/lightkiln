@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/models/export_job.dart';
 import '../../core/theme/app_typography.dart';
+import '../../services/files/folder_access.dart';
 import '../../state/providers.dart';
 
 /// Opens the export queue.
@@ -227,7 +228,7 @@ class _JobRow extends StatelessWidget {
       children: [
         const SizedBox(height: 2),
         Text(
-          job.outputPath!,
+          shownPath(job.outputPath!),
           style: AppTypography.caption.copyWith(
             fontFeatures: const [FontFeature.tabularFigures()],
             color: AppColors.text3,

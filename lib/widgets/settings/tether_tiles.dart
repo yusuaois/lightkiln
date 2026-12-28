@@ -1,10 +1,10 @@
 import 'package:easy_localization/easy_localization.dart';
-import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_typography.dart';
+import '../../services/files/folder_access.dart';
 import '../../state/providers.dart';
 
 class TetherFolderTile extends ConsumerWidget {
@@ -16,9 +16,7 @@ class TetherFolderTile extends ConsumerWidget {
     final folder = ref.watch(tetherFolderProvider);
 
     Future<void> pick() async {
-      final path = await FilePicker.getDirectoryPath(
-        dialogTitle: tr("settingsTetherFolderChoose"),
-      );
+      final path = await pickFolder(title: tr("settingsTetherFolderChoose"));
       if (path != null && path.isNotEmpty) {
         await ref.read(tetherFolderProvider.notifier).set(path);
       }
@@ -31,7 +29,7 @@ class TetherFolderTile extends ConsumerWidget {
       leading: const Icon(Icons.folder_outlined, size: 20),
       title: Text(tr("settingsTetherFolder"), style: AppTypography.title),
       subtitle: Text(
-        folder ?? tr("settingsTetherFolderNone"),
+        folder == null ? tr("settingsTetherFolderNone") : shownPath(folder),
         style: AppTypography.label.copyWith(
           fontFamily: folder != null ? 'monospace' : null,
           color: folder == null ? AppColors.text3 : AppColors.text2,

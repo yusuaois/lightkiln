@@ -18,6 +18,7 @@ import '../../../../services/debug/error_log.dart';
 import '../../../../services/debug/file_facts.dart';
 import '../../../../services/export/xmp_export.dart';
 import '../../../../services/export/xmp_import.dart';
+import '../../../../services/files/folder_access.dart';
 import '../../../../state/providers.dart';
 import '../../../app/text_dialog.dart';
 
@@ -514,9 +515,7 @@ Future<void> exportXmpPreset(BuildContext ctx, WidgetRef ref) async {
     final doc = ref.read(documentProvider).doc;
     if (doc == null) return;
     final xmp = XmpExport.serialize(doc.v1Global);
-    final dir = await FilePicker.getDirectoryPath(
-      dialogTitle: tr("exportPreset"),
-    );
+    final dir = await pickFolder(title: tr("exportPreset"));
     if (dir == null) return;
     final file = await saveExportedPreset(dir, xmp);
     if (ctx.mounted) {

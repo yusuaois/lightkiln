@@ -13,8 +13,9 @@ folders. This page describes those files and the rules for reading and writing t
 | Lens database | `lensfun/` in the support folder of the app |
 | Settings | See [Settings](#settings) |
 
-On Android, both folders are private to the app. A Linux desktop may have no documents folder. Presets and watermark
-pictures are in the support folder then.
+On Android and iOS, both folders are private to the app. On iOS, `Lightkiln/` is the documents folder itself: the Files
+app shows it under this name. A Linux desktop may have no documents folder. Presets and watermark pictures are in the
+support folder then.
 
 The code for edit files is in [lib/persistence](../lib/persistence). Export, tethering, and other parts write new
 pictures through `NewFile`.
@@ -179,7 +180,7 @@ until a name is free. Checking first and writing later would leave a gap in whic
 ## Settings
 
 Settings use the `shared_preferences` plugin. On Windows and Linux that is one JSON file, `shared_preferences.json`, in
-the support folder of the app. On Android and macOS the system stores them. The file contains the API keys for
+the support folder of the app. On Android, macOS, and iOS the system stores them. The file contains the API keys for
 [adjustment suggestions](models.md#adjustment-suggestions) as plain text. Remove them before you share it.
 
 - The plugin overwrites the file in place, so an interruption can damage it. `PreferencesFile`
@@ -194,7 +195,7 @@ At the first start on Windows and Linux, `E4pixData` ([e4pix_data.dart](../lib/s
 settings, presets, LUTs, and watermark pictures from the folders of e4pix 2.x. The old files stay as they are, so both
 versions work side by side.
 
-On macOS and Android nothing is copied. Export your presets in e4pix and import them again.
+On macOS, Android, and iOS nothing is copied. Export your presets in e4pix and import them again.
 
 ## Rules
 

@@ -102,6 +102,11 @@ Don't commit that change. For the package without a signature that a release con
 
 - A build phase of Xcode runs [build_native_library.sh](../ios/build_native_library.sh), which builds the native library
   as a framework.
+- iOS lets the app open only its own folder and what the user picked. `FolderAccess`
+  ([FolderAccess.swift](../ios/Runner/FolderAccess.swift)) shows the dialog, and stores a bookmark that opens the folder
+  again in the next run. Use `pickFolder` and `reopenFolder`
+  ([folder_access.dart](../lib/services/files/folder_access.dart)), not the dialog of `file_picker`, on every platform.
+- The path of the app's own folder changes with each update. Don't store it.
 
 ## Why versions are fixed
 

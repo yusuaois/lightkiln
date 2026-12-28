@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:easy_localization/easy_localization.dart';
-import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:path/path.dart' as p;
 
@@ -11,6 +10,7 @@ import '../core/theme/app_typography.dart';
 import '../persistence/new_file.dart';
 import '../services/debug/debug_log_service.dart';
 import '../services/feedback/feedback_log.dart';
+import '../services/files/folder_access.dart';
 import '../widgets/app/page_bar.dart';
 import '../widgets/app/text_dialog.dart';
 
@@ -973,15 +973,13 @@ class _DebugLogScreenState extends State<DebugLogScreen> {
   Future<void> _export(String format) async {
     try {
       final tempFile = await exportLog(json: format == 'json');
-      final dir = await FilePicker.getDirectoryPath(
-        dialogTitle: tr('debugExport'),
-      );
+      final dir = await pickFolder(title: tr('debugExport'));
       if (dir == null) return;
       final dest = await saveExportedLog(dir, tempFile);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text(tr('debugExported', args: [dest.path])),
+            content: Text(tr('debugExported', args: [shownPath(dest.path)])),
             behavior: SnackBarBehavior.floating,
             duration: const Duration(seconds: 3),
           ),

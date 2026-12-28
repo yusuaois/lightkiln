@@ -39,6 +39,7 @@ void main() {
     expect(missing, isEmpty);
   });
 
+  // pickFolder requires one, so only calls of the package itself are left to check.
   test('every system file dialog has a title of its own: the default one is in English', () {
     final call = RegExp(r'FilePicker\.(pickFiles|getDirectoryPath)\(([^;]*);');
     final calls = [
@@ -46,7 +47,7 @@ void main() {
         if (p.extension(f.path) == '.dart')
           for (final m in call.allMatches(f.readAsStringSync())) (p.basename(f.path), m[2]!),
     ];
-    expect(calls.length, greaterThan(9), reason: 'too few found: the way of writing it has changed');
+    expect(calls.length, greaterThan(3), reason: 'too few found: the way of writing it has changed');
     expect([for (final (file, arguments) in calls) if (!arguments.contains('dialogTitle:')) file], isEmpty);
   });
 

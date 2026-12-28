@@ -9,6 +9,7 @@ import 'package:path/path.dart' as p;
 
 import '../../core/constants/raw_formats.dart';
 import '../../core/models/tethered_shot.dart';
+import '../../services/files/folder_access.dart';
 import '../../services/image/source_probe.dart';
 import '../tether/tether_state.dart';
 import 'android_photo_library.dart';
@@ -70,7 +71,7 @@ abstract class PhotoLibrary {
   Future<PhotoAlbum> folder(String path) async {
     final mode = this.mode;
     final (:photos, :skipped) = await Isolate.run(() => _list(path, mode));
-    return PhotoAlbum(path, p.basename(path), [for (final path in photos) fileAt(path)], skipped: skipped);
+    return PhotoAlbum(path, p.basename(shownPath(path)), [for (final path in photos) fileAt(path)], skipped: skipped);
   }
 
   static ({List<String> photos, Map<ImportSkip, int> skipped}) _list(String folder, ImportMode mode) {

@@ -2,13 +2,13 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:easy_localization/easy_localization.dart';
-import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/theme/app_colors.dart';
 
 import '../../core/theme/app_typography.dart';
 import '../../services/camera/camera_controller.dart';
+import '../../services/files/folder_access.dart';
 import '../../state/providers.dart';
 
 class CameraPickResult {
@@ -51,8 +51,9 @@ class _CameraPickerDialogState extends ConsumerState<CameraPickerDialog> {
   }
 
   Future<void> _useDefaultFolder() async {
-    final f = ref.read(tetherFolderProvider);
-    if (f == null || !await Directory(f).exists() || !mounted) return;
+    final saved = ref.read(tetherFolderProvider);
+    final f = saved == null ? null : await reopenFolder(saved);
+    if (f == null || !mounted) return;
     setState(() {
       _folder = f;
       _loadedDefault = true;
@@ -96,9 +97,7 @@ class _CameraPickerDialogState extends ConsumerState<CameraPickerDialog> {
   }
 
   Future<void> _pickFolder() async {
-    final folder = await FilePicker.getDirectoryPath(
-      dialogTitle: tr("saveFolderChoose"),
-    );
+    final folder = await pickFolder(title: tr("saveFolderChoose"));
     if (folder == null || !mounted) return;
     setState(() {
       _folder = folder;

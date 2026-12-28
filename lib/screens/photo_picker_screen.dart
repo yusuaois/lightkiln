@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:easy_localization/easy_localization.dart';
-import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -12,6 +11,7 @@ import '../core/theme/app_spacing.dart';
 import '../core/theme/app_typography.dart';
 import '../services/debug/error_log.dart';
 import '../services/debug/file_facts.dart';
+import '../services/files/folder_access.dart';
 import '../state/providers.dart';
 import '../widgets/app/delayed_progress.dart';
 import '../widgets/app/file_name_text.dart';
@@ -165,8 +165,9 @@ class _PhotoPickerScreenState extends ConsumerState<PhotoPickerScreen> {
   Future<PhotoAlbum?> _readFolder() async {
     final source = ref.read(photoSourceProvider);
     if (!source.startsWith(_folderSource)) return null;
-    final path = source.substring(_folderSource.length);
+    var path = source.substring(_folderSource.length);
     try {
+      path = await reopenFolder(path) ?? path;
       final folder = await _library.folder(path);
       debugPrint('[Import] folder${unusualPath(path)}: ${folder.photos.length} photos${_leftOut(folder)}');
       return folder;
@@ -235,7 +236,7 @@ class _PhotoPickerScreenState extends ConsumerState<PhotoPickerScreen> {
 
   Future<void> _pickFolder() async {
     setState(() => _choosesAlbum = false);
-    final path = await FilePicker.getDirectoryPath(dialogTitle: tr('folderImportPickDir'));
+    final path = await pickFolder(title: tr('folderImportPickDir'));
     if (path == null || !mounted) return;
     // Not awaited: an earlier call of [_load] that is still running must not take this folder for the one it read.
     unawaited(ref.read(photoSourceProvider.notifier).set('$_folderSource$path'));

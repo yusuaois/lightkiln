@@ -3,7 +3,6 @@ import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:easy_localization/easy_localization.dart';
-import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -21,6 +20,7 @@ import '../core/theme/app_typography.dart';
 import '../render/graph/shader_registry.dart';
 import '../services/camera/camera_arrivals.dart';
 import '../services/camera/camera_controller.dart';
+import '../services/files/folder_access.dart';
 import '../services/hdr/hdr_merge_job.dart';
 import '../services/hdr/raw_merge_auto.dart';
 import '../services/export/sidecar_service.dart';
@@ -161,17 +161,13 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
     String? folder = ref.read(tetherFolderProvider);
 
     if (folder != null) {
-      final exists = await Directory(folder).exists();
-      if (!exists) {
-        await ref.read(tetherFolderProvider.notifier).set(null);
-        folder = null;
-      }
+      final opened = await reopenFolder(folder);
+      if (opened != folder) await ref.read(tetherFolderProvider.notifier).set(opened);
+      folder = opened;
     }
 
     if (folder == null) {
-      final picked = await FilePicker.getDirectoryPath(
-        dialogTitle: tr('tetherFolderChoose'),
-      );
+      final picked = await pickFolder(title: tr('tetherFolderChoose'));
       if (picked == null || picked.isEmpty) return;
 
       if (!mounted) return;
@@ -180,7 +176,7 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
         builder: (ctx) => AlertDialog(
           title: Text(tr("settingsRememberFolder")),
           content: Text(
-            '${tr("settingsRememberAsDefaultDesc")}\n\n$picked',
+            '${tr("settingsRememberAsDefaultDesc")}\n\n${shownPath(picked)}',
           ),
           actions: [
             TextButton(
@@ -243,8 +239,9 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
     action: SnackBarAction(
       label: tr('startCameraTether'),
       onPressed: () async {
-        final folder = ref.read(tetherFolderProvider);
-        if (folder != null && await Directory(folder).exists()) {
+        final saved = ref.read(tetherFolderProvider);
+        final folder = saved == null ? null : await reopenFolder(saved);
+        if (folder != null) {
           await _tetherTo(ref.read(newCameraControllerProvider)(), camera, folder);
         } else if (mounted) {
           await _startCameraTether();
@@ -351,11 +348,8 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
     ref.read(exportFormatProvider.notifier).set(result.format);
     ref.read(exportTemplateProvider.notifier).set(result.filenameTemplate);
     final last = ref.read(exportFolderProvider);
-    final folder = await FilePicker.getDirectoryPath(
-      dialogTitle: tr('saveTo'),
-      // A folder that no longer exists causes an error on Windows.
-      initialDirectory: last != null && await Directory(last).exists() ? last : null,
-    );
+    // A folder that no longer exists causes an error on Windows.
+    final folder = await pickFolder(title: tr('saveTo'), initial: last == null ? null : await reopenFolder(last));
     if (folder == null || !mounted) return;
     ref.read(exportFolderProvider.notifier).set(folder);
 
@@ -1075,7 +1069,7 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
     return TetherStatusBar(
       watchPath: cameraState.modelName != null
           ? '${cameraState.modelName} → ${session.watchPath}'
-          : session.watchPath,
+          : shownPath(session.watchPath),
       shotCount: shotCount,
       lastShotAt: session.lastShotAt,
       onStop: _stopAllTether,
