@@ -107,6 +107,8 @@ Don't commit that change. For the package without a signature that a release con
   again in the next run. Use `pickFolder` and `reopenFolder`
   ([folder_access.dart](../lib/services/files/folder_access.dart)), not the dialog of `file_picker`, on every platform.
 - The path of the app's own folder changes with each update. Don't store it.
+- The system stops the GPU in the background. An export that fails because of it starts again when the user is back
+  ([export_queue_state.dart](../lib/state/export/export_queue_state.dart)).
 
 ## Why versions are fixed
 

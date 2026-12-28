@@ -18,6 +18,7 @@
 		97C146FE1CF9000F007C117D /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 97C146FD1CF9000F007C117D /* Assets.xcassets */; };
 		97C147011CF9000F007C117D /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 97C146FF1CF9000F007C117D /* LaunchScreen.storyboard */; };
 		4C4B20062F00000000000001 /* InfoPlist.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = 4C4B10062F00000000000001 /* InfoPlist.xcstrings */; };
+		4C4B20052F00000000000001 /* ScreenLock.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4C4B10052F00000000000001 /* ScreenLock.swift */; };
 		4C4B20032F00000000000001 /* IconStyles.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4C4B10032F00000000000001 /* IconStyles.swift */; };
 		4C4B20012F00000000000001 /* FolderAccess.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4C4B10012F00000000000001 /* FolderAccess.swift */; };
 /* End PBXBuildFile section */
@@ -64,6 +65,7 @@
 		97C147001CF9000F007C117D /* Base */ = {isa = PBXFileReference; lastKnownFileType = file.storyboard; name = Base; path = Base.lproj/LaunchScreen.storyboard; sourceTree = "<group>"; };
 		97C147021CF9000F007C117D /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		4C4B10062F00000000000001 /* InfoPlist.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = InfoPlist.xcstrings; sourceTree = "<group>"; };
+		4C4B10052F00000000000001 /* ScreenLock.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScreenLock.swift; sourceTree = "<group>"; };
 		4C4B10032F00000000000001 /* IconStyles.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IconStyles.swift; sourceTree = "<group>"; };
 		4C4B10012F00000000000001 /* FolderAccess.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FolderAccess.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -132,6 +134,7 @@
 				74858FAE1ED2DC5600515810 /* AppDelegate.swift */,
 				4C4B10012F00000000000001 /* FolderAccess.swift */,
 				4C4B10032F00000000000001 /* IconStyles.swift */,
+				4C4B10052F00000000000001 /* ScreenLock.swift */,
 				4C4B10062F00000000000001 /* InfoPlist.xcstrings */,
 				7884E8672EC3CC0400C636F2 /* SceneDelegate.swift */,
 				74858FAD1ED2DC5600515810 /* Runner-Bridging-Header.h */,
@@ -316,6 +319,7 @@
 				74858FAF1ED2DC5600515810 /* AppDelegate.swift in Sources */,
 				4C4B20012F00000000000001 /* FolderAccess.swift in Sources */,
 				4C4B20032F00000000000001 /* IconStyles.swift in Sources */,
+				4C4B20052F00000000000001 /* ScreenLock.swift in Sources */,
 				1498D2341E8E89220040F4C2 /* GeneratedPluginRegistrant.m in Sources */,
 				7884E8682EC3CC0700C636F2 /* SceneDelegate.swift in Sources */,
 			);

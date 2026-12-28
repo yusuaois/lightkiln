@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -10,8 +11,10 @@ import '../../persistence/codec_v2/sidecar_v2_io.dart';
 import '../../render/export/exporter.dart';
 import '../../render/graph/v2/doc_graph.dart';
 import '../../services/app/app_settings.dart';
+import '../../services/app/keep_awake.dart';
 import '../../services/app/user_error.dart';
 import '../../services/debug/document_facts.dart';
+import '../../services/debug/error_log.dart';
 import '../../services/debug/file_facts.dart';
 import '../../services/debug/task_log.dart';
 import '../../services/image/source_probe.dart';
@@ -126,7 +129,7 @@ class ExportQueueNotifier extends Notifier<List<ExportJob>> {
     _running = true;
     try {
       final concurrency = await AppSettings.getExportConcurrency();
-      await Future.wait([for (var i = 0; i < concurrency; i++) _worker()]);
+      await keepAwake(() => Future.wait([for (var i = 0; i < concurrency; i++) _worker()]));
     } finally {
       _running = false;
     }
@@ -183,6 +186,27 @@ class ExportQueueNotifier extends Notifier<List<ExportJob>> {
     listener.dispose();
   }
 
+  /// Runs [export]. On iOS again from the start if it fails after the user has left the app, which stops the GPU, once
+  /// the user is back.
+  static Future<T> _untilRendered<T>(Future<T> Function() export) async {
+    if (defaultTargetPlatform != TargetPlatform.iOS) return export();
+    while (true) {
+      var left = !_inFront;
+      final listener = AppLifecycleListener(onHide: () => left = true);
+      try {
+        return await export();
+      } on ExportCancelledException {
+        rethrow;
+      } catch (e, stack) {
+        if (!left) rethrow;
+        debugPrint('[Export] stopped because the user left the app, starting again: ${describeError(e, stack)}');
+      } finally {
+        listener.dispose();
+      }
+      if (!_inFront) await _untilInFront();
+    }
+  }
+
   /// Reads edits the app could not read before; the drive may be back. Only for this export, the
   /// state of the photo does not change.
   static Future<EditDocument?> _readEdits(String path) async {
@@ -221,20 +245,22 @@ class ExportQueueNotifier extends Notifier<List<ExportJob>> {
         return;
       }
       final document = job.editsUnread ? await _readEdits(job.inputPath) : job.document;
-      final file = await Exporter.exportDocument(
-        inputPath: job.inputPath,
-        outputDir: cfg.outputDir,
-        filenameTemplate: cfg.filenameTemplate,
-        seq: job.seq,
-        format: cfg.format,
-        shaders: shaders,
-        document: document,
-        jpegQuality: cfg.jpegQuality,
-        writeExif: cfg.writeExif,
-        onProgress: (f, s) => _patch(job.id, progress: f, stage: s),
-        isCancelled: () => _cancelled.contains(job.id),
-        watermarkConfig: cfg.watermark,
-        log: log,
+      final file = await _untilRendered(
+        () => Exporter.exportDocument(
+          inputPath: job.inputPath,
+          outputDir: cfg.outputDir,
+          filenameTemplate: cfg.filenameTemplate,
+          seq: job.seq,
+          format: cfg.format,
+          shaders: shaders,
+          document: document,
+          jpegQuality: cfg.jpegQuality,
+          writeExif: cfg.writeExif,
+          onProgress: (f, s) => _patch(job.id, progress: f, stage: s),
+          isCancelled: () => _cancelled.contains(job.id),
+          watermarkConfig: cfg.watermark,
+          log: log,
+        ),
       );
       log.done();
       _patch(

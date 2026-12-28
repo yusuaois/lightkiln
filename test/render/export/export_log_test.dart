@@ -1,7 +1,11 @@
 // What the debug log tells about exports: which photo, with which edits, how far it came, and why it failed.
+// And on iOS, again when the user comes back.
 
+import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
@@ -35,7 +39,13 @@ void main() {
     dir.deleteSync(recursive: true);
   });
 
-  Future<List<String>> export(Map<String, EditDocument?> photos, {String? to, bool shaders = true}) async {
+  /// [meanwhile] starts together with the queue.
+  Future<List<String>> export(
+    Map<String, EditDocument?> photos, {
+    String? to,
+    bool shaders = true,
+    Future<void> Function()? meanwhile,
+  }) async {
     final registry = await loadShaderRegistry();
     final container = ProviderContainer(
       overrides: [
@@ -64,6 +74,7 @@ void main() {
             seq: i,
           ),
       ]);
+      await meanwhile?.call();
       while (container.read(exportQueueProvider).any((job) => !job.isFinished)) {
         await Future<void>.delayed(const Duration(milliseconds: 10));
       }
@@ -109,6 +120,36 @@ void main() {
     final lines = await export({'a.jpg': const EditDocument(source: source, develop: DevelopParams(lutNameA: 'gone'))});
     expect(lines[1], '[Export] "a.jpg" started: jpeg 90, lutNameA');
     expect(lines[2], '[Export] "a.jpg" failed in render after 0 s (decode 0 ms, render 0 ms): LutMissingException: gone');
+  });
+
+  test('iOS: what fails after the user has left the app starts again when they are back', () async {
+    final binding = TestWidgetsFlutterBinding.instance;
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    addTearDown(() {
+      debugDefaultTargetPlatformOverride = null;
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    });
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    final to = p.join(dir.path, 'a.jpg');
+    final lines = await export(
+      {'a.jpg': null, 'b.jpg': null},
+      to: to,
+      meanwhile: () async {
+        final stopped = Completer<void>(), log = debugPrint;
+        debugPrint = (message, {wrapWidth}) {
+          log(message, wrapWidth: wrapWidth);
+          if (message!.contains('starting again') && !stopped.isCompleted) stopped.complete();
+        };
+        await stopped.future;
+        await File(to).rename('$to.moved');
+        await Directory(to).create();
+        binding
+          ..handleAppLifecycleStateChanged(AppLifecycleState.inactive)
+          ..handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      },
+    );
+    expect(lines[2], matches(r'^\[Export\] stopped because the user left the app, starting again: \w+Exception: '));
+    expect(lines.last, startsWith('[Export] batch ended: 1 done, 1 failed'));
   });
 
   test('without shaders the photo is not exported', () async {

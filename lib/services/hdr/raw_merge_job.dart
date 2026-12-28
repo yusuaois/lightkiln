@@ -15,6 +15,7 @@ import '../../native/raw_merge.dart';
 import '../../persistence/codec_v2/sidecar_v2_io.dart';
 import '../../persistence/new_file.dart';
 import '../../utils/system_memory.dart';
+import '../app/keep_awake.dart';
 import '../debug/file_facts.dart';
 import '../debug/task_log.dart';
 import '../image/raw_full_decode.dart';
@@ -262,7 +263,7 @@ class RawMergeJob implements MergeJob<RawMergeOutput> {
     final stamp = '$kTempPrefix$pid-${DateTime.now().microsecondsSinceEpoch}-';
     _running.add(stamp);
     try {
-      final output = await _run(frames, cancel, stamp);
+      final output = await keepAwake(() => _run(frames, cancel, stamp));
       output == null ? _log.cancelled() : _log.done();
       return output;
     } catch (e, stack) {

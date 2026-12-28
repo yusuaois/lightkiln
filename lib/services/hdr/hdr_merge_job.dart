@@ -10,6 +10,7 @@ import '../../core/constants/hdr_constants.dart';
 import '../../core/constants/raw_formats.dart';
 import '../../native/raw_merge.dart' show RawMergeKind, RawMergeUnsupportedException;
 import '../../utils/system_memory.dart';
+import '../app/keep_awake.dart';
 import '../debug/debug_log_service.dart';
 import '../debug/file_facts.dart';
 import '../debug/task_log.dart';
@@ -176,7 +177,7 @@ class HdrMergeJob implements MergeJob<File> {
   @override
   Future<File?> run() async {
     try {
-      final file = await _run();
+      final file = await keepAwake(_run);
       file == null ? _log.cancelled() : _log.done();
       return file;
     } catch (e, stack) {

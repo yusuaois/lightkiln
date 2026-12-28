@@ -262,6 +262,7 @@ void main() {
       '[SrService] Session ready. inputs=[input]',
       "[HDR] type 'Null' is not a subtype of type 'String' in type cast",
       '[Export] batch ended: 11 done, 1 failed, 0 cancelled',
+      '[Export] stopped because the user left the app, starting again: Exception: rasterization failed',
       '[Log] left out 620 repeats of: [Preview] failed: lost device',
       '[App] app: 3.0.0 (98), os: Android 14 (API 34, arm64-v8a), model: Google Pixel 8, '
           'firmware: shiba AP2A.240805.005 release-keys, renderer: Impeller, memory: 12 GB, cpus: 8, locale: zh_CN, '
